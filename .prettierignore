@@ -28,3 +28,6 @@ desktop/dist/
 *.jinja
 
 apps/expo-app/.generated/
+
+client/target/
+.tmp/

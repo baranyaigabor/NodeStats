@@ -106,3 +106,6 @@ desktop/out/
 desktop/dist/
 
 apps/expo-app/.generated/
+
+# Rust build outputs
+/client/target/
