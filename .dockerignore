@@ -47,3 +47,7 @@ desktop/
 
 statsd/
 apps/expo-app/.generated/
+
+# The host agent is built separately from the web stack.
+client/
+.tmp/
