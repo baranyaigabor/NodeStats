@@ -49,20 +49,13 @@ export function resolveEnvironment(mode, source = process.env, cwd = process.cwd
     env.NEXT_PUBLIC_APP_NAME = env.APP_NAME || 'Fullstack Starter'
     env.BETTER_AUTH_URL = `${env.APP_URL}/api/auth`
     env.COMPOSE_DATABASE_URL = `postgresql://${encodeURIComponent(env.POSTGRES_USER || 'starter')}:${encodeURIComponent(env.POSTGRES_PASSWORD || '')}@db:5432/${encodeURIComponent(env.POSTGRES_DB || 'starter')}`
-    for (const key of [
-        'SEARCH_ENABLED',
-        'VIRUS_SCAN_ENABLED',
-        'LOCAL_SERVICES_ENABLED',
-        'STATSD_ENABLED',
-        'EXPO_AUTH_ENABLED',
-    ]) {
+    for (const key of ['SEARCH_ENABLED', 'VIRUS_SCAN_ENABLED', 'LOCAL_SERVICES_ENABLED', 'EXPO_AUTH_ENABLED']) {
         env[key] ||= 'false'
         if (!['true', 'false'].includes(env[key])) throw new Error(`${key} must be true or false`)
     }
     const profiles = new Set((env.COMPOSE_PROFILES || '').split(',').filter(Boolean))
     if (env.SEARCH_ENABLED === 'true') profiles.add('search')
     if (env.VIRUS_SCAN_ENABLED === 'true') profiles.add('scanner')
-    if (env.STATSD_ENABLED === 'true') profiles.add('statsd')
     if (mode === 'development' && env.LOCAL_SERVICES_ENABLED === 'true') {
         profiles.add('local')
         env.MAIL_PROVIDER ||= 'smtp'

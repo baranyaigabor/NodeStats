@@ -1,5 +1,4 @@
 import { cloneIdentity, loadEnvironment, resolveEnvironment } from './config.mjs'
-import { findStatsAgent, statsProfiles } from './statsd.mjs'
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { delimiter, dirname, resolve } from 'node:path'
@@ -89,19 +88,6 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
         }
 
         if (dockerArguments) {
-            if (arguments_.includes('up') && process.env.STATSD_ENABLED === 'true') {
-                const agent = findStatsAgent()
-                process.env.COMPOSE_PROFILES = statsProfiles(
-                    process.env.COMPOSE_PROFILES || '',
-                    resolveProjectName(environment),
-                    agent,
-                )
-                if (agent && agent.project !== resolveProjectName(environment)) {
-                    if (arguments_.includes('statsd') || arguments_.includes('--profile=statsd'))
-                        throw new Error('A host System Stats agent already exists. Use ./statsd.sh to access it.')
-                    console.log('Reusing the System Stats agent already running on this Docker host.')
-                }
-            }
             const child = spawn('docker', dockerArguments, {
                 env: resolveDockerEnvironment(),
                 stdio: 'inherit',

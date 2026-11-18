@@ -106,8 +106,8 @@ project_name:
         Use 1–80 characters without control characters, double quotes, or backslashes.
         {% endif %}
 _message_after_copy: |
-    Project created. Run git init, then ./start.sh (requires Docker, tmux, and pnpm).
-    It creates .env and opens System Stats pairing in your browser.
+    Project created. Run git init, then ./start.sh to initialize .env and start the local application.
+    Run ./connect.sh to pair the Rust client with your NodeStats workspace.
     Review .env and commit .copier-answers.yml and project.json; never commit .env.
 _message_after_update: |
     Review git diff and resolve any conflict markers before testing.
