@@ -1,21 +1,13 @@
 # Getting started
 
-Install Docker with Compose v2.20+, tmux (`brew install tmux` on macOS), and
-Node from `.node-version`. Use pnpm 11.8.0 (pinned in package.json). For
-services-only startup without tmux, use `pnpm dev:services:up`.
+Install Docker with Compose v2.20+ and Node from `.node-version`. Use the
+[NodeStats quickstart](README.md) to start the dashboard and pair a Rust client.
+For a shell without Bash, the equivalent web startup commands are:
 
-```bash
-./start.sh
-```
-
-Cross-platform equivalent:
-
-```bash
+```sh
 node infrastructure/setup.mjs init
-pnpm install --frozen-lockfile
-pnpm project:doctor
-./statsd.sh
-pnpm dev:up
+node infrastructure/setup.mjs doctor
+node infrastructure/compose.mjs development up --build --detach --wait
 ```
 
 Initialization creates `.env` only when missing, chooses currently free local
@@ -79,17 +71,7 @@ When explicitly disabled, image validation/optimization remains enabled but
 there is no malware scan. Production operators should enable scanning when their
 upload policy requires it. A scanner's initial signature download can take time.
 
-`STATSD_ENABLED=true` starts the optional System Stats host/container monitoring
-agent. Follow its account-pairing link in `pnpm dev:logs statsd` (or
-`pnpm prod:logs statsd`). It uses host networking and Docker-socket access, so
-run only one copy per Docker host. See [observability](./docs/OBSERVABILITY.md)
-for its security and Docker Desktop limits.
-
-`./start.sh` runs `./statsd.sh` before opening tmux: it sets this flag in `.env`,
-starts the agent, prints the last 20 log lines, and opens the pairing link in
-your browser on macOS or Linux. Pair promptly: unused device codes expire after
-about five minutes. Rerunning `./statsd.sh` refreshes the code if the agent is
-still unpaired; a paired agent keeps its existing account link.
+NodeStats telemetry comes from the Rust client. Run `./connect.sh` on the Mac and approve its code in the dashboard.
 
 The `migrate` service applies migrations before the backend starts. Database,
 cache, and development service ports bind to loopback. See
@@ -161,9 +143,3 @@ real disposable workspaces to verify pane creation and independent cleanup.
 
 Use [Copier generation and updates](docs/TEMPLATE_UPDATES.md) to create new
 products with a recorded upstream revision and reviewable future upgrades.
-
-System Stats is shared per Docker host. `./statsd.sh` reuses a running agent
-from another clone and only refreshes pairing when that agent is unpaired.
-`pnpm dev:up` and `pnpm prod:up` skip creating another agent while one exists.
-Stopping the clone that owns the agent stops host monitoring; start it again
-from the chosen owner or run `./statsd.sh` from another clone.
