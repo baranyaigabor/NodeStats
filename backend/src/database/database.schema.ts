@@ -1,4 +1,4 @@
-import { boolean, jsonb, pgTable, text, timestamp } from 'drizzle-orm/pg-core'
+import { boolean, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core'
 
 export const session = pgTable('session', {
     id: text('id').primaryKey(),
@@ -81,3 +81,76 @@ export const payment = pgTable('payment', {
     amountTotal: text('amount_total'),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 })
+
+export const monitorFolder = pgTable(
+    'monitor_folder',
+    {
+        id: uuid('id').primaryKey().defaultRandom(),
+        userId: text('user_id')
+            .notNull()
+            .references(() => user.id, { onDelete: 'cascade' }),
+        name: text('name').notNull(),
+        position: integer('position').notNull().default(0),
+    },
+    (table) => [index('monitor_folder_owner_idx').on(table.userId)],
+)
+
+export const monitorNode = pgTable(
+    'monitor_node',
+    {
+        id: uuid('id').primaryKey().defaultRandom(),
+        userId: text('user_id')
+            .notNull()
+            .references(() => user.id, { onDelete: 'cascade' }),
+        name: text('name').notNull(),
+        platform: text('platform').notNull(),
+        workload: text('workload'),
+        hostname: text('hostname'),
+        arch: text('arch'),
+        osVersion: text('os_version'),
+        folderId: uuid('folder_id').references(() => monitorFolder.id, { onDelete: 'set null' }),
+        position: integer('position').notNull().default(0),
+        tokenHash: text('token_hash').unique().notNull(),
+        lastSeen: timestamp('last_seen', { withTimezone: true }),
+        sampleAt: timestamp('sample_at', { withTimezone: true }),
+        metrics: jsonb('metrics').notNull().default([]),
+    },
+    (table) => [index('monitor_node_owner_idx').on(table.userId)],
+)
+
+export const monitorPair = pgTable(
+    'monitor_pair',
+    {
+        code: text('code').primaryKey(),
+        secretHash: text('secret_hash').notNull().unique(),
+        tokenHash: text('token_hash').notNull(),
+        identity: jsonb('identity').notNull(),
+        expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+        nodeId: uuid('node_id').references(() => monitorNode.id, { onDelete: 'cascade' }),
+    },
+    (table) => [index('monitor_pair_expiry_idx').on(table.expiresAt)],
+)
+
+export const monitorSample = pgTable(
+    'monitor_sample',
+    {
+        nodeId: uuid('node_id')
+            .notNull()
+            .references(() => monitorNode.id, { onDelete: 'cascade' }),
+        at: timestamp('at', { withTimezone: true }).notNull(),
+        readings: jsonb('readings').notNull(),
+    },
+    (table) => [primaryKey({ columns: [table.nodeId, table.at] }), index('monitor_sample_time_idx').on(table.at)],
+)
+
+export const monitorMinute = pgTable(
+    'monitor_minute',
+    {
+        nodeId: uuid('node_id')
+            .notNull()
+            .references(() => monitorNode.id, { onDelete: 'cascade' }),
+        at: timestamp('at', { withTimezone: true }).notNull(),
+        statistics: jsonb('statistics').notNull(),
+    },
+    (table) => [primaryKey({ columns: [table.nodeId, table.at] }), index('monitor_minute_time_idx').on(table.at)],
+)
