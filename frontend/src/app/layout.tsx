@@ -9,7 +9,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     return (
         <html lang='en' className='dark font-sans' suppressHydrationWarning>
             <body className='min-h-dvh bg-background text-foreground'>
-                <Toaster />
+                <Toaster theme='dark' position='bottom-right' />
                 <NativeLifecycle />
                 {children}
             </body>

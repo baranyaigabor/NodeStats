@@ -26,6 +26,7 @@ const backendUrl = (process.env.BACKEND_INTERNAL_URL || 'http://localhost:4000')
 
 export default {
     output: 'standalone',
+    devIndicators: false,
     outputFileTracingRoot: fileURLToPath(new URL('..', import.meta.url)),
     async rewrites() {
         return [
