@@ -520,3 +520,336 @@ a svg {
 .side-foot > span:not(.status-dot) {
     color: #657269;
 }
+.workspace-main {
+    min-width: 0;
+    width: 100%;
+    max-width: 1660px;
+    padding: clamp(24px, 3.4vw, 54px) clamp(22px, 3.4vw, 58px) 50px;
+}
+.crumb {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    color: #a4b0a7;
+    font-size: 12px;
+    margin: 0 0 19px;
+}
+.crumb svg {
+    width: 13px;
+    height: 13px;
+}
+.node-heading {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 31px;
+}
+.node-heading > div {
+    min-width: 0;
+}
+.node-heading h1,
+.empty-text h1,
+.profile-title h1 {
+    font-size: clamp(31px, 3vw, 49px);
+    line-height: 1.08;
+    font-weight: 535;
+    letter-spacing: -0.065em;
+    overflow-wrap: anywhere;
+}
+.node-meta {
+    gap: 9px 13px;
+    flex-wrap: wrap;
+    margin-top: 12px;
+    color: #abb6ae;
+    font-size: 12px;
+}
+.node-meta span {
+    gap: 6px;
+    overflow-wrap: anywhere;
+}
+.node-meta svg {
+    width: 13px;
+    height: 13px;
+}
+.node-meta span + span {
+    border-left: 1px solid #475149;
+    padding-left: 13px;
+}
+.live-state {
+    margin-top: 6px;
+    gap: 7px;
+    font-size: 12px;
+    color: #c0c7c2;
+    border: 1px solid #444b46;
+    background: #262b27;
+    border-radius: 20px;
+    padding: 4px 9px;
+}
+.live-state.online {
+    border-color: #34513c;
+    color: #ace6ba;
+    background: #203025;
+}
+.overview-title {
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 12px;
+}
+.overview-title h2,
+.plot-heading h2,
+.settings-section h2 {
+    font-size: 18px;
+    font-weight: 550;
+    letter-spacing: -0.043em;
+}
+.overview-title > span {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font: 10.5px var(--mono);
+    color: #abb8ae;
+}
+.overview-title svg {
+    width: 13px;
+    height: 13px;
+}
+.metric-strip {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    margin-bottom: 16px;
+    gap: 6px;
+}
+.metric-tile {
+    padding: 12px 11px 11px;
+    min-width: 0;
+    text-align: left;
+    background: #191f1b;
+    border: 1px solid #303a32;
+    border-radius: 7px;
+    position: relative;
+}
+.metric-tile.active {
+    background: color-mix(in srgb, var(--signal) 7%, #181f1a);
+    border-color: color-mix(in srgb, var(--signal) 49%, #303a32);
+}
+.metric-tile.active:before {
+    content: '';
+    position: absolute;
+    background: var(--signal);
+    width: 18px;
+    height: 2px;
+    left: 11px;
+    top: -1px;
+}
+.tile-head {
+    gap: 6px;
+    color: #c5cfc7;
+    font-size: 12px;
+}
+.tile-head svg {
+    color: var(--signal);
+    width: 14px;
+    height: 14px;
+}
+.metric-tile > b {
+    color: #eff4ef;
+    font: 500 clamp(17px, 1.5vw, 24px) var(--font-ui);
+    letter-spacing: -0.06em;
+    display: block;
+    margin: 8px 0 3px;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+.tile-detail {
+    font-size: 10.5px;
+    color: #a5b2a9;
+    display: block;
+}
+.plot-panel,
+.waiting-panel,
+.sensor-list,
+.settings-panel {
+    border-radius: 9px;
+    border: 1px solid #343d36;
+    background: #191f1b;
+    overflow: hidden;
+}
+.plot-heading {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 20px 23px 8px;
+}
+.plot-heading h2 {
+    margin-top: 3px;
+    font-size: 21px;
+}
+.plot-kicker {
+    gap: 6px;
+    color: #b6c1b8;
+    font-size: 11px;
+}
+.trace-mark {
+    display: inline-block;
+    height: 3px;
+    width: 13px;
+    border-radius: 2px;
+}
+.chart-surface {
+    height: clamp(190px, 24vh, 310px);
+    width: 100%;
+    padding: 12px 14px 0 4px;
+}
+.recharts-cartesian-axis-tick-value {
+    font: 10px var(--mono);
+}
+.plot-foot {
+    gap: 14px;
+    padding: 12px 21px;
+    color: #a9b5ad;
+    font: 10.5px var(--mono);
+    border-top: 1px solid #303932;
+}
+.plot-foot > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+.plot-foot b {
+    color: #e2e9e2;
+    font-weight: 400;
+}
+.plot-foot .bucket {
+    margin-left: auto;
+}
+.bucket svg {
+    width: 12px;
+    height: 12px;
+}
+.chart-tip {
+    background: #121914f5;
+    border: 1px solid #48564b;
+    border-radius: 6px;
+    box-shadow: 0 4px 16px #0005;
+    padding: 9px 12px;
+    max-width: 250px;
+}
+.chart-tip small {
+    display: block;
+    color: #a7b3ab;
+    font: 10px var(--mono);
+    margin-bottom: 4px;
+}
+.chart-tip div {
+    justify-content: space-between;
+    gap: 18px;
+    font-size: 11px;
+    padding: 2px 0;
+}
+.chart-tip div span {
+    gap: 5px;
+}
+.chart-tip i {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+}
+.chart-tip b {
+    font: 11px var(--mono);
+}
+.plot-empty,
+.waiting-panel {
+    min-height: 185px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    gap: 9px;
+    color: var(--soft);
+    text-align: center;
+    padding: 22px;
+}
+.plot-empty > svg,
+.waiting-panel > svg {
+    height: 26px;
+    width: 26px;
+    color: #8da894;
+}
+.sensors {
+    margin-top: 25px;
+}
+.sensor-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    background: #161c18;
+}
+.sensor-group {
+    min-width: 0;
+    border-bottom: 1px solid #313a33;
+}
+.sensor-group:nth-child(odd) {
+    border-right: 1px solid #313a33;
+}
+.sensor-toggle {
+    width: 100%;
+    height: 53px;
+    gap: 10px;
+    padding: 9px 13px;
+}
+.sensor-toggle > b {
+    font-weight: 500;
+}
+.sensor-toggle > span:not(.sensor-icon) {
+    margin-left: auto;
+    color: #abb5ad;
+    font: 10px var(--mono);
+}
+.sensor-toggle > svg {
+    width: 13px;
+    color: var(--soft);
+}
+.sensor-icon {
+    display: grid;
+    place-items: center;
+    border: 1px solid #344037;
+    border-radius: 5px;
+    background: #202922;
+    width: 27px;
+    height: 27px;
+}
+.sensor-icon svg {
+    width: 15px;
+}
+.sensor-row {
+    width: 100%;
+    text-align: left;
+    gap: 8px;
+    min-height: 36px;
+    border-top: 1px solid #2e3730;
+    padding: 7px 13px;
+    font-size: 12px;
+}
+.sensor-row span {
+    overflow-wrap: anywhere;
+    min-width: 0;
+}
+.sensor-row small {
+    display: block;
+    color: #a9b4ac;
+    font-size: 10px;
+}
+.sensor-row > b {
+    margin-left: auto;
+    font: 11px var(--mono);
+    white-space: nowrap;
+}
+.sensor-row > svg {
+    width: 12px;
+    color: #adbaaf;
+}
+.sensor-row.current {
+    background: #233327;
+}
