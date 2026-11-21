@@ -91,3 +91,40 @@ test('ordinary routes still enforce rate limits', async () => {
     await assert.rejects(() => guard.canActivate(context), /Rate limit exceeded/)
     assert.equal(headers['Retry-After'], '60')
 })
+
+test('verified agents behind one address have independent quotas and unknown credentials share the address quota', async () => {
+    const consumed = []
+    const registry = new Map()
+    const quota = {
+        principal: (digest) => registry.get(digest),
+    }
+    const guard = new RateLimitGuard(
+        {
+            async consume(key) {
+                consumed.push(key)
+                return { allowed: true, limit: 120, count: 1, resetSeconds: 60 }
+            },
+        },
+        quota,
+    )
+    const tokens = ['a', 'b', 'c', 'd'].map((char) => 'ns_' + char.repeat(64))
+    const { createHash } = await import('node:crypto')
+    for (let i = 0; i < 2; i++) registry.set(createHash('sha256').update(tokens[i]).digest('hex'), 'node' + i)
+    for (const token of tokens) {
+        await guard.canActivate({
+            getType: () => 'http',
+            switchToHttp: () => ({
+                getRequest: () => ({
+                    ip: '127.0.0.1',
+                    path: '/api/monitor/samples',
+                    method: 'POST',
+                    headers: { authorization: 'Bearer ' + token },
+                }),
+                getResponse: () => ({ setHeader() {} }),
+            }),
+        })
+    }
+    assert.notEqual(consumed[0], consumed[1])
+    assert.equal(consumed[2], consumed[3])
+    assert.notEqual(consumed[0], consumed[2])
+})
