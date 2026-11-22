@@ -1,6 +1,7 @@
 import 'reflect-metadata'
 import assert from 'node:assert/strict'
 import { Pool } from 'pg'
+import { checkMonitoring } from './monitor.mjs'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { sql } from 'drizzle-orm'
 import Stripe from 'stripe'
@@ -28,6 +29,11 @@ try {
     assert.deepEqual(tables, [
         'account',
         'billing_customer',
+        'monitor_folder',
+        'monitor_minute',
+        'monitor_node',
+        'monitor_pair',
+        'monitor_sample',
         'payment',
         'payment_event',
         'session',
@@ -40,6 +46,7 @@ try {
         ['user_one', 'Same Name', 'one@example.test', 'user_two', 'two@example.test'],
     )
     console.log('PASS duplicate display names')
+    await checkMonitoring(pool, 'user_one', 'user_two')
     await pool.query("INSERT INTO billing_customer VALUES ('user_one','cus_test')")
     await pool.query('CREATE TABLE product_effect (id text primary key)')
     let fail = false
@@ -50,7 +57,7 @@ try {
         },
     }
     const payment = new PaymentService({ db: drizzle(pool, { schema }) }, handler)
-    process.env.STRIPE_SECRET_KEY = 'sk_test_disposable'
+    process.env.STRIPE_SECRET_KEY = 'disposable-offline-api-test'
     let customersCreated = 0
     const checkoutKeys = []
     payment.client = {
@@ -125,7 +132,7 @@ try {
     fail = false
     await payment.handleWebhookEvent(event('evt_retry', 'test.event', 'unpaid'))
     console.log('PASS transactional rollback and retry')
-    process.env.STRIPE_SECRET_KEY = 'sk_test_disposable'
+    process.env.STRIPE_SECRET_KEY = 'disposable-offline-api-test'
     process.env.STRIPE_WEBHOOK_SECRET = 'whsec_disposable'
     const payload = JSON.stringify(paid)
     const signature = Stripe.webhooks.generateTestHeaderString({
