@@ -11,7 +11,8 @@ test('Nest routes and checked-in OpenAPI document agree', async () => {
     const routes = Object.entries(fresh.paths).flatMap(([path, methods]) =>
         Object.keys(methods).map((method) => `${method} ${path}`),
     )
-    assert.equal(routes.length, 13)
+    assert.equal(routes.length, 26)
+    assert.ok(routes.includes('post /api/monitor/samples'))
     assert.ok(routes.includes('patch /api/users/me'))
     assert.ok(routes.includes('post /api/native-auth/exchange'))
     assert.ok(routes.every((route) => !route.includes('/api/auth/')))
