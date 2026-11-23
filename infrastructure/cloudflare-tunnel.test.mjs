@@ -8,9 +8,38 @@ import { test } from 'node:test'
 
 const accountId = '0123456789abcdef0123456789abcdef'
 const tunnelId = '11111111-2222-3333-4444-555555555555'
+const teamName = 'test-team'
+const aud = 'a1'.repeat(32)
+
+async function runProvisioner(apiBaseUrl, env = {}) {
+    const child = spawn(process.execPath, ['infrastructure/cloudflare-tunnel.mjs'], {
+        cwd: new URL('..', import.meta.url),
+        env: {
+            ...process.env,
+            APP_DOMAIN: 'app.example.com',
+            APP_ENVIRONMENT: 'test',
+            CLOUDFLARE_ACCOUNT_ID: accountId,
+            CLOUDFLARE_API_TOKEN: 'test-api-token',
+            CLOUDFLARE_API_BASE_URL: apiBaseUrl,
+            CLOUDFLARE_ACCESS_TEAM_NAME: '',
+            CLOUDFLARE_ACCESS_AUD: '',
+            ...env,
+        },
+        stdio: ['ignore', 'ignore', 'pipe'],
+    })
+
+    let stderr = ''
+    child.stderr.on('data', (chunk) => {
+        stderr += chunk
+    })
+    const exitCode = await new Promise((resolve) => child.on('close', resolve))
+    return { exitCode, stderr }
+}
 
 test('provisions a tunnel, ingress, DNS record, and private token file', async () => {
     const calls = []
+    let tunnel
+    let dnsRecord
     const server = createServer(async (request, response) => {
         const chunks = []
         for await (const chunk of request) chunks.push(chunk)
@@ -31,9 +60,10 @@ test('provisions a tunnel, ingress, DNS record, and private token file', async (
         if (request.url.startsWith('/zones?')) {
             send([{ id: 'zone-id', name: 'example.com', account: { id: accountId } }])
         } else if (request.method === 'GET' && request.url.startsWith(`/accounts/${accountId}/cfd_tunnel?`)) {
-            send([])
+            send(tunnel ? [tunnel] : [])
         } else if (request.method === 'POST' && request.url === `/accounts/${accountId}/cfd_tunnel`) {
-            send({ id: tunnelId, name: body.name, config_src: 'cloudflare' })
+            tunnel = { id: tunnelId, name: body.name, config_src: 'cloudflare' }
+            send(tunnel)
         } else if (
             request.method === 'PUT' &&
             request.url === `/accounts/${accountId}/cfd_tunnel/${tunnelId}/configurations`
@@ -41,7 +71,7 @@ test('provisions a tunnel, ingress, DNS record, and private token file', async (
             send({ config: body.config })
         } else if (request.method === 'GET' && request.url.startsWith('/zones/zone-id/dns_records?')) {
             send([
-                {
+                dnsRecord ?? {
                     id: 'old-a',
                     type: 'A',
                     name: 'app.example.com',
@@ -52,7 +82,10 @@ test('provisions a tunnel, ingress, DNS record, and private token file', async (
         } else if (request.method === 'DELETE' && request.url === '/zones/zone-id/dns_records/old-a') {
             send({ id: 'old-a' })
         } else if (request.method === 'POST' && request.url === '/zones/zone-id/dns_records') {
-            send({ id: 'new-cname', ...body })
+            dnsRecord = { id: 'new-cname', ...body }
+            send(dnsRecord)
+        } else if (request.method === 'PUT' && request.url === '/zones/zone-id/dns_records/new-cname') {
+            send(dnsRecord)
         } else if (request.method === 'GET' && request.url === `/accounts/${accountId}/cfd_tunnel/${tunnelId}/token`) {
             send('test-runtime-token-that-is-long-enough')
         } else {
@@ -72,36 +105,15 @@ test('provisions a tunnel, ingress, DNS record, and private token file', async (
     const tokenFile = join(directory, 'tunnel-token')
 
     try {
-        const child = spawn(process.execPath, ['infrastructure/cloudflare-tunnel.mjs'], {
-            cwd: new URL('..', import.meta.url),
-            env: {
-                ...process.env,
-                APP_DOMAIN: 'app.example.com',
-                APP_ENVIRONMENT: 'test',
-                CLOUDFLARE_ACCOUNT_ID: accountId,
-                CLOUDFLARE_API_TOKEN: 'test-api-token',
-                CLOUDFLARE_API_BASE_URL: `http://127.0.0.1:${address.port}`,
-                CLOUDFLARE_TUNNEL_TOKEN_FILE: tokenFile,
-            },
-            stdio: ['ignore', 'pipe', 'pipe'],
-        })
-
-        let stderr = ''
-        child.stderr.on('data', (chunk) => {
-            stderr += chunk
-        })
-        const exitCode = await new Promise((resolve) => child.on('close', resolve))
-
-        assert.equal(exitCode, 0, stderr)
+        const apiBaseUrl = `http://127.0.0.1:${address.port}`
+        const provision = await runProvisioner(apiBaseUrl, { CLOUDFLARE_TUNNEL_TOKEN_FILE: tokenFile })
+        assert.equal(provision.exitCode, 0, provision.stderr)
         assert.equal(await readFile(tokenFile, 'utf8'), 'test-runtime-token-that-is-long-enough\n')
-        assert.ok(
-            calls.some(
-                (call) =>
-                    call.method === 'PUT' &&
-                    call.body.config.ingress[0].hostname === 'app.example.com' &&
-                    call.body.config.ingress[0].service === 'http://proxy:80',
-            ),
-        )
+
+        const configurationPath = `/accounts/${accountId}/cfd_tunnel/${tunnelId}/configurations`
+        const route = { hostname: 'app.example.com', service: 'http://proxy:80' }
+        const fallback = { service: 'http_status:404' }
+        assert.deepEqual(calls.find((call) => call.url === configurationPath)?.body.config.ingress, [route, fallback])
         assert.ok(
             calls.some(
                 (call) =>
@@ -111,6 +123,19 @@ test('provisions a tunnel, ingress, DNS record, and private token file', async (
                     call.body.proxied === true,
             ),
         )
+
+        calls.length = 0
+        const reprovision = await runProvisioner(apiBaseUrl, {
+            CLOUDFLARE_ACCESS_TEAM_NAME: teamName,
+            CLOUDFLARE_ACCESS_AUD: aud,
+            CLOUDFLARE_TUNNEL_TOKEN_FILE: join(directory, 'reprovisioned-token'),
+        })
+        assert.equal(reprovision.exitCode, 0, reprovision.stderr)
+        assert.deepEqual(calls.find((call) => call.url === configurationPath)?.body.config.ingress, [
+            { ...route, originRequest: { access: { required: true, teamName, audTag: [aud] } } },
+            fallback,
+        ])
+        assert.ok(calls.every((call) => call.method !== 'POST'))
     } finally {
         server.close()
         await rm(directory, { recursive: true, force: true })
@@ -172,24 +197,7 @@ test('refuses to replace an unmanaged DNS record', async () => {
     const address = server.address()
 
     try {
-        const child = spawn(process.execPath, ['infrastructure/cloudflare-tunnel.mjs'], {
-            cwd: new URL('..', import.meta.url),
-            env: {
-                ...process.env,
-                APP_DOMAIN: 'app.example.com',
-                APP_ENVIRONMENT: 'test',
-                CLOUDFLARE_ACCOUNT_ID: accountId,
-                CLOUDFLARE_API_TOKEN: 'test-api-token',
-                CLOUDFLARE_API_BASE_URL: `http://127.0.0.1:${address.port}`,
-            },
-            stdio: ['ignore', 'pipe', 'pipe'],
-        })
-
-        let stderr = ''
-        child.stderr.on('data', (chunk) => {
-            stderr += chunk
-        })
-        const exitCode = await new Promise((resolve) => child.on('close', resolve))
+        const { exitCode, stderr } = await runProvisioner(`http://127.0.0.1:${address.port}`)
 
         assert.equal(exitCode, 1)
         assert.match(stderr, /Refusing to replace unmanaged DNS records/)
@@ -197,6 +205,37 @@ test('refuses to replace an unmanaged DNS record', async () => {
             calls.some((call) => call.method === 'DELETE'),
             false,
         )
+    } finally {
+        server.close()
+    }
+})
+
+test('rejects partial or invalid Access settings before contacting Cloudflare', async () => {
+    let requests = 0
+    const server = createServer((request, response) => {
+        requests += 1
+        response.end('{}')
+    })
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const apiBaseUrl = `http://127.0.0.1:${server.address().port}`
+
+    try {
+        for (const [team, audience, error] of [
+            [teamName, '', /Set both CLOUDFLARE_ACCESS_TEAM_NAME and CLOUDFLARE_ACCESS_AUD/],
+            ['', aud, /Set both CLOUDFLARE_ACCESS_TEAM_NAME and CLOUDFLARE_ACCESS_AUD/],
+            ['test-team.cloudflareaccess.com', aud, /must be the team subdomain label/],
+            [' ', ' ', /must be the team subdomain label/],
+            [teamName, 'not-an-audience-tag', /must be the 64-character lowercase hex/],
+            [teamName, `${aud.slice(1)}\n`, /must be the 64-character lowercase hex/],
+        ]) {
+            const { exitCode, stderr } = await runProvisioner(apiBaseUrl, {
+                CLOUDFLARE_ACCESS_TEAM_NAME: team,
+                CLOUDFLARE_ACCESS_AUD: audience,
+            })
+            assert.equal(exitCode, 1, stderr)
+            assert.match(stderr, error)
+        }
+        assert.equal(requests, 0)
     } finally {
         server.close()
     }

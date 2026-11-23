@@ -76,6 +76,17 @@ Stop it:
 pnpm prod:tunnel:down
 ```
 
+## Require Cloudflare Access on the production connector
+
+Create a self-hosted Cloudflare Access application for the entire production hostname and configure its access policy. Set both values in the production `.env`:
+
+```dotenv
+CLOUDFLARE_ACCESS_TEAM_NAME=my-team
+CLOUDFLARE_ACCESS_AUD=<application-audience-tag>
+```
+
+Use the team subdomain label (`my-team` in `my-team.cloudflareaccess.com`) and copy the application's 64-character lowercase hexadecimal AUD tag. Each production provisioning run configures `cloudflared` to validate the Access JWT before forwarding requests for this hostname. Keep both values in the deployment environment across restarts. Leave both empty for the standard tunnel configuration. A missing value in a configured pair or an invalid format stops setup before it contacts Cloudflare. [Cloudflare Tunnel Access settings](https://developers.cloudflare.com/tunnel/reference/origin-parameters/#access)
+
 ## What happens automatically
 
 Every tunnel start is idempotent:

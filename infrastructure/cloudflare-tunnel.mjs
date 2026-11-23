@@ -133,12 +133,33 @@ async function findOrCreateTunnel() {
     return created.result
 }
 
-async function configureTunnel(tunnelId) {
+function readAccessConfig() {
+    const teamName = process.env.CLOUDFLARE_ACCESS_TEAM_NAME ?? ''
+    const aud = process.env.CLOUDFLARE_ACCESS_AUD ?? ''
+
+    if (!teamName && !aud) return undefined
+    if (!teamName || !aud) {
+        throw new Error('Set both CLOUDFLARE_ACCESS_TEAM_NAME and CLOUDFLARE_ACCESS_AUD to require Cloudflare Access.')
+    }
+    if (teamName !== teamName.trim() || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(teamName)) {
+        throw new Error('CLOUDFLARE_ACCESS_TEAM_NAME must be the team subdomain label, such as my-team.')
+    }
+    if (aud.length !== 64 || /[^a-f0-9]/.test(aud)) {
+        throw new Error('CLOUDFLARE_ACCESS_AUD must be the 64-character lowercase hex Access application audience tag.')
+    }
+
+    return { required: true, teamName, audTag: [aud] }
+}
+
+async function configureTunnel(tunnelId, access) {
+    const route = { hostname: domain, service: originUrl }
+    if (access) route.originRequest = { access }
+
     await cloudflare(`/accounts/${accountId}/cfd_tunnel/${tunnelId}/configurations`, {
         method: 'PUT',
         body: JSON.stringify({
             config: {
-                ingress: [{ hostname: domain, service: originUrl }, { service: 'http_status:404' }],
+                ingress: [route, { service: 'http_status:404' }],
             },
         }),
     })
@@ -212,9 +233,10 @@ async function writeTunnelToken(tunnelId) {
 }
 
 async function main() {
+    const access = readAccessConfig()
     const zone = await findZone()
     const tunnel = await findOrCreateTunnel()
-    await configureTunnel(tunnel.id)
+    await configureTunnel(tunnel.id, access)
     await configureDns(zone.id, tunnel.id)
     await writeTunnelToken(tunnel.id)
     console.log(`Cloudflare setup complete: https://${domain}`)
