@@ -11,7 +11,7 @@ require their own accounts, credentials, and callback/domain setup.
 | Web                  | Responsive Next.js/React pages, error/loading states, metadata, robots and sitemap                           | Next.js behind Nginx                                         |
 | API                  | NestJS modules, validated environment, typed shared Zod contracts, OpenAPI and generated Orval client        | Node.js/NestJS                                               |
 | Accounts             | Email/password registration, login, logout, password reset when mail is available, sessions, profile editing | Better Auth, PostgreSQL, Redis                               |
-| Social login         | Google, Microsoft, GitHub, Facebook when each provider's credentials are complete                            | Provider credentials and callback registration               |
+| Social login         | Apple, GitHub, Google, and Microsoft when configured                                                         | Provider credentials and callback registration               |
 | Database             | Drizzle schema, serialized startup migrations, backup/restore, unmanaged database protection                 | PostgreSQL 16                                                |
 | Cache and jobs       | Rate limits, Socket.IO coordination, BullMQ queues with retries and retention                                | Redis 7                                                      |
 | Images               | Authenticated upload, validation, WebP optimization, owner checks and serving                                | Local SeaweedFS S3 in development or configured R2/S3        |
