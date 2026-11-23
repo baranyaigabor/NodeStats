@@ -11,9 +11,9 @@ export const rootMetadata: Metadata = {
     creator: siteName,
     publisher: siteName,
     icons: {
-        icon: '/favicon.svg',
-        shortcut: '/favicon.svg',
-        apple: '/favicon.svg',
+        icon: '/nodestats.png',
+        shortcut: '/nodestats.png',
+        apple: '/nodestats.png',
     },
     alternates: { canonical: '/' },
     openGraph: {

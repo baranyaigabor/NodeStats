@@ -1,5 +1,6 @@
 'use client'
 import Link from 'next/link'
+import Image from 'next/image'
 import { LuArrowUpRight, LuDownload, LuUserRound } from 'react-icons/lu'
 import { useSession } from '@/lib/use-session'
 
@@ -8,11 +9,7 @@ export default function Navbar() {
     return (
         <header className='mast'>
             <Link className='wordmark' href='/' aria-label='NodeStats home'>
-                <span className='mark' aria-hidden='true'>
-                    <i />
-                    <i />
-                    <i />
-                </span>
+                <Image src='/nodestats.png' alt='' width={30} height={30} unoptimized />
                 NodeStats
             </Link>
             <nav aria-label='Main navigation' className='flex items-center gap-2'>

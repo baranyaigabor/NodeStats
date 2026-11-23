@@ -54,7 +54,7 @@ module.exports = function expoConfig(source) {
                 package: bundleId,
                 versionCode: Number(source.EXPO_VERSION_CODE || 1),
                 adaptiveIcon: {
-                    backgroundColor: '#e6f4fe',
+                    backgroundColor: '#ff783d',
                     foregroundImage: './assets/android-icon-foreground.png',
                     backgroundImage: './assets/android-icon-background.png',
                     monochromeImage: './assets/android-icon-monochrome.png',

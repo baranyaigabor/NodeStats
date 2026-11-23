@@ -14,7 +14,7 @@ export default function Footer() {
                 <div className='flex flex-col gap-6 md:flex-row md:items-center md:justify-between'>
                     <div className='flex max-w-md flex-col gap-3'>
                         <Link href='/' aria-label={`${siteName} home`} className='flex w-fit items-center'>
-                            <Image src='/logo.svg' alt='' width={32} height={32} />
+                            <Image src='/nodestats.png' unoptimized alt='' width={32} height={32} />
                             <span className='ml-3 font-semibold'>{siteName}</span>
                         </Link>
                         <p className='max-w-md text-sm leading-6 text-muted-foreground'>{siteDescription}</p>
