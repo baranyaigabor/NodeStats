@@ -14,7 +14,7 @@
         "db:migrate": "node --env-file-if-exists=../.env dist/database/migrate.js"
     },
     "dependencies": {
-        "@better-auth/expo": "1.6.26",
+        "@better-auth/expo": "1.7.27",
         "@aws-sdk/client-s3": "^3.760.0",
         "@aws-sdk/client-sesv2": "^3.1048.0",
         "@fullstack-starter/shared": "workspace:*",
@@ -34,7 +34,7 @@
         "@react-email/render": "^2.0.8",
         "@socket.io/redis-adapter": "^8.3.0",
         "@thallesp/nestjs-better-auth": "^2.7.0",
-        "better-auth": "^1.6.25",
+        "better-auth": "1.7.27",
         "bullmq": "^5.76.8",
         "dotenv": "^17.4.2",
         "drizzle-orm": "^0.45.2",
@@ -42,7 +42,7 @@
         "ioredis": "^5.11.1",
         "meilisearch": "0.58.0",
         "nestjs-pino": "^5.2.0",
-        "nodemailer": "10.0.10",
+        "nodemailer": "10.1.4",
         "pg": "^8.20.0",
         "pino": "^10.3.1",
         "pino-http": "^11.0.0",
@@ -51,10 +51,10 @@
         "redis": "^5.12.1",
         "reflect-metadata": "^0.2.2",
         "rxjs": "^7.8.2",
-        "sharp": "0.35.4",
+        "sharp": "0.35.5",
         "socket.io": "^4.8.3",
         "stripe": "^22.1.1",
-        "zod": "^4.4.3"
+        "zod": "^4.6.7"
     },
     "devDependencies": {
         "@nestjs/cli": "^11.0.21",

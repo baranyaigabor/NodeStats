@@ -17,7 +17,7 @@ test('email authentication requires CAPTCHA and verifies provider responses and 
         secretKey: 'test-secret',
         allowedHostnames: ['app.example.test'],
     })
-    const context = { options: { basePath: '/api/auth' }, logger: { error() {} } }
+    const context = { options: { basePath: '/api/auth' }, logger: { error() {}, warn() {} } }
     for (const endpoint of ['sign-in/email', 'sign-up/email']) {
         const url = `https://app.example.test/api/auth/${endpoint}`
         const missing = await plugin.onRequest(new Request(url, { method: 'POST' }), context)

@@ -12,7 +12,6 @@ export const webUrl = extra.webUrl as string
 export const authClient = createAuthClient({
     baseURL: `${apiUrl}/auth`,
     plugins: [
-        // @ts-expect-error Matching Better Auth 1.6.26 packages disagree on fetch generics.
         expoClient({
             scheme: extra.scheme as string,
             storagePrefix: extra.appId as string,

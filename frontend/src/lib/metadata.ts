@@ -6,7 +6,7 @@ export const rootMetadata: Metadata = {
     applicationName: siteName,
     title: { default: siteName, template: `%s | ${siteName}` },
     description: siteDescription,
-    keywords: ['full-stack starter', 'Next.js', 'NestJS', 'TypeScript', 'Docker'],
+    keywords: ['hardware monitoring', 'system performance', 'NodeStats'],
     authors: [{ name: siteName, url: siteUrl }],
     creator: siteName,
     publisher: siteName,

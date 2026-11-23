@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { postAuthPath } from '@/lib/auth-redirect'
+import { authPagePath, postAuthPath } from '@/lib/auth-redirect'
 import { isNative } from '@/lib/native/platform'
 import { usePublicConfig } from '@/lib/public-config'
 import { useRouter } from 'next/navigation'
@@ -66,7 +66,7 @@ export default function LoginForm() {
         <Card className='w-sm border-foreground/15 bg-background'>
             <CardHeader>
                 <CardTitle className='text-2xl'>Welcome back</CardTitle>
-                <CardDescription>Log in with your email and password.</CardDescription>
+                <CardDescription>Log in to your monitoring workspace.</CardDescription>
             </CardHeader>
             <CardContent className='flex flex-col gap-5'>
                 <SocialAuthButtons disabled={pending} errorCallbackURL='/login' requestSignUp={false} />
@@ -120,8 +120,15 @@ export default function LoginForm() {
                 )}
 
                 <Button variant='link' asChild>
-                    <Link href='/register' prefetch={false}>
-                        Need an account? Register
+                    <Link
+                        href='/register'
+                        prefetch={false}
+                        onClick={(event) => {
+                            event.preventDefault()
+                            router.push(authPagePath('register'))
+                        }}
+                    >
+                        New to NodeStats? Create an account
                     </Link>
                 </Button>
                 {isNative && turnstileEnabled && (

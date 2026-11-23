@@ -82,7 +82,7 @@ export default function RegisterForm() {
         <Card className='w-sm border-foreground/15 bg-background'>
             <CardHeader>
                 <CardTitle className='text-2xl'>Create your account</CardTitle>
-                <CardDescription>Choose a display name and password for your new account.</CardDescription>
+                <CardDescription>Create a workspace for your machines and workloads.</CardDescription>
             </CardHeader>
             <CardContent className='flex flex-col gap-5'>
                 <SocialAuthButtons disabled={pending} errorCallbackURL='/register' requestSignUp />

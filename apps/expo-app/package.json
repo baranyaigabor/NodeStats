@@ -3,9 +3,9 @@
     "version": "0.1.0",
     "main": "index.ts",
     "dependencies": {
-        "@better-auth/expo": "1.6.26",
+        "@better-auth/expo": "1.7.27",
         "@expo/metro-runtime": "~57.0.16",
-        "better-auth": "1.6.26",
+        "better-auth": "1.7.27",
         "expo": "~57.0.25",
         "expo-constants": "~57.0.19",
         "expo-linking": "~57.0.11",
