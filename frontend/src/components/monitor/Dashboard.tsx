@@ -178,6 +178,13 @@ function SensorGroup({
         </section>
     )
 }
+function withCoreDisplayLabel(reading: Reading): Reading {
+    const match = /^cpu\.(core|frequency)\.(\d+)$/.exec(reading.key)
+    if (!match) return reading
+    const number = Number(match[2]) + 1
+    return { ...reading, label: match[1] === 'frequency' ? `Core ${number} clock` : `Core ${number}` }
+}
+
 function NodeView({ node, folderName }: { node: NodeInfo; folderName?: string }) {
     const [sample, setSample] = useState<Sample | null>(null),
         [error, setError] = useState('')
@@ -191,7 +198,7 @@ function NodeView({ node, folderName }: { node: NodeInfo; folderName?: string })
             try {
                 const result = await monitor<Sample>('/nodes/' + node.id + '/live', 'GET', undefined, controller.signal)
                 if (!controller.signal.aborted) {
-                    setSample(result)
+                    setSample({ ...result, metrics: result.metrics.map(withCoreDisplayLabel) })
                     setError('')
                 }
             } catch (e) {
@@ -304,7 +311,7 @@ function NodeView({ node, folderName }: { node: NodeInfo; folderName?: string })
                                     graph.current?.scrollIntoView({ block: 'nearest' })
                                 }}
                             >
-                                <span>{core.key.split('.').at(-1)}</span>
+                                <span>{Number(core.key.split('.').at(-1)) + 1}</span>
                                 <b>{fmt(core.value, core.unit)}</b>
                                 <i
                                     aria-hidden='true'
