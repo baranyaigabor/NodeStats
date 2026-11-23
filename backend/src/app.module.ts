@@ -1,4 +1,6 @@
 import { Module } from '@nestjs/common'
+import { APP_GUARD } from '@nestjs/core'
+import { CookieOriginGuard } from './auth/cookie-origin.guard.js'
 import { ConfigModule } from '@nestjs/config'
 import { AuthModule } from '@thallesp/nestjs-better-auth'
 import { LoggerModule } from 'nestjs-pino'
@@ -10,6 +12,7 @@ import { CacheModule } from './cache/cache.module.js'
 import { validateEnvironment } from './config/environment.js'
 import { DatabaseModule } from './database/database.module.js'
 import { DatabaseService } from './database/database.service.js'
+import { MonitorModule } from './monitor/monitor.module.js'
 import { MailModule } from './mail/mail.module.js'
 import { MailService } from './mail/mail.service.js'
 import { ApiExceptionFilter } from './observability/api-exception.filter.js'
@@ -56,9 +59,15 @@ import { VirusScannerModule } from './virusscanner/virusscanner.module.js'
         StorageModule,
         ProfileImageModule,
         UserModule,
+        MonitorModule,
         PaymentModule,
     ],
     controllers: [AppController, NativeAuthController],
-    providers: [NativeAuthService, ApiExceptionFilter, TelemetryLifecycleService],
+    providers: [
+        NativeAuthService,
+        ApiExceptionFilter,
+        TelemetryLifecycleService,
+        { provide: APP_GUARD, useClass: CookieOriginGuard },
+    ],
 })
 export class AppModule {}

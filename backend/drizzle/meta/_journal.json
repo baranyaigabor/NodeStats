@@ -8,6 +8,13 @@
             "when": 1789588732032,
             "tag": "0000_tiny_falcon",
             "breakpoints": true
+        },
+        {
+            "idx": 1,
+            "version": "7",
+            "when": 1795394392410,
+            "tag": "0001_monitoring",
+            "breakpoints": true
         }
     ]
 }

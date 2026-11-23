@@ -107,7 +107,7 @@ try {
         'pnpm-lock.yaml',
         'frontend/app/page.tsx',
         'infrastructure/tmux.mjs',
-        'statsd.sh',
+        'connect.sh',
     ]) {
         if (existsSync(join(source, path)))
             assert.equal(readFileSync(join(product, path), 'utf8'), readFileSync(join(source, path), 'utf8'))

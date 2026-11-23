@@ -2,16 +2,6 @@ x-security-defaults: &a1
     security_opt:
         - no-new-privileges:true
 services:
-    statsd:
-        <<: *a1
-        image: exelban/statsd:latest@sha256:d9e7a7fdeea38dc4780aa29078fd9287521061d7aba51f7edc9b83f84865cdd4
-        profiles:
-            - statsd
-        restart: unless-stopped
-        network_mode: host
-        volumes:
-            - ${STATSD_DATA_DIR:-./statsd}:/root/.statsd
-            - /var/run/docker.sock:/var/run/docker.sock:ro
     tunnel_setup:
         <<: *a1
         image: node:22.23.2-alpine@sha256:b6f26b36c8ff49624cfdac716b8ea1138d606df02586a77d364bb5536a634f85
@@ -98,6 +88,10 @@ services:
         volumes:
             - frontend-next-cache:/app/frontend/.next
             - ./frontend/src:/app/frontend/src:ro
+            - ./frontend/public:/app/frontend/public:ro
+            - ./frontend/globals.css:/app/frontend/globals.css:ro
+            - ./frontend/workspace.css:/app/frontend/workspace.css:ro
+            - ./frontend/next.config.mjs:/app/frontend/next.config.mjs:ro
             - ./shared/src:/app/shared/src:ro
         depends_on:
             backend:

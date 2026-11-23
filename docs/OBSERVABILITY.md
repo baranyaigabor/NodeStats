@@ -64,35 +64,9 @@ The integration runner deliberately ignores your exporter settings. For a real
 collector, enable it on a development deployment, call `/api/config`, and search
 the returned request ID in both application logs and the trace backend.
 
-## Optional System Stats agent
+## Node telemetry
 
-Set `STATSD_ENABLED=true` in `.env` to add `exelban/statsd` to either Compose
-stack, then start that stack normally. The agent stores its account link in
-`./statsd` by default; this directory is ignored by Git. Follow the pairing
-link shown by `pnpm dev:logs statsd` or `pnpm prod:logs statsd`.
-`./statsd.sh` enables and starts the development agent and opens its pairing
-page; `./start.sh` runs it automatically before attaching to tmux. Unused device
-codes expire after about five minutes. Rerun `./statsd.sh` to get a fresh code;
-the script leaves an already paired agent alone. This is the
-[System Stats monitoring agent](https://system-stats.com/download/statsd/),
-not the StatsD UDP aggregation protocol and not this application's OTLP exporter.
-It sends machine and Docker metrics to the vendor's cloud dashboard, and an
-account link is required before cloud delivery can be verified.
-The publisher describes Docker support as an open beta. The template pins its
-current `latest` image to a digest so clones use the same binary until an image
-update is reviewed.
-
-Run one agent per Docker host even if several clones are deployed there.
-`STATSD_DATA_DIR` can point at an existing private directory when its identity
-must live outside the checkout. The service uses host networking and mounts
-the Docker socket. The vendor says remote container control is on by default;
-the socket's `:ro` bind flag does not make Docker API requests read-only. Only
-enable this profile if you want that access, and use the vendor's
-`statsd disable-control` command if you want dashboard monitoring without
-remote commands. On Docker Desktop for macOS, host networking is limited, so
-the container's host metrics may represent the Linux VM rather than macOS. See
-[Docker's daemon-socket security guidance](https://docs.docker.com/engine/security/protect-access/)
-and [host-network limitations](https://docs.docker.com/engine/network/drivers/host/).
+Run `./connect.sh` from the repository root and enter the client’s pairing code in the NodeStats dashboard. The Rust client sends readings directly to your NodeStats backend. The [client guide](../client/README.md) covers supported sensors, permissions and workload monitoring.
 
 ## Frontend error contract
 

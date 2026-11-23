@@ -2,7 +2,5 @@
 set -eu
 cd "$(dirname "$0")"
 node infrastructure/setup.mjs init
-pnpm install --frozen-lockfile
-pnpm project:doctor
-./statsd.sh
-pnpm dev:up
+node infrastructure/setup.mjs doctor
+node infrastructure/compose.mjs development up --build --detach --wait

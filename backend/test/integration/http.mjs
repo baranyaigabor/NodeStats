@@ -30,10 +30,13 @@ async function check(name, action) {
 }
 
 await check('home page and security headers', async () => {
-    const r = await request('/')
+    const dashboard = await request('/')
+    assert.equal(dashboard.status, 307)
+    assert.ok(dashboard.headers.get('location').includes('/login'))
+    const r = await request('/login')
     assert.equal(r.status, 200)
     assert.ok(r.headers.get('content-security-policy'))
-    assert.ok((await r.text()).includes('Fullstack Starter'))
+    assert.ok((await r.text()).includes('NodeStats'))
 })
 await check('readiness', async () => {
     const r = await request('/api/health')

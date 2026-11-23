@@ -59,16 +59,13 @@ test('feature profiles and local providers are derived explicitly', () => {
         LOCAL_SERVICES_ENABLED: 'true',
         SEARCH_ENABLED: 'true',
         VIRUS_SCAN_ENABLED: 'true',
-        STATSD_ENABLED: 'true',
     }
     const env = resolveEnvironment('development', source, '/tmp/acme')
-    assert.equal(env.COMPOSE_PROFILES, 'search,scanner,statsd,local')
+    assert.equal(env.COMPOSE_PROFILES, 'search,scanner,local')
     assert.equal(env.SMTP_HOST, 'mailpit')
     assert.equal(env.STORAGE_AUTO_CREATE_BUCKET, 'true')
     assert.equal(resolveEnvironment('production', source, '/tmp/acme').R2_ENDPOINT, undefined)
     assert.throws(() => resolveEnvironment('development', { SEARCH_ENABLED: 'yes' }), /SEARCH_ENABLED/)
-    assert.throws(() => resolveEnvironment('production', { STATSD_ENABLED: 'yes' }), /STATSD_ENABLED/)
-    assert.ok(!resolveEnvironment('production', { STATSD_ENABLED: '' }).COMPOSE_PROFILES.includes('statsd'))
 })
 test('domain overrides and explicit external providers are preserved', () => {
     const env = resolveEnvironment('development', {

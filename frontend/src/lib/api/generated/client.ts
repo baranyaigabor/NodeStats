@@ -5,24 +5,46 @@
  * OpenAPI spec version: 1.0.0
  */
 import type {
+    ApproveNodePairing201,
+    ApproveNodePairingBody,
     AuthorizeNativeAuth201,
     AuthorizeNativeAuthBody,
     CreateCheckoutSession201,
     CreateCheckoutSessionBody,
+    CreateNodeFolder201,
+    CreateNodeFolderBody,
+    DeleteNode200,
+    DeleteNodeFolder200,
     ExchangeNativeAuth201,
     ExchangeNativeAuthBody,
     GetCurrentUserProfile200,
     GetHealth200,
+    GetLiveNode200,
     GetLiveness200,
+    GetNodeHistory200,
+    GetNodeHistoryParams,
+    GetNodeSeries200,
+    GetNodeSeriesParams,
+    GetNodeTree200,
     GetPublicConfig200,
     HandleStripeWebhook201,
     HandleStripeWebhookBody,
+    IngestNodeSample201,
+    IngestNodeSampleBody,
+    PollNodePairing201,
+    PollNodePairingBody,
     ResetNativeAuth201,
     ResetNativeAuthBody,
     StartNativeAuth201,
     StartNativeAuthBody,
+    StartNodePairing201,
+    StartNodePairingBody,
     UpdateCurrentUserProfile200,
     UpdateCurrentUserProfileBody,
+    UpdateNode200,
+    UpdateNodeBody,
+    UpdateNodeFolder200,
+    UpdateNodeFolderBody,
     UploadProfileImage201,
     UploadProfileImageBody,
 } from './models'
@@ -250,6 +272,364 @@ export const updateCurrentUserProfile = async (
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
         body: JSON.stringify(updateCurrentUserProfileBody),
+    })
+}
+
+export const getStartNodePairingUrl = () => {
+    return `/api/monitor/pair/start`
+}
+
+/**
+ * @summary Request a pairing code
+ */
+export const startNodePairing = async (
+    startNodePairingBody: StartNodePairingBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<StartNodePairing201> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<StartNodePairing201>(getStartNodePairingUrl(), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(startNodePairingBody),
+    })
+}
+
+export const getPollNodePairingUrl = () => {
+    return `/api/monitor/pair/poll`
+}
+
+/**
+ * @summary Exchange an approved request for a node credential
+ */
+export const pollNodePairing = async (
+    pollNodePairingBody: PollNodePairingBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<PollNodePairing201> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<PollNodePairing201>(getPollNodePairingUrl(), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(pollNodePairingBody),
+    })
+}
+
+export const getApproveNodePairingUrl = () => {
+    return `/api/monitor/pair/approve`
+}
+
+/**
+ * @summary Pair a node with your account
+ */
+export const approveNodePairing = async (
+    approveNodePairingBody: ApproveNodePairingBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<ApproveNodePairing201> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<ApproveNodePairing201>(getApproveNodePairingUrl(), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(approveNodePairingBody),
+    })
+}
+
+export const getIngestNodeSampleUrl = () => {
+    return `/api/monitor/samples`
+}
+
+/**
+ * @summary Record a telemetry sample
+ */
+export const ingestNodeSample = async (
+    ingestNodeSampleBody: IngestNodeSampleBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<IngestNodeSample201> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<IngestNodeSample201>(getIngestNodeSampleUrl(), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(ingestNodeSampleBody),
+    })
+}
+
+export const getGetNodeTreeUrl = () => {
+    return `/api/monitor/tree`
+}
+
+/**
+ * @summary Get your ordered folders and nodes
+ */
+export const getNodeTree = async (options?: Parameters<typeof generatedApiRequest>[1]): Promise<GetNodeTree200> => {
+    return generatedApiRequest<GetNodeTree200>(getGetNodeTreeUrl(), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getCreateNodeFolderUrl = () => {
+    return `/api/monitor/folders`
+}
+
+/**
+ * @summary Create a folder
+ */
+export const createNodeFolder = async (
+    createNodeFolderBody: CreateNodeFolderBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<CreateNodeFolder201> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<CreateNodeFolder201>(getCreateNodeFolderUrl(), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(createNodeFolderBody),
+    })
+}
+
+export const getUpdateNodeFolderUrl = (id: string) => {
+    return `/api/monitor/folders/${id}`
+}
+
+/**
+ * @summary Rename or reorder a folder
+ */
+export const updateNodeFolder = async (
+    id: string,
+    updateNodeFolderBody: UpdateNodeFolderBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<UpdateNodeFolder200> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<UpdateNodeFolder200>(getUpdateNodeFolderUrl(id), {
+        ...options,
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(updateNodeFolderBody),
+    })
+}
+
+export const getDeleteNodeFolderUrl = (id: string) => {
+    return `/api/monitor/folders/${id}`
+}
+
+/**
+ * @summary Move children to the root and delete their folder
+ */
+export const deleteNodeFolder = async (
+    id: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<DeleteNodeFolder200> => {
+    return generatedApiRequest<DeleteNodeFolder200>(getDeleteNodeFolderUrl(id), {
+        ...options,
+        method: 'DELETE',
+    })
+}
+
+export const getUpdateNodeUrl = (id: string) => {
+    return `/api/monitor/nodes/${id}`
+}
+
+/**
+ * @summary Rename, move or reorder a node
+ */
+export const updateNode = async (
+    id: string,
+    updateNodeBody: UpdateNodeBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<UpdateNode200> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<UpdateNode200>(getUpdateNodeUrl(id), {
+        ...options,
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(updateNodeBody),
+    })
+}
+
+export const getDeleteNodeUrl = (id: string) => {
+    return `/api/monitor/nodes/${id}`
+}
+
+/**
+ * @summary Revoke the credential and delete the node and its history
+ */
+export const deleteNode = async (
+    id: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<DeleteNode200> => {
+    return generatedApiRequest<DeleteNode200>(getDeleteNodeUrl(id), {
+        ...options,
+        method: 'DELETE',
+    })
+}
+
+export const getGetLiveNodeUrl = (id: string) => {
+    return `/api/monitor/nodes/${id}/live`
+}
+
+/**
+ * @summary Read the latest sensor measurements
+ */
+export const getLiveNode = async (
+    id: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetLiveNode200> => {
+    return generatedApiRequest<GetLiveNode200>(getGetLiveNodeUrl(id), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getGetNodeHistoryUrl = (id: string, params?: GetNodeHistoryParams) => {
+    const normalizedParams = new URLSearchParams()
+
+    Object.entries(params || {}).forEach(([key, value]) => {
+        if (value !== undefined) {
+            normalizedParams.append(key, value === null ? 'null' : String(value))
+        }
+    })
+
+    const stringifiedParams = normalizedParams.toString()
+
+    return stringifiedParams.length > 0
+        ? `/api/monitor/nodes/${id}/history?${stringifiedParams}`
+        : `/api/monitor/nodes/${id}/history`
+}
+
+/**
+ * @summary Read one time series
+ */
+export const getNodeHistory = async (
+    id: string,
+    params?: GetNodeHistoryParams,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetNodeHistory200> => {
+    return generatedApiRequest<GetNodeHistory200>(getGetNodeHistoryUrl(id, params), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getGetNodeSeriesUrl = (id: string, params: GetNodeSeriesParams) => {
+    const normalizedParams = new URLSearchParams()
+
+    Object.entries(params || {}).forEach(([key, value]) => {
+        if (value !== undefined) {
+            normalizedParams.append(key, value === null ? 'null' : String(value))
+        }
+    })
+
+    const stringifiedParams = normalizedParams.toString()
+
+    return stringifiedParams.length > 0
+        ? `/api/monitor/nodes/${id}/history/batch?${stringifiedParams}`
+        : `/api/monitor/nodes/${id}/history/batch`
+}
+
+/**
+ * @summary Read synchronized time series
+ */
+export const getNodeSeries = async (
+    id: string,
+    params: GetNodeSeriesParams,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetNodeSeries200> => {
+    return generatedApiRequest<GetNodeSeries200>(getGetNodeSeriesUrl(id, params), {
+        ...options,
+        method: 'GET',
     })
 }
 

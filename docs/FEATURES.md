@@ -22,7 +22,7 @@ require their own accounts, credentials, and callback/domain setup.
 | Abuse protection     | Per-route Redis rate limiting and optional challenge                                                         | Redis and Cloudflare Turnstile                               |
 | Public access        | Reverse proxy, security headers, optional tunnel/DNS setup                                                   | Nginx and Cloudflare Tunnel                                  |
 | Observability        | Redacted structured logs, request/job correlation, stable client errors, optional trace export               | Pino and OpenTelemetry OTLP                                  |
-| Host monitoring      | Optional host/container metrics sent to a System Stats dashboard; agent pairs from its logs                  | exelban/statsd (`STATSD_ENABLED=true`)                       |
+| Host monitoring      | Per-node hardware and workload readings, selectable charts, and historical trends                            | NodeStats Rust client, local API and PostgreSQL              |
 | Expo app             | React Native iOS/Android/web starter with secure session storage and email authentication                    | Expo SDK 57, Better Auth                                     |
 | Desktop              | Packaged web UI, native auth/deep links, OS-backed session storage, and installer builds                     | Electron 44, electron-builder                                |
 | Clone maintenance    | Unique ports, containers, volumes and cookies; versioned clone/update workflow                               | Setup scripts, Docker Compose and Copier                     |
@@ -35,8 +35,6 @@ Production starts PostgreSQL, Redis, a one-shot migration container, API, web,
 and Nginx; search and ClamAV remain profile-controlled. Production does not
 silently start local mail or object storage. Blank optional provider settings
 leave those features unavailable without preventing core startup.
-The System Stats agent is also opt-in in both stacks and should run only once
-per Docker host.
 
 Use `pnpm dev:up` for the tmux workspace, `pnpm dev:services:up` without tmux,
 `pnpm prod:up` for local production Compose, `pnpm verify` for fast checks, and
