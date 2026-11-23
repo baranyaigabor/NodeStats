@@ -244,7 +244,7 @@ function NodeView({ node, folderName }: { node: NodeInfo; folderName?: string })
                 </span>
             </div>
             <div className='overview-title'>
-                <h2>Overview</h2>
+                <h2>Signal monitor</h2>
                 <span>
                     <LuRadio />
                     {sample?.at ? 'Last sample ' + clock(sample.at) : 'Awaiting first sample'}
@@ -255,31 +255,36 @@ function NodeView({ node, folderName }: { node: NodeInfo; folderName?: string })
                     {error} Retrying…
                 </p>
             )}
-            <div className='metric-strip'>
-                {overview.map((group) => {
-                    const m = primary(group, metrics)
-                    return (
-                        <MetricTile
-                            key={group}
-                            group={group}
-                            reading={m}
-                            history={history}
-                            selected={!!m && m.key === metric?.key}
-                            onPick={() => m && setSelected(m.key)}
-                        />
-                    )
-                })}
-            </div>
-            <div ref={graph}>
-                {metric ? (
-                    <Timeline nodeId={node.id} metric={metric} metrics={metrics} onSeries={setHistory} />
-                ) : (
-                    <div className='waiting-panel'>
-                        <LuActivity />
-                        <h2>{sample ? 'Waiting for the first sample' : 'Loading readings…'}</h2>
-                        {sample && <p>The graph starts when this client sends a reading.</p>}
+            <div className='monitor-console'>
+                <div className='main-trace' ref={graph}>
+                    {metric ? (
+                        <Timeline nodeId={node.id} metric={metric} metrics={metrics} onSeries={setHistory} />
+                    ) : (
+                        <div className='waiting-panel'>
+                            <LuActivity />
+                            <h2>{sample ? 'Waiting for the first sample' : 'Loading readings…'}</h2>
+                            {sample && <p>The graph starts when this client sends a reading.</p>}
+                        </div>
+                    )}
+                </div>
+                <section className='channel-bank' aria-label='Sensor selection'>
+                    <h3>Sensor channels</h3>
+                    <div className='metric-strip'>
+                        {overview.map((group) => {
+                            const m = primary(group, metrics)
+                            return (
+                                <MetricTile
+                                    key={group}
+                                    group={group}
+                                    reading={m}
+                                    history={history}
+                                    selected={!!m && m.key === metric?.key}
+                                    onPick={() => m && setSelected(m.key)}
+                                />
+                            )
+                        })}
                     </div>
-                )}
+                </section>
             </div>
             {cores.length > 0 && (
                 <section className='cores'>

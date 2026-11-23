@@ -42,7 +42,7 @@ export default function Turnstile({ onTokenChange, resetSignal = 0 }: TurnstileP
 
         widgetIdRef.current = window.turnstile.render(containerRef.current, {
             sitekey: siteKey,
-            theme: 'auto',
+            theme: 'dark',
             callback: (token) => onTokenChange(token),
             'error-callback': () => onTokenChange(null),
             'expired-callback': () => onTokenChange(null),
@@ -77,7 +77,7 @@ export default function Turnstile({ onTokenChange, resetSignal = 0 }: TurnstileP
                 strategy='afterInteractive'
                 onReady={renderWidget}
             />
-            <div ref={containerRef} className='min-h-[65px]' />
+            <div ref={containerRef} className='min-h-[65px] grayscale' />
         </>
     )
 }

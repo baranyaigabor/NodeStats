@@ -30,14 +30,14 @@ export const groupNames: Record<Group, string> = {
 }
 export const overview: Group[] = ['cpu', 'gpu', 'memory', 'power', 'temperature', 'storage']
 export const colors: Record<Group, string> = {
-    cpu: '#8de9b7',
+    cpu: '#ff8248',
     gpu: '#b8a8ef',
     memory: '#8bbbe9',
     power: '#ebc185',
     temperature: '#ed9b94',
-    storage: '#9bc9c3',
+    storage: '#d9c4b6',
     network: '#a0bcdb',
-    system: '#c8cdbf',
+    system: '#cbcad2',
 }
 export function primary(group: Group, metrics: Reading[]) {
     const items = metrics.filter((m) => m.group === group)

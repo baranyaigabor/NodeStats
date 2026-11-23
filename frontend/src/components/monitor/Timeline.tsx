@@ -110,6 +110,7 @@ export default function Timeline({
                         {groupNames[metric.group]}
                     </div>
                     <h2>{metric.label}</h2>
+                    <strong className='trace-value'>{fmt(metric.value, metric.unit)}</strong>
                 </div>
                 <RangeMenu value={range} items={ranges} labels={labels} onChange={setRange} />
             </div>
@@ -123,7 +124,7 @@ export default function Timeline({
                                     <stop offset='100%' stopColor={color} stopOpacity='.015' />
                                 </linearGradient>
                             </defs>
-                            <CartesianGrid vertical={false} stroke='#313936' strokeDasharray='3 5' />
+                            <CartesianGrid vertical={false} stroke='#35363c' strokeDasharray='3 5' />
                             <XAxis
                                 dataKey='t'
                                 type='number'
@@ -147,7 +148,7 @@ export default function Timeline({
                                 axisLine={false}
                                 tickMargin={12}
                                 minTickGap={38}
-                                stroke='#9ca8a1'
+                                stroke='#a4a5ac'
                                 height={35}
                             />
                             <YAxis
@@ -157,12 +158,12 @@ export default function Timeline({
                                 axisLine={false}
                                 tickLine={false}
                                 tickMargin={8}
-                                stroke='#9ca8a1'
+                                stroke='#a4a5ac'
                                 tickCount={5}
                             />
                             <Tooltip
                                 isAnimationActive={false}
-                                cursor={{ stroke: '#809487', strokeDasharray: '3 4' }}
+                                cursor={{ stroke: '#94949e', strokeDasharray: '3 4' }}
                                 content={({ active, payload }) => {
                                     const row = payload?.[0]?.payload as (typeof data)[number] | undefined
                                     if (!active || !row || row.value == null) return null
@@ -204,7 +205,7 @@ export default function Timeline({
                                 fill='url(#chart-fill)'
                                 isAnimationActive={false}
                                 dot={points.length === 1 ? { r: 3, fill: color } : false}
-                                activeDot={{ r: 4, stroke: color, fill: '#131a16' }}
+                                activeDot={{ r: 4, stroke: color, fill: '#17181c' }}
                             />
                         </AreaChart>
                     </ResponsiveContainer>
