@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef } from 'react'
 
 type TurnstileWidgetOptions = {
     sitekey: string
+    size: 'compact'
     callback: (token: string) => void
     'error-callback': () => void
     'expired-callback': () => void
@@ -42,6 +43,7 @@ export default function Turnstile({ onTokenChange, resetSignal = 0 }: TurnstileP
 
         widgetIdRef.current = window.turnstile.render(containerRef.current, {
             sitekey: siteKey,
+            size: 'compact',
             theme: 'dark',
             callback: (token) => onTokenChange(token),
             'error-callback': () => onTokenChange(null),
@@ -77,7 +79,7 @@ export default function Turnstile({ onTokenChange, resetSignal = 0 }: TurnstileP
                 strategy='afterInteractive'
                 onReady={renderWidget}
             />
-            <div ref={containerRef} className='min-h-[65px] grayscale' />
+            <div ref={containerRef} className='min-h-[140px] grayscale' />
         </>
     )
 }
