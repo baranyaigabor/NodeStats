@@ -1,5 +1,5 @@
 'use client'
-import Image from 'next/image'
+import Link from 'next/link'
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
@@ -59,16 +59,19 @@ const emptyTree: Tree = { nodes: [], folders: [] }
 function Empty({ connect }: { connect: () => void }) {
     return (
         <section className='empty-setup'>
-            <div className='empty-art'>
-                <Image src='/processor.webp' alt='' width={960} height={800} priority />
-            </div>
+            <LuServer className='setup-server' aria-hidden='true' />
             <div className='empty-text'>
                 <h1>Connect your first node</h1>
-                <p>Pair a machine or workload to see its live readings here.</p>
-                <button className='primary-btn' onClick={connect}>
-                    <LuPlus />
-                    Connect node
-                </button>
+                <p>Start the client on your machine, then enter its pairing code here to see live readings.</p>
+                <div className='setup-actions'>
+                    <button className='primary-btn' onClick={connect}>
+                        <LuPlus />
+                        Connect node
+                    </button>
+                    <Link className='back-link' href='/downloads'>
+                        Get the client <LuArrowUpRight />
+                    </Link>
+                </div>
             </div>
         </section>
     )

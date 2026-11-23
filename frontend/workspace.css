@@ -125,22 +125,6 @@ a svg {
     place-items: center;
     padding: clamp(24px, 5vw, 72px);
 }
-.account-spread {
-    width: min(1080px, 100%);
-    display: grid;
-    grid-template-columns: minmax(330px, 0.87fr) minmax(0, 1.13fr);
-    align-items: stretch;
-    overflow: hidden;
-    border: 1px solid #3a3b3e;
-    border-radius: 16px;
-    background: #1b1c1f;
-    box-shadow: 0 20px 96px #0b0c0f55;
-}
-.account-form {
-    padding: clamp(34px, 4.5vw, 66px);
-    align-self: center;
-    min-width: 0;
-}
 .account-form [data-slot='card'] {
     border: none;
     background: none;
@@ -213,49 +197,6 @@ a svg {
 .account-form [data-slot='card-content'] > [data-variant='link'] {
     justify-content: flex-start;
     padding: 0;
-}
-.hardware-plate,
-.empty-art {
-    background-color: #232427;
-    background-image:
-        linear-gradient(135deg, #40414430, #24252805 52%, #0e0f1277), radial-gradient(#8b8c8f45 0.85px, transparent 1px);
-    background-size:
-        100% 100%,
-        12px 12px;
-    position: relative;
-    isolation: isolate;
-    display: grid;
-    place-items: center;
-    overflow: hidden;
-}
-.hardware-plate {
-    min-height: 470px;
-    border-left: 1px solid var(--border);
-}
-.hardware-plate::before,
-.empty-art::before {
-    content: '';
-    position: absolute;
-    width: 72%;
-    aspect-ratio: 1;
-    border: 1px solid #b5b6b940;
-    border-radius: 50%;
-    background: none;
-    transform: rotate(-14deg) scaleY(0.76);
-    z-index: -1;
-}
-.hardware-plate::after {
-    content: '';
-    position: absolute;
-    inset: 20px;
-    border: 1px solid #8c8d9035;
-    pointer-events: none;
-}
-.hardware-plate img {
-    width: 90%;
-    height: auto;
-    filter: drop-shadow(4px 30px 16px #0f101380);
-    transform: rotate(-8deg);
 }
 .workspace {
     display: grid;
@@ -853,32 +794,6 @@ a svg {
 .sensor-row.current {
     background: #342720;
 }
-.empty-setup {
-    min-height: min(670px, calc(100dvh - 154px));
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-direction: column;
-    text-align: center;
-    gap: 22px;
-}
-.empty-art {
-    width: min(320px, 88%);
-    aspect-ratio: 1.62;
-    border-radius: 9px;
-    border: 1px solid #434447;
-}
-.empty-art img {
-    width: 76%;
-    transform: rotate(-6deg);
-}
-.empty-text h1 {
-    font-size: clamp(26px, 3vw, 38px);
-}
-.empty-text p {
-    color: var(--soft);
-    margin: 9px 0 20px;
-}
 .loading-pane {
     padding: 45px;
     color: var(--soft);
@@ -1135,28 +1050,6 @@ a svg {
     .account-stage {
         padding: 24px 17px;
     }
-    .account-spread {
-        grid-template-columns: 1fr;
-        max-width: 440px;
-    }
-    .hardware-plate {
-        grid-row: 1;
-        min-height: 0;
-        height: clamp(110px, 20vh, 170px);
-        border-left: 0;
-        border-bottom: 1px solid var(--border);
-    }
-    .hardware-plate img {
-        height: 156%;
-        width: auto;
-        transform: rotate(-9deg);
-    }
-    .hardware-plate::after {
-        inset: 10px;
-    }
-    .account-form {
-        padding: 27px 25px;
-    }
     .account-form [data-slot='card'] {
         gap: 19px;
     }
@@ -1200,9 +1093,6 @@ a svg {
     }
     .node-heading {
         margin-bottom: 23px;
-    }
-    .empty-setup {
-        min-height: 65dvh;
     }
     .sensor-list {
         grid-template-columns: 1fr;
@@ -1568,40 +1458,9 @@ a svg {
     font-size: 20px;
     letter-spacing: 0.2em;
 }
-.empty-setup {
-    align-items: center;
-    justify-content: center;
-    gap: 26px;
-}
-.empty-art {
-    width: min(450px, 90%);
-    aspect-ratio: 2.3;
-    border-radius: 7px;
-    background: repeating-linear-gradient(90deg, transparent 0 29px, #ffffff0a 29px 30px), #25262b;
-}
-.empty-art img {
-    width: 62%;
-    filter: grayscale(1);
-}
-.empty-art::before {
-    border-color: #ff804880;
-}
 
-/* The account cover pairs the physical processor with a printed calibration scale. */
 .account-stage {
     padding: clamp(20px, 4vw, 64px);
-}
-.account-spread {
-    width: min(1160px, 100%);
-    grid-template-columns: minmax(0, 1.04fr) minmax(0, 1fr);
-    border-radius: 10px;
-    border-color: #3a3a40;
-    background: #1c1d21;
-}
-.account-form {
-    grid-column: 2;
-    grid-row: 1;
-    padding: clamp(32px, 5vw, 76px);
 }
 .account-form [data-slot='card-title'] {
     font-weight: 550;
@@ -1614,55 +1473,6 @@ a svg {
 }
 .account-form [data-variant='link'] {
     color: #d8d7dd;
-}
-.hardware-plate {
-    grid-column: 1;
-    grid-row: 1;
-    min-height: 520px;
-    background: #ff7840;
-    border: 0;
-    color: #201814;
-    display: flex;
-    align-items: flex-end;
-}
-.plate-type {
-    position: absolute;
-    top: 7%;
-    left: 7%;
-    font-weight: 620;
-    font-size: clamp(46px, 5vw, 86px);
-    line-height: 0.88;
-    letter-spacing: -0.08em;
-    z-index: 1;
-}
-.hardware-plate img {
-    position: absolute;
-    width: 95%;
-    height: 76%;
-    object-fit: contain;
-    left: 10%;
-    bottom: 0;
-    transform: rotate(-13deg);
-    filter: grayscale(1) drop-shadow(0 14px 13px #38231d50);
-}
-.hardware-plate::before {
-    inset: auto 7% 5%;
-    width: auto;
-    height: 9px;
-    aspect-ratio: auto;
-    border: 0;
-    border-radius: 0;
-    transform: none;
-    background: repeating-linear-gradient(90deg, #43271e 0 1px, transparent 1px 9px);
-    z-index: 1;
-}
-.hardware-plate::after {
-    inset: 0;
-    border: 0;
-    z-index: -1;
-    background:
-        repeating-linear-gradient(90deg, transparent 0 39px, #381a0e12 39px 40px),
-        repeating-linear-gradient(0deg, transparent 0 39px, #381a0e12 39px 40px);
 }
 .profile-wrap {
     max-width: 920px;
@@ -1727,39 +1537,6 @@ a svg {
     }
 }
 @media (max-width: 760px) {
-    .account-spread {
-        grid-template-columns: 1fr;
-        max-width: 480px;
-    }
-    .hardware-plate {
-        grid-column: 1;
-        grid-row: 1;
-        height: 140px;
-        min-height: 0;
-    }
-    .account-form {
-        grid-column: 1;
-        grid-row: 2;
-        padding: 29px 26px;
-    }
-    .plate-type {
-        font-size: 43px;
-        top: 20%;
-        left: 5%;
-    }
-    .hardware-plate img {
-        width: 56%;
-        height: 145%;
-        left: auto;
-        right: -2%;
-        bottom: -25%;
-    }
-    .hardware-plate::before {
-        left: 5%;
-        right: 61%;
-        bottom: 10%;
-        height: 5px;
-    }
     .workspace-main {
         padding: 16px;
     }
@@ -1794,48 +1571,45 @@ a svg {
         min-height: 190px;
     }
 }
-.empty-setup {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 0.82fr);
-    align-content: center;
-    justify-content: stretch;
-    gap: clamp(28px, 4vw, 68px);
-    text-align: left;
+
+.account-form {
+    width: min(100%, 410px);
+    padding-block: 28px;
+    position: relative;
+    border-top: 1px solid var(--border);
 }
-.empty-art {
-    width: 100%;
-    aspect-ratio: 1.2;
-    border-color: #46464d;
-    background-color: #242529;
-}
-.empty-art img {
-    width: 95%;
-    transform: rotate(-12deg);
-}
-.empty-art::after {
+.account-form::before {
     content: '';
     position: absolute;
-    height: 7px;
-    inset: auto 7% 6%;
-    background: repeating-linear-gradient(90deg, #aca9ac 0 1px, transparent 1px 8px);
+    inset: -1px auto auto 0;
+    width: 38px;
+    height: 2px;
+    background: var(--primary);
+}
+.empty-setup {
+    max-width: 640px;
+    margin: clamp(32px, 9vh, 100px) auto;
+    padding: clamp(22px, 4vw, 40px);
+    border-block: 1px solid var(--border);
+}
+.setup-server {
+    width: 27px;
+    height: 27px;
+    margin-bottom: 24px;
+    color: var(--primary);
 }
 .empty-text h1 {
-    font-size: clamp(34px, 3.7vw, 64px);
+    font-size: clamp(26px, 3vw, 38px);
 }
 .empty-text p {
-    max-width: 31ch;
+    max-width: 48ch;
+    margin: 10px 0 22px;
     line-height: 1.6;
+    color: var(--soft);
 }
-@media (max-width: 850px) {
-    .empty-setup {
-        grid-template-columns: minmax(0, 420px);
-        justify-content: center;
-        gap: 23px;
-    }
-    .empty-art {
-        aspect-ratio: 2;
-    }
-    .empty-art img {
-        width: 74%;
-    }
+.setup-actions {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    flex-wrap: wrap;
 }
