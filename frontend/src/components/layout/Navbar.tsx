@@ -1,6 +1,6 @@
 'use client'
 import Link from 'next/link'
-import { LuArrowUpRight, LuUserRound } from 'react-icons/lu'
+import { LuArrowUpRight, LuDownload, LuUserRound } from 'react-icons/lu'
 import { useSession } from '@/lib/use-session'
 
 export default function Navbar() {
@@ -15,12 +15,16 @@ export default function Navbar() {
                 </span>
                 NodeStats
             </Link>
-            <nav aria-label='Account navigation'>
+            <nav aria-label='Main navigation' className='flex items-center gap-2'>
+                <Link className='nav-account' href='/downloads'>
+                    <LuDownload className='max-[420px]:hidden' aria-hidden='true' />
+                    Downloads
+                </Link>
                 {!isPending && (
                     <Link className='nav-account' href={session ? '/profile' : '/login'}>
-                        {session ? <LuUserRound /> : null}
+                        {session ? <LuUserRound className='max-[420px]:hidden' /> : null}
                         {session ? 'Profile' : 'Log in'}
-                        <LuArrowUpRight />
+                        <LuArrowUpRight className='max-[420px]:hidden' />
                     </Link>
                 )}
             </nav>

@@ -23,7 +23,7 @@ async function register(page, address) {
 }
 async function openProfile(page) {
     await page
-        .getByRole('navigation', { name: 'Account navigation' })
+        .getByRole('navigation', { name: 'Main navigation' })
         .getByRole('link', { name: 'Profile', exact: true })
         .click()
     await expect(page.getByRole('heading', { name: 'Profile', exact: true })).toBeVisible()

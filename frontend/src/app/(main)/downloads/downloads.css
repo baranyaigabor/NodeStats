@@ -1,0 +1,154 @@
+.downloads-wrap {
+    max-width: 1140px;
+    margin: 0 auto;
+    padding: clamp(30px, 5vw, 72px) clamp(18px, 4vw, 48px) 72px;
+}
+.downloads-wrap h1 {
+    font-size: clamp(38px, 5vw, 64px);
+    line-height: 1.05;
+    font-weight: 620;
+    letter-spacing: -0.065em;
+}
+.downloads-wrap p {
+    color: var(--soft);
+    line-height: 1.65;
+    margin-top: 0.6rem;
+    max-width: 74ch;
+}
+.downloads-wrap section {
+    margin-top: clamp(30px, 4vw, 48px);
+}
+.downloads-wrap h2 {
+    font-size: 1.2rem;
+    font-weight: 600;
+    letter-spacing: -0.035em;
+}
+.platform-list,
+.install-grid {
+    display: grid;
+    gap: 12px;
+    margin-top: 16px;
+}
+.platform-list {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.platform-list button {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 20px;
+    text-align: left;
+    font-size: 17px;
+    font-weight: 550;
+}
+.platform-list svg {
+    width: 26px;
+    height: 26px;
+    color: #c3c3ca;
+}
+.platform-list small {
+    display: block;
+    margin-top: 3px;
+    color: var(--soft);
+    font-size: 12px;
+    font-weight: 400;
+}
+.install-grid {
+    grid-template-columns: 1.15fr 1fr;
+}
+.install-grid article {
+    min-width: 0;
+    padding: clamp(16px, 2vw, 26px);
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+}
+.install-grid h3 {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 1.25rem;
+    font-weight: 580;
+}
+.install-grid h3 svg {
+    color: var(--primary);
+    width: 19px;
+}
+.install-grid pre {
+    margin: 10px 0 0;
+    padding: 14px;
+    border-radius: 5px;
+    background: var(--background);
+    overflow-x: auto;
+    font: 12px/1.7 var(--mono);
+}
+.install-code {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow: hidden;
+    margin: 16px 0;
+}
+.install-code pre {
+    margin: 0;
+    border-radius: 0;
+}
+.install-file {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 10px;
+    color: var(--soft);
+    font: 12px var(--mono);
+}
+.install-file button,
+.install-download {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+}
+.install-file button {
+    padding: 5px;
+    color: var(--foreground);
+}
+.install-file button:hover {
+    color: var(--primary);
+}
+.install-download {
+    margin: 16px 0;
+    padding: 10px 14px;
+    border-radius: 5px;
+    background: var(--primary);
+    color: var(--primary-foreground);
+    font-weight: 600;
+}
+.install-download:hover {
+    background: #ff9366;
+}
+.install-manual {
+    display: block;
+    padding: 8px;
+}
+@media (max-width: 800px) {
+    .install-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+@media (max-width: 560px) {
+    .platform-list {
+        grid-template-columns: 1fr;
+        gap: 6px;
+    }
+    .platform-list button {
+        padding: 12px 16px;
+    }
+    .platform-list button span {
+        flex: 1;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+    }
+}
