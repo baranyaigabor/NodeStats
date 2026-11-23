@@ -27,6 +27,10 @@ node infrastructure/compose.mjs production pull backend frontend migrate
 node infrastructure/compose.mjs production up --no-build --detach --wait
 ```
 
+For an Access-protected deployment, set the GitHub Actions repository variable
+`PRIVATE_DEPLOYMENT=true` before building the release image. Indexing metadata
+is set at frontend build time.
+
 `pnpm prod:up` intentionally builds local images. Use the `--no-build` command
 above when deploying prebuilt images. Keep previous digests and a database backup
 for rollback; see [DATABASE.md](./DATABASE.md) for schema compatibility.

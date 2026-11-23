@@ -57,6 +57,7 @@ jobs:
                       NEXT_PUBLIC_API_URL=/api
                       NEXT_PUBLIC_AUTH_URL=/api/auth
                       NEXT_PUBLIC_TURNSTILE_SITE_KEY=${{ vars.TURNSTILE_SITE_KEY }}
+                      NEXT_PUBLIC_PRIVATE_DEPLOYMENT=${{ vars.PRIVATE_DEPLOYMENT }}
             - name: Record immutable release reference
               env:
                   IMAGE: ${{ steps.image.outputs.name }}
