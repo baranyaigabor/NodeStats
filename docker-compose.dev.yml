@@ -83,6 +83,7 @@ services:
             NEXT_PUBLIC_AUTH_URL: ${NEXT_PUBLIC_AUTH_URL:-}
             NEXT_PUBLIC_SOCKET_URL: /
             NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${NEXT_PUBLIC_TURNSTILE_SITE_KEY:-}
+            NEXT_PUBLIC_PRIVATE_DEPLOYMENT: ${NEXT_PUBLIC_PRIVATE_DEPLOYMENT:-false}
             BACKEND_INTERNAL_URL: http://backend:4000
             WATCHPACK_POLLING: 'true'
         volumes:

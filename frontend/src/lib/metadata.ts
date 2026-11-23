@@ -1,5 +1,5 @@
 import type { Metadata } from 'next'
-import { siteDescription, siteName, siteUrl } from './constants'
+import { privateDeployment, siteDescription, siteName, siteUrl } from './constants'
 
 export const rootMetadata: Metadata = {
     metadataBase: new URL(siteUrl),
@@ -25,7 +25,7 @@ export const rootMetadata: Metadata = {
         description: siteDescription,
     },
     twitter: { card: 'summary', title: siteName, description: siteDescription },
-    robots: { index: true, follow: true },
+    robots: { index: !privateDeployment, follow: !privateDeployment },
 }
 
 export const homePageMetadata: Metadata = {

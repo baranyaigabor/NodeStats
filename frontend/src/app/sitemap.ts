@@ -1,10 +1,12 @@
 import type { MetadataRoute } from 'next'
 
-import { siteUrl } from '@/lib/constants'
+import { privateDeployment, siteUrl } from '@/lib/constants'
 
 export const dynamic = 'force-static'
 
 export default function sitemap(): MetadataRoute.Sitemap {
+    if (privateDeployment) return []
+
     const lastModified = new Date()
 
     return [

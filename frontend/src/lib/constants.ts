@@ -2,6 +2,8 @@ import { LuHouse } from 'react-icons/lu'
 
 const normalizeUrl = (value: string) => value.replace(/\/$/, '')
 
+export const privateDeployment = process.env.NEXT_PUBLIC_PRIVATE_DEPLOYMENT === 'true'
+
 export const siteName = process.env.NEXT_PUBLIC_APP_NAME?.trim() || 'NodeStats'
 const publicDomain = process.env.NEXT_PUBLIC_APP_DOMAIN?.trim()
 export const siteUrl = normalizeUrl(
