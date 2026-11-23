@@ -46,3 +46,20 @@ Use the displayed code to pair. The deployment name label and namespace identify
 ## Credentials
 
 One credential belongs to one installation and one server origin. The client stores it in the OS user's application data directory. Set `NODESTATS_STATE_DIR` to select an alternative private directory. The foreground process locks the identity directory while reporting. Plain HTTP is accepted only for loopback and Docker Desktop's host gateway. Use HTTPS for a remote server.
+
+## Cloudflare Access
+
+For a server behind Cloudflare Access, place a private `cloudflare-access.json` file in the client state
+directory. Use the same directory as `identity.json` or the directory selected by `--state-dir`.
+
+```json
+{
+  "server": "https://nodestats.example.com",
+  "clientId": "ACCESS_SERVICE_CLIENT_ID",
+  "clientSecret": "ACCESS_SERVICE_CLIENT_SECRET"
+}
+```
+
+Use credentials from a Cloudflare Access Service Auth policy for that app and restrict the file to your
+user. The client sends these headers only to the configured HTTPS origin. Pair the node in the browser
+using the printed code as usual.

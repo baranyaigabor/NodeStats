@@ -59,6 +59,74 @@ struct Identity {
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct AccessCredentials {
+    server: String,
+    client_id: String,
+    client_secret: String,
+}
+
+impl AccessCredentials {
+    fn load(dir: &Path) -> Result<Option<Self>> {
+        let file = match fs::File::open(dir.join("cloudflare-access.json")) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error).context("Opening Cloudflare Access credentials"),
+        };
+        let mut credentials: Self =
+            serde_json::from_reader(file).context("Invalid Cloudflare Access credentials file")?;
+        credentials.server = endpoint(&credentials.server)?;
+        if !credentials.server.starts_with("https://")
+            || [&credentials.client_id, &credentials.client_secret]
+                .iter()
+                .any(|value| value.is_empty() || value.bytes().any(|byte| !byte.is_ascii_graphic()))
+        {
+            bail!(
+                "Cloudflare Access credentials require an HTTPS origin, client ID and client secret."
+            );
+        }
+        Ok(Some(credentials))
+    }
+}
+
+fn monitor_request(
+    http: &ureq::Agent,
+    server: &str,
+    route: &str,
+    access: Option<&AccessCredentials>,
+) -> ureq::Request {
+    let request = http.post(&format!("{server}/api/monitor/{route}"));
+    match access.filter(|credentials| credentials.server == server) {
+        Some(credentials) => request
+            // Access can append its own cookie before proxying the request.
+            .set("Origin", server)
+            .set("CF-Access-Client-Id", &credentials.client_id)
+            .set("CF-Access-Client-Secret", &credentials.client_secret),
+        None => request,
+    }
+}
+
+fn check_monitor_response(response: &ureq::Response) -> Result<()> {
+    if (300..400).contains(&response.status()) {
+        if response.header("Location").is_some_and(|location| {
+            url::Url::parse(location)
+                .ok()
+                .and_then(|url| url.host_str().map(str::to_owned))
+                .is_some_and(|host| host.ends_with(".cloudflareaccess.com"))
+        }) {
+            bail!(
+                "Cloudflare Access requires valid service credentials in cloudflare-access.json."
+            );
+        }
+        bail!(
+            "NodeStats server returned an unexpected redirect (HTTP {}).",
+            response.status()
+        );
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct PairStart {
     code: String,
     secret: String,
@@ -155,6 +223,7 @@ fn node_name(provided: Option<String>) -> Result<String> {
 }
 
 fn pairing_response<T: serde::de::DeserializeOwned>(response: ureq::Response) -> Result<T> {
+    check_monitor_response(&response)?;
     // Broker messages are small. Bound the decoded body even with chunked transfer.
     const LIMIT: usize = 4096;
     let mut bytes = Vec::new();
@@ -178,13 +247,12 @@ fn enroll(
     server: &str,
     name: String,
     workload: Option<String>,
+    access: Option<&AccessCredentials>,
 ) -> Result<Identity> {
     let metadata = json!({"name":name,"platform":platform_name(),"workload":workload,"hostname":System::host_name(),
         "arch":env::consts::ARCH,"osVersion":System::long_os_version()});
-    let start: PairStart = pairing_response(
-        http.post(&format!("{server}/api/monitor/pair/start"))
-            .send_json(metadata)?,
-    )?;
+    let start: PairStart =
+        pairing_response(monitor_request(http, server, "pair/start", access).send_json(metadata)?)?;
     if !valid_pair_code(&start.code) {
         bail!("The server returned an invalid pairing code.");
     }
@@ -195,8 +263,7 @@ fn enroll(
     io::stdout().flush()?;
     while OffsetDateTime::now_utc() < start.expires_at {
         thread::sleep(Duration::from_secs(2));
-        let request = http
-            .post(&format!("{server}/api/monitor/pair/poll"))
+        let request = monitor_request(http, server, "pair/poll", access)
             .send_json(json!({"secret":start.secret}));
         match request {
             Ok(r) => match pairing_response(r)? {
@@ -254,22 +321,30 @@ fn run(
         .redirects(0)
         .timeout(Duration::from_secs(8))
         .build();
+    let access = AccessCredentials::load(&dir)?;
     let supplied = server.as_deref().map(endpoint).transpose()?;
     let identity = match fs::File::open(dir.join("identity.json")) {
         Ok(f) => {
-            let saved: Identity = serde_json::from_reader(f).context("Reading paired identity")?;
+            let mut saved: Identity =
+                serde_json::from_reader(f).context("Reading paired identity")?;
+            saved.server = endpoint(&saved.server)?;
             if supplied.as_ref().is_some_and(|s| s != &saved.server) {
                 bail!(
                     "This installation is paired to a different server. Use a separate --state-dir."
                 );
             }
-            endpoint(&saved.server)?;
             saved
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             let server = supplied.unwrap_or_else(|| "http://localhost:8080".into());
             let name = node_name(name)?;
-            let identity = enroll(&http, &server, name, workload_name(workload))?;
+            let identity = enroll(
+                &http,
+                &server,
+                name,
+                workload_name(workload),
+                access.as_ref(),
+            )?;
             save(&dir, &identity)?;
             identity
         }
@@ -288,12 +363,12 @@ fn run(
     loop {
         let start = Instant::now();
         let sample = collector.sample();
-        match http
-            .post(&format!("{}/api/monitor/samples", identity.server))
+        match monitor_request(&http, &identity.server, "samples", access.as_ref())
             .set("Authorization", &format!("Bearer {}", identity.token))
             .send_json(&sample)
         {
-            Ok(_) => {
+            Ok(response) => {
+                check_monitor_response(&response)?;
                 if failing {
                     eprintln!("Reporting resumed.");
                 }
@@ -339,6 +414,48 @@ mod tests {
         assert!(super::valid_pair_code("AB9X7J2L"));
         assert!(!super::valid_pair_code("ABCDEFG\r"));
         assert!(!super::valid_pair_code("ABCD"));
+    }
+
+    #[test]
+    fn access_headers_are_only_sent_to_the_configured_origin() {
+        let http = ureq::AgentBuilder::new().redirects(0).build();
+        let access = super::AccessCredentials {
+            server: "https://nodestats.example".into(),
+            client_id: "test-client-id".into(),
+            client_secret: "test-client-secret".into(),
+        };
+        for route in ["pair/start", "pair/poll", "samples"] {
+            let request = super::monitor_request(&http, &access.server, route, Some(&access));
+            assert_eq!(request.header("Origin"), Some(access.server.as_str()));
+            assert_eq!(
+                request.header("CF-Access-Client-Id"),
+                Some("test-client-id")
+            );
+            assert_eq!(
+                request.header("CF-Access-Client-Secret"),
+                Some("test-client-secret")
+            );
+        }
+        for origin in ["https://other.example", "http://localhost:8081"] {
+            let request = super::monitor_request(&http, origin, "pair/start", Some(&access));
+            assert_eq!(request.header("CF-Access-Client-Id"), None);
+            assert_eq!(request.header("CF-Access-Client-Secret"), None);
+        }
+    }
+
+    #[test]
+    fn explains_access_redirect_before_parsing_json() {
+        let response: ureq::Response = "HTTP/1.1 302 Found\r\nLocation: https://team.cloudflareaccess.com/cdn-cgi/access/login\r\n\r\n"
+            .parse()
+            .unwrap();
+        let error = super::pairing_response::<super::PairStart>(response)
+            .err()
+            .unwrap();
+        assert!(
+            error
+                .to_string()
+                .contains("Cloudflare Access requires valid service credentials")
+        );
     }
 
     #[test]
