@@ -1,0 +1,5 @@
+f0b19604cfc3fa979ced877fbee7026e9a232d788cbaa629b2ab2960e787d73a  ./nodestats-0.2.2-aaa47a65b129-macos.pkg
+a5daa5b7186056fda8cd2bc6acb671622457b8100b531f24b9ef8ee1d735268a  ./nodestats-0.2.2-aaa47a65b129-windows-arm64.exe
+57a7c83ec9031503419410d264a3aa0a53433ca9d0d683b6f8d3cbdbbfeeda51  ./nodestats-0.2.2-aaa47a65b129-windows-x64.exe
+d257210dc8ada46659ce7081fbe0e32d8ba6df3ea6776b5232910c0bb7fc12a5  ./nodestats-0.2.2-aaa47a65b129-linux-amd64.tar.gz
+60335709943bf7fbec40af15309bbaf2236e2647af6b3c1cbd8a9abdd7f4f466  ./nodestats-0.2.2-aaa47a65b129-linux-arm64.tar.gz
