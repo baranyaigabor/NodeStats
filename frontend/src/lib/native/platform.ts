@@ -1,4 +1,5 @@
 export const isNative = process.env.NEXT_PUBLIC_NATIVE === 'true'
+export const isDesktop = process.env.NEXT_PUBLIC_NODESTATS_DESKTOP === 'true'
 
 /** Installed by Electron's isolated preload before rendering the application. */
 export interface NativePlatform {
@@ -7,6 +8,12 @@ export interface NativePlatform {
         set(key: string, value: string): Promise<void>
         remove(key: string): Promise<void>
     }
+    openAccount?(url: string): Promise<void>
+    emailSignIn?(
+        action: 'start' | 'send' | 'verify',
+        input?: { email?: string; password?: string; captcha?: string; code?: string },
+    ): Promise<{ ok: true; token?: string }>
+    verifySecurityCheck?(): Promise<string>
     openExternal(url: string): Promise<void>
     onDeepLink(listener: (url: string) => void): Promise<() => void>
     getLaunchUrl(): Promise<string | null>

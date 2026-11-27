@@ -1,4 +1,5 @@
 import { apiUrl } from './api/url'
+import { twoFactorClient } from 'better-auth/client/plugins'
 import { createAuthClient } from 'better-auth/react'
 import { apiFetch } from './api/fetch'
 
@@ -17,5 +18,6 @@ function resolveAuthUrl(): string {
 
 export const authClient = createAuthClient({
     baseURL: resolveAuthUrl(),
+    plugins: [twoFactorClient()],
     fetchOptions: { customFetchImpl: apiFetch },
 })

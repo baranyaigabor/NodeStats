@@ -1,6 +1,7 @@
 import { expoClient } from '@better-auth/expo/client'
 import Constants from 'expo-constants'
 import * as SecureStore from 'expo-secure-store'
+import { twoFactorClient } from 'better-auth/client/plugins'
 import { createAuthClient } from 'better-auth/react'
 
 const extra = Constants.expoConfig?.extra
@@ -12,6 +13,7 @@ export const webUrl = extra.webUrl as string
 export const authClient = createAuthClient({
     baseURL: `${apiUrl}/auth`,
     plugins: [
+        twoFactorClient(),
         expoClient({
             scheme: extra.scheme as string,
             storagePrefix: extra.appId as string,

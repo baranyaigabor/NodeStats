@@ -5,16 +5,17 @@ import { CacheService } from '../cache/cache.service.js'
 export class RateLimitService {
     constructor(private readonly cacheService: CacheService) {}
 
-    async consume(key: string) {
+    async consume(key: string, limitOverride?: number) {
+        const limit = limitOverride ?? Number(process.env.RATE_LIMIT_MAX_REQUESTS || 120)
         const state = await this.cacheService.consumeRollingWindow(
             key,
             Number(process.env.RATE_LIMIT_WINDOW_SECONDS || 60),
-            Number(process.env.RATE_LIMIT_MAX_REQUESTS || 120),
+            limit,
         )
 
         return {
             ...state,
-            limit: Number(process.env.RATE_LIMIT_MAX_REQUESTS || 120),
+            limit,
         }
     }
 }

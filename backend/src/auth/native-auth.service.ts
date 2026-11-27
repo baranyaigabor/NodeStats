@@ -1,7 +1,12 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common'
 import { AuthService } from '@thallesp/nestjs-better-auth'
 import { createHash, createHmac, randomBytes } from 'node:crypto'
-import { applicationOrigin, NativeExchangeSchema, NativeStartSchema } from '@fullstack-starter/shared'
+import {
+    applicationOrigin,
+    NativeExchangeSchema,
+    NativeStartSchema,
+    NativeWebHandoffConsumeSchema,
+} from '@fullstack-starter/shared'
 import { CacheService } from '../cache/cache.service.js'
 import type { createAuth } from './auth.js'
 
@@ -28,6 +33,75 @@ export class NativeAuthService {
     private key(flow: string) {
         if (!/^[a-f0-9]{64}$/.test(flow)) throw new BadRequestException('Invalid native sign-in request')
         return `native-auth:${process.env.APP_ID}:${flow}`
+    }
+    private webHandoffKey(code: string) {
+        if (!/^[a-f0-9]{64}$/.test(code)) throw new BadRequestException('Invalid sign-in handoff')
+        return `native-web-handoff:${process.env.APP_ID}:${hash(code)}`
+    }
+    private serializeSessionCookie(
+        name: string,
+        value: string,
+        attributes: {
+            domain?: string
+            httpOnly?: boolean
+            maxAge?: number
+            path?: string
+            secure?: boolean
+            sameSite?: string
+            partitioned?: boolean
+        },
+        fallbackMaxAge?: number,
+    ) {
+        const parts = [`${name}=${value}`]
+        const maxAge = typeof attributes.maxAge === 'number' ? attributes.maxAge : fallbackMaxAge
+        if (typeof maxAge === 'number' && maxAge >= 0) parts.push(`Max-Age=${Math.floor(maxAge)}`)
+        const lowerName = name.toLowerCase()
+        const isHost = lowerName.startsWith('__host-')
+        if (attributes.domain && !isHost) parts.push(`Domain=${attributes.domain}`)
+        parts.push(`Path=${isHost ? '/' : attributes.path || '/'}`)
+        if (attributes.httpOnly !== false) parts.push('HttpOnly')
+        const sameSite = attributes.sameSite ? attributes.sameSite.toLowerCase() : 'lax'
+        if (
+            attributes.secure ||
+            isHost ||
+            lowerName.startsWith('__secure-') ||
+            attributes.partitioned ||
+            sameSite === 'none'
+        )
+            parts.push('Secure')
+        parts.push(`SameSite=${sameSite.charAt(0).toUpperCase()}${sameSite.slice(1)}`)
+        if (attributes.partitioned) parts.push('Partitioned')
+        return parts.join('; ')
+    }
+    async createWebHandoff(userId: string) {
+        this.enabled()
+        const code = randomBytes(32).toString('hex')
+        await this.cache.set(this.webHandoffKey(code), JSON.stringify({ userId }), 60)
+        const url = new URL('/native/handoff', applicationOrigin(process.env))
+        url.hash = new URLSearchParams({ code }).toString()
+        return { browserUrl: url.toString(), expiresIn: 60 }
+    }
+    async consumeWebHandoff(body: unknown) {
+        this.enabled()
+        const parsed = NativeWebHandoffConsumeSchema.safeParse(body)
+        if (!parsed.success) throw new BadRequestException('Invalid sign-in handoff')
+        const key = this.webHandoffKey(parsed.data.code)
+        const raw = await this.cache.client.eval(
+            "local v = redis.call('GET', KEYS[1]); if v then redis.call('DEL', KEYS[1]); end; return v",
+            1,
+            key,
+        )
+        if (typeof raw !== 'string') throw new BadRequestException('Sign-in link expired or already used')
+        const { userId } = JSON.parse(raw) as { userId?: string }
+        if (!userId) throw new BadRequestException('Sign-in link expired or already used')
+        const context = await this.auth.instance.$context
+        const session = await context.internalAdapter.createSession(userId)
+        if (!session) throw new BadRequestException('Could not create web session')
+        const signature = createHmac('sha256', context.secret).update(session.token).digest('base64')
+        const cookieValue = encodeURIComponent(`${session.token}.${signature}`)
+        const { name, attributes } = context.authCookies.sessionToken
+        const setCookie = this.serializeSessionCookie(name, cookieValue, attributes, context.sessionConfig?.expiresIn)
+        return { userId, setCookie }
     }
     async start(body: unknown) {
         this.enabled()

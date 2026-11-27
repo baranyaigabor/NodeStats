@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { captcha } from 'better-auth/plugins'
+import { renderCaptchaFrameHtml } from '../dist/app.controller.js'
+import { turnstileAllowedHostnames } from '../dist/auth/auth.js'
 
 test('email authentication requires CAPTCHA and verifies provider responses and hostname', async (t) => {
     let calls = 0
@@ -33,4 +35,33 @@ test('email authentication requires CAPTCHA and verifies provider responses and 
         assert.equal((await plugin.onRequest(request, context)).response.status, 403)
     }
     assert.equal(calls, 6)
+})
+
+test('turnstileAllowedHostnames includes native API hostnames without duplicates', () => {
+    assert.deepEqual(
+        turnstileAllowedHostnames({
+            NODE_ENV: 'production',
+            APP_DOMAIN: 'nodestats.hu',
+            CLOUDFLARE_NATIVE_API_DOMAIN: 'api.nodestats.hu',
+            NATIVE_API_URL: 'https://api.nodestats.hu/api',
+        }),
+        ['nodestats.hu', 'api.nodestats.hu'],
+    )
+    assert.deepEqual(
+        turnstileAllowedHostnames({
+            NODE_ENV: 'development',
+            APP_DOMAIN: 'nodestats.hu',
+        }),
+        ['nodestats.hu', 'localhost'],
+    )
+})
+
+test('renderCaptchaFrameHtml binds parentOrigin and Turnstile events safely', () => {
+    const html = renderCaptchaFrameHtml('0x4AAAAA_test', 'app://localhost')
+    assert.match(html, /"0x4AAAAA_test"/)
+    assert.match(html, /"app:\/\/localhost"/)
+    assert.match(html, /turnstile-widget/)
+    assert.match(html, /typeof api\.render !== 'function'/)
+    assert.match(html, /nodestats-turnstile/)
+    assert.match(html, /https:\/\/challenges\.cloudflare\.com\/turnstile\/v0\/api\.js\?render=explicit/)
 })

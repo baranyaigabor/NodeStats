@@ -1,4 +1,5 @@
 import { test as base, expect } from '@playwright/test'
+import { readResetLink, readSignInCode } from '../support/mail.mjs'
 import { randomUUID } from 'node:crypto'
 
 const test = base.extend({
@@ -18,7 +19,10 @@ async function register(page, address) {
     await page.getByLabel('Password', { exact: true }).fill(password)
     await page.getByLabel('Confirm password', { exact: true }).fill(password)
     await page.getByRole('button', { name: 'Create account', exact: true }).click()
-    await expect(page).toHaveURL(new URL('/', process.env.TEST_APP_URL).toString())
+    await expect(page).toHaveURL(/\/login$/)
+    await login(page, address)
+    await verifyEmail(page, address)
+    await expect(page).toHaveURL(/\/user\/[^/]+$/)
     await expect(page.getByRole('heading', { name: 'Connect your first node' })).toBeVisible()
 }
 async function openProfile(page) {
@@ -39,6 +43,13 @@ async function login(page, address, secret = password) {
     await page.getByLabel('Password', { exact: true }).fill(secret)
     await page.getByRole('button', { name: 'Log in', exact: true }).click()
 }
+async function verifyEmail(page, address) {
+    await expect(page.getByRole('heading', { name: 'Check your email' })).toBeVisible()
+    const input = page.getByLabel('Verification code')
+    await expect(input).toBeEnabled()
+    await input.fill(await readSignInCode(address))
+    await page.getByRole('button', { name: 'Verify and log in' }).click()
+}
 async function noOverflow(page) {
     expect(
         await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),
@@ -48,11 +59,15 @@ async function noOverflow(page) {
 
 test('home navigation, protected routes, and responsive layout', async ({ page }) => {
     await page.goto('/')
-    await expect(page).toHaveURL(/\/login\?redirectTo=%2F$/)
+    await expect(page).toHaveURL(new URL('/', process.env.TEST_APP_URL).toString())
     await expect(page.getByRole('link', { name: 'NodeStats home' })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Log in', exact: true }).first()).toBeVisible()
+    await noOverflow(page)
+    await page.goto('/user')
+    await expect(page).toHaveURL(/\/login\?redirectTo=%2Fuser$/)
     await expect(page.getByRole('button', { name: 'Log in', exact: true })).toBeVisible()
     await noOverflow(page)
-    await page.getByRole('link', { name: 'New to NodeStats? Create an account', exact: true }).click()
+    await page.getByRole('link', { name: 'Create an account', exact: true }).click()
     await expect(page.getByRole('button', { name: 'Create account', exact: true })).toBeVisible()
     await noOverflow(page)
     await page.goto('/profile')
@@ -61,7 +76,8 @@ test('home navigation, protected routes, and responsive layout', async ({ page }
     await noOverflow(page)
 })
 
-test('register, edit name, change password, and return to the same workspace', async ({ page }) => {
+test('edit profile and reset a signed-in account through email', async ({ page }) => {
+    const { features } = await (await page.request.get('/api/config')).json()
     const address = email()
     await register(page, address)
     await noOverflow(page)
@@ -73,20 +89,29 @@ test('register, edit name, change password, and return to the same workspace', a
     await expect(page.getByText('Name updated.', { exact: true })).toBeVisible()
     await page.reload()
     await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Updated Browser Tester')
-    const newPassword = password + '-changed'
-    await page.getByLabel('Current password', { exact: true }).fill(password)
-    await page.getByLabel('New password', { exact: true }).fill(newPassword)
-    await page.getByLabel('Confirm new password', { exact: true }).fill(password)
-    await page.getByRole('button', { name: 'Change password', exact: true }).click()
-    await expect(page.getByText('New passwords must match.', { exact: true })).toBeVisible()
-    await page.getByLabel('Confirm new password', { exact: true }).fill(newPassword)
-    await page.getByRole('button', { name: 'Change password', exact: true }).click()
-    await expect(page.getByText('Password changed.', { exact: true })).toBeVisible()
     await logout(page)
+    expect((await page.request.get('/api/users/me')).status()).toBe(401)
+    if (!features.passwordReset) return
+
+    await login(page, address)
+    await verifyEmail(page, address)
+    await openProfile(page)
+    await expect(page.getByLabel('Current password', { exact: true })).toHaveCount(0)
+    await page.getByRole('button', { name: 'Email reset link', exact: true }).click()
+    await expect(page.getByText('Check your inbox for a link to choose a new password.')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Link requested', exact: true })).toBeDisabled()
+
+    const newPassword = password + '-changed'
+    await page.goto(await readResetLink(address))
+    await page.getByLabel('New password', { exact: true }).fill(newPassword)
+    await page.getByLabel('Confirm password', { exact: true }).fill(newPassword)
+    await page.getByRole('button', { name: 'Update password', exact: true }).click()
+    await expect(page.getByText('Your password has been updated.', { exact: true })).toBeVisible()
     expect((await page.request.get('/api/users/me')).status()).toBe(401)
     await login(page, address)
     await expect(page.getByText('Invalid email or password', { exact: true })).toBeVisible()
     await login(page, address, newPassword)
+    await verifyEmail(page, address)
     await expect(page.getByRole('heading', { name: 'Connect your first node' })).toBeVisible()
     await openProfile(page)
     await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Updated Browser Tester')
@@ -125,24 +150,11 @@ test('password reset email, confirmation validation, new login and single-use to
     await page.getByLabel('Email', { exact: true }).fill(address)
     await page.getByRole('button', { name: 'Send reset link', exact: true }).click()
     await expect(
-        page.getByText('If an account exists, reset instructions are on the way.', {
+        page.getByText('If an account exists, a password reset link is on its way.', {
             exact: true,
         }),
     ).toBeVisible()
-    let message
-    await expect
-        .poll(async () => {
-            const response = await request.get(`${process.env.TEST_MAIL_URL}/api/v1/messages`)
-            message = (await response.json()).messages.find((m) => m.To.some((t) => t.Address === address))
-            return Boolean(message)
-        })
-        .toBe(true)
-    const response = await request.get(`${process.env.TEST_MAIL_URL}/api/v1/message/${message.ID}`)
-    const detail = await response.json()
-    const link = (detail.Text || detail.HTML)
-        .match(/https?:[^\s<>"']+\/api\/auth\/reset-password\/[^\s<>"']+/)?.[0]
-        ?.replaceAll('&amp;', '&')
-    expect(link).toBeTruthy()
+    const link = await readResetLink(address)
     expect(new URL(link).origin).toBe(new URL(process.env.TEST_APP_URL).origin)
     await page.goto(link)
     const resetUrl = page.url()
@@ -156,6 +168,7 @@ test('password reset email, confirmation validation, new login and single-use to
     await login(page, address)
     await expect(page.getByText('Invalid email or password', { exact: true })).toBeVisible()
     await login(page, address, password + '-new')
+    await verifyEmail(page, address)
     await expect(page.getByRole('heading', { name: 'Connect your first node' })).toBeVisible()
     await logout(page)
     await page.goto(resetUrl)

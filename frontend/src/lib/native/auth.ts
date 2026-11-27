@@ -1,7 +1,15 @@
-import { parseApiResponse } from '../api/api-helper'
+import { connectNodePath, postAuthPath } from '../auth-redirect'
+import { apiRequest, parseApiResponse } from '../api/api-helper'
+import { apiUrl } from '../api/url'
 import { startNativeAuth, exchangeNativeAuth } from '../api/generated/client'
-import { NativeStartResponseSchema, NativeExchangeResponseSchema } from '@fullstack-starter/shared'
-import { nativeStorageKey, requireNativePlatform, setSessionToken } from './platform'
+import { siteUrl } from '../constants'
+import {
+    NativeStartResponseSchema,
+    NativeExchangeResponseSchema,
+    NativeWebHandoffResponseSchema,
+    type SocialProvider,
+} from '@fullstack-starter/shared'
+import { isDesktop, nativeStorageKey, requireNativePlatform, setSessionToken } from './platform'
 
 const random = () => {
     const bytes = crypto.getRandomValues(new Uint8Array(32))
@@ -33,6 +41,8 @@ async function beginNativeFlow(intent: 'sign-in' | 'password-reset') {
             state,
             verifier,
             intent,
+            returnTo:
+                isDesktop && intent === 'sign-in' && postAuthPath() === connectNodePath ? connectNodePath : undefined,
             expires: Date.now() + 300000,
         }),
     )
@@ -41,10 +51,44 @@ async function beginNativeFlow(intent: 'sign-in' | 'password-reset') {
         redirectTo: `${process.env.NEXT_PUBLIC_APP_URL}/native/reset?${new URLSearchParams({ flow })}`,
     }
 }
-export async function beginNativeSignIn() {
-    const { browserUrl } = await beginNativeFlow('sign-in')
-    await requireNativePlatform().openExternal(browserUrl)
+export async function openAccount(url: string) {
+    const platform = requireNativePlatform()
+    if (platform.openAccount) return platform.openAccount(url)
+    return platform.openExternal(url)
 }
+
+export async function beginNativeSignIn(page: 'login' | 'register', provider?: SocialProvider | 'browser') {
+    const { browserUrl } = await beginNativeFlow('sign-in')
+    if (provider === 'browser') return requireNativePlatform().openExternal(browserUrl)
+    const connect = new URL(browserUrl)
+    const account = new URL(`/${page}`, connect.origin)
+    account.searchParams.set('redirectTo', connect.pathname + connect.search)
+    if (provider) {
+        account.searchParams.set('provider', provider)
+        await requireNativePlatform().openExternal(account.href)
+    } else {
+        if (isDesktop) account.searchParams.set('method', 'email')
+        await openAccount(account.href)
+    }
+}
+export async function openWebDashboard(signedIn: boolean) {
+    const platform = requireNativePlatform()
+    const webUrl = new URL(process.env.NEXT_PUBLIC_APP_URL || siteUrl)
+    if (!signedIn) {
+        await platform.openExternal(webUrl.origin)
+        return
+    }
+    const { browserUrl } = await apiRequest(apiUrl('/native-auth/web-handoff'), NativeWebHandoffResponseSchema, {
+        method: 'POST',
+        body: '{}',
+    })
+    const target = new URL(browserUrl)
+    const isLocalHttp = target.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(target.hostname)
+    if (target.origin !== webUrl.origin || (target.protocol !== 'https:' && !isLocalHttp))
+        throw new Error('Invalid web application address')
+    await platform.openExternal(target.toString())
+}
+
 export async function prepareNativePasswordReset() {
     return beginNativeFlow('password-reset')
 }
@@ -92,5 +136,5 @@ export async function handleNativeDeepLink(value: string): Promise<string> {
     if (typeof token !== 'string' || !token.includes('.')) throw new Error('Invalid session response')
     await setSessionToken(token)
     await platform.secureStorage.remove(nativeStorageKey('pending'))
-    return '/profile'
+    return isDesktop && pending.returnTo === connectNodePath ? connectNodePath : '/profile'
 }

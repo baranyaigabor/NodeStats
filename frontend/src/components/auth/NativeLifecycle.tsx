@@ -1,19 +1,22 @@
 'use client'
 import { useEffect } from 'react'
-import { useRouter } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { authClient } from '@/lib/auth-client'
 import { useSession } from '@/lib/use-session'
+import { desktopPlatform } from '@/lib/native/desktop'
 import { handleNativeDeepLink } from '@/lib/native/auth'
 import { apiErrorMessage } from '@/lib/api/errors'
 import { isNative, nativePlatform } from '@/lib/native/platform'
 
 export default function NativeLifecycle() {
+    const pathname = usePathname()
     const router = useRouter()
     const { refetch } = useSession()
+    const isTaskWindow = pathname === '/tasks' || pathname.startsWith('/tasks/')
     useEffect(() => {
         const platform = nativePlatform()
-        if (!isNative || !platform) return
+        if (!isNative || !platform || isTaskWindow) return
         const sessionChanged = () => authClient.$store.notify('$sessionSignal')
         window.addEventListener('fullstack-session-change', sessionChanged)
         const browserError = () => toast.error('Could not open this link in your browser.')
@@ -30,7 +33,7 @@ export default function NativeLifecycle() {
                 try {
                     const path = await handleNativeDeepLink(url)
                     await refetch()
-                    router.replace(path)
+                    router.replace(path === '/profile' && desktopPlatform() ? '/' : path)
                 } catch (error) {
                     toast.error(apiErrorMessage(error, 'Could not open application link'))
                 }
@@ -53,6 +56,6 @@ export default function NativeLifecycle() {
             window.removeEventListener('fullstack-browser-error', browserError)
             window.removeEventListener('fullstack-storage-error', storageError)
         }
-    }, [router, refetch])
+    }, [router, refetch, isTaskWindow])
     return null
 }

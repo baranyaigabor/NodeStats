@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
+import { readSignInCode, responseCookies } from '../../../tests/support/mail.mjs'
 import { Redis } from 'ioredis'
 const base = process.env.TEST_APP_URL
 const origin = process.env.TEST_NATIVE_URL
@@ -15,21 +16,20 @@ async function call(path, body, headers = {}, method = 'POST') {
         signal: AbortSignal.timeout(15000),
     })
 }
-const account = await call(
-    '/auth/sign-up/email',
-    {
-        name: 'Native Test',
-        email: `native-${random()}@example.test`,
-        password: 'Disposable-native-password-2026!',
-    },
-    { Origin: base },
-)
+const email = `native-${random().toLowerCase()}@example.test`
+const password = 'Disposable-native-password-2026!'
+const account = await call('/auth/sign-up/email', { name: 'Native Test', email, password }, { Origin: base })
 assert.equal(account.status, 200, await account.clone().text())
-const browserCookie = account.headers
-    .getSetCookie()
-    .map((v) => v.split(';')[0])
-    .join('; ')
-const issued = account.headers.get('set-auth-token')
+assert.equal(account.headers.get('set-auth-token'), null)
+const challenge = await call('/auth/sign-in/email', { email, password }, { Origin: base })
+assert.equal((await challenge.json()).twoFactorRedirect, true)
+assert.equal(challenge.headers.get('set-auth-token'), null)
+const otpHeaders = { Origin: base, Cookie: responseCookies(challenge) }
+assert.equal((await call('/auth/two-factor/send-otp', {}, otpHeaders)).status, 200)
+const verified = await call('/auth/two-factor/verify-otp', { code: await readSignInCode(email) }, otpHeaders)
+assert.equal(verified.status, 200)
+const browserCookie = responseCookies(verified)
+const issued = verified.headers.get('set-auth-token')
 assert.ok(issued)
 for (const allowed of [origin, 'app://localhost']) {
     const response = await call('/users/me', null, { Origin: allowed, Authorization: `Bearer ${issued}` }, 'GET')

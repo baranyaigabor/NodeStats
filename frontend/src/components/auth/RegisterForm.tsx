@@ -1,25 +1,24 @@
 'use client'
 
 import Link from 'next/link'
-import { postAuthPath, authPagePath } from '@/lib/auth-redirect'
-import { isNative } from '@/lib/native/platform'
+import { authPagePath } from '@/lib/auth-redirect'
+import { isDesktop, isNative } from '@/lib/native/platform'
 import { useRouter } from 'next/navigation'
 import type { SubmitEvent } from 'react'
 import { useState } from 'react'
 import { LuLoaderCircle as LoaderCircleIcon } from 'react-icons/lu'
 
+import BrowserAuthButton from '@/components/auth/BrowserAuthButton'
 import SocialAuthButtons from '@/components/auth/SocialAuthButtons'
 import Turnstile, { turnstileEnabled } from '@/components/Turnstile'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { authClient } from '@/lib/auth-client'
-import { useSession } from '@/lib/use-session'
 import { apiErrorMessage } from '@/lib/api/errors'
 
 export default function RegisterForm() {
     const router = useRouter()
-    const { refetch } = useSession()
     const [email, setEmail] = useState('')
     const [username, setUsername] = useState('')
     const [password, setPassword] = useState('')
@@ -59,7 +58,6 @@ export default function RegisterForm() {
                 email: nextEmail,
                 name: nextUsername,
                 password,
-                callbackURL: postAuthPath(),
                 fetchOptions: captchaResponse ? { headers: { 'x-captcha-response': captchaResponse } } : undefined,
             })
 
@@ -68,26 +66,31 @@ export default function RegisterForm() {
                 return
             }
 
-            await refetch()
-            router.replace(postAuthPath())
+            router.replace(authPagePath('login'))
         } catch (error) {
             setMessage(apiErrorMessage(error, 'Could not create account. Please try again.'))
         } finally {
             setPending(false)
-            if (turnstileEnabled) setCaptchaResetSignal((value) => value + 1)
+            if (turnstileEnabled) {
+                setCaptchaResponse(null)
+                setCaptchaResetSignal((value) => value + 1)
+            }
         }
     }
+
+    const browserOnly = isNative && !isDesktop
 
     return (
         <Card className='w-sm border-foreground/15 bg-background'>
             <CardHeader>
-                <CardTitle className='text-2xl'>Create your account</CardTitle>
+                <h1 data-slot='card-title'>Create your account</h1>
                 <CardDescription>Create a workspace for your machines and workloads.</CardDescription>
             </CardHeader>
             <CardContent className='flex flex-col gap-5'>
-                <SocialAuthButtons disabled={pending} errorCallbackURL='/register' requestSignUp />
-
-                {!(isNative && turnstileEnabled) && (
+                {!browserOnly && <SocialAuthButtons page='register' disabled={pending} />}
+                {browserOnly ? (
+                    <BrowserAuthButton page='register' />
+                ) : (
                     <form onSubmit={handleSubmit} className='flex flex-col gap-3'>
                         <label className='flex flex-col gap-1.5 text-sm font-medium'>
                             Name
@@ -141,19 +144,21 @@ export default function RegisterForm() {
                         </label>
 
                         {message && (
-                            <p className='rounded-md border border-border bg-muted/50 px-3 py-2 text-sm'>{message}</p>
+                            <p className='account-message' role='alert'>
+                                {message}
+                            </p>
                         )}
 
                         <Turnstile onTokenChange={setCaptchaResponse} resetSignal={captchaResetSignal} />
 
-                        <Button type='submit' disabled={pending}>
+                        <Button className='account-action' type='submit' disabled={pending}>
                             {pending && <LoaderCircleIcon data-icon='inline-start' className='animate-spin' />}
                             Create account
                         </Button>
                     </form>
                 )}
 
-                <Button variant='link' asChild>
+                <Button variant='outline' className='account-secondary self-start' asChild>
                     <Link
                         href='/login'
                         onClick={(event) => {
@@ -161,7 +166,7 @@ export default function RegisterForm() {
                             router.push(authPagePath('login'))
                         }}
                     >
-                        Already have an account? Log in
+                        Back to log in
                     </Link>
                 </Button>
             </CardContent>

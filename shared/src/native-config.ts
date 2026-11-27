@@ -52,3 +52,16 @@ export const NativeExchangeResponseSchema = z.object({
     resetToken: z.string().optional(),
     expiresAt: z.iso.datetime().optional(),
 })
+export const NativeWebHandoffResponseSchema = z.object({
+    browserUrl: z.url(),
+    expiresIn: z.number().int().positive(),
+})
+export const NativeWebHandoffConsumeSchema = z
+    .object({
+        code: z.string().regex(/^[a-f0-9]{64}$/),
+    })
+    .strict()
+export const NativeWebHandoffConsumeResponseSchema = z.object({
+    ok: z.literal(true),
+    userId: z.string().min(1),
+})

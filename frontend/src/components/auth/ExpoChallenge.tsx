@@ -15,7 +15,13 @@ export default function ExpoChallenge() {
     let destination: URL
     const state = params.get('state') || ''
     try {
-        destination = challengeReturnUrl(params.get('returnTo') || '', config.captcha?.expoReturnUrls || [], state)
+        if (params.get('desktop') === '1') {
+            if (!config.native?.enabled || !config.native.scheme || !/^[a-f0-9-]{36}$/.test(state))
+                throw new Error('Invalid desktop security check')
+            destination = new URL(`${config.native.scheme}://auth/captcha`)
+        } else {
+            destination = challengeReturnUrl(params.get('returnTo') || '', config.captcha?.expoReturnUrls || [], state)
+        }
     } catch {
         return <p role='alert'>This security check request is invalid. Return to the app and try again.</p>
     }

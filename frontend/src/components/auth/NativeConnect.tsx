@@ -8,6 +8,7 @@ import { apiErrorMessage } from '@/lib/api/errors'
 import { useSession } from '@/lib/use-session'
 import { usePublicConfig } from '@/lib/public-config'
 import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card'
 import { NativeCallbackResponseSchema } from '@fullstack-starter/shared'
 
 export default function NativeConnect() {
@@ -35,37 +36,51 @@ export default function NativeConnect() {
         }
     }
     return (
-        <section className='flex w-full max-w-md flex-col gap-4 rounded-xl border p-6'>
-            <h1 className='text-2xl font-semibold'>Sign in to the app</h1>
-            <p>Continue only if you started this request in your mobile app.</p>
-            {isPending ? (
-                <p>Checking your account…</p>
-            ) : !data ? (
-                <>
-                    <Button asChild>
-                        <Link href={`/login?${new URLSearchParams({ redirectTo: returnTo })}`}>Log in to continue</Link>
-                    </Button>
-                    <Button variant='outline' asChild>
-                        <Link href={`/register?${new URLSearchParams({ redirectTo: returnTo })}`}>
-                            Create an account
-                        </Link>
-                    </Button>
-                </>
-            ) : (
-                <>
-                    <p>Continue as {data.user.email}</p>
-                    {callback ? (
-                        <Button asChild>
-                            <a href={callback}>Open app</a>
+        <Card>
+            <CardHeader>
+                <h1 data-slot='card-title'>Sign in to the app</h1>
+                <CardDescription>Continue if you started this request in NodeStats.</CardDescription>
+            </CardHeader>
+            <CardContent className='flex flex-col gap-4'>
+                {isPending ? (
+                    <p>Checking your account…</p>
+                ) : !data ? (
+                    <>
+                        <Button className='account-action' asChild>
+                            <Link href={`/login?${new URLSearchParams({ redirectTo: returnTo })}`}>
+                                Log in to continue
+                            </Link>
                         </Button>
-                    ) : (
-                        <Button disabled={pending || !config?.native?.enabled} onClick={authorize}>
-                            Authorize app
+                        <Button variant='outline' className='account-secondary' asChild>
+                            <Link href={`/register?${new URLSearchParams({ redirectTo: returnTo })}`}>
+                                Create an account
+                            </Link>
                         </Button>
-                    )}
-                </>
-            )}
-            {error && <p role='alert'>{error}</p>}
-        </section>
+                    </>
+                ) : (
+                    <>
+                        <p>Continue as {data.user.email}</p>
+                        {callback ? (
+                            <Button className='account-action' asChild>
+                                <a href={callback}>Open app</a>
+                            </Button>
+                        ) : (
+                            <Button
+                                className='account-action'
+                                disabled={pending || !config?.native?.enabled}
+                                onClick={authorize}
+                            >
+                                Authorize app
+                            </Button>
+                        )}
+                    </>
+                )}
+                {error && (
+                    <p className='account-message' role='alert'>
+                        {error}
+                    </p>
+                )}
+            </CardContent>
+        </Card>
     )
 }

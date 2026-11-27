@@ -22,6 +22,8 @@ export default function App() {
     const [name, setName] = useState('')
     const [email, setEmail] = useState('')
     const [password, setPassword] = useState('')
+    const [verifying, setVerifying] = useState(false)
+    const [code, setCode] = useState('')
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState('')
 
@@ -45,16 +47,51 @@ export default function App() {
         return () => controller.abort()
     }, [configAttempt])
 
+    async function sendCode() {
+        const { error } = await authClient.twoFactor.sendOtp()
+        if (error) throw new Error(error.message || 'Could not request a code.')
+    }
+
+    async function resendCode() {
+        setBusy(true)
+        setError('')
+        try {
+            await sendCode()
+            setCode('')
+        } catch (error) {
+            setError(error instanceof Error ? error.message : 'Could not request a code.')
+        } finally {
+            setBusy(false)
+        }
+    }
+
     async function submit() {
         setBusy(true)
         setError('')
         try {
+            if (verifying) {
+                const { error } = await authClient.twoFactor.verifyOtp({ code })
+                if (error) throw new Error(error.message || 'Could not verify the code.')
+                setVerifying(false)
+                setCode('')
+                return
+            }
             if (!config) throw new Error('App configuration is unavailable')
             const fetchOptions = { headers: await captchaHeaders(config) }
             const result = register
                 ? await authClient.signUp.email({ name: name.trim(), email: email.trim(), password, fetchOptions })
                 : await authClient.signIn.email({ email: email.trim(), password, fetchOptions })
-            if (result.error) setError(result.error.message || 'Authentication failed')
+            if (result.error) throw new Error(result.error.message || 'Authentication failed')
+            if (register) {
+                setRegister(false)
+                setPassword('')
+            } else {
+                if (!result.data || !('twoFactorRedirect' in result.data) || result.data.twoFactorRedirect !== true)
+                    throw new Error('Could not start email verification.')
+                setPassword('')
+                setVerifying(true)
+                await sendCode()
+            }
         } catch (error) {
             setError(
                 error instanceof Error
@@ -85,12 +122,20 @@ export default function App() {
             <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps='handled'>
                 <Text style={styles.eyebrow}>{Constants.expoConfig?.name || 'App'}</Text>
                 <Text style={styles.title}>
-                    {session ? 'You are signed in' : register ? 'Create an account' : 'Welcome back'}
+                    {session
+                        ? 'You are signed in'
+                        : verifying
+                          ? 'Check your email'
+                          : register
+                            ? 'Create an account'
+                            : 'Welcome back'}
                 </Text>
                 <Text style={styles.description}>
                     {session
                         ? 'Your Expo client is connected to the same backend as the web app.'
-                        : 'Use your web account on iOS, Android, and web.'}
+                        : verifying
+                          ? `Enter the 6-digit sign-in code for ${email.trim()}.`
+                          : 'Use your NodeStats account.'}
                 </Text>
                 {isPending ? (
                     <ActivityIndicator accessibilityLabel='Loading session' />
@@ -116,57 +161,111 @@ export default function App() {
                     </View>
                 ) : (
                     <View style={styles.card}>
-                        {register && (
+                        {verifying ? (
                             <TextInput
-                                accessibilityLabel='Name'
-                                autoComplete='name'
-                                onChangeText={setName}
-                                placeholder='Name'
+                                accessibilityLabel='Verification code'
+                                autoComplete='one-time-code'
+                                keyboardType='number-pad'
+                                maxLength={6}
+                                onChangeText={(value) => setCode(value.replace(/\D/g, ''))}
                                 style={styles.input}
-                                value={name}
+                                value={code}
                             />
+                        ) : (
+                            <>
+                                {register && (
+                                    <TextInput
+                                        accessibilityLabel='Name'
+                                        autoComplete='name'
+                                        onChangeText={setName}
+                                        placeholder='Name'
+                                        style={styles.input}
+                                        value={name}
+                                    />
+                                )}
+                                <TextInput
+                                    accessibilityLabel='Email'
+                                    autoCapitalize='none'
+                                    autoComplete='email'
+                                    keyboardType='email-address'
+                                    onChangeText={setEmail}
+                                    placeholder='Email'
+                                    style={styles.input}
+                                    value={email}
+                                />
+                                <TextInput
+                                    accessibilityLabel='Password'
+                                    autoComplete={register ? 'new-password' : 'current-password'}
+                                    onChangeText={setPassword}
+                                    placeholder='Password'
+                                    secureTextEntry
+                                    style={styles.input}
+                                    value={password}
+                                />
+                            </>
                         )}
-                        <TextInput
-                            accessibilityLabel='Email'
-                            autoCapitalize='none'
-                            autoComplete='email'
-                            keyboardType='email-address'
-                            onChangeText={setEmail}
-                            placeholder='Email'
-                            style={styles.input}
-                            value={email}
-                        />
-                        <TextInput
-                            accessibilityLabel='Password'
-                            autoComplete={register ? 'new-password' : 'current-password'}
-                            onChangeText={setPassword}
-                            placeholder='Password'
-                            secureTextEntry
-                            style={styles.input}
-                            value={password}
-                        />
                         <Pressable
                             accessibilityRole='button'
-                            disabled={busy || !config || !email.trim() || !password || (register && !name.trim())}
+                            disabled={
+                                busy ||
+                                (verifying
+                                    ? code.length !== 6
+                                    : !config || !email.trim() || !password || (register && !name.trim()))
+                            }
                             onPress={() => void submit()}
                             style={styles.primaryButton}
                         >
                             <Text style={styles.primaryText}>
-                                {busy ? 'Please wait…' : register ? 'Create account' : 'Sign in'}
+                                {busy
+                                    ? 'Please wait…'
+                                    : verifying
+                                      ? 'Verify and sign in'
+                                      : register
+                                        ? 'Create account'
+                                        : 'Sign in'}
                             </Text>
                         </Pressable>
+                        {verifying && (
+                            <Pressable
+                                accessibilityRole='button'
+                                disabled={busy}
+                                onPress={() => void resendCode()}
+                                style={styles.secondaryButton}
+                            >
+                                <Text style={styles.secondaryText}>Resend code</Text>
+                            </Pressable>
+                        )}
                         <Pressable
                             accessibilityRole='button'
+                            disabled={busy}
                             onPress={() => {
-                                setRegister(!register)
+                                if (verifying) {
+                                    setVerifying(false)
+                                    setCode('')
+                                } else {
+                                    setRegister(!register)
+                                }
                                 setError('')
                             }}
                             style={styles.secondaryButton}
                         >
                             <Text style={styles.secondaryText}>
-                                {register ? 'Already have an account? Sign in' : 'New here? Create an account'}
+                                {verifying
+                                    ? 'Back to sign in'
+                                    : register
+                                      ? 'Already have an account? Sign in'
+                                      : 'New here? Create an account'}
                             </Text>
                         </Pressable>
+                        {!register && !verifying && (
+                            <Pressable
+                                accessibilityRole='link'
+                                onPress={() => void Linking.openURL(new URL('/forgot-password', webUrl).toString())}
+                                style={styles.secondaryButton}
+                            >
+                                <Text style={styles.secondaryText}>Forgot password?</Text>
+                            </Pressable>
+                        )}
                     </View>
                 )}
                 {!config && error ? (

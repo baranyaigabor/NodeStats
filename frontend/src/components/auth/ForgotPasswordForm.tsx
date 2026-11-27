@@ -1,24 +1,27 @@
 'use client'
 
 import Link from 'next/link'
-import { isNative, requireNativePlatform } from '@/lib/native/platform'
-import { prepareNativePasswordReset } from '@/lib/native/auth'
-import { usePublicConfig } from '@/lib/public-config'
+import { isDesktop, isNative } from '@/lib/native/platform'
+import { openAccount, prepareNativePasswordReset } from '@/lib/native/auth'
+import { fetchPublicConfig, usePublicConfig } from '@/lib/public-config'
 import type { SubmitEvent } from 'react'
 import { useState } from 'react'
-import { LuLoaderCircle as LoaderCircleIcon } from 'react-icons/lu'
+import { LuExternalLink, LuLoaderCircle as LoaderCircleIcon } from 'react-icons/lu'
 
 import { Button } from '@/components/ui/button'
 import Turnstile, { turnstileEnabled } from '@/components/Turnstile'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { requestPasswordReset } from '@/lib/api/auth'
 import { apiErrorMessage } from '@/lib/api/errors'
+
+const browserOnly = isNative && !isDesktop
 
 export default function ForgotPasswordForm() {
     const publicConfig = usePublicConfig()
     const [email, setEmail] = useState('')
     const [message, setMessage] = useState<string | null>(null)
+    const [sent, setSent] = useState(false)
     const [pending, setPending] = useState(false)
     const [captchaResponse, setCaptchaResponse] = useState<string | null>(null)
     const [captchaResetSignal, setCaptchaResetSignal] = useState(0)
@@ -29,6 +32,7 @@ export default function ForgotPasswordForm() {
         const normalizedEmail = email.trim().toLowerCase()
 
         setMessage(null)
+        setSent(false)
 
         if (turnstileEnabled && !captchaResponse) {
             setMessage('Please complete the security check.')
@@ -38,47 +42,76 @@ export default function ForgotPasswordForm() {
         setPending(true)
 
         try {
+            const config = publicConfig ?? (await fetchPublicConfig().catch(() => null))
+            if (config && !config.features.passwordReset) {
+                throw new Error('Password reset is unavailable. Contact support.')
+            }
             const flow = new URLSearchParams(window.location.search).get('flow')
-            const nativeReset = isNative ? await prepareNativePasswordReset() : null
             await requestPasswordReset(
                 {
                     email: normalizedEmail,
                     redirectTo:
-                        nativeReset?.redirectTo ||
-                        (flow && /^[a-f0-9]{64}$/.test(flow)
+                        flow && /^[a-f0-9]{64}$/.test(flow)
                             ? `${process.env.NEXT_PUBLIC_APP_URL}/native/reset?${new URLSearchParams({ flow })}`
-                            : '/reset-password'),
+                            : '/reset-password',
                 },
                 captchaResponse,
             )
 
-            setMessage('If an account exists, reset instructions are on the way.')
+            setSent(true)
+            setMessage('If an account exists, a password reset link is on its way.')
         } catch (error) {
             setMessage(apiErrorMessage(error, 'Could not send reset instructions. Please try again.'))
         } finally {
             setPending(false)
-            if (turnstileEnabled) setCaptchaResetSignal((value) => value + 1)
+            if (turnstileEnabled) {
+                setCaptchaResponse(null)
+                setCaptchaResetSignal((value) => value + 1)
+            }
         }
     }
 
-    if (isNative && turnstileEnabled)
+    if (browserOnly)
         return (
-            <Card className='w-full max-w-sm'>
+            <Card>
+                <CardHeader>
+                    <h1 data-slot='card-title'>Reset your password</h1>
+                    <CardDescription>Request a reset link by email.</CardDescription>
+                </CardHeader>
                 <CardContent className='flex flex-col gap-4'>
-                    <p>Continue in your browser to reset your password.</p>
                     <Button
+                        className='account-action account-browser-action'
+                        disabled={pending}
                         onClick={async () => {
+                            setPending(true)
+                            setMessage(null)
                             try {
                                 const { browserUrl } = await prepareNativePasswordReset()
-                                await requireNativePlatform().openExternal(browserUrl)
+                                await openAccount(browserUrl)
                             } catch (error) {
-                                setMessage(apiErrorMessage(error, 'Could not open your browser. Please try again.'))
+                                setMessage(
+                                    apiErrorMessage(error, 'Could not open password recovery. Please try again.'),
+                                )
+                            } finally {
+                                setPending(false)
                             }
                         }}
                     >
-                        Reset in browser
+                        {pending ? 'Opening…' : 'Request reset link'}
+                        {pending ? (
+                            <LoaderCircleIcon aria-hidden className='animate-spin' />
+                        ) : (
+                            <LuExternalLink aria-hidden />
+                        )}
                     </Button>
-                    {message && <p role='alert'>{message}</p>}
+                    {message && (
+                        <p className='account-message' role='alert'>
+                            {message}
+                        </p>
+                    )}
+                    <Button variant='outline' className='account-secondary self-start' asChild>
+                        <Link href='/login'>Back to log in</Link>
+                    </Button>
                 </CardContent>
             </Card>
         )
@@ -86,7 +119,7 @@ export default function ForgotPasswordForm() {
     return (
         <Card className='w-sm border-foreground/15 bg-background'>
             <CardHeader>
-                <CardTitle className='text-2xl'>Reset your password</CardTitle>
+                <h1 data-slot='card-title'>Reset your password</h1>
                 <CardDescription>Enter your email and we will send you a reset link.</CardDescription>
             </CardHeader>
             <CardContent className='flex flex-col gap-5'>
@@ -104,7 +137,9 @@ export default function ForgotPasswordForm() {
                     </label>
 
                     {message && (
-                        <p className='rounded-md border border-border bg-muted/50 px-3 py-2 text-sm'>{message}</p>
+                        <p className='account-message' role={sent ? 'status' : 'alert'}>
+                            {message}
+                        </p>
                     )}
 
                     {publicConfig && !publicConfig.features.passwordReset && (
@@ -112,13 +147,17 @@ export default function ForgotPasswordForm() {
                     )}
                     <Turnstile onTokenChange={setCaptchaResponse} resetSignal={captchaResetSignal} />
 
-                    <Button type='submit' disabled={pending || !publicConfig?.features.passwordReset}>
+                    <Button
+                        className='account-action'
+                        type='submit'
+                        disabled={pending || publicConfig?.features.passwordReset === false}
+                    >
                         {pending && <LoaderCircleIcon data-icon='inline-start' className='animate-spin' />}
                         Send reset link
                     </Button>
                 </form>
 
-                <Button variant='link' asChild>
+                <Button variant='outline' className='account-secondary self-start' asChild>
                     <Link href='/login'>Back to log in</Link>
                 </Button>
             </CardContent>

@@ -1,4 +1,5 @@
 import { test as base, expect } from '@playwright/test'
+import { readResetLink, readSignInCode } from '../support/mail.mjs'
 import { randomUUID } from 'node:crypto'
 const api = process.env.TEST_APP_URL
 const app = process.env.TEST_NATIVE_URL
@@ -50,8 +51,7 @@ const test = base.extend({
 })
 test.skip(!app, 'Run pnpm test:native to build an isolated native bundle')
 test('native profile preserves its session through offline failure and recovery', async ({ page, context, native }) => {
-    await page.goto(app + '/register/')
-    await register(page, `native-offline-${randomUUID()}@example.test`)
+    await registerNative(page, native, `native-offline-${randomUUID()}@example.test`)
     await expect(page).toHaveURL(/\/profile\/?$/)
     await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Native Browser')
     const token = native.token()
@@ -76,6 +76,42 @@ async function register(page, email) {
     await page.getByLabel('Confirm password', { exact: true }).fill(password)
     await page.getByRole('button', { name: 'Create account', exact: true }).click()
 }
+async function logIn(page, email, secret = password) {
+    await page.getByLabel('Email', { exact: true }).fill(email)
+    await page.getByLabel('Password', { exact: true }).fill(secret)
+    await page.getByRole('button', { name: 'Log in', exact: true }).click()
+    const code = page.getByLabel('Verification code')
+    await expect(code).toBeEnabled()
+    await code.fill(await readSignInCode(email))
+    await page.getByRole('button', { name: 'Verify and log in' }).click()
+}
+async function openHosted(page, native, button) {
+    const count = native.opened.length
+    await page.getByRole('button', { name: button, exact: true }).click()
+    await expect.poll(() => native.opened.length).toBe(count + 1)
+    return native.opened[count]
+}
+async function callbackFrom(browserPage) {
+    await expect(browserPage).toHaveURL(/\/native\/connect\?flow=/)
+    await browserPage.getByRole('button', { name: 'Authorize app' }).click()
+    const link = browserPage.getByRole('link', { name: 'Open app' })
+    await expect(link).toBeVisible()
+    return link.getAttribute('href')
+}
+async function registerNative(page, native, email) {
+    await page.goto(app + '/register/')
+    const url = await openHosted(page, native, 'Create account')
+    const browserPage = await page.context().newPage()
+    try {
+        await browserPage.goto(url)
+        await register(browserPage, email)
+        await expect(browserPage).toHaveURL(/\/login\?redirectTo=/)
+        await logIn(browserPage, email)
+        await native.emit(await callbackFrom(browserPage))
+    } finally {
+        await browserPage.close()
+    }
+}
 async function logout(page) {
     await page.getByRole('button', { name: 'Log out', exact: true }).click()
     await page.getByRole('alertdialog').getByRole('button', { name: 'Log out', exact: true }).click()
@@ -88,8 +124,7 @@ test('static native routes, bearer upload, persistent adapter session, logout an
 }) => {
     await page.goto(app + '/profile/')
     await expect(page).toHaveURL(/\/login\/?$/)
-    await page.goto(app + '/register/')
-    await register(page, `native-ui-${randomUUID()}@example.test`)
+    await registerNative(page, native, `native-ui-${randomUUID()}@example.test`)
     await expect(page).toHaveURL(/\/profile\/?$/)
     await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Native Browser')
     const token = native.token()
@@ -128,20 +163,18 @@ test('browser authorization handoff binds state, exchanges once and preserves br
     native,
 }) => {
     await page.goto(app + '/login/')
-    await page.getByRole('button', { name: 'Continue in browser' }).click()
-    await expect.poll(() => native.opened.length).toBe(1)
+    const url = await openHosted(page, native, 'Log in with email')
     const web = await browser.newContext()
     try {
         const browserPage = await web.newPage()
-        await browserPage.goto(native.opened[0])
+        await browserPage.goto(url)
         await browserPage.getByRole('link', { name: 'Create an account', exact: true }).click()
         await expect(browserPage).toHaveURL(/\/register\?redirectTo=/)
-        await register(browserPage, `native-oauth-${randomUUID()}@example.test`)
-        await expect(browserPage).toHaveURL(/\/native\/connect\?flow=/)
-        await browserPage.getByRole('button', { name: 'Authorize app' }).click()
-        const link = browserPage.getByRole('link', { name: 'Open app' })
-        await expect(link).toBeVisible()
-        const callback = await link.getAttribute('href')
+        const address = `native-auth-${randomUUID()}@example.test`
+        await register(browserPage, address)
+        await expect(browserPage).toHaveURL(/\/login\?redirectTo=/)
+        await logIn(browserPage, address)
+        const callback = await callbackFrom(browserPage)
         const bad = new URL(callback)
         bad.searchParams.set('state', 'a'.repeat(43))
         await native.emit(bad.toString())
@@ -165,8 +198,7 @@ test('password reset returns through a validated app link and revoked sessions c
     native,
 }) => {
     const email = `native-reset-${randomUUID()}@example.test`
-    await page.goto(app + '/register/')
-    await register(page, email)
+    await registerNative(page, native, email)
     await expect(page).toHaveURL(/\/profile\/?$/)
     await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Native Browser')
     const token = native.token()
@@ -183,34 +215,21 @@ test('password reset returns through a validated app link and revoked sessions c
     expect(native.token()).toBeUndefined()
     await page.getByRole('link', { name: 'Forgot password?' }).click()
     await expect(page).toHaveURL(/\/forgot-password\/?$/)
-    await page.getByLabel('Email', { exact: true }).fill(email)
-    await page.getByRole('button', { name: 'Send reset link' }).click()
-    await expect(
-        page.getByText('If an account exists, reset instructions are on the way.', {
-            exact: true,
-        }),
-    ).toBeVisible()
-    let message
-    await expect
-        .poll(async () => {
-            const data = await (await request.get(process.env.TEST_MAIL_URL + '/api/v1/messages')).json()
-            message = data.messages.find((m) => m.To.some((t) => t.Address === email))
-            return Boolean(message)
-        })
-        .toBe(true)
-    const detail = await (await request.get(`${process.env.TEST_MAIL_URL}/api/v1/message/${message.ID}`)).json()
-    const reset = (detail.Text || detail.HTML)
-        .match(/https?:[^\s<>"']+\/api\/auth\/reset-password\/[^\s<>"']+/)[0]
-        .replaceAll('&amp;', '&')
-    const existingSession = await request.post(api + '/api/auth/sign-in/email', {
-        headers: { Origin: app },
-        data: { email, password },
-    })
-    expect(existingSession.status()).toBe(200)
-    const existingToken = existingSession.headers()['set-auth-token']
-    expect(existingToken).toBeTruthy()
+    const resetPage = await page.context().newPage()
+    try {
+        await resetPage.goto(await openHosted(page, native, 'Request reset link'))
+        await resetPage.getByLabel('Email', { exact: true }).fill(email)
+        await resetPage.getByRole('button', { name: 'Send reset link' }).click()
+        await expect(resetPage.getByText('If an account exists, a password reset link is on its way.')).toBeVisible()
+    } finally {
+        await resetPage.close()
+    }
+    const reset = await readResetLink(email)
     const web = await browser.newPage()
     try {
+        await web.goto(api + '/login')
+        await logIn(web, email)
+        await expect(web).toHaveURL(api + '/')
         await web.goto(reset)
         await expect(web).toHaveURL(/\/native\/reset\?flow=/)
         await web.getByRole('button', { name: 'Continue in app' }).click()
@@ -229,15 +248,19 @@ test('password reset returns through a validated app link and revoked sessions c
         expect(
             (
                 await request.get(api + '/api/users/me', {
-                    headers: { Authorization: `Bearer ${existingToken}` },
+                    headers: {
+                        Cookie: (await web.context().cookies(api))
+                            .map(({ name, value }) => `${name}=${value}`)
+                            .join('; '),
+                    },
                 })
             ).status(),
         ).toBe(401)
         await page.getByRole('link', { name: 'Back to log in' }).click()
         await expect(page).toHaveURL(/\/login\/?$/)
-        await page.getByLabel('Email', { exact: true }).fill(email)
-        await page.getByLabel('Password', { exact: true }).fill(password + '-new')
-        await page.getByRole('button', { name: 'Log in', exact: true }).click()
+        await web.goto(await openHosted(page, native, 'Log in with email'))
+        await logIn(web, email, password + '-new')
+        await native.emit(await callbackFrom(web))
         await expect(page).toHaveURL(/\/profile\/?$/)
     } finally {
         await web.close()

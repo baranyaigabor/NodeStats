@@ -16,6 +16,13 @@ const normalizeAddresses = (addresses?: string | string[]) => {
     return normalized.length > 0 ? normalized : undefined
 }
 
+type InlineImage = {
+    filename: string
+    contentType: string
+    contentId: string
+    content: Buffer
+}
+
 @Injectable()
 export class MailService {
     private readonly client = new SESv2Client({
@@ -26,7 +33,7 @@ export class MailService {
         this.logger.setContext(MailService.name)
     }
 
-    async send(body: Mail) {
+    async send(body: Mail, inlineImages: readonly InlineImage[] = []) {
         const provider = process.env.MAIL_PROVIDER || 'disabled'
         if (provider === 'disabled') throw new ServiceUnavailableException('Email is disabled')
         const mail = MailSchema.parse(body)
@@ -58,7 +65,44 @@ export class MailService {
                 connectionTimeout: 5000,
                 socketTimeout: 10000,
             })
-            return transport.sendMail({ ...mail, from: fromAddress })
+            return transport.sendMail({
+                ...mail,
+                from: fromAddress,
+                attachments: inlineImages.map(({ contentId, ...image }) => ({ ...image, cid: contentId })),
+            })
+        }
+
+        if (provider === 'resend') {
+            const apiKey = process.env.RESEND_API_KEY?.trim()
+            if (!apiKey) throw new ServiceUnavailableException('Email is unavailable')
+            const response = await fetch('https://api.resend.com/emails', {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+                signal: AbortSignal.timeout(10_000),
+                body: JSON.stringify({
+                    from: fromAddress,
+                    to: toAddresses,
+                    cc: normalizeAddresses(mail.cc),
+                    bcc: normalizeAddresses(mail.bcc),
+                    reply_to: normalizeAddresses(mail.replyTo),
+                    subject: mail.subject,
+                    text: mail.text,
+                    html: mail.html,
+                    ...(inlineImages.length && {
+                        attachments: inlineImages.map(({ filename, content, contentType, contentId }) => ({
+                            filename,
+                            content: content.toString('base64'),
+                            content_type: contentType,
+                            content_id: contentId,
+                        })),
+                    }),
+                }),
+            })
+            if (!response.ok) {
+                this.logger.error({ status: response.status, provider }, 'Email send failed')
+                throw new ServiceUnavailableException('Email is unavailable')
+            }
+            return
         }
 
         const destination: Destination = {
@@ -80,6 +124,16 @@ export class MailService {
                                 Data: mail.subject,
                                 Charset: 'UTF-8',
                             },
+                            ...(inlineImages.length && {
+                                Attachments: inlineImages.map(({ filename, content, contentType, contentId }) => ({
+                                    FileName: filename,
+                                    RawContent: content,
+                                    ContentType: contentType,
+                                    ContentId: contentId,
+                                    ContentDisposition: 'INLINE',
+                                    ContentTransferEncoding: 'BASE64',
+                                })),
+                            }),
                             Body: {
                                 ...(mail.html
                                     ? {

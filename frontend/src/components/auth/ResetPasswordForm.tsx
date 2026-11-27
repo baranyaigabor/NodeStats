@@ -7,7 +7,7 @@ import { useState } from 'react'
 import { LuLoaderCircle as LoaderCircleIcon } from 'react-icons/lu'
 
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { resetPassword } from '@/lib/api/auth'
 import { apiErrorMessage, ApiError } from '@/lib/api/errors'
@@ -63,7 +63,7 @@ export default function ResetPasswordForm() {
     return (
         <Card className='w-sm border-foreground/15 bg-background'>
             <CardHeader>
-                <CardTitle className='text-2xl'>Choose a new password</CardTitle>
+                <h1 data-slot='card-title'>Choose a new password</h1>
                 <CardDescription>Use a password you have not used for this account before.</CardDescription>
             </CardHeader>
             <CardContent className='flex flex-col gap-5'>
@@ -100,17 +100,19 @@ export default function ResetPasswordForm() {
                         </label>
 
                         {message && (
-                            <p className='rounded-md border border-border bg-muted/50 px-3 py-2 text-sm'>{message}</p>
+                            <p className='account-message' role={complete ? 'status' : 'alert'}>
+                                {message}
+                            </p>
                         )}
 
-                        <Button type='submit' disabled={pending || complete}>
+                        <Button className='account-action' type='submit' disabled={pending || complete}>
                             {pending && <LoaderCircleIcon data-icon='inline-start' className='animate-spin' />}
                             Update password
                         </Button>
                     </form>
                 )}
 
-                <Button variant='link' asChild>
+                <Button variant='outline' className='account-secondary self-start' asChild>
                     <Link href={complete ? '/login' : '/forgot-password'}>
                         {complete ? 'Back to log in' : 'Request a new link'}
                     </Link>

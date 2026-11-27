@@ -76,10 +76,10 @@ an isolated fake adapter to verify the contract, not OS storage security.
 
 ## Browser sign-in and password reset
 
-“Continue in browser” creates a random verifier, S256 challenge, and state. The
+“Log in with email” creates a random verifier, S256 challenge, and state. The
 backend stores the challenge for five minutes in Redis and returns a hosted
-`/native/connect` page. The user logs in using the existing hosted email or OAuth
-flow and explicitly authorizes the app. The callback contains a one-time code
+`/native/connect` URL. The app opens the hosted login form, where the user enters
+their email and password, verifies an emailed code, and authorizes the app. The callback contains a one-time code
 and state, never a session token. A valid verifier/state/code exchange consumes
 the code atomically and creates a separate native session. The authorized code
 expires after sixty seconds. Native logout leaves the browser session intact.
@@ -101,10 +101,10 @@ to reset handoffs; expired app requests can still finish in the hosted browser.
 Treat the original email link as sensitive. Platform URL associations and handling
 of other installed apps are verified during the packaging steps.
 
-When Turnstile is configured, native credential entry and reset requests go
-through the hosted browser flow so the challenge runs on its registered web
-hostname. Live OAuth provider configuration and live Turnstile remain external
-acceptance checks; this does not bypass their validation.
+Native credential entry and reset requests use the hosted browser. When configured,
+Turnstile runs on its registered web hostname. Production email delivery uses
+`MAIL_PROVIDER=resend`, `RESEND_API_KEY`, and a verified `MAIL_FROM` address for
+both sign-in codes and password reset links.
 
 ## Verification
 
