@@ -1,0 +1,333 @@
+'use client'
+
+import { useEffect, useSyncExternalStore, useState } from 'react'
+
+import {
+    MONITOR_REFRESH_MAX_MS,
+    MONITOR_REFRESH_MIN_MS,
+    sameMonitorHost,
+    type MonitorLive,
+    type MonitorNode,
+    type MonitorSeries,
+    type MonitorTasks,
+    type MonitorTaskTarget,
+} from '@fullstack-starter/shared'
+import { isDesktop } from './platform'
+export const utilizationMetrics = ['cpu', 'gpu', 'memory'] as const
+export const extraTrayMetrics = ['network', 'power', 'temperature', 'storage', 'system'] as const
+export const trayMetrics = [...utilizationMetrics, ...extraTrayMetrics] as const
+export type TrayMetric = (typeof trayMetrics)[number]
+export type TrayNode = {
+    id: string
+    name: string
+    favorite: boolean
+    refreshIntervalMs?: number | null
+    sampleAt: string | null
+    status: 'Live' | 'Offline' | 'Paired'
+    values: Record<(typeof utilizationMetrics)[number], number | null>
+    readings?: Partial<Record<(typeof extraTrayMetrics)[number], { value: number; unit: string } | null>>
+}
+export const hudSizes = ['Compact', 'Standard', 'Large'] as const
+export const hudFontSizes = [11, 13, 16, 18] as const
+
+export const overlayMetrics = ['fps', 'cpu', 'gpu', 'memory', 'memoryUsed', 'network', 'temperature', 'power'] as const
+export const overlayPositions = ['top-left', 'top-right', 'bottom-left', 'bottom-right'] as const
+export const overlaySizes = hudSizes
+export const overlayColors = ['green', 'white', 'yellow', 'cyan', 'orange'] as const
+export const overlayLayouts = ['vertical', 'horizontal'] as const
+export const overlayOpacities = [30, 40, 50, 60, 70, 80, 90, 100] as const
+export type OverlayMetric = (typeof overlayMetrics)[number]
+export type OverlaySettings = {
+    application?: string
+    metrics: OverlayMetric[]
+    position: (typeof overlayPositions)[number]
+    size: (typeof overlaySizes)[number]
+    color: (typeof overlayColors)[number]
+    layout: (typeof overlayLayouts)[number]
+    /** Percent, 30 to 100 in steps of 10. */
+    opacity: number
+}
+export type OverlayStatus = { running: boolean; supported: boolean; collecting?: boolean; error?: string }
+const defaultOverlay: OverlaySettings = {
+    metrics: ['fps', 'cpu', 'gpu', 'memory', 'temperature'],
+    position: 'top-left',
+    size: 'Standard',
+    color: 'green',
+    layout: 'vertical',
+    opacity: 80,
+}
+const pick = <T extends string>(options: readonly T[], value: unknown, fallback: T) =>
+    options.find((option) => option === value) ?? fallback
+export function normalizeOverlayOpacity(value: unknown) {
+    return typeof value === 'number' && Number.isFinite(value)
+        ? Math.max(30, Math.min(100, Math.round(value / 10) * 10))
+        : defaultOverlay.opacity
+}
+export function normalizeOverlay(value: unknown): OverlaySettings {
+    if (!value || typeof value !== 'object') return { ...defaultOverlay, metrics: [...defaultOverlay.metrics] }
+    const saved = value as Partial<Record<keyof OverlaySettings, unknown>>
+    return {
+        ...(typeof saved.application === 'string' && saved.application ? { application: saved.application } : {}),
+        metrics: Array.isArray(saved.metrics)
+            ? [...new Set(saved.metrics.filter((metric): metric is OverlayMetric => overlayMetrics.includes(metric)))]
+            : [...defaultOverlay.metrics],
+        position: pick(overlayPositions, saved.position, defaultOverlay.position),
+        size: pick(overlaySizes, saved.size, defaultOverlay.size),
+        color: pick(overlayColors, saved.color, defaultOverlay.color),
+        layout: pick(overlayLayouts, saved.layout, defaultOverlay.layout),
+        opacity: normalizeOverlayOpacity(saved.opacity),
+    }
+}
+
+export type TrayState = {
+    hudSize?: DesktopPreferences['hudSize']
+    hudFontSize?: DesktopPreferences['hudFontSize']
+    signedIn: boolean
+    account?: string
+    alerts?: DesktopPreferences['alerts']
+    phase?: 'loading' | 'ready' | 'error'
+    nodes?: TrayNode[]
+    metrics?: readonly TrayMetric[]
+}
+export type CollectorStatus = { account: string | null; nodeId?: string } & (
+    | { status: 'stopped' | 'starting' | 'reporting' }
+    | { status: 'pairing'; code: string }
+    | { status: 'error'; message: string }
+)
+
+export const localNodeId = 'this-machine'
+export type LocalSnapshot = {
+    node: Pick<MonitorNode, 'name' | 'platform' | 'hostname' | 'arch' | 'osVersion'>
+    sample: MonitorLive
+    status: 'stopped' | 'starting' | 'collecting' | 'error'
+}
+
+export function matchesDesktopHost(
+    node: MonitorNode,
+    local: Pick<LocalSnapshot['node'], 'hostname' | 'platform' | 'arch'>,
+) {
+    return sameMonitorHost(node, local)
+}
+
+export type DesktopUpdateStatus =
+    | { status: 'idle' }
+    | { status: 'available' | 'ready'; version: string; message?: string }
+    | { status: 'downloading'; version: string; progress: number }
+    | { status: 'installing'; version: string }
+
+export type TaskManagerWindowTarget = {
+    id: string
+    name: string
+    local: boolean
+    platform?: string
+    osVersion?: string | null
+    arch?: string | null
+    refreshIntervalMs?: number | null
+}
+
+interface DesktopPlatform {
+    platform: string
+    updateStatus?(): Promise<DesktopUpdateStatus>
+    downloadUpdate?(): Promise<void>
+    installUpdate?(): Promise<void>
+    onUpdateStatus?(listener: (status: DesktopUpdateStatus) => void): () => void
+    updateTray(state: TrayState): Promise<void>
+    setShortcut(enabled: boolean): Promise<boolean>
+    testNotification(): Promise<boolean>
+    onNotificationFailure(listener: () => void): () => void
+    syncCollector(
+        account: string | null,
+        enabled: boolean,
+        taskManagement: boolean,
+        workloadManagement: boolean,
+    ): Promise<void>
+    setLocalCollection(enabled: boolean): Promise<void>
+    setLocalRefreshInterval?(intervalMs: number | null): Promise<number>
+    onLocalRefreshInterval?(listener: (intervalMs: number | null) => void): () => void
+    localSnapshot(): Promise<LocalSnapshot>
+    localSeries(start: number, end: number, keys: string[], relative: boolean): Promise<MonitorSeries>
+    localTasks(): Promise<MonitorTasks>
+    forceQuitLocalTask(pid: MonitorTaskTarget['pid'], started: MonitorTaskTarget['started']): Promise<void>
+    openTaskManager?(target: TaskManagerWindowTarget): Promise<void>
+    collectorStatus(): Promise<CollectorStatus>
+    onCollectorStatus(listener: (status: CollectorStatus) => void): () => void
+    onNavigate(listener: (path: string) => void): () => void
+    // Optional so the web app keeps working with desktop builds that predate the Performance Monitor.
+    overlayStatus?(): Promise<OverlayStatus>
+    overlayScreenAccess?(action: 'check' | 'request' | 'settings'): Promise<boolean | undefined>
+    listOverlayApplications?(): Promise<Record<string, string>>
+    launchOverlay?(settings: OverlaySettings): Promise<OverlayStatus>
+    stopOverlay?(): Promise<OverlayStatus>
+    configureOverlay?(settings: OverlaySettings): Promise<void>
+    onOverlayStatus?(listener: (status: OverlayStatus) => void): () => void
+}
+declare global {
+    interface Window {
+        nodeStatsDesktop?: DesktopPlatform
+    }
+}
+export const desktopPlatform = () => (isDesktop && typeof window !== 'undefined' ? window.nodeStatsDesktop : undefined)
+
+const defaults = {
+    metrics: [...utilizationMetrics] as TrayMetric[],
+    hudSize: 'Standard' as (typeof hudSizes)[number],
+    hudFontSize: 13 as (typeof hudFontSizes)[number],
+    pinnedNode: '',
+    favorites: [] as string[],
+    collectorPaused: false,
+    localRefreshIntervalMs: null as number | null,
+    taskManagement: false,
+    workloadManagement: false,
+    shortcut: true,
+    alerts: { offline: true, overload: true, threshold: 90 },
+    overlay: defaultOverlay,
+}
+export function normalizeLocalRefreshIntervalMs(value: unknown): number | null {
+    return typeof value === 'number' &&
+        Number.isInteger(value) &&
+        value >= MONITOR_REFRESH_MIN_MS &&
+        value <= MONITOR_REFRESH_MAX_MS
+        ? value
+        : null
+}
+export type DesktopPreferences = typeof defaults
+const eventName = 'nodestats-desktop-preferences'
+const storageKey = (user?: string) => (user ? 'nodestats:desktop:' + user : 'nodestats:desktop-local')
+const collectionKey = 'nodestats:local-collection-paused'
+const subscribe = (change: () => void) => {
+    window.addEventListener(eventName, change)
+    window.addEventListener('storage', change)
+    return () => {
+        window.removeEventListener(eventName, change)
+        window.removeEventListener('storage', change)
+    }
+}
+const serverSnapshot = () => null
+export function useDesktopPreferences(user?: string) {
+    const data = useSyncExternalStore(
+        subscribe,
+        () => (user || isDesktop ? localStorage.getItem(storageKey(user)) : null),
+        serverSnapshot,
+    )
+    if (!data) return defaults
+    try {
+        const saved = JSON.parse(data) as Partial<DesktopPreferences>
+        return {
+            metrics: Array.isArray(saved.metrics)
+                ? [...new Set(saved.metrics.filter((metric) => trayMetrics.includes(metric)))]
+                : defaults.metrics,
+            hudSize: hudSizes.find((size) => size === saved.hudSize) ?? defaults.hudSize,
+            hudFontSize: hudFontSizes.find((size) => size === saved.hudFontSize) ?? defaults.hudFontSize,
+            pinnedNode: typeof saved.pinnedNode === 'string' ? saved.pinnedNode : '',
+            favorites: Array.isArray(saved.favorites)
+                ? [...new Set(saved.favorites.filter((id) => typeof id === 'string'))]
+                : [],
+            collectorPaused: saved.collectorPaused === true,
+            localRefreshIntervalMs: normalizeLocalRefreshIntervalMs(saved.localRefreshIntervalMs),
+            taskManagement: saved.taskManagement === true,
+            workloadManagement: saved.workloadManagement === true,
+            shortcut: saved.shortcut !== false,
+            alerts: {
+                offline: saved.alerts?.offline !== false,
+                overload: saved.alerts?.overload !== false,
+                threshold: normalizeThreshold(saved.alerts?.threshold),
+            },
+            overlay: normalizeOverlay(saved.overlay),
+        }
+    } catch {
+        return defaults
+    }
+}
+export function useLocalCollectionPaused(user?: string) {
+    const { collectorPaused } = useDesktopPreferences(user)
+    return useSyncExternalStore(
+        subscribe,
+        () => {
+            const saved = localStorage.getItem(collectionKey)
+            return saved === null ? collectorPaused : saved === 'true'
+        },
+        () => false,
+    )
+}
+export function setLocalCollectionPaused(paused: boolean) {
+    localStorage.setItem(collectionKey, String(paused))
+    window.dispatchEvent(new Event(eventName))
+}
+export function rememberLocalCollectionPreference(paused: boolean) {
+    if (localStorage.getItem(collectionKey) === null) setLocalCollectionPaused(paused)
+}
+export function normalizeThreshold(value: unknown) {
+    return typeof value === 'number' && Number.isFinite(value)
+        ? Math.max(50, Math.min(100, Math.round(value)))
+        : defaults.alerts.threshold
+}
+export function saveDesktopPreferences(user: string | undefined, preferences: DesktopPreferences) {
+    localStorage.setItem(storageKey(user), JSON.stringify(preferences))
+    window.dispatchEvent(new Event(eventName))
+}
+export function useCollectorStatus(user: string | undefined) {
+    const [status, setStatus] = useState<CollectorStatus>()
+    useEffect(() => {
+        const platform = desktopPlatform()
+        if (!platform || !user) return
+        let fresh = true
+        const cleanup = platform.onCollectorStatus((next) => {
+            fresh = false
+            setStatus(next)
+        })
+        void platform
+            .collectorStatus()
+            .then((next) => {
+                if (fresh) setStatus(next)
+            })
+            .catch(() => undefined)
+        return () => {
+            fresh = false
+            cleanup()
+        }
+    }, [user])
+    return status?.account === user ? status : undefined
+}
+
+// One store for every subscriber, so the sidebar indicator and the dialog always agree.
+let overlayStatus: OverlayStatus | undefined
+let stopWatchingOverlay: (() => void) | undefined
+const overlayListeners = new Set<() => void>()
+export function publishOverlayStatus(status: OverlayStatus) {
+    overlayStatus = status
+    overlayListeners.forEach((listener) => listener())
+}
+function subscribeOverlay(change: () => void) {
+    overlayListeners.add(change)
+    const platform = desktopPlatform()
+    if (overlayListeners.size === 1 && platform?.overlayStatus) {
+        let fresh = true
+        const cleanup = platform.onOverlayStatus?.((next) => {
+            fresh = false
+            publishOverlayStatus(next)
+        })
+        void platform
+            .overlayStatus()
+            .then((next) => {
+                if (fresh) publishOverlayStatus(next)
+            })
+            .catch(() => undefined)
+        stopWatchingOverlay = () => {
+            fresh = false
+            cleanup?.()
+        }
+    }
+    return () => {
+        overlayListeners.delete(change)
+        if (overlayListeners.size) return
+        stopWatchingOverlay?.()
+        stopWatchingOverlay = undefined
+    }
+}
+export function useOverlayStatus() {
+    return useSyncExternalStore(
+        subscribeOverlay,
+        () => overlayStatus,
+        () => undefined,
+    )
+}

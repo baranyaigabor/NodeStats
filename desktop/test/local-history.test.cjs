@@ -1,0 +1,114 @@
+/* eslint-disable @typescript-eslint/no-require-imports -- Node test for the Electron main process. */
+const assert = require('node:assert/strict')
+const { mkdtempSync, rmSync } = require('node:fs')
+const { tmpdir } = require('node:os')
+const { join } = require('node:path')
+const { test } = require('node:test')
+const { openLocalHistory } = require('../src/local-history.cjs')
+
+test('local history survives a restart and rolls older readings up without losing their peaks', (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'nodestats-history-'))
+    let reader
+    t.after(() => {
+        reader?.close()
+        rmSync(dir, { recursive: true, force: true })
+    })
+    const path = join(dir, 'history.sqlite')
+    const minute = 60_000
+    const now = Math.floor(Date.now() / minute) * minute
+    const old = now - 25 * 60 * minute
+    const sample = (at, value) => ({
+        at: new Date(at).toISOString(),
+        metrics: [
+            { key: 'cpu.usage', value },
+            { key: 'gpu.usage', value: null },
+        ],
+    })
+
+    const writer = openLocalHistory(path)
+    writer.append(sample(old + 2000, 10))
+    writer.append(sample(old + 4000, 11))
+    const latest = sample(now - 2000, 30)
+    writer.append(latest)
+    writer.close()
+
+    reader = openLocalHistory(path)
+    assert.deepEqual(reader.latest(), latest)
+    const { series } = reader.series(old, old + minute, ['cpu.usage', 'gpu.usage'], false)
+    assert.deepEqual(series['cpu.usage'], [{ at: new Date(old).toISOString(), value: 10.5, min: 10, max: 11 }])
+    assert.deepEqual(series['gpu.usage'], [])
+    assert.equal(reader.series(now - minute, now, ['cpu.usage'], true).series['cpu.usage'][0].value, 30)
+})
+
+test('runtime and service usage have independent history at workload cadence', () => {
+    const reader = openLocalHistory(':memory:')
+    try {
+        const at = Math.floor(Date.now() / 10_000) * 10_000 - 20_000
+        const docker = 'workload.docker.abc.cpu.used'
+        const composeProject = 'workload.docker.proj1.memory.used'
+        const service = 'workload.kubernetes.def.memory.used'
+        const container = 'workload.docker.bca.cpu.used'
+        for (const offset of [0, 2000, 10000]) {
+            reader.append({
+                at: new Date(at + offset).toISOString(),
+                metrics: [
+                    { key: docker, scope: 'Docker runtime', value: offset },
+                    { key: composeProject, scope: 'Docker Compose project', value: offset + 50 },
+                    { key: service, scope: 'Kubernetes service', value: offset + 100 },
+                    { key: container, scope: 'Workload', value: 1 },
+                ],
+            })
+        }
+        const { series, resolutionSeconds } = reader.series(
+            at,
+            at + 20_000,
+            [docker, composeProject, service, container],
+            true,
+        )
+        assert.equal(resolutionSeconds, 10)
+        assert.deepEqual(
+            series[docker].map(({ value }) => value),
+            [0, 10000],
+        )
+        assert.deepEqual(
+            series[composeProject].map(({ value }) => value),
+            [50, 10050],
+        )
+        assert.deepEqual(
+            series[service].map(({ value }) => value),
+            [100, 10100],
+        )
+        assert.deepEqual(series[container], [])
+    } finally {
+        reader.close()
+    }
+})
+
+test('short local history windows resolve at 1s cadence while workloads remain at 10s', () => {
+    const reader = openLocalHistory(':memory:')
+    try {
+        const end = Date.now()
+        const start = end - 900_000
+        const sampleStart = end - 5000
+        for (const offset of [0, 1000, 2000]) {
+            reader.append({
+                at: new Date(sampleStart + offset).toISOString(),
+                metrics: [
+                    { key: 'cpu.usage', scope: 'host', value: 20 + offset / 1000 },
+                    { key: 'workload.docker.abc.cpu.used', scope: 'Docker runtime', value: 1 },
+                ],
+            })
+        }
+        const host = reader.series(start, end, ['cpu.usage'], true)
+        assert.equal(host.resolutionSeconds, 1)
+        assert.deepEqual(
+            host.series['cpu.usage'].map(({ value }) => value),
+            [20, 21, 22],
+        )
+
+        const workload = reader.series(start, end, ['workload.docker.abc.cpu.used'], true)
+        assert.equal(workload.resolutionSeconds, 10)
+    } finally {
+        reader.close()
+    }
+})

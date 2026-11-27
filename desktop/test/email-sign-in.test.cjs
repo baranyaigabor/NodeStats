@@ -1,0 +1,75 @@
+/* eslint-disable @typescript-eslint/no-require-imports -- Node CommonJS test uses require. */
+const assert = require('node:assert/strict')
+const { test } = require('node:test')
+const { createEmailSignIn } = require('../src/email-sign-in.cjs')
+
+test('email sign-in forwards captcha, uses credentials omit, and parses fallback Set-Cookie headers', async () => {
+    const requests = []
+    const emailSignIn = createEmailSignIn({
+        apiUrl: 'https://api.nodestats.test/api',
+        appId: 'nodestats-test',
+        origin: 'app://localhost',
+        request: async (url, options) => {
+            requests.push({ url, options })
+            assert.equal(options.credentials, 'omit')
+            assert.equal(options.redirect, 'error')
+            assert.equal(options.headers.Origin, 'app://localhost')
+            if (url.endsWith('/sign-in/email')) {
+                assert.equal(options.headers['x-captcha-response'], 'turnstile-token')
+                return {
+                    ok: true,
+                    headers: {
+                        get: (name) =>
+                            name.toLowerCase() === 'set-cookie'
+                                ? '__Secure-nodestats-test.two_factor=challenge-cookie; Path=/; HttpOnly'
+                                : null,
+                    },
+                    json: async () => ({ twoFactorRedirect: true }),
+                }
+            }
+            if (url.endsWith('/two-factor/send-otp')) {
+                assert.equal(options.headers.Cookie, '__Secure-nodestats-test.two_factor=challenge-cookie')
+                return { ok: true, headers: new Headers(), json: async () => ({ status: true }) }
+            }
+            if (url.endsWith('/two-factor/verify-otp')) {
+                assert.equal(options.headers.Cookie, '__Secure-nodestats-test.two_factor=challenge-cookie')
+                assert.deepEqual(JSON.parse(options.body), { code: '123456' })
+                return {
+                    ok: true,
+                    headers: new Headers({ 'set-auth-token': 'signed.session-token' }),
+                    json: async () => ({ status: true }),
+                }
+            }
+            throw new Error(`Unexpected request: ${url}`)
+        },
+    })
+
+    assert.deepEqual(
+        await emailSignIn('start', {
+            email: 'user@example.com',
+            password: 'correct-horse',
+            captcha: 'turnstile-token',
+        }),
+        { ok: true },
+    )
+    assert.deepEqual(await emailSignIn('send'), { ok: true })
+    assert.deepEqual(await emailSignIn('verify', { code: '123456' }), { ok: true, token: 'signed.session-token' })
+    assert.equal(requests.length, 3)
+})
+
+test('email sign-in rejects expired or invalid verification attempts', async () => {
+    const emailSignIn = createEmailSignIn({
+        apiUrl: 'https://api.nodestats.test/api',
+        appId: 'nodestats-test',
+        origin: 'app://localhost',
+        request: async () => ({
+            ok: true,
+            headers: { getSetCookie: () => ['nodestats-test.two_factor=cookie-1; Path=/'] },
+            json: async () => ({ twoFactorRedirect: true }),
+        }),
+    })
+
+    await assert.rejects(() => emailSignIn('send'), /Sign-in expired/)
+    await emailSignIn('start', { email: 'user@example.com', password: 'password-123' })
+    await assert.rejects(() => emailSignIn('verify', { code: '12' }), /six-digit/)
+})

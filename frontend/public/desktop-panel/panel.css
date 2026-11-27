@@ -1,0 +1,284 @@
+.native-quick-view {
+    margin: 0;
+    height: 100dvh;
+    background: #121316;
+    position: relative;
+    overflow: hidden;
+}
+.native-quick-view #panel {
+    position: relative;
+    z-index: 1;
+    height: 100%;
+}
+
+.panel-ambient {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 0;
+    overflow: hidden;
+}
+.panel-grid-bg {
+    position: absolute;
+    inset: 0;
+    background-image:
+        linear-gradient(to right, rgba(255, 255, 255, 0.032) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.032) 1px, transparent 1px);
+    background-size: 40px 40px;
+    mask-image: radial-gradient(ellipse 90% 65% at 50% 0%, #000 35%, transparent 100%);
+}
+.panel-orb {
+    position: absolute;
+    border-radius: 999px;
+    filter: blur(65px);
+    opacity: 0.28;
+    will-change: transform;
+}
+.panel-orb-ember {
+    width: 300px;
+    height: 220px;
+    top: -100px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: radial-gradient(circle, #ff783d 0%, rgba(255, 120, 61, 0) 70%);
+    animation: panel-float-ember 14s ease-in-out infinite alternate;
+}
+.panel-orb-cyan {
+    width: 240px;
+    height: 240px;
+    top: 34%;
+    left: -100px;
+    opacity: 0.16;
+    background: radial-gradient(circle, #48dffc 0%, rgba(72, 223, 252, 0) 70%);
+    animation: panel-float-side 18s ease-in-out infinite alternate;
+}
+.panel-orb-violet {
+    width: 240px;
+    height: 240px;
+    top: 52%;
+    right: -100px;
+    opacity: 0.16;
+    background: radial-gradient(circle, #c89aff 0%, rgba(200, 154, 255, 0) 70%);
+    animation: panel-float-side 20s ease-in-out infinite alternate-reverse;
+}
+.panel-scanline {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 1px;
+    top: 0;
+    background: linear-gradient(90deg, transparent 0%, rgba(255, 120, 61, 0.35) 50%, transparent 100%);
+    opacity: 0.55;
+    animation: panel-scan 9s linear infinite;
+}
+@keyframes panel-float-ember {
+    from {
+        transform: translate(-54%, 0) scale(1);
+    }
+    to {
+        transform: translate(-46%, 16px) scale(1.08);
+    }
+}
+@keyframes panel-float-side {
+    from {
+        transform: translate(0, -12px) scale(1);
+    }
+    to {
+        transform: translate(16px, 20px) scale(1.09);
+    }
+}
+@keyframes panel-scan {
+    0% {
+        transform: translateY(-10vh);
+        opacity: 0;
+    }
+    12% {
+        opacity: 0.55;
+    }
+    88% {
+        opacity: 0.4;
+    }
+    100% {
+        transform: translateY(105vh);
+        opacity: 0;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .panel-orb,
+    .panel-scanline {
+        animation: none !important;
+    }
+}
+
+.quick-view {
+    color-scheme: dark;
+    background: rgba(18, 19, 22, 0.58);
+    color: var(--foreground, #f0f1f4);
+    font:
+        13px -apple-system,
+        BlinkMacSystemFont,
+        sans-serif;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+}
+.quick-view * {
+    box-sizing: border-box;
+}
+.quick-view header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px;
+    border-bottom: 1px solid var(--border, #343538);
+}
+.quick-view h1 {
+    font-size: 1.23em;
+    font-weight: 700;
+    margin: 0;
+}
+.quick-view button {
+    font: inherit;
+    color: inherit;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: transparent;
+    cursor: pointer;
+    padding: 6px;
+}
+.quick-view button:hover {
+    background: var(--accent, #2f3033);
+}
+.quick-view :focus,
+.quick-view :focus-visible {
+    outline: none;
+}
+.quick-view button:focus-visible {
+    outline: none;
+    background: var(--accent, #2f3033);
+}
+.quick-view .open {
+    margin-left: auto;
+    color: var(--accent-foreground, #ffb591);
+}
+.quick-view main {
+    flex: 1;
+    overflow: auto;
+}
+.quick-view .panel-list {
+    padding: 6px 12px;
+}
+.quick-view #hint {
+    color: var(--muted-foreground, #acadb0);
+    margin: 13px 4px;
+}
+.quick-view ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+.quick-view li {
+    border-bottom: 1px solid var(--border, #343538);
+}
+.quick-view li:last-child {
+    border-bottom: 0;
+}
+.quick-view li button {
+    text-align: left;
+    width: 100%;
+    padding: 9px 6px;
+}
+.quick-view .node-heading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+}
+.quick-view .favorite {
+    color: var(--accent-foreground, #ffb591);
+}
+.quick-view .node-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.quick-view .state {
+    color: var(--muted-foreground, #acadb0);
+    font-size: 0.85em;
+}
+.quick-view .state.live {
+    color: var(--online, #63e0a2);
+}
+.quick-view .metrics {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, max(6em, (100% - 24px) / 3)), 1fr));
+    gap: 12px;
+    margin-top: 7px;
+}
+.quick-view .metric {
+    min-width: 0;
+    --metric-accent: #ff8248;
+    color: var(--metric-accent);
+    font-size: 0.85em;
+}
+.quick-view .metric[data-metric='gpu'] {
+    --metric-accent: #b8a8ef;
+}
+.quick-view .metric[data-metric='memory'] {
+    --metric-accent: #8bbbe9;
+}
+.quick-view .metric[data-metric='power'] {
+    --metric-accent: #ebc185;
+}
+.quick-view .metric[data-metric='temperature'] {
+    --metric-accent: #ed9b94;
+}
+.quick-view .metric[data-metric='storage'] {
+    --metric-accent: #d9c4b6;
+}
+.quick-view .metric[data-metric='network'] {
+    --metric-accent: #a0bcdb;
+}
+.quick-view .metric[data-metric='system'] {
+    --metric-accent: #cbcad2;
+}
+.quick-view .metric-label {
+    display: flex;
+    justify-content: space-between;
+    gap: 3px;
+    flex-wrap: wrap;
+    font-variant-numeric: tabular-nums;
+}
+.quick-view .metric strong {
+    color: var(--foreground, #f0f1f4);
+    font-weight: 600;
+}
+.quick-view progress {
+    display: block;
+    appearance: none;
+    width: 100%;
+    height: 3px;
+    margin-top: 4px;
+    border: 0;
+}
+.quick-view progress::-webkit-progress-bar {
+    background: var(--border, #343538);
+    border-radius: 6px;
+}
+.quick-view progress::-webkit-progress-value {
+    background: var(--metric-accent);
+    border-radius: 6px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .quick-view button {
+        transition:
+            background-color 120ms ease-out,
+            translate 120ms ease-out;
+    }
+    .quick-view button:active {
+        translate: 0 1px;
+    }
+}

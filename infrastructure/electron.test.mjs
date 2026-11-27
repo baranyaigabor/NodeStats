@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { electronSettings } from './electron.mjs'
+import { collectorBinaries, electronSettings } from './electron.mjs'
 
 const source = {
     APP_ID: 'sample-desktop',
@@ -37,5 +37,41 @@ test('Electron identity follows the clone and public settings omit backend secre
             { ...source, NATIVE_API_URL: 'http://localhost:8080/api', APP_URL: 'http://localhost:8080' },
             true,
         ),
+    )
+})
+
+test('desktop development uses the same local port and native scheme as the development stack', () => {
+    const local = {
+        ...source,
+        APP_URL: '',
+        NATIVE_API_URL: '',
+        DEV_HTTP_PORT: '8081',
+        DEV_NATIVE_APP_SCHEME: 'nodestats-local',
+    }
+    const settings = electronSettings(local, true)
+    assert.equal(settings.apiUrl, 'http://localhost:8081/api')
+    assert.equal(settings.webUrl, 'http://localhost:8081')
+    assert.equal(settings.scheme, 'nodestats-local')
+    assert.equal(
+        electronSettings({ ...source, DEV_NATIVE_APP_SCHEME: 'nodestats-local' }).scheme,
+        source.NATIVE_APP_SCHEME,
+    )
+    assert.equal(
+        electronSettings({ ...source, APP_URL: '', APP_DOMAIN: '', PROD_APP_DOMAIN: 'nodestats.hu' }).webUrl,
+        'https://nodestats.hu',
+    )
+})
+
+test('the Performance Monitor overlay is built and packaged next to the collector', () => {
+    assert.deepEqual(
+        collectorBinaries('darwin').map(({ crate, filename }) => [crate, filename]),
+        [
+            ['client', 'nodestats'],
+            ['desktop/overlay', 'nodestats-overlay'],
+        ],
+    )
+    assert.deepEqual(
+        collectorBinaries('win32').map(({ filename }) => filename),
+        ['nodestats.exe', 'nodestats-overlay.exe'],
     )
 })

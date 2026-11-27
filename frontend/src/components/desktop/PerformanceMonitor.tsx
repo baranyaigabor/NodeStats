@@ -1,0 +1,395 @@
+'use client'
+
+import { Dialog } from 'radix-ui'
+import { useEffect, useState } from 'react'
+import { LuChevronDown, LuChevronUp, LuGauge, LuPlay, LuSquare, LuX } from 'react-icons/lu'
+import { toast } from 'sonner'
+import MetricIcon from '@/components/monitor/MetricIcon'
+import type { Group } from '@/components/monitor/data'
+import { Button } from '@/components/ui/button'
+import { Combobox } from '@/components/ui/combobox'
+import {
+    desktopPlatform,
+    overlayLayouts,
+    overlayMetrics,
+    overlayOpacities,
+    overlayPositions,
+    overlaySizes,
+    publishOverlayStatus,
+    saveDesktopPreferences,
+    setLocalCollectionPaused,
+    useDesktopPreferences,
+    useLocalCollectionPaused,
+    useOverlayStatus,
+    type OverlayMetric,
+    type OverlaySettings,
+} from '@/lib/native/desktop'
+import { useSession } from '@/lib/use-session'
+
+const metricLabels: Record<OverlayMetric, string> = {
+    fps: 'FPS',
+    cpu: 'CPU usage',
+    gpu: 'GPU usage',
+    memory: 'RAM usage',
+    memoryUsed: 'RAM used',
+    temperature: 'Temperature',
+    power: 'Power',
+    network: 'Network',
+}
+const metricIcons: Record<OverlayMetric, Group> = {
+    fps: 'gpu',
+    cpu: 'cpu',
+    gpu: 'gpu',
+    memory: 'memory',
+    memoryUsed: 'memory',
+    temperature: 'temperature',
+    power: 'power',
+    network: 'network',
+}
+const label = (value: string) => value.charAt(0).toUpperCase() + value.slice(1).replace('-', ' ')
+
+export default function PerformanceMonitor({
+    open,
+    onOpenChange,
+}: {
+    open: boolean
+    onOpenChange: (open: boolean) => void
+}) {
+    const { data } = useSession()
+    const user = data?.user.id
+    const preferences = useDesktopPreferences(user)
+    const collectorPaused = useLocalCollectionPaused(user)
+    const status = useOverlayStatus()
+    const [pending, setPending] = useState(false)
+    const platform = desktopPlatform()
+    const [applications, setApplications] = useState<Record<string, string>>({})
+    useEffect(() => {
+        if (!open || !platform?.listOverlayApplications) return
+        let active = true
+        const refresh = () =>
+            platform.listOverlayApplications!()
+                .then((apps) => {
+                    if (active) setApplications(apps)
+                })
+                .catch(() => {
+                    if (active) toast.error('Could not list open applications.')
+                })
+        void refresh()
+        window.addEventListener('focus', refresh)
+        return () => {
+            active = false
+            window.removeEventListener('focus', refresh)
+        }
+    }, [open, platform])
+    const outdated = !platform?.launchOverlay || !platform.stopOverlay
+    const running = status?.running === true
+    const enabled = preferences.overlay.metrics.filter((metric) => overlayMetrics.includes(metric))
+    const settings: OverlaySettings = { ...preferences.overlay, metrics: enabled }
+    const rows = [...enabled, ...overlayMetrics.filter((metric) => !enabled.includes(metric))]
+
+    const [screenAccess, setScreenAccess] = useState<boolean>()
+    const [asking, setAsking] = useState(false)
+    const checkAccess = open && enabled.includes('fps') && !!platform?.overlayScreenAccess
+    useEffect(() => {
+        if (!checkAccess) return
+        let active = true
+        const check = () =>
+            platform
+                ?.overlayScreenAccess?.('check')
+                .then((allowed) => {
+                    if (active) setScreenAccess(allowed)
+                })
+                .catch(() => {
+                    if (active) setScreenAccess(undefined)
+                })
+        void check()
+        window.addEventListener('focus', check)
+        return () => {
+            active = false
+            window.removeEventListener('focus', check)
+        }
+    }, [checkAccess, platform])
+
+    async function requestAccess() {
+        setAsking(true)
+        try {
+            setScreenAccess(await platform?.overlayScreenAccess?.('request'))
+        } catch {
+            toast.error('Could not request Screen Recording access. Open System Settings to enable it.')
+        } finally {
+            setAsking(false)
+        }
+    }
+
+    function update(next: Partial<OverlaySettings>) {
+        const overlay = { ...settings, ...next }
+        saveDesktopPreferences(user, { ...preferences, overlay })
+        if (running && platform?.configureOverlay)
+            void platform
+                .configureOverlay(overlay)
+                .catch(() => toast.error('Could not update the Performance Monitor.'))
+    }
+
+    async function toggle() {
+        if (!platform?.launchOverlay || !platform.stopOverlay) return
+        setPending(true)
+        try {
+            publishOverlayStatus(running ? await platform.stopOverlay() : await platform.launchOverlay(settings))
+        } catch {
+            toast.error(
+                running ? 'Could not stop the Performance Monitor.' : 'Could not launch the Performance Monitor.',
+            )
+        } finally {
+            setPending(false)
+        }
+    }
+
+    return (
+        <Dialog.Root open={open} onOpenChange={onOpenChange}>
+            <Dialog.Portal>
+                <Dialog.Overlay className='dialog-shade' />
+                <Dialog.Content className='sheet overlay-sheet'>
+                    <div className='sheet-head'>
+                        <div className='sheet-head-title'>
+                            <span className='sheet-icon'>
+                                <LuGauge />
+                            </span>
+                            <Dialog.Title>Performance Monitor</Dialog.Title>
+                        </div>
+                        <Dialog.Close asChild>
+                            <button className='icon-btn' aria-label='Close'>
+                                <LuX />
+                            </button>
+                        </Dialog.Close>
+                    </div>
+                    <Dialog.Description>
+                        Shows live system stats in a floating overlay over your apps without blocking clicks.
+                    </Dialog.Description>
+                    <div className='mt-5 grid gap-4'>
+                        {platform?.listOverlayApplications && (
+                            <label className='grid gap-2 text-sm'>
+                                Show overlay over
+                                <select
+                                    className='rounded-md border border-border bg-background px-3 py-2'
+                                    value={settings.application ?? ''}
+                                    onChange={(event) => update({ application: event.target.value || undefined })}
+                                >
+                                    <option value=''>All applications</option>
+                                    {settings.application && !applications[settings.application] && (
+                                        <option value={settings.application}>
+                                            {settings.application.split('/').pop()} (closed)
+                                        </option>
+                                    )}
+                                    {Object.entries(applications)
+                                        .sort((a, b) => a[1].localeCompare(b[1]))
+                                        .map(([id, name]) => (
+                                            <option key={id} value={id}>
+                                                {name}
+                                            </option>
+                                        ))}
+                                </select>
+                                {settings.application && (
+                                    <span className='text-xs text-muted-foreground'>
+                                        Switch to{' '}
+                                        {applications[settings.application] || settings.application.split('/').pop()} to
+                                        see the HUD, or choose All applications.
+                                    </span>
+                                )}
+                            </label>
+                        )}
+                        {checkAccess && screenAccess !== true && (
+                            <section
+                                className='grid gap-2 rounded-md border border-border p-3 text-sm'
+                                aria-label='FPS permission'
+                            >
+                                <strong>Screen Recording access for FPS</strong>
+                                <span>
+                                    Allow NodeStats to measure window frames. Other metrics can already appear in the
+                                    HUD.
+                                </span>
+                                <div className='flex flex-wrap gap-2'>
+                                    <Button
+                                        type='button'
+                                        variant='outline'
+                                        size='sm'
+                                        disabled={asking}
+                                        onClick={() => void requestAccess()}
+                                    >
+                                        {asking ? 'Requesting…' : 'Request access'}
+                                    </Button>
+                                    <Button
+                                        type='button'
+                                        variant='outline'
+                                        size='sm'
+                                        onClick={() =>
+                                            void platform
+                                                ?.overlayScreenAccess?.('settings')
+                                                .catch(() =>
+                                                    toast.error(
+                                                        'Open Privacy & Security → Screen & System Audio Recording in System Settings.',
+                                                    ),
+                                                )
+                                        }
+                                    >
+                                        Open System Settings
+                                    </Button>
+                                </div>
+                            </section>
+                        )}
+                        <div className='grid gap-2'>
+                            <h3 className='text-sm font-medium'>Metrics</h3>
+                            <ul className='overlay-metrics divide-y divide-border rounded-md border border-border'>
+                                {rows.map((metric, index) => {
+                                    const active = index < enabled.length
+                                    const name =
+                                        metric === 'fps' && platform?.platform !== 'darwin'
+                                            ? 'Display refresh rate'
+                                            : metricLabels[metric]
+                                    return (
+                                        <li key={metric} className='flex items-center justify-between gap-2 px-3 py-1'>
+                                            <label className='flex min-h-8 grow items-center gap-2 text-sm'>
+                                                <input
+                                                    className='accent-primary'
+                                                    type='checkbox'
+                                                    checked={active}
+                                                    onChange={(event) =>
+                                                        update({
+                                                            metrics: event.target.checked
+                                                                ? [...enabled, metric]
+                                                                : enabled.filter((item) => item !== metric),
+                                                        })
+                                                    }
+                                                />
+                                                <MetricIcon group={metricIcons[metric]} compact />
+                                                {name}
+                                            </label>
+                                            {active && (
+                                                <div className='flex gap-1'>
+                                                    {([-1, 1] as const).map((step) => {
+                                                        const Icon = step < 0 ? LuChevronUp : LuChevronDown
+                                                        const target = index + step
+                                                        return (
+                                                            <Button
+                                                                key={step}
+                                                                type='button'
+                                                                variant='ghost'
+                                                                size='icon-sm'
+                                                                aria-label={`Move ${name} ${step < 0 ? 'up' : 'down'}`}
+                                                                disabled={target < 0 || target >= enabled.length}
+                                                                onClick={() => {
+                                                                    const metrics = [...enabled]
+                                                                    metrics.splice(index, 1)
+                                                                    metrics.splice(target, 0, metric)
+                                                                    update({ metrics })
+                                                                }}
+                                                            >
+                                                                <Icon aria-hidden='true' />
+                                                            </Button>
+                                                        )
+                                                    })}
+                                                </div>
+                                            )}
+                                        </li>
+                                    )
+                                })}
+                            </ul>
+                        </div>
+                        <div className='grid gap-3 sm:grid-cols-2'>
+                            <Combobox
+                                label='HUD size'
+                                value={settings.size}
+                                options={overlaySizes.map((size) => ({ value: size, label: size }))}
+                                onChange={(size) => update({ size })}
+                            />
+                            <Combobox
+                                label='Position'
+                                value={settings.position}
+                                options={overlayPositions.map((position) => ({
+                                    value: position,
+                                    label: label(position),
+                                }))}
+                                onChange={(position) => update({ position })}
+                            />
+                            <Combobox
+                                label='Layout'
+                                value={settings.layout}
+                                options={overlayLayouts.map((layout) => ({ value: layout, label: label(layout) }))}
+                                onChange={(layout) => update({ layout })}
+                            />
+                            <Combobox
+                                label='Opacity'
+                                value={settings.opacity}
+                                options={overlayOpacities.map((opacity) => ({ value: opacity, label: `${opacity}%` }))}
+                                onChange={(opacity) => update({ opacity })}
+                            />
+                        </div>
+                        {(collectorPaused || status?.collecting === false) && (
+                            <div className='flex flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm'>
+                                <span className='text-muted-foreground'>Local metric collection is paused.</span>
+                                <Button
+                                    type='button'
+                                    variant='outline'
+                                    size='sm'
+                                    onClick={() => {
+                                        setLocalCollectionPaused(false)
+                                        void platform?.setLocalCollection(true).catch(() => undefined)
+                                    }}
+                                >
+                                    Resume collection
+                                </Button>
+                            </div>
+                        )}
+                        {outdated ? (
+                            <div role='status' className='text-sm text-muted-foreground'>
+                                Update NodeStats Desktop to use the Performance Monitor.
+                            </div>
+                        ) : status?.supported === false ? (
+                            <div role='status' className='text-sm text-muted-foreground'>
+                                The Performance Monitor is not available on this system.
+                            </div>
+                        ) : (
+                            !running &&
+                            enabled.length === 0 && (
+                                <div role='status' className='text-sm text-muted-foreground'>
+                                    Choose at least one metric to launch the HUD.
+                                </div>
+                            )
+                        )}
+                        {status?.error && (
+                            <p role='alert' className='inline-error'>
+                                {status.error}
+                            </p>
+                        )}
+                        <div className='grid gap-2'>
+                            {running && (
+                                <span className='flex items-center gap-2 text-xs text-muted-foreground'>
+                                    <i className='status-dot online' aria-hidden='true' />
+                                    {enabled.length === 0
+                                        ? 'Choose a metric to see the HUD.'
+                                        : platform?.platform === 'win32'
+                                          ? 'HUD running. If a game covers it, choose Borderless or Windowed in the game’s display settings.'
+                                          : platform?.platform === 'linux'
+                                            ? 'HUD running. If a fullscreen app covers it, try windowed mode.'
+                                            : 'The HUD is running. Changes apply right away.'}
+                                </span>
+                            )}
+                            <button
+                                type='button'
+                                className={'primary-btn' + (running ? ' overlay-stop' : '')}
+                                disabled={
+                                    pending ||
+                                    outdated ||
+                                    (!running && (status?.supported === false || enabled.length === 0))
+                                }
+                                onClick={() => void toggle()}
+                            >
+                                {running ? <LuSquare aria-hidden='true' /> : <LuPlay aria-hidden='true' />}
+                                {pending ? (running ? 'Stopping…' : 'Launching…') : running ? 'Stop' : 'Launch'}
+                            </button>
+                        </div>
+                    </div>
+                </Dialog.Content>
+            </Dialog.Portal>
+        </Dialog.Root>
+    )
+}
