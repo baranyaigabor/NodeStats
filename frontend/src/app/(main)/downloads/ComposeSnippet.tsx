@@ -5,8 +5,9 @@ import { LuCheck, LuCopy } from 'react-icons/lu'
 
 const compose = `services:
   nodestats-client:
-    build: ./client
+    build: https://github.com/baranyaigabor/NodeStats.git
     image: nodestats-client:local
+    restart: unless-stopped
     environment:
       NODESTATS_SERVER: http://host.docker.internal:8081
       NODESTATS_NAME: Docker client
@@ -20,21 +21,24 @@ volumes:
 export default function ComposeSnippet() {
     const [feedback, setFeedback] = useState<'ready' | 'copied' | 'manual'>('ready')
     return (
-        <div className='install-code'>
-            <div className='install-file'>
+        <div className='dl-terminal install-code'>
+            <div className='dl-terminal-head'>
                 <span>compose.yaml</span>
                 <button
                     type='button'
+                    className='dl-copy-btn'
                     onClick={async () => {
                         try {
                             await navigator.clipboard.writeText(compose)
                             setFeedback('copied')
+                            window.setTimeout(() => setFeedback('ready'), 1600)
                         } catch {
                             setFeedback('manual')
                         }
                     }}
                 >
-                    {feedback === 'copied' ? <LuCheck /> : <LuCopy />} {feedback === 'copied' ? 'Copied' : 'Copy YAML'}
+                    {feedback === 'copied' ? <LuCheck aria-hidden='true' /> : <LuCopy aria-hidden='true' />}
+                    <span>{feedback === 'copied' ? 'Copied' : 'Copy YAML'}</span>
                 </button>
             </div>
             <pre tabIndex={0} aria-label='Docker Compose configuration'>

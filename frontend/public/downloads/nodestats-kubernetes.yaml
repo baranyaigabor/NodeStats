@@ -24,6 +24,7 @@ spec:
             labels:
                 app: nodestats-client
         spec:
+            restartPolicy: Always
             automountServiceAccountToken: false
             securityContext:
                 runAsNonRoot: true
