@@ -31,6 +31,12 @@ const normalizeDomain = (value) => {
 const accountId = required('CLOUDFLARE_ACCOUNT_ID')
 const apiToken = required('CLOUDFLARE_API_TOKEN')
 const domain = normalizeDomain(required('APP_DOMAIN'))
+const desktopApiDomain = process.env.CLOUDFLARE_NATIVE_API_DOMAIN?.trim()
+    ? normalizeDomain(process.env.CLOUDFLARE_NATIVE_API_DOMAIN)
+    : undefined
+if (desktopApiDomain && !desktopApiDomain.endsWith('.' + domain)) {
+    throw new Error('CLOUDFLARE_NATIVE_API_DOMAIN must be a subdomain of APP_DOMAIN.')
+}
 const environment = (process.env.APP_ENVIRONMENT || 'production')
     .trim()
     .toLowerCase()
@@ -154,21 +160,24 @@ function readAccessConfig() {
 async function configureTunnel(tunnelId, access) {
     const route = { hostname: domain, service: originUrl }
     if (access) route.originRequest = { access }
+    const ingress = [route]
+    if (desktopApiDomain) ingress.push({ hostname: desktopApiDomain, service: 'http://proxy:8083' })
+    ingress.push({ service: 'http_status:404' })
 
     await cloudflare(`/accounts/${accountId}/cfd_tunnel/${tunnelId}/configurations`, {
         method: 'PUT',
         body: JSON.stringify({
             config: {
-                ingress: [route, { service: 'http_status:404' }],
+                ingress,
             },
         }),
     })
     console.log(`Configured ${domain} -> ${originUrl}`)
 }
 
-async function configureDns(zoneId, tunnelId) {
+async function configureDns(zoneId, tunnelId, hostname = domain) {
     const target = `${tunnelId}.cfargotunnel.com`
-    const records = await listAll(`/zones/${zoneId}/dns_records?name=${encodeURIComponent(domain)}`)
+    const records = await listAll(`/zones/${zoneId}/dns_records?name=${encodeURIComponent(hostname)}`)
     const addressRecords = records.filter((record) => ['A', 'AAAA', 'CNAME'].includes(record.type))
     const reusable = addressRecords.find((record) => record.type === 'CNAME' && record.content === target)
     const unmanagedConflicts = addressRecords.filter(
@@ -178,7 +187,7 @@ async function configureDns(zoneId, tunnelId) {
     if (unmanagedConflicts.length > 0) {
         const summary = unmanagedConflicts.map((record) => `${record.type} ${record.content}`).join(', ')
         throw new Error(
-            `Refusing to replace unmanaged DNS records for ${domain}: ${summary}. ` +
+            `Refusing to replace unmanaged DNS records for ${hostname}: ${summary}. ` +
                 'Remove or move those records deliberately, then start the tunnel again.',
         )
     }
@@ -188,13 +197,13 @@ async function configureDns(zoneId, tunnelId) {
             await cloudflare(`/zones/${zoneId}/dns_records/${record.id}`, {
                 method: 'DELETE',
             })
-            console.log(`Removed conflicting ${record.type} record for ${domain}`)
+            console.log(`Removed conflicting ${record.type} record for ${hostname}`)
         }
     }
 
     const record = {
         type: 'CNAME',
-        name: domain,
+        name: hostname,
         content: target,
         proxied: true,
         ttl: 1,
@@ -213,7 +222,7 @@ async function configureDns(zoneId, tunnelId) {
         })
     }
 
-    console.log(`Configured proxied DNS: ${domain} -> ${target}`)
+    console.log(`Configured proxied DNS: ${hostname} -> ${target}`)
 }
 
 async function writeTunnelToken(tunnelId) {
@@ -238,6 +247,7 @@ async function main() {
     const tunnel = await findOrCreateTunnel()
     await configureTunnel(tunnel.id, access)
     await configureDns(zone.id, tunnel.id)
+    if (desktopApiDomain) await configureDns(zone.id, tunnel.id, desktopApiDomain)
     await writeTunnelToken(tunnel.id)
     console.log(`Cloudflare setup complete: https://${domain}`)
 }

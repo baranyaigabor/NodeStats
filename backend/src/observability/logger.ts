@@ -12,6 +12,8 @@ const sensitivePaths = [
     'req.headers["x-captcha-response"]',
     'res.headers["set-cookie"]',
     '*.password',
+    'req.body.code',
+    'res.headers["set-auth-token"]',
     '*.newPassword',
     '*.token',
     '*.secret',

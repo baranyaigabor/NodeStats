@@ -56,22 +56,37 @@ export function nativeBuildSettings(source, development = false) {
     }
 }
 
-export async function buildNative(source, { development = false, output = resolve(root, 'frontend/out-native') } = {}) {
+export async function buildNative(
+    source,
+    { development = false, desktop = false, output = resolve(root, 'frontend/out-native') } = {},
+) {
     if (
         output !== resolve(root, 'frontend/out-native') &&
         !(output.startsWith(resolve(root, '.cache/integration') + sep) && output.endsWith(`${sep}native`))
     )
         throw new Error('Native output must be frontend/out-native or a generated integration artifact directory')
     const settings = nativeBuildSettings(source, development)
+    if (desktop) settings.NEXT_PUBLIC_NODESTATS_DESKTOP = 'true'
     // Stage under frontend so Node and Turbopack resolve installed dependencies on every OS.
     const cache = resolve(root, 'frontend/.cache/native-build')
     mkdirSync(cache, { recursive: true })
     const stage = mkdtempSync(resolve(cache, 'build-'))
+    const downloads = resolve(root, 'frontend/public/downloads')
     try {
-        for (const name of ['src', 'public', 'globals.css', 'postcss.config.mjs', 'tsconfig.json', 'package.json'])
+        for (const name of [
+            'src',
+            'public',
+            'globals.css',
+            'workspace.css',
+            'postcss.config.mjs',
+            'tsconfig.json',
+            'package.json',
+        ])
             cpSync(resolve(root, 'frontend', name), resolve(stage, name), {
                 recursive: true,
-                filter: (path) => path !== resolve(root, 'frontend/src/proxy.ts'),
+                filter: (path) =>
+                    path !== resolve(root, 'frontend/src/proxy.ts') &&
+                    (!path.startsWith(downloads + sep) || path === resolve(downloads, 'nodestats-kubernetes.yaml')),
             })
         writeFileSync(
             resolve(stage, 'next.config.mjs'),

@@ -12,6 +12,9 @@ export const siteUrl = normalizeUrl(
 export const siteDescription =
     process.env.NEXT_PUBLIC_APP_DESCRIPTION?.trim() || 'Live hardware monitoring for your machines and workloads.'
 
+export const githubRepoUrl = 'https://github.com/baranyaigabor/NodeStats'
+export const githubReleasesUrl = 'https://github.com/baranyaigabor/NodeStats/releases/latest'
+
 export const navbarItems = [{ icon: LuHouse, label: 'Home', href: '/' }]
 
 export const footerItems = [{ icon: LuHouse, label: 'Home', href: '/' }]

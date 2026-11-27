@@ -74,6 +74,7 @@ desktop.ini
 *.zip
 *.tar
 *.gz
+!/frontend/public/downloads/nodestats-*-linux-*.tar.gz
 *.rar
 *.7z
 
@@ -109,3 +110,4 @@ apps/expo-app/.generated/
 
 # Rust build outputs
 /client/target/
+/desktop/overlay/target/

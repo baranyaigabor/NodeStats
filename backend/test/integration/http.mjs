@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readResetLink, readSignInCode, responseCookies } from '../../../tests/support/mail.mjs'
 import { createHmac, randomUUID } from 'node:crypto'
 
 const base = process.env.TEST_APP_URL || 'http://localhost:18080'
@@ -83,18 +84,35 @@ await check('unauthenticated profile redirect', async () => {
 })
 const email = `review-${Date.now()}@example.test`
 const password = 'Disposable-review-password-2026!'
-await check('email registration and session cookie', async () => {
+async function login(address, secret) {
+    const first = await request('/api/auth/sign-in/email', {
+        method: 'POST',
+        body: { email: address, password: secret },
+    })
+    assert.equal(first.status, 200)
+    assert.equal((await first.json()).twoFactorRedirect, true)
+    assert.equal(first.headers.get('set-auth-token'), null)
+    const headers = { Cookie: responseCookies(first) }
+    assert.equal((await request('/api/users/me', { headers })).status, 401)
+    const sent = await request('/api/auth/two-factor/send-otp', { method: 'POST', body: {}, headers })
+    assert.equal(sent.status, 200)
+    const code = await readSignInCode(address)
+    const verified = await request('/api/auth/two-factor/verify-otp', { method: 'POST', body: { code }, headers })
+    assert.equal(verified.status, 200)
+    assert.equal((await verified.json()).user.email, address)
+    return responseCookies(verified)
+}
+
+await check('email registration and mandatory second factor', async () => {
     const r = await request('/api/auth/sign-up/email', {
         method: 'POST',
         body: { name: 'Review User', email, password },
     })
     assert.equal(r.status, 200)
-    cookie = r.headers
-        .getSetCookie()
-        .map((c) => c.split(';')[0])
-        .join('; ')
-    assert.ok(cookie)
-    assert.equal((await r.json()).user.email, email)
+    const account = await r.json()
+    assert.equal(account.user.email, email)
+    assert.equal(account.token, null)
+    cookie = await login(email, password)
 })
 await check('authenticated profile read', async () => {
     const r = await request('/api/users/me', { authenticated: true })
@@ -210,16 +228,7 @@ await check('logout revokes session', async () => {
     assert.equal((await request('/api/users/me', { authenticated: true })).status, 401)
 })
 await check('email login', async () => {
-    const r = await request('/api/auth/sign-in/email', {
-        method: 'POST',
-        body: { email, password },
-    })
-    assert.equal(r.status, 200)
-    assert.equal((await r.json()).user.email, email)
-    cookie = r.headers
-        .getSetCookie()
-        .map((c) => c.split(';')[0])
-        .join('; ')
+    cookie = await login(email, password)
 })
 
 await check('authenticated frontend route uses clone-specific cookie', async () => {
@@ -265,19 +274,17 @@ if (localServices)
         assert.equal(image.status, 200)
         assert.equal(image.headers.get('content-type'), 'image/webp')
         // A real uploaded key belonging to another authenticated account must fail.
+        const otherEmail = `owner-${randomUUID()}@example.test`
         const other = await request('/api/auth/sign-up/email', {
             method: 'POST',
             body: {
                 name: 'Other Account',
-                email: `owner-${randomUUID()}@example.test`,
+                email: otherEmail,
                 password,
             },
         })
         assert.equal(other.status, 200)
-        const otherCookie = other.headers
-            .getSetCookie()
-            .map((value) => value.split(';')[0])
-            .join('; ')
+        const otherCookie = await login(otherEmail, password)
         assert.equal(
             (
                 await request('/api/users/me', {
@@ -338,21 +345,7 @@ if (localServices)
             body: { email, redirectTo: origin + '/reset-password' },
         })
         assert.equal(reset.status, 200)
-        const mail = process.env.TEST_MAIL_URL || 'http://localhost:18025'
-        let message
-        for (let i = 0; i < 20; i++) {
-            const messages = await (await fetch(mail + '/api/v1/messages')).json()
-            message = messages.messages.find((m) => m.To.some((t) => t.Address === email))
-            if (message) break
-            await new Promise((r) => setTimeout(r, 250))
-        }
-        assert.ok(message, 'Reset email must be delivered locally')
-        const detail = await (await fetch(mail + '/api/v1/message/' + message.ID)).json()
-        const link = (detail.Text || detail.HTML).match(/https?:[^\s<>"']+\/api\/auth\/reset-password\/[^\s<>"']+/)?.[0]
-        assert.ok(link, 'Reset link in email')
-        const redirect = await fetch(link.replaceAll('&amp;', '&'), {
-            redirect: 'manual',
-        })
+        const redirect = await fetch(await readResetLink(email), { redirect: 'manual' })
         const target = new URL(redirect.headers.get('location'))
         assert.equal(target.origin, origin)
         const token = target.searchParams.get('token')
@@ -367,15 +360,7 @@ if (localServices)
             ).status,
             200,
         )
-        assert.equal(
-            (
-                await request('/api/auth/sign-in/email', {
-                    method: 'POST',
-                    body: { email, password: newPassword },
-                })
-            ).status,
-            200,
-        )
+        cookie = await login(email, newPassword)
         assert.equal(
             (
                 await request('/api/auth/sign-in/email', {

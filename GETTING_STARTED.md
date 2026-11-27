@@ -53,6 +53,34 @@ Use `NEXT_PUBLIC_API_URL` for a separate API origin and optionally
 `NEXT_PUBLIC_AUTH_URL` for a separate auth endpoint. Public settings are bundled
 at frontend build time. Rebuild after changing them in production.
 
+## Login and registration providers
+
+Set the credentials in the backend environment and restart the backend. With
+Compose, set them in the environment file used for that deployment. NodeStats
+shows configured providers on both login and registration. The first successful
+sign-in creates the account. Returning users should use the same provider.
+An existing account with the same email is never linked automatically.
+
+Register these callback paths on the public NodeStats origin.
+
+| Provider  | Backend settings                                                                                        | Callback path                  |
+| --------- | ------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| Apple     | `APPLE_CLIENT_ID`, `APPLE_CLIENT_SECRET`                                                                | `/api/auth/callback/apple`     |
+| GitHub    | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`                                                              | `/api/auth/callback/github`    |
+| Google    | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`                                                              | `/api/auth/callback/google`    |
+| Microsoft | `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, optional `MICROSOFT_TENANT_ID` (defaults to `common`) | `/api/auth/callback/microsoft` |
+
+Apple requires a registered HTTPS domain, a Services ID as the client ID, and a
+signed client-secret JWT. Rotate the JWT before it expires. For Microsoft Entra,
+make sure the app registration allows the selected tenant and returns an email
+for managed users.
+
+Provider setup details are available in the
+[Apple](https://better-auth.com/docs/authentication/apple),
+[GitHub](https://better-auth.com/docs/authentication/github),
+[Google](https://better-auth.com/docs/authentication/google),
+and [Microsoft](https://better-auth.com/docs/authentication/microsoft) guides.
+
 ## Local services
 
 `LOCAL_SERVICES_ENABLED=true` starts Mailpit and SeaweedFS. With no external

@@ -54,6 +54,7 @@ export function resolveEnvironment(mode, source = process.env, cwd = process.cwd
         if (!['true', 'false'].includes(env[key])) throw new Error(`${key} must be true or false`)
     }
     const profiles = new Set((env.COMPOSE_PROFILES || '').split(',').filter(Boolean))
+    if (mode === 'development' && env.MAIL_PROVIDER === 'smtp' && env.SMTP_HOST === 'mailpit') profiles.add('mail')
     if (env.SEARCH_ENABLED === 'true') profiles.add('search')
     if (env.VIRUS_SCAN_ENABLED === 'true') profiles.add('scanner')
     if (mode === 'development' && env.LOCAL_SERVICES_ENABLED === 'true') {

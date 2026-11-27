@@ -23,6 +23,7 @@ async function runProvisioner(apiBaseUrl, env = {}) {
             CLOUDFLARE_API_BASE_URL: apiBaseUrl,
             CLOUDFLARE_ACCESS_TEAM_NAME: '',
             CLOUDFLARE_ACCESS_AUD: '',
+            CLOUDFLARE_NATIVE_API_DOMAIN: '',
             ...env,
         },
         stdio: ['ignore', 'ignore', 'pipe'],
@@ -70,15 +71,20 @@ test('provisions a tunnel, ingress, DNS record, and private token file', async (
         ) {
             send({ config: body.config })
         } else if (request.method === 'GET' && request.url.startsWith('/zones/zone-id/dns_records?')) {
-            send([
-                dnsRecord ?? {
-                    id: 'old-a',
-                    type: 'A',
-                    name: 'app.example.com',
-                    content: '192.0.2.1',
-                    comment: 'Managed automatically by Fullstack Starter Cloudflare Tunnel',
-                },
-            ])
+            const hostname = new URL(request.url, 'http://example.invalid').searchParams.get('name')
+            send(
+                hostname === 'api.app.example.com'
+                    ? []
+                    : [
+                          dnsRecord ?? {
+                              id: 'old-a',
+                              type: 'A',
+                              name: 'app.example.com',
+                              content: '192.0.2.1',
+                              comment: 'Managed automatically by Fullstack Starter Cloudflare Tunnel',
+                          },
+                      ],
+            )
         } else if (request.method === 'DELETE' && request.url === '/zones/zone-id/dns_records/old-a') {
             send({ id: 'old-a' })
         } else if (request.method === 'POST' && request.url === '/zones/zone-id/dns_records') {
@@ -136,6 +142,21 @@ test('provisions a tunnel, ingress, DNS record, and private token file', async (
             fallback,
         ])
         assert.ok(calls.every((call) => call.method !== 'POST'))
+
+        calls.length = 0
+        const native = await runProvisioner(apiBaseUrl, {
+            CLOUDFLARE_ACCESS_TEAM_NAME: teamName,
+            CLOUDFLARE_ACCESS_AUD: aud,
+            CLOUDFLARE_NATIVE_API_DOMAIN: 'api.app.example.com',
+            CLOUDFLARE_TUNNEL_TOKEN_FILE: join(directory, 'native-token'),
+        })
+        assert.equal(native.exitCode, 0, native.stderr)
+        assert.deepEqual(calls.find((call) => call.url === configurationPath)?.body.config.ingress, [
+            { ...route, originRequest: { access: { required: true, teamName, audTag: [aud] } } },
+            { hostname: 'api.app.example.com', service: 'http://proxy:8083' },
+            fallback,
+        ])
+        assert.ok(calls.some((call) => call.method === 'POST' && call.body.name === 'api.app.example.com'))
     } finally {
         server.close()
         await rm(directory, { recursive: true, force: true })

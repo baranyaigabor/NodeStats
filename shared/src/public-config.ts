@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-export const SocialProviderSchema = z.enum(['google', 'microsoft', 'github', 'facebook'])
+export const SocialProviderSchema = z.enum(['apple', 'github', 'google', 'microsoft', 'facebook'])
 
 export const PublicConfigSchema = z.object({
     native: z.object({ enabled: z.boolean(), scheme: z.string().nullable() }).optional(),

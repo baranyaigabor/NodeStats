@@ -1,5 +1,6 @@
 import 'reflect-metadata'
 import assert from 'node:assert/strict'
+import { responseCookies } from '../../../tests/support/mail.mjs'
 import { Pool } from 'pg'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { createAuth } from '../../dist/auth/auth.js'
@@ -12,9 +13,15 @@ const pool = new Pool({
     connectionString: url.toString(),
     options: '-c search_path=public',
 })
+process.env.MAIL_PROVIDER ||= 'smtp'
 try {
     const database = { pool, db: drizzle(pool, { schema }) }
-    const auth = createAuth(database, { send: async () => {} })
+    let code
+    const auth = createAuth(database, {
+        send: async ({ text }) => {
+            code = text.match(/\b\d{6}\b/)?.[0]
+        },
+    })
     const {
         rows: [user],
     } = await pool.query('select id,email from public."user" order by created_at limit 1')
@@ -24,6 +31,12 @@ try {
         asResponse: true,
     })
     assert.equal(response.status, 200)
+    assert.equal((await response.clone().json()).twoFactorRedirect, true)
+    const headers = new Headers({ Cookie: responseCookies(response) })
+    await auth.api.sendTwoFactorOTP({ headers })
+    assert.ok(code)
+    const session = await auth.api.verifyTwoFactorOTP({ headers, body: { code } })
+    assert.equal(session.user.id, user.id)
     const profile = await new UserService(database, {}).getCurrentUser(user.id)
     assert.equal(profile.id, user.id)
     console.log('PASS restored database supports real authentication and profile retrieval')

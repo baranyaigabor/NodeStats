@@ -143,6 +143,8 @@ services:
             VIRUS_SCANNER_PORT: '3310'
             BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost/api/auth}
             BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET}
+            APPLE_CLIENT_ID: ${APPLE_CLIENT_ID:-}
+            APPLE_CLIENT_SECRET: ${APPLE_CLIENT_SECRET:-}
             GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
             GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
             MICROSOFT_CLIENT_ID: ${MICROSOFT_CLIENT_ID:-}
@@ -170,9 +172,9 @@ services:
             R2_PUBLIC_URL: ${R2_PUBLIC_URL:-}
             APP_URL: ${APP_URL:?Use the pnpm Compose wrapper}
             TRUSTED_ORIGINS: ${TRUSTED_ORIGINS:-}
-            NATIVE_AUTH_ENABLED: ${NATIVE_AUTH_ENABLED:-false}
-            NATIVE_APP_SCHEME: ${NATIVE_APP_SCHEME:-}
-            NATIVE_TRUSTED_ORIGINS: ${NATIVE_TRUSTED_ORIGINS:-}
+            NATIVE_AUTH_ENABLED: ${DEV_NATIVE_AUTH_ENABLED:-${NATIVE_AUTH_ENABLED:-false}}
+            NATIVE_APP_SCHEME: ${DEV_NATIVE_APP_SCHEME:-${NATIVE_APP_SCHEME:-}}
+            NATIVE_TRUSTED_ORIGINS: ${DEV_NATIVE_TRUSTED_ORIGINS:-${NATIVE_TRUSTED_ORIGINS:-}}
             EXPO_AUTH_ENABLED: ${EXPO_AUTH_ENABLED:-false}
             EXPO_APP_SCHEME: ${EXPO_APP_SCHEME:-}
             EXPO_WEB_ORIGIN: ${EXPO_WEB_ORIGIN:-}
@@ -180,6 +182,7 @@ services:
             SEARCH_ENABLED: ${SEARCH_ENABLED:-false}
             VIRUS_SCAN_ENABLED: ${VIRUS_SCAN_ENABLED:-false}
             MAIL_PROVIDER: ${MAIL_PROVIDER:-disabled}
+            RESEND_API_KEY: ${RESEND_API_KEY:-}
             SMTP_HOST: ${SMTP_HOST:-}
             SMTP_PORT: ${SMTP_PORT:-1025}
             SMTP_SECURE: ${SMTP_SECURE:-false}
@@ -304,6 +307,7 @@ services:
         image: axllent/mailpit:v1.29.2@sha256:030f06031ce5c60913ac9363da1ab0d4be6fd2a78147dd0e1ca0fcac665d6b34
         profiles:
             - local
+            - mail
         restart: unless-stopped
         ports:
             - ${DEV_INTERNAL_BIND_ADDRESS:-127.0.0.1}:${DEV_MAIL_PORT:-8025}:8025

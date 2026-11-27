@@ -50,7 +50,7 @@ export function integrationFeatures(env: Record<string, string | undefined>) {
         uploads: Boolean(
             env.R2_ENDPOINT && env.R2_BUCKET && env.R2_ACCESS_KEY_ID && env.R2_SECRET_ACCESS_KEY && env.R2_PUBLIC_URL,
         ),
-        passwordReset: env.MAIL_PROVIDER === 'smtp' || env.MAIL_PROVIDER === 'ses',
+        passwordReset: ['smtp', 'ses', 'resend'].includes(env.MAIL_PROVIDER || ''),
         payments: Boolean(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET && env.STRIPE_ALLOWED_PRICE_IDS),
     }
 }

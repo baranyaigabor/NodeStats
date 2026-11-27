@@ -15,6 +15,12 @@ const schema = z
         NATIVE_AUTH_ENABLED: flag,
         NATIVE_APP_SCHEME: optional,
         NATIVE_TRUSTED_ORIGINS: optional,
+        NATIVE_API_URL: HttpUrlSchema.or(z.literal('')).optional(),
+        CLOUDFLARE_NATIVE_API_DOMAIN: z
+            .string()
+            .regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/)
+            .or(z.literal(''))
+            .optional(),
         EXPO_AUTH_ENABLED: flag,
         EXPO_APP_SCHEME: optional,
         EXPO_WEB_ORIGIN: HttpUrlSchema.or(z.literal('')).optional(),
@@ -53,8 +59,9 @@ const schema = z
         SEARCH_ENGINE_MASTER_KEY: optional,
         VIRUS_SCANNER_HOST: optional,
         VIRUS_SCANNER_PORT: optional,
-        MAIL_PROVIDER: z.enum(['disabled', 'smtp', 'ses', '']).optional(),
+        MAIL_PROVIDER: z.enum(['disabled', 'smtp', 'ses', 'resend', '']).optional(),
         MAIL_FROM: optional,
+        RESEND_API_KEY: optional,
         SMTP_HOST: optional,
         SMTP_PORT: optional,
         AWS_ACCESS_KEY_ID: optional,
@@ -68,6 +75,8 @@ const schema = z
         STRIPE_SECRET_KEY: optional,
         STRIPE_WEBHOOK_SECRET: optional,
         STRIPE_ALLOWED_PRICE_IDS: optional,
+        APPLE_CLIENT_ID: optional,
+        APPLE_CLIENT_SECRET: optional,
         GOOGLE_CLIENT_ID: optional,
         GOOGLE_CLIENT_SECRET: optional,
         GITHUB_CLIENT_ID: optional,
@@ -101,7 +110,7 @@ const schema = z
             !NativeSchemeSchema.safeParse(env.EXPO_APP_SCHEME || env.APP_ID).success
         )
             issue('EXPO_APP_SCHEME', 'must be a unique application URL scheme')
-        for (const provider of ['GOOGLE', 'GITHUB', 'MICROSOFT', 'FACEBOOK'])
+        for (const provider of ['APPLE', 'GOOGLE', 'GITHUB', 'MICROSOFT', 'FACEBOOK'])
             group(`${provider} login`, [`${provider}_CLIENT_ID`, `${provider}_CLIENT_SECRET`])
         group('Stripe', ['STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET', 'STRIPE_ALLOWED_PRICE_IDS'])
         group('Turnstile', ['NEXT_PUBLIC_TURNSTILE_SITE_KEY', 'TURNSTILE_SECRET_KEY'])
@@ -116,6 +125,8 @@ const schema = z
             (!env.MAIL_FROM || (/@example\.com>?$/.test(env.MAIL_FROM) && env.NODE_ENV === 'production'))
         )
             issue('MAIL_FROM', 'must be a configured sender')
+        if (env.MAIL_PROVIDER === 'resend' && !env.RESEND_API_KEY?.trim())
+            issue('RESEND_API_KEY', 'Resend requires a sending API key')
         if (
             env.MAIL_PROVIDER === 'smtp' &&
             (!env.SMTP_HOST || !z.coerce.number().int().min(1).max(65535).safeParse(env.SMTP_PORT).success)
@@ -155,7 +166,9 @@ const schema = z
         }
         try {
             const strings = env as Record<string, string | undefined>
-            applicationOrigin(strings)
+            const origin = applicationOrigin(strings)
+            if (env.APPLE_CLIENT_ID?.trim() && !origin.startsWith('https://'))
+                issue('APPLE_CLIENT_ID', 'Sign in with Apple requires an HTTPS application origin')
             for (const origin of trustedOrigins(strings)) {
                 if (
                     !(env.EXPO_AUTH_ENABLED === 'true' && origin === `${env.EXPO_APP_SCHEME || env.APP_ID}://`) &&
