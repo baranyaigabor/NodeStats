@@ -1,9 +1,20 @@
-name: Electron desktop
+name: NodeStats desktop and Linux CLI
 
 on:
-    push:
     pull_request:
+        paths:
+            [
+                'desktop/**',
+                'frontend/**',
+                'client/**',
+                'shared/**',
+                'infrastructure/*native*',
+                'infrastructure/electron*',
+                '.github/workflows/desktop.yml',
+                'pnpm-lock.yaml',
+            ]
     workflow_dispatch:
+    workflow_call:
 
 permissions:
     contents: read
@@ -14,24 +25,33 @@ jobs:
             fail-fast: false
             matrix:
                 include:
-                    - os: macos-latest
-                      name: macos
-                    - os: windows-latest
-                      name: windows
-                    - os: ubuntu-latest
-                      name: linux
+                    - os: macos-15
+                      name: macos-arm64
+                    - os: macos-15-intel
+                      name: macos-x64
+                    - os: windows-2025
+                      name: windows-x64
+                    - os: windows-11-arm
+                      name: windows-arm64
+                    - os: ubuntu-22.04
+                      name: linux-x64
+                      cli: x64
+                    - os: ubuntu-22.04-arm
+                      name: linux-arm64
+                      cli: arm64
         runs-on: ${{ matrix.os }}
         timeout-minutes: 45
         env:
-            APP_ID: fullstack-desktop-ci
-            APP_NAME: Fullstack Desktop CI
-            APP_VERSION: 0.1.0
-            APP_URL: https://example.test
-            NATIVE_API_URL: https://example.test/api
-            NATIVE_APP_SCHEME: fullstack-desktop-ci
-            ELECTRON_BUNDLE_ID: com.example.fullstackdesktopci
-            ELECTRON_MAINTAINER: Fullstack CI <ci@example.test>
-            CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+            APP_ID: ${{ vars.APP_ID || 'nodestats-7fe7ee' }}
+            APP_NAME: NodeStats
+            APP_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v0.1.0' }}
+            APP_URL: ${{ vars.APP_URL || 'https://nodestats.hu' }}
+            NODESTATS_UPDATE_ORIGIN: ${{ vars.APP_URL || 'https://nodestats.hu' }}
+            NODESTATS_UPDATE_PUBLIC_KEY: ${{ vars.NODESTATS_UPDATE_PUBLIC_KEY }}
+            NATIVE_API_URL: ${{ vars.NATIVE_API_URL || ((!vars.APP_URL || vars.APP_URL == 'https://nodestats.hu') && 'https://api.nodestats.hu/api') || '' }}
+            NATIVE_APP_SCHEME: ${{ vars.NATIVE_APP_SCHEME || 'nodestats' }}
+            ELECTRON_BUNDLE_ID: hu.nodestats.desktop
+            ELECTRON_MAINTAINER: NodeStats <baranyaigl06@gmail.com>
         steps:
             - uses: actions/checkout@v4
             - uses: pnpm/action-setup@v4
@@ -41,18 +61,68 @@ jobs:
               with:
                   node-version-file: '.node-version'
                   cache: pnpm
+            - name: Verify Rust toolchain
+              run: cargo --version
+            - name: Install Linux packaging tools
+              if: runner.os == 'Linux'
+              run: sudo apt-get update && sudo apt-get install -y fakeroot dpkg musl-tools
             - name: Install dependencies
               run: pnpm install --frozen-lockfile
             - name: Build desktop installer
-              run: pnpm electron:make
+              shell: bash
+              env:
+                  CSC_LINK: ${{ runner.os == 'macOS' && secrets.MAC_CSC_LINK || runner.os == 'Windows' && secrets.WIN_CSC_LINK || '' }}
+                  CSC_KEY_PASSWORD: ${{ runner.os == 'macOS' && secrets.MAC_CSC_KEY_PASSWORD || runner.os == 'Windows' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
+                  APPLE_ID: ${{ runner.os == 'macOS' && secrets.APPLE_ID || '' }}
+                  APPLE_APP_SPECIFIC_PASSWORD: ${{ runner.os == 'macOS' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+                  APPLE_TEAM_ID: ${{ runner.os == 'macOS' && secrets.APPLE_TEAM_ID || '' }}
+              run: |
+                  export APP_VERSION="${APP_VERSION#v}"
+                  if [ -z "$CSC_LINK" ]; then export CSC_IDENTITY_AUTO_DISCOVERY=false; fi
+                  pnpm electron:make --isolated
+            - name: Build Linux CLI archive
+              if: matrix.cli
+              shell: bash
+              run: |
+                  target="$(uname -m)-unknown-linux-musl"
+                  rustup target add "$target"
+                  export RUSTFLAGS='-C linker=musl-gcc -C target-feature=+crt-static -C relocation-model=static'
+                  export CC=musl-gcc
+                  cargo build --locked --release --manifest-path client/Cargo.toml --target "$target"
+                  tar -czf desktop/out/nodestats-cli-linux-${{ matrix.cli }}.tar.gz -C "client/target/$target/release" nodestats
+            - name: Stage standalone updater binary
+              shell: bash
+              env:
+                  PACKAGE_TARGET: ${{ matrix.name }}
+              run: |
+                  cli_version="$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' client/Cargo.toml)"
+                  suffix=''
+                  case "$PACKAGE_TARGET" in
+                    windows-*) suffix='.exe'; binary=desktop/.generated/collector/nodestats.exe ;;
+                    macos-*) binary=desktop/.generated/collector/nodestats ;;
+                    linux-*) binary="client/target/$(uname -m)-unknown-linux-musl/release/nodestats" ;;
+                    *) exit 1 ;;
+                  esac
+                  test -n "$cli_version"
+                  cp "$binary" "desktop/out/nodestats-agent-$cli_version-$PACKAGE_TARGET$suffix"
+                  if [[ "$PACKAGE_TARGET" == macos-* ]]; then
+                      package_root="$(mktemp -d)"
+                      install -d "$package_root/usr/local/bin"
+                      install -m 0755 "$binary" "$package_root/usr/local/bin/nodestats"
+                      pkgbuild --root "$package_root" --install-location / --identifier com.nodestats.agent \
+                          --version "$cli_version" --scripts client/packaging/macos-scripts \
+                          "desktop/out/nodestats-cli-$PACKAGE_TARGET.pkg"
+                  fi
             - uses: actions/upload-artifact@v4
               with:
-                  name: electron-${{ matrix.name }}
+                  name: nodestats-client-${{ matrix.name }}
                   path: |
                       desktop/out/*.dmg
-                      desktop/out/*.zip
+                      desktop/out/*.pkg
                       desktop/out/*.exe
                       desktop/out/*.AppImage
                       desktop/out/*.deb
+                      desktop/out/*.tar.gz
+                      desktop/out/nodestats-agent-*
                   if-no-files-found: error
-                  retention-days: 7
+                  retention-days: 14

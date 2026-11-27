@@ -17,8 +17,10 @@ produces SBOM/provenance metadata, and pushes commit-tagged images to GHCR on a
 `APP_URL`, `APP_DOMAIN`, `APP_DESCRIPTION`, and `TURNSTILE_SITE_KEY` for frontend
 build-time public configuration. Keep backend credentials in deployment secrets;
 never put them into frontend build arguments. The workflow records immutable
-image digests in its summary. It has not been executed remotely merely by adding
-this file.
+image digests in its summary. The desktop matrix builds
+alongside verification. The frontend image contains the installers, Linux CLI
+archives and checksums. Use a `vX.Y.Z` tag for a versioned release or run the
+workflow manually to build the default app version.
 
 Set `BACKEND_IMAGE` and `FRONTEND_IMAGE` to those digest references in `.env`:
 
@@ -60,3 +62,15 @@ The Expo app can be built for iOS and Android with EAS after connecting an Expo
 account and configuring store signing. See [EXPO.md](./EXPO.md).
 Electron desktop builds use `desktop.yml`; see [ELECTRON.md](./ELECTRON.md)
 for identity, installers, signing requirements, and artifacts.
+
+### Desktop download updates and agent boot updates
+
+The desktop app checks its signed update feed at startup and every 15 minutes while running. The header shows the update only when the feed lists a newer build. The download is verified before installation, which requires a second click and confirmation. Release the feature once through the normal desktop installer so subsequent releases can use it.
+
+To enable signed updates, configure the repository variable `NODESTATS_UPDATE_PUBLIC_KEY` with the 32-byte Ed25519 public key as 64 hexadecimal characters. Store the matching PKCS#8 PEM private key in the GitHub Actions secret `NODESTATS_UPDATE_PRIVATE_KEY`. The packaged clients embed only the public key. Keep the signing key private and retain it across releases so existing installations continue to trust the feed.
+
+The frontend release job publishes desktop metadata at `/downloads/nodestats-desktop-updates-v1.json` and the combined feed at `/downloads/nodestats-updates-v1.json`. The desktop checks the Downloads path on the origin of `NATIVE_API_URL`. For the manual production release, pass `--desktop-only` to `infrastructure/sign-updates.mjs` and set `NODESTATS_UPDATE_PRIVATE_KEY_FILE` to the protected local key. Publish the six versioned desktop packages and the feed together. Reuse the key from the first update-capable release.
+
+The managed CLI can use its existing Cloudflare Access service credentials when they match the same HTTPS origin and the Access policy grants access to the download routes. Bump the desktop release tag and the agent's Cargo version when publishing releases of both.
+
+Install the first update-capable CLI as a normal release and run `nodestats setup` once. Later boot updates are installed in the service account's private cache. The system-installed bootstrap executable and saved pairing stay in place. The startup check is time-limited. If a download is unavailable or fails verification, the launcher uses the last verified cached version or its own installed version. Docker and Kubernetes agents continue to use the version in the container image.

@@ -13,10 +13,11 @@ jobs:
         strategy:
             matrix:
                 os: [ubuntu-latest, macos-latest, windows-latest]
+                crate: [client, desktop/overlay]
         runs-on: ${{ matrix.os }}
         defaults:
             run:
-                working-directory: client
+                working-directory: ${{ matrix.crate }}
         steps:
             - uses: actions/checkout@v4
             - run: cargo fmt --check

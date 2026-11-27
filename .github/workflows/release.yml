@@ -8,8 +8,11 @@ permissions:
 jobs:
     verify:
         uses: ./.github/workflows/ci.yml
+    desktop:
+        uses: ./.github/workflows/desktop.yml
+        secrets: inherit
     images:
-        needs: verify
+        needs: [verify, desktop]
         runs-on: ubuntu-latest
         permissions:
             contents: read
@@ -19,6 +22,33 @@ jobs:
                 app: [backend, frontend]
         steps:
             - uses: actions/checkout@v4
+            - name: Download desktop installers and Linux CLI
+              if: matrix.app == 'frontend'
+              uses: actions/download-artifact@v4
+              with:
+                  pattern: nodestats-client-*
+                  merge-multiple: true
+                  path: frontend/public/downloads
+            - name: Verify installers and publish integrity checksums
+              if: matrix.app == 'frontend'
+              working-directory: frontend/public/downloads
+              run: |
+                  set -e
+                  for arch in x64 arm64; do
+                      for ext in dmg exe AppImage deb; do
+                          test -s "nodestats-desktop-$arch.$ext"
+                      done
+                      test -s "nodestats-cli-linux-$arch.tar.gz"
+                      test -s "nodestats-cli-macos-$arch.pkg"
+                  done
+                  sha256sum nodestats-desktop-* nodestats-cli-* nodestats-agent-* > nodestats-SHA256SUMS.txt
+            - name: Sign desktop and CLI update feed
+              if: matrix.app == 'frontend' && vars.NODESTATS_UPDATE_PUBLIC_KEY != ''
+              env:
+                  NODESTATS_UPDATE_PUBLIC_KEY: ${{ vars.NODESTATS_UPDATE_PUBLIC_KEY }}
+                  NODESTATS_UPDATE_PRIVATE_KEY: ${{ secrets.NODESTATS_UPDATE_PRIVATE_KEY }}
+                  APP_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v0.1.0' }}
+              run: node infrastructure/sign-updates.mjs frontend/public/downloads "$APP_VERSION"
             - name: Validate public release configuration
               env:
                   APP_ID: ${{ vars.APP_ID }}
@@ -32,6 +62,9 @@ jobs:
                   registry: ghcr.io
                   username: ${{ github.actor }}
                   password: ${{ secrets.GITHUB_TOKEN }}
+            - name: Resolve CLI version
+              id: cli
+              run: echo "version=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' client/Cargo.toml)" >> "$GITHUB_OUTPUT"
             - name: Resolve image name
               id: image
               env:
@@ -58,6 +91,8 @@ jobs:
                       NEXT_PUBLIC_AUTH_URL=/api/auth
                       NEXT_PUBLIC_TURNSTILE_SITE_KEY=${{ vars.TURNSTILE_SITE_KEY }}
                       NEXT_PUBLIC_PRIVATE_DEPLOYMENT=${{ vars.PRIVATE_DEPLOYMENT }}
+                      NEXT_PUBLIC_NODESTATS_DOWNLOADS=${{ matrix.app == 'frontend' }}
+                      NEXT_PUBLIC_NODESTATS_CLI_VERSION=${{ steps.cli.outputs.version }}
             - name: Record immutable release reference
               env:
                   IMAGE: ${{ steps.image.outputs.name }}
