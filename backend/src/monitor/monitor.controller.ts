@@ -5,6 +5,7 @@ import {
     Delete,
     Get,
     Headers,
+    Header,
     Param,
     ParseUUIDPipe,
     Patch,
@@ -18,7 +19,10 @@ import {
     MonitorSampleSchema,
     MonitorNodePatchSchema,
     MonitorFolderPatchSchema,
-    MonitorRangeSchema,
+    MonitorHistoryQuerySchema,
+    MonitorTaskTargetSchema,
+    WorkloadActionInputSchema,
+    WorkloadTargetSchema,
 } from '@fullstack-starter/shared'
 import { z } from 'zod'
 import { MonitorService } from './monitor.service.js'
@@ -69,8 +73,8 @@ export class MonitorController {
     }
 
     @Get('tree')
-    tree(@Session() session: UserSession) {
-        return this.monitor.tree(session.user.id)
+    tree(@Session() session: UserSession, @Query('summary') summary: unknown) {
+        return this.monitor.tree(session.user.id, parse(z.enum(['1']).optional(), summary) === '1')
     }
 
     @Post('folders')
@@ -98,6 +102,35 @@ export class MonitorController {
         return this.monitor.remove(session.user.id, id, 'monitor_node')
     }
 
+    @Get('nodes/:id/tasks')
+    tasks(@Session() session: UserSession, @Param('id', ParseUUIDPipe) id: string) {
+        return this.monitor.tasks(session.user.id, id)
+    }
+
+    @Post('nodes/:id/tasks/force-quit')
+    forceQuit(@Session() session: UserSession, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+        return this.monitor.forceQuit(session.user.id, id, parse(MonitorTaskTargetSchema, body))
+    }
+
+    @Get('nodes/:id/workload-actions')
+    @Header('Cache-Control', 'no-store')
+    workloadActions(
+        @Session() session: UserSession,
+        @Param('id', ParseUUIDPipe) id: string,
+        @Query('target') target: unknown,
+    ) {
+        return this.monitor.workloadActions(session.user.id, id, parse(WorkloadTargetSchema, target))
+    }
+
+    @Post('nodes/:id/workload-actions')
+    requestWorkloadAction(
+        @Session() session: UserSession,
+        @Param('id', ParseUUIDPipe) id: string,
+        @Body() body: unknown,
+    ) {
+        return this.monitor.requestWorkloadAction(session.user.id, id, parse(WorkloadActionInputSchema, body))
+    }
+
     @Get('nodes/:id/live')
     live(@Session() session: UserSession, @Param('id', ParseUUIDPipe) id: string) {
         return this.monitor.live(session.user.id, id)
@@ -108,12 +141,14 @@ export class MonitorController {
         @Session() session: UserSession,
         @Param('id', ParseUUIDPipe) id: string,
         @Query('range') range: unknown,
+        @Query('from') from: unknown,
+        @Query('to') to: unknown,
         @Query('key') key: unknown,
     ) {
         return this.monitor.history(
             session.user.id,
             id,
-            parse(MonitorRangeSchema, range),
+            parse(MonitorHistoryQuerySchema, { range, from, to }),
             parse(metricKey.default('cpu.usage'), key),
         )
     }
@@ -123,6 +158,8 @@ export class MonitorController {
         @Session() session: UserSession,
         @Param('id', ParseUUIDPipe) id: string,
         @Query('range') range: unknown,
+        @Query('from') from: unknown,
+        @Query('to') to: unknown,
         @Query('keys') keys: unknown,
     ) {
         const requested = parse(
@@ -133,6 +170,8 @@ export class MonitorController {
                 .pipe(z.array(metricKey).min(1).max(24)),
             keys,
         )
-        return this.monitor.series(session.user.id, id, parse(MonitorRangeSchema, range), [...new Set(requested)])
+        return this.monitor.series(session.user.id, id, parse(MonitorHistoryQuerySchema, { range, from, to }), [
+            ...new Set(requested),
+        ])
     }
 }

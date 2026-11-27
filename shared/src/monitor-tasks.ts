@@ -1,0 +1,57 @@
+import { z } from 'zod'
+import { WorkloadCommandSchema } from './monitor-workload-actions.js'
+
+export const MonitorTaskPlatformSchema = z.enum(['linux', 'macos', 'windows'])
+const target = {
+    pid: z.number().int().positive().max(2147483647),
+    started: z.string().regex(/^\d{1,24}$/),
+}
+export const MonitorTaskTargetSchema = z.object(target).strict()
+export const MonitorTaskProcessSchema = z.object({
+    ...target,
+    name: z.string().min(1).max(120),
+    cpu: z.number().finite().min(0),
+    memory: z.number().int().min(0),
+    canQuit: z.boolean(),
+    appName: z.string().min(1).max(120).optional(),
+    status: z.string().min(1).max(32).optional(),
+    user: z.string().min(1).max(64).optional(),
+    parentPid: z.number().int().min(0).max(2147483647).optional(),
+    memoryPercent: z.number().finite().min(0).max(100).optional(),
+    virtualMemory: z.number().int().min(0).optional(),
+    diskRead: z.number().int().min(0).optional(),
+    diskWritten: z.number().int().min(0).optional(),
+    totalDiskRead: z.number().int().min(0).optional(),
+    totalDiskWritten: z.number().int().min(0).optional(),
+    runTime: z.number().int().min(0).optional(),
+    exe: z.string().min(1).max(260).optional(),
+    command: z.string().min(1).max(300).optional(),
+})
+export const MonitorTaskCommandSchema = MonitorTaskTargetSchema.extend({ id: z.uuid() })
+const outcome = z.enum(['stopped', 'unavailable', 'failed'])
+export const MonitorTaskReportSchema = z.object({
+    processes: z.array(MonitorTaskProcessSchema).max(200),
+    result: z.object({ id: z.uuid(), status: outcome }).optional(),
+})
+export const MonitorTaskJobSchema = z.object({
+    id: z.uuid(),
+    name: z.string(),
+    pid: target.pid,
+    status: z.enum(['queued', 'sent', 'expired', 'unknown', ...outcome.options]),
+})
+export const MonitorTasksSchema = z.object({
+    available: z.boolean(),
+    processes: z.array(MonitorTaskProcessSchema),
+    job: MonitorTaskJobSchema.nullable(),
+    refreshIntervalMs: z.number().int().min(10).max(60_000).nullable().optional(),
+})
+export const MonitorIngestResultSchema = z.object({
+    ok: z.literal(true),
+    refreshIntervalMs: z.number().int().min(10).max(60_000).optional(),
+    task: MonitorTaskCommandSchema.optional(),
+    workloadCommand: WorkloadCommandSchema.optional(),
+})
+
+export type MonitorTaskProcess = z.infer<typeof MonitorTaskProcessSchema>
+export type MonitorTasks = z.infer<typeof MonitorTasksSchema>
+export type MonitorTaskTarget = z.infer<typeof MonitorTaskTargetSchema>

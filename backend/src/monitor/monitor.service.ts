@@ -4,33 +4,67 @@ import {
     GoneException,
     Injectable,
     NotFoundException,
+    Optional,
     UnauthorizedException,
 } from '@nestjs/common'
-import { randomBytes, randomInt } from 'node:crypto'
+import { randomBytes, randomInt, randomUUID } from 'node:crypto'
 import type { PoolClient } from 'pg'
-import type { MonitorIdentity, MonitorSample } from '@fullstack-starter/shared'
+import {
+    MonitorTaskPlatformSchema,
+    MonitorWorkloadLevelSchema,
+    deduplicateMonitorNodes,
+    monitorRangeSeconds,
+    monitorRangeLimit,
+    monitorWorkloadMarker,
+    sameMonitorHost,
+    type MonitorHistoryRange,
+    type MonitorIdentity,
+    type MonitorSample,
+    type MonitorTasks,
+    type MonitorTaskTarget,
+    type WorkloadActionInput,
+    type WorkloadActions,
+} from '@fullstack-starter/shared'
 import { NodeQuota } from './node-quota.js'
 import { hashSecret, nodeCredentialHash } from './credential.js'
+import {
+    eligibleWorkload,
+    exchangeWorkloadAction,
+    workloadJobStatus,
+    type WorkloadControl,
+} from './workload-actions.js'
+import { WorkloadLogCache } from './workload-log-cache.js'
 import { DatabaseService } from '../database/database.service.js'
 
-export type HistoryRange = keyof typeof historyWindows
-const historyWindows = {
-    '15m': { seconds: 900, resolution: 2 },
-    '1h': { seconds: 3600, resolution: 5 },
-    '24h': { seconds: 86400, resolution: 120 },
-    '7d': { seconds: 604800, resolution: 900 },
-    '30d': { seconds: 2592000, resolution: 3600 },
-} as const
+const presetResolution: Record<number, number> = { 900: 2, 3600: 10, 86400: 120, 604800: 600, 2592000: 1800 }
+const historyResolutions = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600]
 
 const tokenFor = (secret: string) => 'ns_' + hashSecret('node credential:' + secret)
 const treeColumns =
-    'id,name,platform,workload,hostname,arch,os_version AS "osVersion",folder_id AS "folderId",position,last_seen AS "lastSeen"'
+    'id,name,platform,workload,hostname,arch,os_version AS "osVersion",folder_id AS "folderId",position,refresh_interval_ms AS "refreshIntervalMs",last_seen AS "lastSeen"'
+
+type TaskJob = NonNullable<MonitorTasks['job']> & { started: string; deadline: number }
+type TaskState = { at: number; processes: MonitorTasks['processes']; job?: TaskJob; control?: WorkloadControl }
+
+const tasksSupported = (node: { platform: string; workload: string | null }) =>
+    !node.workload && MonitorTaskPlatformSchema.safeParse(node.platform).success
+const taskFreshnessMs = (refreshIntervalMs?: number | null) =>
+    Math.max(12_000, (refreshIntervalMs ?? 2_000) * 2 + 6_000)
+
+function currentJob(job: TaskJob | undefined, now: number): TaskJob | undefined {
+    if (!job || now <= job.deadline) return job
+    if (job.status === 'queued') return { ...job, status: 'expired' }
+    if (job.status === 'sent') return { ...job, status: 'unknown' }
+    return job
+}
 
 @Injectable()
 export class MonitorService {
+    private readonly lastHistoryWrite = new Map<string, number>()
     constructor(
         private readonly database: DatabaseService,
         private readonly nodeQuota: NodeQuota,
+        @Optional() private readonly workloadLogs?: WorkloadLogCache,
     ) {}
 
     private async transaction<T>(work: (client: PoolClient) => Promise<T>) {
@@ -81,6 +115,58 @@ export class MonitorService {
             if (!pair) throw new GoneException('Pairing code is invalid or has expired')
             if (pair.node_id) throw new ConflictException('This code has already been approved')
             const { name, platform, workload, hostname, arch, osVersion } = pair.identity as MonitorIdentity
+            if (!workload) {
+                const existing = await client.query<{
+                    id: string
+                    platform: string
+                    workload: string | null
+                    hostname: string | null
+                    arch: string | null
+                    tokenHash: string
+                }>(
+                    `SELECT id,platform,workload,hostname,arch,token_hash AS "tokenHash"
+                     FROM monitor_node
+                     WHERE user_id=$1 AND workload IS NULL
+                     ORDER BY last_seen DESC NULLS LAST, position ASC, id ASC
+                     FOR UPDATE`,
+                    [user],
+                )
+                const matches = existing.rows.filter((row) =>
+                    sameMonitorHost(row, { platform, workload, hostname, arch }),
+                )
+                if (matches.length > 0) {
+                    const [keeper, ...duplicates] = matches
+                    await client.query(
+                        `UPDATE monitor_node
+                         SET token_hash=$2,
+                             platform=$3,
+                             hostname=COALESCE($4,hostname),
+                             arch=COALESCE($5,arch),
+                             os_version=COALESCE($6,os_version)
+                         WHERE id=$1`,
+                        [keeper.id, pair.token_hash, platform, hostname ?? null, arch ?? null, osVersion ?? null],
+                    )
+                    this.nodeQuota.forget(keeper.tokenHash)
+                    for (const dup of duplicates) {
+                        await client.query(
+                            `INSERT INTO monitor_sample(node_id,at,readings)
+                             SELECT $1,at,readings FROM monitor_sample WHERE node_id=$2
+                             ON CONFLICT DO NOTHING`,
+                            [keeper.id, dup.id],
+                        )
+                        await client.query(
+                            `INSERT INTO monitor_minute(node_id,at,statistics)
+                             SELECT $1,at,statistics FROM monitor_minute WHERE node_id=$2
+                             ON CONFLICT DO NOTHING`,
+                            [keeper.id, dup.id],
+                        )
+                        await client.query('DELETE FROM monitor_node WHERE id=$1 AND user_id=$2', [dup.id, user])
+                        this.nodeQuota.forget(dup.tokenHash)
+                    }
+                    await client.query('UPDATE monitor_pair SET node_id=$1 WHERE code=$2', [keeper.id, code])
+                    return { nodeId: keeper.id }
+                }
+            }
             const {
                 rows: [node],
             } = await client.query(
@@ -116,45 +202,259 @@ export class MonitorService {
         const age = Date.now() - timestamp.getTime()
         if (age < -60_000 || age > 86_400_000)
             throw new BadRequestException('Sample timestamp is outside the ingest window')
-        const readings = Object.fromEntries(
-            sample.metrics.filter((metric) => metric.value !== null).map((metric) => [metric.key, metric.value]),
-        )
         return this.transaction(async (client) => {
             const {
                 rows: [node],
-            } = await client.query('SELECT id FROM monitor_node WHERE token_hash=$1 FOR UPDATE', [tokenHash])
+            } = await client.query(
+                'SELECT id,platform,workload,task_state,sample_at,refresh_interval_ms FROM monitor_node WHERE token_hash=$1 FOR UPDATE',
+                [tokenHash],
+            )
             if (!node) {
                 this.nodeQuota.forget(tokenHash)
                 throw new UnauthorizedException('Invalid node credential')
             }
-            this.nodeQuota.remember(tokenHash, node.id)
-            const inserted = await client.query(
-                'INSERT INTO monitor_sample(node_id,at,readings) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
-                [node.id, timestamp, readings],
-            )
-            if (inserted.rowCount) {
-                await client.query(
-                    `UPDATE monitor_node SET last_seen=now(), sample_at=$2, metrics=$3
-                     WHERE id=$1 AND (sample_at IS NULL OR sample_at < $2)`,
-                    [node.id, timestamp, JSON.stringify(sample.metrics)],
-                )
+            this.nodeQuota.remember(tokenHash, node.id, node.refresh_interval_ms ?? null)
+            const refreshMeta = node.refresh_interval_ms != null ? { refreshIntervalMs: node.refresh_interval_ms } : {}
+            const sampleTime = timestamp.getTime()
+            if (node.sample_at && sampleTime === new Date(node.sample_at).getTime()) {
+                return { ok: true, ...refreshMeta }
             }
-            return { ok: true }
+            const includeWorkloads =
+                !node.sample_at ||
+                Math.floor(sampleTime / 10_000) > Math.floor(new Date(node.sample_at).getTime() / 10_000)
+            const readings = Object.fromEntries(
+                sample.metrics
+                    .filter(
+                        ({ key, value, scope }) =>
+                            value !== null &&
+                            (!key.startsWith('workload.') ||
+                                (includeWorkloads &&
+                                    (/[.](allocated|host)$/.test(key) ||
+                                        (/[.](cpu|memory)[.]used$/.test(key) &&
+                                            (scope === 'Kubernetes deployment' ||
+                                                MonitorWorkloadLevelSchema.safeParse(scope).success))))),
+                    )
+                    .map(({ key, value }) => [key, value]),
+            )
+            if (node.refresh_interval_ms != null && node.refresh_interval_ms < 1000) {
+                const prevWrite = this.lastHistoryWrite.get(node.id) ?? 0
+                if (prevWrite === 0 || sampleTime - prevWrite >= 1000) {
+                    const inserted = await client.query(
+                        'INSERT INTO monitor_sample(node_id,at,readings) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
+                        [node.id, timestamp, readings],
+                    )
+                    if (!inserted.rowCount) return { ok: true, ...refreshMeta }
+                    this.lastHistoryWrite.set(node.id, sampleTime)
+                }
+            } else {
+                const inserted = await client.query(
+                    'INSERT INTO monitor_sample(node_id,at,readings) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
+                    [node.id, timestamp, readings],
+                )
+                if (!inserted.rowCount) return { ok: true, ...refreshMeta }
+            }
+
+            const now = Date.now()
+            const ingestAgeWindow = Math.max(15_000, (node.refresh_interval_ms ?? 2_000) * 2 + 6_000)
+            const report = Math.abs(age) < ingestAgeWindow && tasksSupported(node) ? sample.tasks : undefined
+            const prior = node.task_state as TaskState | null
+            let job = currentJob(prior?.job, now)
+            let task
+            if (report) {
+                if (job && report.result?.id === job.id && (job.status === 'sent' || job.status === 'unknown')) {
+                    job.status = report.result.status
+                } else if (job?.status === 'queued') {
+                    const { id, pid, started } = job
+                    if (
+                        report.processes.some(
+                            (process) => process.pid === pid && process.started === started && process.canQuit,
+                        )
+                    ) {
+                        task = { id, pid, started }
+                        job = { ...job, status: 'sent', deadline: now + ingestAgeWindow }
+                    } else {
+                        job.status = 'unavailable'
+                    }
+                }
+            } else if (job?.status === 'queued') {
+                job.status = 'expired'
+            }
+
+            const exchange = exchangeWorkloadAction(
+                prior?.control,
+                Math.abs(age) < ingestAgeWindow && tasksSupported(node) ? sample.workloadControl : undefined,
+                sample.metrics,
+                now,
+            )
+            const state: TaskState | null =
+                report || job || exchange.state
+                    ? { at: report ? now : 0, processes: report?.processes ?? [], job, control: exchange.state }
+                    : null
+            const saved = await client.query(
+                `UPDATE monitor_node SET last_seen=now(), sample_at=$2, metrics=$3, task_state=$4
+                 WHERE id=$1 AND (sample_at IS NULL OR sample_at < $2)`,
+                [node.id, timestamp, JSON.stringify(sample.metrics), state],
+            )
+            if (saved.rowCount && exchange.excerpt) {
+                await this.workloadLogs?.put(exchange.excerpt.id, exchange.excerpt.logs).catch(() => undefined)
+            }
+            return saved.rowCount
+                ? {
+                      ok: true,
+                      ...refreshMeta,
+                      ...(task ? { task } : {}),
+                      ...(exchange.command ? { workloadCommand: exchange.command } : {}),
+                  }
+                : { ok: true, ...refreshMeta }
         })
     }
 
-    async tree(user: string) {
+    async tree(user: string, includeSummary = false) {
+        const columns = includeSummary
+            ? `${treeColumns},sample_at AS "sampleAt",jsonb_build_object(
+                 'cpu',jsonb_path_query_first(metrics,'$[*] ? (@.key == "cpu.usage" && @.unit == "%").value'),
+                 'gpu',COALESCE(
+                     jsonb_path_query_first(metrics,'$[*] ? (@.key == "gpu.usage" && @.unit == "%" && @.value.type() == "number").value'),
+                     jsonb_path_query_first(metrics,'$[*] ? (@.group == "gpu" && @.key like_regex "[.]usage$" && @.unit == "%" && @.value.type() == "number").value'),
+                     jsonb_path_query_first(metrics,'$[*] ? (@.group == "gpu" && @.unit == "%" && @.value.type() == "number").value')
+                 ),
+                 'memory',jsonb_path_query_first(metrics,'$[*] ? (@.key == "memory.usage" && @.unit == "%").value')
+              ) AS utilization, jsonb_build_object(
+                 'power', COALESCE(
+                     jsonb_path_query_first(metrics,'$[*] ? (@.key == "power.system.load" && @.unit == "W" && @.value.type() == "number")'),
+                     jsonb_path_query_first(metrics,'$[*] ? (@.group == "power" && @.unit == "W" && @.value.type() == "number")')
+                 ) - ARRAY['key','group','label','scope','reason'],
+                 'temperature', jsonb_path_query_first(metrics,'$[*] ? (@.group == "temperature" && @.unit == "°C" && @.value.type() == "number")') - ARRAY['key','group','label','scope','reason'],
+                 'storage', jsonb_path_query_first(metrics,'$[*] ? (@.group == "storage" && @.key like_regex "[.]usage$" && @.unit == "%" && @.value.type() == "number")') - ARRAY['key','group','label','scope','reason'],
+                 'network', jsonb_path_query_first(metrics,'$[*] ? (@.group == "network" && @.unit == "B/s" && @.key like_regex "[.]rx$" && @.value.type() == "number")') - ARRAY['key','group','label','scope','reason'],
+                 'system', jsonb_path_query_first(metrics,'$[*] ? (@.key == "system.uptime" && @.unit == "s" && @.value.type() == "number")') - ARRAY['key','group','label','scope','reason']
+              ) AS readings`
+            : treeColumns
+        const inventory = `(SELECT coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+            'id', regexp_replace(item->>'key', '[.]present$', ''),
+            'kind', split_part(item->>'key', '.', 2),
+            'name', item->>'label',
+            'running', coalesce(item->'value' = '1'::jsonb, false),
+            'level', CASE WHEN item->>'scope' = ANY($3::text[]) THEN item->>'scope' END,
+            'deployment', CASE WHEN item->>'scope' = 'Kubernetes deployment' THEN true END,
+            'composeProject', CASE WHEN split_part(item->>'key', '.', 2) = 'docker' THEN item->>'composeProject' END,
+            'composeService', CASE WHEN split_part(item->>'key', '.', 2) = 'docker' THEN item->>'composeService' END
+        )) ORDER BY item->>'label'), '[]'::jsonb)
+        FROM jsonb_array_elements(metrics) item WHERE item->>'key' ~ $2) AS workloads`
         const {
             rows: [tree],
         } = await this.database.pool.query(
             `SELECT
              (SELECT COALESCE(json_agg(n ORDER BY n.position,n.id),'[]') FROM
-              (SELECT ${treeColumns} FROM monitor_node WHERE user_id=$1) n) AS nodes,
+              (SELECT ${columns},${inventory} FROM monitor_node WHERE user_id=$1) n) AS nodes,
              (SELECT COALESCE(json_agg(f ORDER BY f.position,f.id),'[]') FROM
               (SELECT id,name,position FROM monitor_folder WHERE user_id=$1) f) AS folders`,
-            [user],
+            [user, monitorWorkloadMarker.source, MonitorWorkloadLevelSchema.options],
         )
-        return tree
+        return {
+            ...tree,
+            nodes: deduplicateMonitorNodes(tree.nodes),
+        }
+    }
+
+    async tasks(user: string, id: string): Promise<MonitorTasks> {
+        const {
+            rows: [node],
+        } = await this.database.pool.query(
+            'SELECT platform,workload,task_state,refresh_interval_ms FROM monitor_node WHERE id=$1 AND user_id=$2',
+            [id, user],
+        )
+        if (!node || !tasksSupported(node)) throw new NotFoundException('Task Manager is unavailable for this node')
+        const now = Date.now()
+        const state = node.task_state as TaskState | null
+        const available = Boolean(state && now - state.at < taskFreshnessMs(node.refresh_interval_ms))
+        const job = currentJob(state?.job, now)
+        return {
+            available,
+            processes: available ? state!.processes : [],
+            job: job ? { id: job.id, name: job.name, pid: job.pid, status: job.status } : null,
+            ...(node.refresh_interval_ms != null ? { refreshIntervalMs: node.refresh_interval_ms } : {}),
+        }
+    }
+
+    async forceQuit(user: string, id: string, target: MonitorTaskTarget) {
+        return this.transaction(async (client) => {
+            const {
+                rows: [node],
+            } = await client.query(
+                'SELECT platform,workload,task_state,refresh_interval_ms FROM monitor_node WHERE id=$1 AND user_id=$2 FOR UPDATE',
+                [id, user],
+            )
+            if (!node || !tasksSupported(node)) throw new NotFoundException('Task Manager is unavailable for this node')
+            const now = Date.now()
+            const state = node.task_state as TaskState | null
+            if (!state || now - state.at >= taskFreshnessMs(node.refresh_interval_ms))
+                throw new ConflictException('Task Manager is offline or disabled')
+            const active = currentJob(state.job, now)
+            if (active?.status === 'queued' || active?.status === 'sent')
+                throw new ConflictException('A force quit is already in progress')
+            const process = state.processes.find(
+                (item) => item.pid === target.pid && item.started === target.started && item.canQuit,
+            )
+            if (!process) throw new ConflictException('This process is no longer available to force quit')
+            const deadline = now + Math.max(10_000, (node.refresh_interval_ms ?? 2_000) * 2 + 6_000)
+            state.job = { ...target, name: process.name, id: randomUUID(), status: 'queued', deadline }
+            await client.query('UPDATE monitor_node SET task_state=$2 WHERE id=$1', [id, state])
+            return { ok: true }
+        })
+    }
+
+    async workloadActions(user: string, id: string, target: string): Promise<WorkloadActions> {
+        const {
+            rows: [node],
+        } = await this.database.pool.query(
+            'SELECT platform,workload,task_state,metrics,refresh_interval_ms FROM monitor_node WHERE id=$1 AND user_id=$2',
+            [id, user],
+        )
+        if (!node || !tasksSupported(node)) throw new NotFoundException('Workload host not found')
+        const control = (node.task_state as TaskState | null)?.control
+        const now = Date.now()
+        const job = workloadJobStatus(control?.job, now)
+        const visible = job?.target === target ? job : undefined
+        const logs =
+            visible?.operation === 'logs' && visible.status === 'done' && visible.deadline >= now
+                ? await this.workloadLogs?.get(visible.id).catch(() => undefined)
+                : undefined
+        return {
+            available: Boolean(
+                control &&
+                now - control.at < taskFreshnessMs(node.refresh_interval_ms) &&
+                eligibleWorkload(node.metrics, { target, operation: 'logs' }),
+            ),
+            job: visible
+                ? { id: visible.id, operation: visible.operation, target, status: visible.status, logs }
+                : null,
+        }
+    }
+
+    async requestWorkloadAction(user: string, id: string, input: WorkloadActionInput) {
+        return this.transaction(async (client) => {
+            const {
+                rows: [node],
+            } = await client.query(
+                'SELECT platform,workload,task_state,metrics,refresh_interval_ms FROM monitor_node WHERE id=$1 AND user_id=$2 FOR UPDATE',
+                [id, user],
+            )
+            if (!node || !tasksSupported(node)) throw new NotFoundException('Workload host not found')
+            const state = node.task_state as TaskState | null
+            const now = Date.now()
+            if (!state?.control || now - state.control.at >= taskFreshnessMs(node.refresh_interval_ms))
+                throw new ConflictException('Workload controls are disabled or the host is offline')
+            const active = workloadJobStatus(state.control.job, now)
+            if (active?.status === 'queued' || active?.status === 'sent')
+                throw new ConflictException('Another workload action is in progress on this host')
+            if (!eligibleWorkload(node.metrics, input))
+                throw new ConflictException('This workload action is unavailable')
+            const deadline = now + Math.max(10_000, (node.refresh_interval_ms ?? 2_000) * 2 + 6_000)
+            state.control.job = { ...input, id: randomUUID(), status: 'queued', deadline }
+            await client.query('UPDATE monitor_node SET task_state=$2 WHERE id=$1', [id, state])
+            return { ok: true }
+        })
     }
 
     async createFolder(user: string, name: string) {
@@ -186,13 +486,22 @@ export class MonitorService {
         )
     }
 
-    async updateNode(user: string, id: string, patch: { name?: string; folderId?: string | null; position?: number }) {
+    async updateNode(
+        user: string,
+        id: string,
+        patch: { name?: string; folderId?: string | null; position?: number; refreshIntervalMs?: number | null },
+    ) {
         return this.editTree(user, async (client) => {
             const {
                 rows: [node],
-            } = await client.query('SELECT folder_id FROM monitor_node WHERE id=$1 AND user_id=$2', [id, user])
+            } = await client.query(
+                'SELECT folder_id,refresh_interval_ms FROM monitor_node WHERE id=$1 AND user_id=$2',
+                [id, user],
+            )
             if (!node) throw new NotFoundException('Node not found')
             const folder = patch.folderId === undefined ? node.folder_id : patch.folderId
+            const refreshIntervalMs =
+                patch.refreshIntervalMs === undefined ? node.refresh_interval_ms : patch.refreshIntervalMs
             if (folder) {
                 const found = await client.query('SELECT id FROM monitor_folder WHERE id=$1 AND user_id=$2', [
                     folder,
@@ -201,11 +510,13 @@ export class MonitorService {
                 if (!found.rowCount) throw new NotFoundException('Folder not found')
             }
             const moved = node.folder_id !== folder
-            await client.query('UPDATE monitor_node SET name=COALESCE($2,name), folder_id=$3 WHERE id=$1', [
-                id,
-                patch.name,
-                folder,
-            ])
+            await client.query(
+                'UPDATE monitor_node SET name=COALESCE($2,name), folder_id=$3, refresh_interval_ms=$4 WHERE id=$1',
+                [id, patch.name, folder, refreshIntervalMs],
+            )
+            if (patch.refreshIntervalMs !== undefined) {
+                this.nodeQuota.setInterval(id, refreshIntervalMs ?? null)
+            }
             if (moved || patch.position !== undefined) {
                 const siblings = await client.query(
                     'SELECT id FROM monitor_node WHERE user_id=$1 AND folder_id IS NOT DISTINCT FROM $2::uuid ORDER BY position,id',
@@ -264,7 +575,8 @@ export class MonitorService {
                 id,
                 user,
             ])
-            if (removed.rows[0]?.token_hash) this.nodeQuota.forget(removed.rows[0].token_hash)
+            if (table === 'monitor_node') this.lastHistoryWrite.delete(id)
+            if (removed.rows[0]?.token_hash) this.nodeQuota.forget(removed.rows[0].token_hash, id)
             if (!removed.rowCount) throw new NotFoundException('Item not found')
             return { ok: true }
         })
@@ -274,44 +586,67 @@ export class MonitorService {
         const {
             rows: [node],
         } = await this.database.pool.query(
-            'SELECT sample_at AS at,metrics FROM monitor_node WHERE id=$1 AND user_id=$2',
+            'SELECT sample_at AS at,metrics,refresh_interval_ms AS "refreshIntervalMs" FROM monitor_node WHERE id=$1 AND user_id=$2',
             [id, user],
         )
         if (!node) throw new NotFoundException('Node not found')
-        return node
+        return {
+            at: node.at,
+            metrics: node.metrics,
+            ...(node.refreshIntervalMs != null ? { refreshIntervalMs: node.refreshIntervalMs } : {}),
+        }
     }
 
-    async history(user: string, id: string, range: HistoryRange, key: string) {
-        const { series, resolutionSeconds } = await this.series(user, id, range, [key])
-        return { resolutionSeconds, points: series[key] }
+    async history(user: string, id: string, range: MonitorHistoryRange, key: string) {
+        const { series, ...window } = await this.series(user, id, range, [key])
+        return { ...window, points: series[key] }
     }
 
-    async series(user: string, id: string, range: HistoryRange, keys: string[]) {
-        const { seconds, resolution } = historyWindows[range]
+    async series(user: string, id: string, range: MonitorHistoryRange, keys: string[]) {
         const {
             rows: [node],
-        } = await this.database.pool.query('SELECT id FROM monitor_node WHERE id=$1 AND user_id=$2', [id, user])
+        } = await this.database.pool.query(
+            'SELECT id,refresh_interval_ms FROM monitor_node WHERE id=$1 AND user_id=$2',
+            [id, user],
+        )
         if (!node) throw new NotFoundException('Node not found')
+        const now = Date.now()
+        const relative = typeof range === 'string'
+        const end = relative ? now : Date.parse(range.to)
+        const start = relative ? now - monitorRangeSeconds(range) * 1000 : Date.parse(range.from)
+        if (end > now + 60_000) throw new BadRequestException('The end time must be in the past')
+        const seconds = (end - start) / 1000
+        const fastCadence = node.refresh_interval_ms != null && node.refresh_interval_ms <= 1000
+        const minResolution = start < now - 86_400_000 ? 60 : fastCadence ? 1 : 2
+        const automatic = historyResolutions.find((step) => step >= Math.max(minResolution, seconds / 1500)) ?? 3600
+        const cadence = keys.every((key) => key.startsWith('workload.')) ? 10 : fastCadence ? 1 : 2
+        const preset = relative ? presetResolution[seconds] : undefined
+        const effectivePreset = preset === 2 && fastCadence ? 1 : preset
+        const resolution = Math.max(cadence, effectivePreset ?? automatic)
+        const from = new Date(start)
+        const to = new Date(end)
+        type Point = { at: Date; value: number; min: number; max: number }
+        const series: Record<string, Point[]> = Object.fromEntries(keys.map((key) => [key, []]))
+        const result = { from, to, resolutionSeconds: resolution, series }
+        if (end < now - monitorRangeLimit * 1000) return result
         const { rows } = await this.database.pool.query(
             `WITH readings AS (
                 SELECT at, key, v AS total, 1 AS samples, v AS low, v AS high FROM monitor_sample
                 CROSS JOIN unnest($2::text[]) AS keys(key)
                 CROSS JOIN LATERAL (SELECT (readings->>key)::float8 AS v OFFSET 0) r
-                WHERE node_id=$1 AND at >= now()-make_interval(secs=>$3) AND r.v IS NOT NULL
+                WHERE node_id=$1 AND at >= $3 AND at <= $4 AND r.v IS NOT NULL
                 UNION ALL
                 SELECT at, key,(s->>0)::float8,(s->>1)::int,(s->>2)::float8,(s->>3)::float8 FROM monitor_minute
                 CROSS JOIN unnest($2::text[]) AS keys(key)
                 CROSS JOIN LATERAL (SELECT statistics->key AS s OFFSET 0) r
-                WHERE node_id=$1 AND at >= now()-make_interval(secs=>$3) AND r.s IS NOT NULL
+                WHERE node_id=$1 AND at >= $3 AND at <= $4::timestamptz - interval '1 minute' AND r.s IS NOT NULL
              )
-             SELECT date_bin(make_interval(secs=>$4),at,timestamptz '2000-01-01') AS at, key,
+             SELECT GREATEST(date_bin(make_interval(secs=>$5),at,timestamptz '2000-01-01'), $3::timestamptz) AS at, key,
                 SUM(total)/SUM(samples) AS value, MIN(low) AS min, MAX(high) AS max
              FROM readings GROUP BY 1,2 ORDER BY 1`,
-            [id, keys, seconds, resolution],
+            [id, keys, from, to, resolution],
         )
-        type Point = { at: Date; value: number; min: number; max: number }
-        const series: Record<string, Point[]> = Object.fromEntries(keys.map((key) => [key, []]))
         for (const { key, at, value, min, max } of rows) series[key].push({ at, value, min, max })
-        return { resolutionSeconds: resolution, series }
+        return result
     }
 }
