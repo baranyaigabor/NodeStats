@@ -14,6 +14,10 @@ pub struct Metric {
     pub unit: &'static str,
     pub value: Option<f64>,
     pub scope: &'static str,
+    #[serde(rename = "composeProject", skip_serializing_if = "Option::is_none")]
+    pub compose_project: Option<String>,
+    #[serde(rename = "composeService", skip_serializing_if = "Option::is_none")]
+    pub compose_service: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<&'static str>,
 }
@@ -26,27 +30,29 @@ impl Metric {
         value: f64,
         scope: &'static str,
     ) -> Self {
-        let label: String = label.into();
-        let mut utf16_length = 0;
-        let label = label
-            .trim()
-            .chars()
-            .take_while(|ch| {
-                utf16_length += ch.len_utf16();
-                utf16_length <= 160
-            })
-            .collect::<String>();
+        let mut label = label.into();
+        let trimmed = label.trim();
+        if trimmed.is_empty() {
+            label = "Sensor".into();
+        } else if trimmed.len() != label.len() || trimmed.len() > 160 {
+            let mut utf16_length = 0;
+            label = trimmed
+                .chars()
+                .take_while(|ch| {
+                    utf16_length += ch.len_utf16();
+                    utf16_length <= 160
+                })
+                .collect();
+        }
         Self {
             key: key.into(),
-            label: if label.is_empty() {
-                "Sensor".into()
-            } else {
-                label
-            },
+            label,
             group,
             unit,
             value: value.is_finite().then_some(value),
             scope,
+            compose_project: None,
+            compose_service: None,
             reason: None,
         }
     }
@@ -65,6 +71,8 @@ impl Metric {
             unit,
             value: None,
             scope,
+            compose_project: None,
+            compose_service: None,
             reason: Some(reason),
         }
     }
@@ -91,38 +99,70 @@ pub struct Collector {
     nets: Networks,
     temps: Components,
     last: Instant,
+    last_slow_refresh: Instant,
     extended: crate::platform::Extras,
+    discovery: Option<crate::workloads::Discovery>,
+    interval: Duration,
     workload: bool,
     #[cfg(target_os = "linux")]
     cg: crate::linux::Cgroup,
     energy: HashMap<String, (f64, Instant, f64)>,
 }
 impl Collector {
-    pub fn new(workload: bool, interactive: bool) -> Self {
+    pub fn new(workload: bool, interactive: bool, desktop: bool, interval: Duration) -> Self {
         let mut sys = System::new();
-        sys.refresh_cpu_all();
+        if workload {
+            // Capacity fallback needs the CPU count, not per-core usage or clocks.
+            sys.refresh_cpu_list(sysinfo::CpuRefreshKind::nothing());
+        } else {
+            sys.refresh_cpu_all();
+            sys.refresh_memory();
+        }
+        let discovery = (!workload).then(|| {
+            crate::workloads::Discovery::new(
+                sys.cpus().len() as f64,
+                sys.total_memory() as f64,
+                interval,
+            )
+        });
+        let now = Instant::now();
         Self {
             sys,
             disks: Disks::new_with_refreshed_list(),
             nets: Networks::new_with_refreshed_list(),
             temps: Components::new_with_refreshed_list(),
-            last: Instant::now(),
-            extended: crate::platform::Extras::new(interactive),
+            last: now,
+            last_slow_refresh: now.checked_sub(Duration::from_secs(1)).unwrap_or(now),
+            extended: crate::platform::Extras::new(interactive, desktop, interval),
+            discovery,
+            interval,
             workload,
             #[cfg(target_os = "linux")]
             cg: crate::linux::Cgroup::new(),
             energy: HashMap::new(),
         }
     }
+    pub fn set_interval(&mut self, interval: Duration) {
+        self.interval = interval;
+        self.extended.set_interval(interval);
+        if let Some(discovery) = &self.discovery {
+            discovery.set_interval(interval);
+        }
+    }
     pub fn sample(&mut self) -> Sample {
         let now = Instant::now();
         let dt = (now - self.last).as_secs_f64().max(0.001);
         self.last = now;
-        self.sys.refresh_cpu_all();
-        self.sys.refresh_memory();
+        if !self.workload {
+            self.sys.refresh_cpu_all();
+            self.sys.refresh_memory();
+        }
         self.nets.refresh(true);
-        self.disks.refresh(true);
-        self.temps.refresh(true);
+        if now.duration_since(self.last_slow_refresh) >= Duration::from_millis(250) {
+            self.disks.refresh(true);
+            self.temps.refresh(true);
+            self.last_slow_refresh = now;
+        }
         let mut m = Vec::new();
         let scope = if self.workload { "workload" } else { "host" };
         if !self.workload {
@@ -259,13 +299,27 @@ impl Collector {
                 }
             }
         }
+        let mut download = 0u64;
+        let mut upload = 0u64;
+        let mut has_network = false;
         for (name, net) in &self.nets {
+            let addresses = net.ip_networks();
+            if !matches!(name.as_str(), "lo" | "lo0")
+                && !name.to_ascii_lowercase().contains("loopback")
+                && (addresses.is_empty()
+                    || addresses.iter().any(|address| !address.addr.is_loopback()))
+            {
+                has_network = true;
+                download = download.saturating_add(net.received());
+                upload = upload.saturating_add(net.transmitted());
+            }
             if net.total_received() == 0 && net.total_transmitted() == 0 {
                 continue;
             }
+            let interface = id(name);
             for (field, bytes) in [("rx", net.received()), ("tx", net.transmitted())] {
                 m.push(Metric::new(
-                    format!("network.{}.{field}", id(name)),
+                    format!("network.{interface}.{field}"),
                     format!("{name} {field}"),
                     "network",
                     "B/s",
@@ -273,6 +327,30 @@ impl Collector {
                     scope,
                 ));
             }
+        }
+        for (key, label, bytes) in [
+            ("network.download", "Download", download),
+            ("network.upload", "Upload", upload),
+        ] {
+            m.push(if has_network {
+                Metric::new(
+                    key,
+                    label,
+                    "network",
+                    "B/s",
+                    bytes as f64 / dt,
+                    "Non-loopback interfaces",
+                )
+            } else {
+                Metric::missing(
+                    key,
+                    label,
+                    "network",
+                    "B/s",
+                    "Non-loopback interfaces",
+                    "No non-loopback network interfaces reported.",
+                )
+            });
         }
         for c in self.temps.list() {
             if let Some(value) = c
@@ -292,6 +370,8 @@ impl Collector {
         m.extend(self.extended.read());
         // Estimate session energy per sensor, without bridging outages or double-counting domains.
         let mut estimates = Vec::new();
+        let max_energy_gap =
+            (self.interval * 2 + Duration::from_secs(4)).max(Duration::from_secs(8));
         for metric in m.iter().filter(|v| v.unit == "W") {
             if let Some(watts) = metric.value {
                 let (prev, last, wh) = self
@@ -299,7 +379,7 @@ impl Collector {
                     .entry(metric.key.clone())
                     .or_insert((watts, now, 0.));
                 let elapsed = now.duration_since(*last);
-                if elapsed < Duration::from_secs(8) {
+                if elapsed < max_energy_gap {
                     *wh += (watts + *prev) * 0.5 * elapsed.as_secs_f64() / 3600.;
                 }
                 *prev = watts;
@@ -344,9 +424,35 @@ impl Collector {
         }
         let mut keys = std::collections::HashSet::new();
         m.retain(|v| keys.insert(v.key.clone()));
+        if let Some(discovery) = &self.discovery {
+            m.extend(
+                discovery
+                    .read()
+                    .into_iter()
+                    .take(4096usize.saturating_sub(m.len())),
+            );
+        }
         Sample {
             at: OffsetDateTime::now_utc(),
             metrics: m,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn collector_propagates_interval_to_energy_window_and_subsystems() {
+        let mut collector = Collector::new(true, false, false, Duration::from_secs(30));
+        assert_eq!(collector.interval, Duration::from_secs(30));
+        collector.set_interval(Duration::from_secs(45));
+        assert_eq!(collector.interval, Duration::from_secs(45));
+
+        let ping = crate::network::Ping::start("http://127.0.0.1:1", Duration::from_secs(30));
+        assert_eq!(ping.current_interval(), Duration::from_secs(30));
+        ping.set_interval(Duration::from_secs(1));
+        assert_eq!(ping.current_interval(), Duration::from_secs(1));
     }
 }

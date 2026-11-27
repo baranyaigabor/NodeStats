@@ -463,13 +463,18 @@ dependencies = [
 
 [[package]]
 name = "nodestats"
-version = "0.1.0"
+version = "0.2.5"
 dependencies = [
+ "anstream",
  "anyhow",
+ "base64 0.22.1",
  "clap",
  "dirs",
+ "flate2",
  "fs2",
+ "libc",
  "plist",
+ "ring",
  "serde",
  "serde_json",
  "sysinfo",
@@ -478,6 +483,7 @@ dependencies = [
  "ureq",
  "url",
  "wait-timeout",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

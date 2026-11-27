@@ -9,7 +9,7 @@ fn read(p: impl AsRef<Path>) -> Option<String> {
     Some(fs::read_to_string(p).ok()?.trim().to_owned())
 }
 fn value(p: impl AsRef<Path>) -> Option<f64> {
-    read(p)?.parse().ok()
+    fs::read_to_string(p).ok()?.trim().parse().ok()
 }
 fn children(path: &str) -> impl Iterator<Item = PathBuf> {
     fs::read_dir(path)
@@ -357,13 +357,13 @@ impl Cgroup {
             let mut rx = 0.;
             let mut tx = 0.;
             for field in stat.split_whitespace() {
-                if let Some((k, v)) = field.split_once('=') {
-                    if let Ok(bytes) = v.parse::<f64>() {
-                        match k {
-                            "rbytes" => rx += bytes,
-                            "wbytes" => tx += bytes,
-                            _ => {}
-                        }
+                if let Some((k, v)) = field.split_once('=')
+                    && let Ok(bytes) = v.parse::<f64>()
+                {
+                    match k {
+                        "rbytes" => rx += bytes,
+                        "wbytes" => tx += bytes,
+                        _ => {}
                     }
                 }
             }

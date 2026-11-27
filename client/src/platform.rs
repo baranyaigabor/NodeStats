@@ -2,7 +2,7 @@ use crate::metrics::Metric;
 use std::{
     io::Read,
     process::{Command, Stdio},
-    sync::{Arc, Mutex},
+    sync::{Arc, Condvar, Mutex},
     thread,
     time::{Duration, Instant},
 };
@@ -10,23 +10,34 @@ use wait_timeout::ChildExt;
 
 /// Run vendor utilities off the sampler thread and discard stalled or oversized output.
 pub fn probe(program: &str, args: &[&str]) -> Option<Vec<u8>> {
+    probe_runtime(program, args, Duration::from_secs(4), false)
+}
+
+pub(crate) fn probe_runtime(
+    program: &str,
+    args: &[&str],
+    timeout: Duration,
+    logs: bool,
+) -> Option<Vec<u8>> {
     let mut child = Command::new(program)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(if logs { Stdio::piped() } else { Stdio::null() })
         .spawn()
         .ok()?;
-    let mut pipe = child.stdout.take()?;
-    let reader = thread::spawn(move || {
-        let mut bytes = Vec::new();
-        (&mut pipe)
-            .take(4 * 1024 * 1024 + 1)
-            .read_to_end(&mut bytes)
-            .ok()?;
-        (bytes.len() <= 4 * 1024 * 1024).then_some(bytes)
-    });
-    let status = match child.wait_timeout(Duration::from_secs(4)) {
+    fn read(pipe: impl Read + Send + 'static) -> thread::JoinHandle<Option<Vec<u8>>> {
+        thread::spawn(move || {
+            let mut bytes = Vec::new();
+            pipe.take(4 * 1024 * 1024 + 1)
+                .read_to_end(&mut bytes)
+                .ok()?;
+            (bytes.len() <= 4 * 1024 * 1024).then_some(bytes)
+        })
+    }
+    let stdout = read(child.stdout.take()?);
+    let stderr = child.stderr.take().map(read);
+    let status = match child.wait_timeout(timeout) {
         Ok(Some(s)) => s,
         _ => {
             let _ = child.kill();
@@ -37,21 +48,32 @@ pub fn probe(program: &str, args: &[&str]) -> Option<Vec<u8>> {
     if !status.success() {
         return None;
     }
-    reader.join().ok()?
+    let mut result = stdout.join().ok()??;
+    if let Some(stderr) = stderr {
+        result.extend(stderr.join().ok()??);
+    }
+    Some(result)
 }
+
 type Cache = Arc<Mutex<(Instant, Vec<Metric>)>>;
+type IntervalSignal = Arc<(Mutex<Duration>, Condvar)>;
 pub struct Extras {
     cache: Cache,
+    interval: IntervalSignal,
     #[cfg(target_os = "macos")]
     power: crate::macos::Power,
 }
 impl Extras {
-    pub fn new(_interactive: bool) -> Self {
+    pub fn new(_interactive: bool, _desktop: bool, interval: Duration) -> Self {
         let cache: Cache = Arc::new(Mutex::new((Instant::now(), Vec::new())));
+        let interval_signal: IntervalSignal = Arc::new((Mutex::new(interval), Condvar::new()));
         let reader = Arc::downgrade(&cache);
+        let ticker = Arc::clone(&interval_signal);
         thread::spawn(move || {
             #[cfg(target_os = "linux")]
             let mut counters = crate::linux::EnergyCounters::default();
+            #[cfg(target_os = "macos")]
+            let mut cached_fps: Option<(Instant, Metric)> = None;
             loop {
                 if reader.strong_count() == 0 {
                     break;
@@ -60,30 +82,74 @@ impl Extras {
                 #[cfg(target_os = "linux")]
                 let mut values = crate::linux::sensors(&mut counters);
                 #[cfg(target_os = "macos")]
-                let values = crate::macos::sensors();
+                let mut values = {
+                    let target_interval = (*ticker.0.lock().unwrap())
+                        .clamp(Duration::from_millis(200), Duration::from_secs(60));
+                    let fps_cadence =
+                        target_interval.clamp(Duration::from_millis(500), Duration::from_secs(60));
+                    let mut values = crate::macos::sensors();
+                    if _desktop {
+                        let fps = match &cached_fps {
+                            Some((at, metric)) if at.elapsed() < fps_cadence => metric.clone(),
+                            _ => {
+                                let metric = crate::macos::fps_reading();
+                                cached_fps = Some((Instant::now(), metric.clone()));
+                                metric
+                            }
+                        };
+                        values.push(fps);
+                    }
+                    values
+                };
                 #[cfg(target_os = "windows")]
                 let mut values = crate::windows::sensors();
                 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
                 let mut values = Vec::new();
                 #[cfg(any(target_os = "linux", target_os = "windows"))]
                 values.extend(nvidia());
+                values.push(crate::network::buffer());
                 if let Some(cache) = reader.upgrade() {
                     *cache.lock().unwrap() = (Instant::now(), values);
                 } else {
                     break;
                 }
-                thread::sleep(Duration::from_secs(2).saturating_sub(begin.elapsed()));
+                let (lock, condvar) = &*ticker;
+                let mut guard = lock.lock().unwrap();
+                loop {
+                    if reader.strong_count() == 0 {
+                        break;
+                    }
+                    let target =
+                        (*guard).clamp(Duration::from_millis(200), Duration::from_secs(60));
+                    if begin.elapsed() >= target {
+                        break;
+                    }
+                    let wait = target.saturating_sub(begin.elapsed());
+                    if wait.is_zero() {
+                        break;
+                    }
+                    let (next, _) = condvar.wait_timeout(guard, wait).unwrap();
+                    guard = next;
+                }
             }
         });
         Self {
             cache,
+            interval: interval_signal,
             #[cfg(target_os = "macos")]
-            power: crate::macos::Power::start(_interactive),
+            power: crate::macos::Power::start(_interactive, interval),
         }
     }
+    pub fn set_interval(&self, interval: Duration) {
+        let (lock, condvar) = &*self.interval;
+        *lock.lock().unwrap() = interval;
+        condvar.notify_all();
+    }
     pub fn read(&self) -> Vec<Metric> {
+        let interval = *self.interval.0.lock().unwrap();
+        let max_age = (interval * 2).max(Duration::from_secs(12));
         let cache = self.cache.lock().unwrap();
-        let values = if cache.0.elapsed() < Duration::from_secs(12) {
+        let values = if cache.0.elapsed() < max_age {
             cache.1.clone()
         } else {
             Vec::new()
