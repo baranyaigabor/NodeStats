@@ -9,8 +9,9 @@ export type GetPublicConfig200SocialProvidersItem =
     (typeof GetPublicConfig200SocialProvidersItem)[keyof typeof GetPublicConfig200SocialProvidersItem]
 
 export const GetPublicConfig200SocialProvidersItem = {
+    apple: 'apple',
+    github: 'github',
     google: 'google',
     microsoft: 'microsoft',
-    github: 'github',
     facebook: 'facebook',
 } as const

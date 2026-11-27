@@ -4,7 +4,16 @@
  * Fullstack application API
  * OpenAPI spec version: 1.0.0
  */
+import type { IngestNodeSample201Task } from './ingestNodeSample201Task'
+import type { IngestNodeSample201WorkloadCommand } from './ingestNodeSample201WorkloadCommand'
 
 export type IngestNodeSample201 = {
     ok: true
+    /**
+     * @minimum 10
+     * @maximum 60000
+     */
+    refreshIntervalMs?: number
+    task?: IngestNodeSample201Task
+    workloadCommand?: IngestNodeSample201WorkloadCommand
 }

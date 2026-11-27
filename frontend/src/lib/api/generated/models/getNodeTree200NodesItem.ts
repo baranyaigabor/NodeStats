@@ -4,6 +4,9 @@
  * Fullstack application API
  * OpenAPI spec version: 1.0.0
  */
+import type { GetNodeTree200NodesItemReadings } from './getNodeTree200NodesItemReadings'
+import type { GetNodeTree200NodesItemUtilization } from './getNodeTree200NodesItemUtilization'
+import type { GetNodeTree200NodesItemWorkloadsItem } from './getNodeTree200NodesItemWorkloadsItem'
 
 export type GetNodeTree200NodesItem = {
     /**
@@ -52,8 +55,22 @@ export type GetNodeTree200NodesItem = {
      */
     position: number
     /**
+     * @minimum 10
+     * @maximum 60000
+     * @nullable
+     */
+    refreshIntervalMs?: number | null
+    /**
      * @nullable
      * @pattern ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|([+-](?:[01]\d|2[0-3]):[0-5]\d)))$
      */
     lastSeen: string | null
+    /**
+     * @nullable
+     * @pattern ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|([+-](?:[01]\d|2[0-3]):[0-5]\d)))$
+     */
+    sampleAt?: string | null
+    workloads?: GetNodeTree200NodesItemWorkloadsItem[]
+    utilization?: GetNodeTree200NodesItemUtilization
+    readings?: GetNodeTree200NodesItemReadings
 }

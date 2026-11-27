@@ -5,6 +5,12 @@ import {
     CheckoutSessionSchema,
     MonitorIdentitySchema,
     MonitorSampleSchema,
+    MonitorIngestResultSchema,
+    MonitorTasksSchema,
+    MonitorTaskTargetSchema,
+    WorkloadActionInputSchema,
+    WorkloadActionsSchema,
+    WorkloadTargetSchema,
     MonitorTreeSchema,
     MonitorFolderSchema,
     MonitorFolderPatchSchema,
@@ -18,11 +24,15 @@ import {
     NativeCallbackResponseSchema,
     NativeStartResponseSchema,
     NativeStartSchema,
+    NativeWebHandoffConsumeResponseSchema,
+    NativeWebHandoffConsumeSchema,
+    NativeWebHandoffResponseSchema,
     ProfileImageUploadResultSchema,
     PublicConfigSchema,
     UpdateUserProfileBodySchema,
     UserProfileSchema,
 } from '@fullstack-starter/shared'
+import { AuthService } from '@thallesp/nestjs-better-auth'
 import { z } from 'zod'
 import { AppController } from './app.controller.js'
 import { NativeAuthController } from './auth/native-auth.controller.js'
@@ -54,6 +64,7 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         StorageController,
     ],
     providers: [
+        AuthService,
         DatabaseService,
         CacheService,
         SearchService,
@@ -108,7 +119,22 @@ const monitorOperation = (
     responses: { [status]: response(output), 400: problem, 401: problem, 404: problem, 409: problem, 410: problem },
 })
 const nodeParam = { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }
-const rangeParam = { name: 'range', in: 'query', required: false, schema: schema(MonitorRangeSchema, 'input') }
+const historyRangeParams = [
+    {
+        name: 'range',
+        in: 'query',
+        required: false,
+        schema: schema(MonitorRangeSchema, 'input'),
+        description: 'Relative lookback, such as 45m or 3h. Defaults to 15m when no bounds are supplied.',
+    },
+    ...['from', 'to'].map((name) => ({
+        name,
+        in: 'query',
+        required: false,
+        schema: { type: 'string', format: 'date-time' },
+        description: 'Supply both absolute bounds together for a window of up to 30 days.',
+    })),
+]
 const operations: Record<
     string,
     {
@@ -151,12 +177,15 @@ const operations: Record<
     'post /api/monitor/samples': monitorOperation(
         'ingestNodeSample',
         'Record a telemetry sample',
-        ok,
+        MonitorIngestResultSchema,
         MonitorSampleSchema,
         [{ nodeToken: [] }],
         201,
     ),
-    'get /api/monitor/tree': monitorOperation('getNodeTree', 'Get your ordered folders and nodes', MonitorTreeSchema),
+    'get /api/monitor/tree': {
+        ...monitorOperation('getNodeTree', 'Get your ordered folders and nodes', MonitorTreeSchema),
+        parameters: [{ name: 'summary', in: 'query', required: false, schema: { type: 'string', enum: ['1'] } }],
+    },
     'post /api/monitor/folders': monitorOperation(
         'createNodeFolder',
         'Create a folder',
@@ -176,9 +205,33 @@ const operations: Record<
         'Move children to the root and delete their folder',
         ok,
     ),
+    'get /api/monitor/nodes/{id}/tasks': monitorOperation('getNodeTasks', 'Get node processes', MonitorTasksSchema),
+    'post /api/monitor/nodes/{id}/tasks/force-quit': monitorOperation(
+        'forceQuitNodeTask',
+        'Request a force quit for one process',
+        ok,
+        MonitorTaskTargetSchema,
+        undefined,
+        201,
+    ),
+    'get /api/monitor/nodes/{id}/workload-actions': {
+        ...monitorOperation('getWorkloadActions', 'Read workload control status', WorkloadActionsSchema),
+        parameters: [
+            nodeParam,
+            { name: 'target', in: 'query', required: true, schema: schema(WorkloadTargetSchema, 'input') },
+        ],
+    },
+    'post /api/monitor/nodes/{id}/workload-actions': monitorOperation(
+        'requestWorkloadAction',
+        'Request one workload action',
+        ok,
+        WorkloadActionInputSchema,
+        undefined,
+        201,
+    ),
     'patch /api/monitor/nodes/{id}': monitorOperation(
         'updateNode',
-        'Rename, move or reorder a node',
+        'Rename, move, reorder, or change the refresh rate of a node',
         ok,
         MonitorNodePatchSchema,
     ),
@@ -196,7 +249,7 @@ const operations: Record<
         ...monitorOperation('getNodeHistory', 'Read one time series', MonitorHistorySchema),
         parameters: [
             nodeParam,
-            rangeParam,
+            ...historyRangeParams,
             { name: 'key', in: 'query', required: false, schema: { type: 'string', default: 'cpu.usage' } },
         ],
     },
@@ -204,7 +257,7 @@ const operations: Record<
         ...monitorOperation('getNodeSeries', 'Read synchronized time series', MonitorSeriesSchema),
         parameters: [
             nodeParam,
-            rangeParam,
+            ...historyRangeParams,
             {
                 name: 'keys',
                 in: 'query',
@@ -339,6 +392,20 @@ const operations: Record<
             ...json(z.object({ flow: z.string(), token: z.string() }), 'input'),
         },
         responses: { 201: response(NativeCallbackResponseSchema), 400: problem },
+    },
+    'post /api/native-auth/web-handoff': {
+        operationId: 'createNativeWebHandoff',
+        tags: ['native-auth'],
+        summary: 'Create a single-use desktop-to-web sign-in handoff',
+        security: [{ nativeToken: [] }],
+        responses: { 201: response(NativeWebHandoffResponseSchema), 400: problem, 401: problem },
+    },
+    'post /api/native-auth/web-handoff/consume': {
+        operationId: 'consumeNativeWebHandoff',
+        tags: ['native-auth'],
+        summary: 'Exchange a desktop-to-web handoff code for a browser session',
+        requestBody: { required: true, ...json(NativeWebHandoffConsumeSchema, 'input') },
+        responses: { 201: response(NativeWebHandoffConsumeResponseSchema), 400: problem },
     },
     'get /api/files/images/profile-images/{userId}/{filename}': {
         operationId: 'getLocalProfileImage',

@@ -31,4 +31,14 @@ export type IngestNodeSampleBodyMetricsItem = {
     reason?: string
     /** @maxLength 256 */
     scope?: string
+    /**
+     * @minLength 1
+     * @maxLength 160
+     */
+    composeProject?: string
+    /**
+     * @minLength 1
+     * @maxLength 160
+     */
+    composeService?: string
 }

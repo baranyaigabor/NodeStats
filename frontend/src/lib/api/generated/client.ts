@@ -9,14 +9,19 @@ import type {
     ApproveNodePairingBody,
     AuthorizeNativeAuth201,
     AuthorizeNativeAuthBody,
+    ConsumeNativeWebHandoff201,
+    ConsumeNativeWebHandoffBody,
     CreateCheckoutSession201,
     CreateCheckoutSessionBody,
+    CreateNativeWebHandoff201,
     CreateNodeFolder201,
     CreateNodeFolderBody,
     DeleteNode200,
     DeleteNodeFolder200,
     ExchangeNativeAuth201,
     ExchangeNativeAuthBody,
+    ForceQuitNodeTask201,
+    ForceQuitNodeTaskBody,
     GetCurrentUserProfile200,
     GetHealth200,
     GetLiveNode200,
@@ -25,14 +30,20 @@ import type {
     GetNodeHistoryParams,
     GetNodeSeries200,
     GetNodeSeriesParams,
+    GetNodeTasks200,
     GetNodeTree200,
+    GetNodeTreeParams,
     GetPublicConfig200,
+    GetWorkloadActions200,
+    GetWorkloadActionsParams,
     HandleStripeWebhook201,
     HandleStripeWebhookBody,
     IngestNodeSample201,
     IngestNodeSampleBody,
     PollNodePairing201,
     PollNodePairingBody,
+    RequestWorkloadAction201,
+    RequestWorkloadActionBody,
     ResetNativeAuth201,
     ResetNativeAuthBody,
     StartNativeAuth201,
@@ -226,6 +237,55 @@ export const resetNativeAuth = async (
     })
 }
 
+export const getCreateNativeWebHandoffUrl = () => {
+    return `/api/native-auth/web-handoff`
+}
+
+/**
+ * @summary Create a single-use desktop-to-web sign-in handoff
+ */
+export const createNativeWebHandoff = async (
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<CreateNativeWebHandoff201> => {
+    return generatedApiRequest<CreateNativeWebHandoff201>(getCreateNativeWebHandoffUrl(), {
+        ...options,
+        method: 'POST',
+    })
+}
+
+export const getConsumeNativeWebHandoffUrl = () => {
+    return `/api/native-auth/web-handoff/consume`
+}
+
+/**
+ * @summary Exchange a desktop-to-web handoff code for a browser session
+ */
+export const consumeNativeWebHandoff = async (
+    consumeNativeWebHandoffBody: ConsumeNativeWebHandoffBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<ConsumeNativeWebHandoff201> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<ConsumeNativeWebHandoff201>(getConsumeNativeWebHandoffUrl(), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(consumeNativeWebHandoffBody),
+    })
+}
+
 export const getGetCurrentUserProfileUrl = () => {
     return `/api/users/me`
 }
@@ -407,15 +467,28 @@ export const ingestNodeSample = async (
     })
 }
 
-export const getGetNodeTreeUrl = () => {
-    return `/api/monitor/tree`
+export const getGetNodeTreeUrl = (params?: GetNodeTreeParams) => {
+    const normalizedParams = new URLSearchParams()
+
+    Object.entries(params || {}).forEach(([key, value]) => {
+        if (value !== undefined) {
+            normalizedParams.append(key, value === null ? 'null' : String(value))
+        }
+    })
+
+    const stringifiedParams = normalizedParams.toString()
+
+    return stringifiedParams.length > 0 ? `/api/monitor/tree?${stringifiedParams}` : `/api/monitor/tree`
 }
 
 /**
  * @summary Get your ordered folders and nodes
  */
-export const getNodeTree = async (options?: Parameters<typeof generatedApiRequest>[1]): Promise<GetNodeTree200> => {
-    return generatedApiRequest<GetNodeTree200>(getGetNodeTreeUrl(), {
+export const getNodeTree = async (
+    params?: GetNodeTreeParams,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetNodeTree200> => {
+    return generatedApiRequest<GetNodeTree200>(getGetNodeTreeUrl(params), {
         ...options,
         method: 'GET',
     })
@@ -510,7 +583,7 @@ export const getUpdateNodeUrl = (id: string) => {
 }
 
 /**
- * @summary Rename, move or reorder a node
+ * @summary Rename, move, reorder, or change the refresh rate of a node
  */
 export const updateNode = async (
     id: string,
@@ -553,6 +626,121 @@ export const deleteNode = async (
     return generatedApiRequest<DeleteNode200>(getDeleteNodeUrl(id), {
         ...options,
         method: 'DELETE',
+    })
+}
+
+export const getGetNodeTasksUrl = (id: string) => {
+    return `/api/monitor/nodes/${id}/tasks`
+}
+
+/**
+ * @summary Get node processes
+ */
+export const getNodeTasks = async (
+    id: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetNodeTasks200> => {
+    return generatedApiRequest<GetNodeTasks200>(getGetNodeTasksUrl(id), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getForceQuitNodeTaskUrl = (id: string) => {
+    return `/api/monitor/nodes/${id}/tasks/force-quit`
+}
+
+/**
+ * @summary Request a force quit for one process
+ */
+export const forceQuitNodeTask = async (
+    id: string,
+    forceQuitNodeTaskBody: ForceQuitNodeTaskBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<ForceQuitNodeTask201> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<ForceQuitNodeTask201>(getForceQuitNodeTaskUrl(id), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(forceQuitNodeTaskBody),
+    })
+}
+
+export const getGetWorkloadActionsUrl = (id: string, params: GetWorkloadActionsParams) => {
+    const normalizedParams = new URLSearchParams()
+
+    Object.entries(params || {}).forEach(([key, value]) => {
+        if (value !== undefined) {
+            normalizedParams.append(key, value === null ? 'null' : String(value))
+        }
+    })
+
+    const stringifiedParams = normalizedParams.toString()
+
+    return stringifiedParams.length > 0
+        ? `/api/monitor/nodes/${id}/workload-actions?${stringifiedParams}`
+        : `/api/monitor/nodes/${id}/workload-actions`
+}
+
+/**
+ * @summary Read workload control status
+ */
+export const getWorkloadActions = async (
+    id: string,
+    params: GetWorkloadActionsParams,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetWorkloadActions200> => {
+    return generatedApiRequest<GetWorkloadActions200>(getGetWorkloadActionsUrl(id, params), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getRequestWorkloadActionUrl = (id: string) => {
+    return `/api/monitor/nodes/${id}/workload-actions`
+}
+
+/**
+ * @summary Request one workload action
+ */
+export const requestWorkloadAction = async (
+    id: string,
+    requestWorkloadActionBody: RequestWorkloadActionBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<RequestWorkloadAction201> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<RequestWorkloadAction201>(getRequestWorkloadActionUrl(id), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(requestWorkloadActionBody),
     })
 }
 

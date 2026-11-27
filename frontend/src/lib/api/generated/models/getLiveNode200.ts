@@ -13,4 +13,10 @@ export type GetLiveNode200 = {
      */
     at: string | null
     metrics: GetLiveNode200MetricsItem[]
+    /**
+     * @minimum 10
+     * @maximum 60000
+     * @nullable
+     */
+    refreshIntervalMs?: number | null
 }

@@ -4,10 +4,21 @@
  * Fullstack application API
  * OpenAPI spec version: 1.0.0
  */
-import type { GetNodeSeriesRange } from './getNodeSeriesRange'
 
 export type GetNodeSeriesParams = {
-    range?: GetNodeSeriesRange
+    /**
+     * Relative lookback, such as 45m or 3h. Defaults to 15m when no bounds are supplied.
+     * @pattern ^([1-9]\d{0,6})([smhdw])$
+     */
+    range?: string
+    /**
+     * Supply both absolute bounds together for a window of up to 30 days.
+     */
+    from?: string
+    /**
+     * Supply both absolute bounds together for a window of up to 30 days.
+     */
+    to?: string
     /**
      * Comma-separated metric keys (up to 24).
      */
