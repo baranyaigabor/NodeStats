@@ -1,9 +1,5 @@
-import Navbar from '@/components/layout/Navbar'
+import MainShell from '@/components/layout/MainShell'
+
 export default function MainLayout({ children }: { children: React.ReactNode }) {
-    return (
-        <>
-            <Navbar />
-            <main>{children}</main>
-        </>
-    )
+    return <MainShell>{children}</MainShell>
 }

@@ -1,0 +1,29 @@
+'use client'
+
+import { useEffect } from 'react'
+import { usePathname, useRouter } from 'next/navigation'
+import Navbar from '@/components/layout/Navbar'
+import { isDesktop } from '@/lib/native/platform'
+import { useSession } from '@/lib/use-session'
+
+/** Signed-in application chrome shared by the workspace and account pages. */
+export default function MainShell({ children }: { children: React.ReactNode }) {
+    const { data: session, isPending } = useSession()
+    const router = useRouter()
+    const pathname = usePathname()
+    const requiresLogin = !isDesktop || pathname.replace(/\/$/, '') === '/profile'
+    const signedIn = Boolean(session?.user)
+
+    useEffect(() => {
+        if (!isPending && requiresLogin && !signedIn) router.replace('/login')
+    }, [isPending, requiresLogin, signedIn, router])
+
+    if (requiresLogin && (isPending || !signedIn)) return null
+
+    return (
+        <>
+            <Navbar />
+            <main>{children}</main>
+        </>
+    )
+}
