@@ -1,0 +1,1 @@
+ALTER TABLE "monitor_node" ADD COLUMN "refresh_interval_ms" integer;

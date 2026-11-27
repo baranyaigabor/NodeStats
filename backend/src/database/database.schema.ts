@@ -49,11 +49,28 @@ export const user = pgTable('user', {
     name: text('name').notNull(),
     email: text('email').notNull().unique(),
     emailVerified: boolean('email_verified').default(false).notNull(),
+    twoFactorEnabled: boolean('two_factor_enabled').default(true).notNull(),
     role: text('role').default('user').notNull(),
     profileImage: text('profile_image'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
 })
+
+export const twoFactor = pgTable(
+    'two_factor',
+    {
+        id: text('id').primaryKey(),
+        userId: text('user_id')
+            .notNull()
+            .references(() => user.id, { onDelete: 'cascade' }),
+        secret: text('secret').notNull(),
+        backupCodes: text('backup_codes').notNull(),
+        verified: boolean('verified').default(true),
+        failedVerificationCount: integer('failed_verification_count').default(0),
+        lockedUntil: timestamp('locked_until', { withTimezone: true }),
+    },
+    (table) => [index('two_factor_user_idx').on(table.userId)],
+)
 
 export const billingCustomer = pgTable('billing_customer', {
     userId: text('user_id')
@@ -110,10 +127,12 @@ export const monitorNode = pgTable(
         osVersion: text('os_version'),
         folderId: uuid('folder_id').references(() => monitorFolder.id, { onDelete: 'set null' }),
         position: integer('position').notNull().default(0),
+        refreshIntervalMs: integer('refresh_interval_ms'),
         tokenHash: text('token_hash').unique().notNull(),
         lastSeen: timestamp('last_seen', { withTimezone: true }),
         sampleAt: timestamp('sample_at', { withTimezone: true }),
         metrics: jsonb('metrics').notNull().default([]),
+        taskState: jsonb('task_state'),
     },
     (table) => [index('monitor_node_owner_idx').on(table.userId)],
 )
