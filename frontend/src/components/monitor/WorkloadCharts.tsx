@@ -1,0 +1,1131 @@
+'use client'
+
+import { useEffect, useMemo, useState } from 'react'
+import {
+    Area,
+    AreaChart,
+    Bar,
+    BarChart,
+    CartesianGrid,
+    Cell,
+    ResponsiveContainer,
+    Tooltip,
+    XAxis,
+    YAxis,
+} from 'recharts'
+import { LuCheck, LuFolderPlus, LuLayers, LuPencil, LuPlus, LuTrash2, LuX } from 'react-icons/lu'
+import {
+    MONITOR_REFRESH_DEFAULT_MS,
+    MONITOR_REFRESH_LOCAL_DEFAULT_MS,
+    type MonitorHistoryRange,
+    type MonitorSeries,
+} from '@fullstack-starter/shared'
+import { desktopPlatform } from '@/lib/native/desktop'
+import { clock, colors, fmt, monitor, type Reading, type Sample } from './data'
+import ChartZoom, { type ChartTimeZoom } from './ChartZoom'
+import { appendLiveSamplePoint, type LiveSamplePoint } from './Timeline'
+import { isMovingRange, timeRangeBounds } from './timeRange'
+import type { WorkloadTarget } from './workload-hierarchy'
+
+export const WORKLOAD_SERIES_PALETTE = [
+    '#ff8248',
+    '#63e0a2',
+    '#8bbbe9',
+    '#f5c451',
+    '#b8a8ef',
+    '#ef6f8e',
+    '#57d9d4',
+    '#f29c6b',
+    '#9ad96c',
+    '#c69ef5',
+    '#6fa8ff',
+    '#f082ac',
+    '#e3d078',
+    '#7ad4b5',
+    '#d99373',
+    '#8296f5',
+] as const
+
+export type WorkloadChildEntry = {
+    id: string
+    label: string
+    item: WorkloadTarget
+}
+
+export type CustomWorkloadGroup = {
+    id: string
+    name: string
+    color: string
+    memberIds: string[]
+}
+
+const GROUPS_STORAGE_PREFIX = 'nodestats:workload-groups:'
+
+export function workloadGroupsStorageKey(nodeId: string, enclosingId: string) {
+    return `${GROUPS_STORAGE_PREFIX}${nodeId}:${enclosingId}`
+}
+
+export function readCustomWorkloadGroups(storageKey: string): CustomWorkloadGroup[] {
+    if (typeof window === 'undefined') return []
+    try {
+        const raw = window.localStorage.getItem(storageKey)
+        if (!raw) return []
+        const parsed = JSON.parse(raw)
+        if (!Array.isArray(parsed)) return []
+        return parsed
+            .filter(
+                (item): item is CustomWorkloadGroup =>
+                    Boolean(item) &&
+                    typeof item.id === 'string' &&
+                    typeof item.name === 'string' &&
+                    typeof item.color === 'string' &&
+                    Array.isArray(item.memberIds),
+            )
+            .map((item) => ({
+                id: item.id,
+                name: item.name.slice(0, 64),
+                color: item.color,
+                memberIds: item.memberIds.filter((id): id is string => typeof id === 'string'),
+            }))
+    } catch {
+        return []
+    }
+}
+
+export function saveCustomWorkloadGroups(storageKey: string, groups: CustomWorkloadGroup[]) {
+    if (typeof window === 'undefined') return
+    try {
+        window.localStorage.setItem(storageKey, JSON.stringify(groups))
+    } catch {
+        // Ignore storage quota errors.
+    }
+}
+
+export type SeriesDescriptor = {
+    id: string
+    label: string
+    color: string
+    last: number
+}
+
+export type ChartRow = {
+    at: string
+    t: number
+    [seriesId: string]: string | number | null
+}
+
+function formatCpuPercent(cores: number | null | undefined) {
+    if (cores == null || !Number.isFinite(cores)) return '—'
+    const pct = cores * 100
+    if (pct >= 100) return `${Math.round(pct)}%`
+    if (pct >= 10) return `${pct.toFixed(1)}%`
+    return `${pct.toFixed(2)}%`
+}
+
+function formatMemoryValue(bytes: number | null | undefined) {
+    if (bytes == null || !Number.isFinite(bytes)) return '—'
+    return fmt(bytes, 'B')
+}
+
+export function buildGroupedSeries(
+    rows: readonly ChartRow[],
+    children: readonly WorkloadChildEntry[],
+    groups: readonly CustomWorkloadGroup[],
+    includeOthers: boolean,
+): { series: SeriesDescriptor[]; rows: ChartRow[] } {
+    const groupedIds = new Set<string>()
+    const defs: { id: string; label: string; color: string; members: string[] }[] = groups.map((group) => {
+        for (const id of group.memberIds) groupedIds.add(id)
+        return {
+            id: `group:${group.id}`,
+            label: group.name,
+            color: group.color,
+            members: group.memberIds,
+        }
+    })
+    if (includeOthers) {
+        const remaining = children.filter((child) => !groupedIds.has(child.id)).map((child) => child.id)
+        if (remaining.length > 0) {
+            defs.push({
+                id: 'group:__others__',
+                label: 'Others',
+                color: '#f5c451',
+                members: remaining,
+            })
+        }
+    }
+    const lastById = new Map<string, number>()
+    const groupedRows: ChartRow[] = rows.map((row) => {
+        const next: ChartRow = { at: row.at, t: row.t }
+        for (const def of defs) {
+            let sum = 0
+            let hasAny = false
+            for (const memberId of def.members) {
+                const value = row[memberId]
+                if (typeof value === 'number' && Number.isFinite(value)) {
+                    sum += value
+                    hasAny = true
+                }
+            }
+            next[def.id] = hasAny ? sum : null
+            if (hasAny) lastById.set(def.id, sum)
+        }
+        return next
+    })
+    const series: SeriesDescriptor[] = defs
+        .map((def) => ({
+            id: def.id,
+            label: def.label,
+            color: def.color,
+            last: lastById.get(def.id) ?? 0,
+        }))
+        .sort((a, b) => b.last - a.last)
+    return { series, rows: groupedRows }
+}
+
+function seriesColor(index: number) {
+    return WORKLOAD_SERIES_PALETTE[index % WORKLOAD_SERIES_PALETTE.length]!
+}
+
+function GrafanaLegendPanel({
+    title,
+    subtitle,
+    mode,
+    onModeChange,
+    series,
+    rows,
+    formatValue,
+    formatAxis,
+    dayAxis,
+    zoom,
+    headerAction,
+}: {
+    title: string
+    subtitle?: string
+    mode: 'stacked' | 'individual'
+    onModeChange?: (mode: 'stacked' | 'individual') => void
+    series: SeriesDescriptor[]
+    rows: ChartRow[]
+    formatValue: (value: number | null | undefined) => string
+    formatAxis: (value: number) => string
+    dayAxis: boolean
+    zoom: { start: number; end: number; rangeKey: string; onZoom: ChartTimeZoom }
+    headerAction?: React.ReactNode
+}) {
+    const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set())
+    const visibleSeries = useMemo(() => series.filter((s) => !hidden.has(s.id)), [series, hidden])
+
+    const toggleSeries = (id: string) => {
+        setHidden((previous) => {
+            const next = new Set(previous)
+            if (next.has(id)) next.delete(id)
+            else next.add(id)
+            return next
+        })
+    }
+
+    const allChecked = visibleSeries.length === series.length && series.length > 0
+    const hasData = rows.length > 0 && visibleSeries.length > 0
+    const { start, end, onZoom, rangeKey } = zoom
+
+    return (
+        <section className='rounded-xl border border-[#2a2c34] bg-[#141519] overflow-hidden'>
+            <div className='flex flex-wrap items-center justify-between gap-2 border-b border-[#23252c] bg-[#18191f] px-4 py-2.5'>
+                <div className='min-w-0'>
+                    <h3 className='text-[13px] font-medium text-foreground'>{title}</h3>
+                    {subtitle && <p className='text-[11px] text-muted-foreground'>{subtitle}</p>}
+                </div>
+                <div className='flex flex-wrap items-center gap-2'>
+                    {onModeChange && (
+                        <div className='inline-flex rounded-md border border-[#2f313a] bg-[#121317] p-0.5 text-[11px]'>
+                            <button
+                                type='button'
+                                aria-pressed={mode === 'stacked'}
+                                onClick={() => onModeChange('stacked')}
+                                className={`rounded px-2 py-0.5 font-medium transition-colors ${
+                                    mode === 'stacked'
+                                        ? 'bg-primary/15 text-primary'
+                                        : 'text-muted-foreground hover:text-foreground'
+                                }`}
+                            >
+                                Stacked
+                            </button>
+                            <button
+                                type='button'
+                                aria-pressed={mode === 'individual'}
+                                onClick={() => onModeChange('individual')}
+                                className={`rounded px-2 py-0.5 font-medium transition-colors ${
+                                    mode === 'individual'
+                                        ? 'bg-primary/15 text-primary'
+                                        : 'text-muted-foreground hover:text-foreground'
+                                }`}
+                            >
+                                Individual
+                            </button>
+                        </div>
+                    )}
+                    {headerAction}
+                </div>
+            </div>
+
+            <div className='grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_270px]'>
+                <div className='grid h-[240px] min-w-0 grid-rows-[minmax(0,1fr)_auto] gap-1 p-3 pr-2'>
+                    {hasData ? (
+                        <ResponsiveContainer width='100%' height='100%'>
+                            <AreaChart data={rows} margin={{ top: 8, right: 12, left: 4, bottom: 0 }}>
+                                <CartesianGrid stroke='#24262f' strokeDasharray='3 3' vertical={false} />
+                                <XAxis
+                                    dataKey='t'
+                                    type='number'
+                                    scale='time'
+                                    domain={[start, end]}
+                                    allowDataOverflow
+                                    tickFormatter={(value: number) => clock(new Date(value).toISOString(), dayAxis)}
+                                    tick={{ fill: '#8e9099', fontSize: 10.5, fontFamily: 'var(--mono)' }}
+                                    axisLine={{ stroke: '#2a2c34' }}
+                                    tickLine={false}
+                                    minTickGap={42}
+                                />
+                                <YAxis
+                                    tickFormatter={formatAxis}
+                                    tick={{ fill: '#8e9099', fontSize: 10.5, fontFamily: 'var(--mono)' }}
+                                    axisLine={false}
+                                    tickLine={false}
+                                    width={64}
+                                />
+                                <Tooltip
+                                    content={({ active, payload, label }) => {
+                                        if (!active || !payload?.length) return null
+                                        const items = [...payload]
+                                            .filter((entry) => typeof entry.value === 'number')
+                                            .sort((a, b) => Number(b.value ?? 0) - Number(a.value ?? 0))
+                                            .slice(0, 10)
+                                        if (!items.length) return null
+                                        return (
+                                            <div className='rounded-lg border border-[#343640] bg-[#16171d]/95 px-3 py-2 text-xs shadow-xl backdrop-blur'>
+                                                <div className='mb-1.5 border-b border-[#282a33] pb-1 font-mono text-[10.5px] text-muted-foreground'>
+                                                    {typeof label === 'number' &&
+                                                        clock(new Date(label).toISOString(), dayAxis)}
+                                                </div>
+                                                <div className='grid gap-1'>
+                                                    {items.map((entry) => (
+                                                        <div
+                                                            key={String(entry.dataKey)}
+                                                            className='flex items-center justify-between gap-4'
+                                                        >
+                                                            <span className='flex min-w-0 items-center gap-1.5 text-foreground'>
+                                                                <span
+                                                                    className='inline-block h-1.5 w-3 shrink-0 rounded-full'
+                                                                    style={{ backgroundColor: String(entry.color) }}
+                                                                />
+                                                                <span className='max-w-[165px] truncate'>
+                                                                    {String(entry.name)}
+                                                                </span>
+                                                            </span>
+                                                            <span className='font-mono tabular-nums text-foreground'>
+                                                                {formatValue(Number(entry.value))}
+                                                            </span>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        )
+                                    }}
+                                />
+                                {visibleSeries.map((s) => (
+                                    <Area
+                                        key={s.id}
+                                        type='monotone'
+                                        dataKey={s.id}
+                                        name={s.label}
+                                        stackId={mode === 'stacked' ? 'stack' : undefined}
+                                        stroke={s.color}
+                                        strokeWidth={1.5}
+                                        fill={s.color}
+                                        fillOpacity={mode === 'stacked' ? 0.42 : 0.16}
+                                        isAnimationActive={false}
+                                        connectNulls
+                                    />
+                                ))}
+                                <ChartZoom key={rangeKey} start={start} end={end} onZoom={onZoom} />
+                            </AreaChart>
+                        </ResponsiveContainer>
+                    ) : (
+                        <div className='flex h-full items-center justify-center text-xs text-muted-foreground'>
+                            {series.length === 0
+                                ? 'No series configured for this panel.'
+                                : visibleSeries.length === 0
+                                  ? 'Select at least one series on the right to display.'
+                                  : 'Waiting for child workload samples…'}
+                        </div>
+                    )}
+                    {hasData && (
+                        <p className='px-2 text-[11px] text-muted-foreground'>Click two points or drag to zoom</p>
+                    )}
+                </div>
+
+                <div className='flex max-h-[240px] flex-col border-t border-[#23252c] bg-[#121317] lg:border-t-0 lg:border-l'>
+                    <div className='flex items-center justify-between border-b border-[#23252c] px-3 py-1.5 font-mono text-[10.5px] text-muted-foreground'>
+                        <button
+                            type='button'
+                            className='inline-flex items-center gap-1.5 hover:text-foreground'
+                            onClick={() => setHidden(allChecked ? new Set(series.map((s) => s.id)) : new Set())}
+                        >
+                            <span
+                                className={`inline-flex size-3.5 items-center justify-center rounded border ${
+                                    allChecked
+                                        ? 'border-primary bg-primary text-primary-foreground'
+                                        : 'border-[#444652] bg-transparent'
+                                }`}
+                                aria-hidden='true'
+                            >
+                                {allChecked && <LuCheck className='size-2.5' />}
+                            </span>
+                            <span>Name</span>
+                        </button>
+                        <span>Last</span>
+                    </div>
+                    <div className='flex-1 overflow-y-auto px-1.5 py-1'>
+                        {series.map((s) => {
+                            const checked = !hidden.has(s.id)
+                            return (
+                                <button
+                                    key={s.id}
+                                    type='button'
+                                    aria-pressed={checked}
+                                    onClick={() => toggleSeries(s.id)}
+                                    className={`flex w-full items-center justify-between gap-2 rounded px-1.5 py-1 text-left text-[11.5px] transition-colors hover:bg-[#1c1e26] ${
+                                        checked ? 'text-foreground' : 'text-muted-foreground/45'
+                                    }`}
+                                >
+                                    <span className='flex min-w-0 items-center gap-1.5'>
+                                        <span
+                                            className={`inline-flex size-3.5 shrink-0 items-center justify-center rounded border ${
+                                                checked
+                                                    ? 'border-primary/80 bg-primary/20 text-primary'
+                                                    : 'border-[#3a3c46] bg-transparent'
+                                            }`}
+                                            aria-hidden='true'
+                                        >
+                                            {checked && <LuCheck className='size-2.5' />}
+                                        </span>
+                                        <span
+                                            className='inline-block h-1 w-2.5 shrink-0 rounded-full'
+                                            style={{ backgroundColor: s.color, opacity: checked ? 1 : 0.35 }}
+                                        />
+                                        <span className='truncate' title={s.label}>
+                                            {s.label}
+                                        </span>
+                                    </span>
+                                    <span className='shrink-0 font-mono text-[11px] tabular-nums'>
+                                        {formatValue(s.last)}
+                                    </span>
+                                </button>
+                            )
+                        })}
+                    </div>
+                </div>
+            </div>
+        </section>
+    )
+}
+
+export default function WorkloadCharts({
+    nodeId,
+    enclosingId,
+    enclosingName,
+    local,
+    directChildren,
+    leafChildren,
+    metrics,
+    refreshIntervalMs,
+    liveSample,
+    range,
+    onZoom,
+}: {
+    nodeId: string
+    enclosingId: string
+    enclosingName: string
+    local: boolean
+    directChildren: WorkloadChildEntry[]
+    leafChildren: WorkloadChildEntry[]
+    metrics: Reading[]
+    refreshIntervalMs?: number
+    liveSample?: Sample | null
+    range: MonitorHistoryRange
+    onZoom: ChartTimeZoom
+}) {
+    const canToggleLeaves =
+        leafChildren.length > 0 &&
+        (leafChildren.length !== directChildren.length ||
+            leafChildren.some((leaf, idx) => leaf.id !== directChildren[idx]?.id))
+
+    const [scopeMode, setScopeMode] = useState<'direct' | 'leaves'>('direct')
+    const activeChildren = scopeMode === 'leaves' && canToggleLeaves ? leafChildren : directChildren
+
+    const [cpuMode, setCpuMode] = useState<'stacked' | 'individual'>('stacked')
+    const [memStackMode, setMemStackMode] = useState<'stacked' | 'individual'>('stacked')
+    const [barMetric, setBarMetric] = useState<'cpu' | 'memory'>('cpu')
+    const [barZoom, setBarZoom] = useState<[number, number]>()
+
+    const storageKey = workloadGroupsStorageKey(nodeId, enclosingId)
+    const [customGroups, setCustomGroups] = useState<CustomWorkloadGroup[]>(() => readCustomWorkloadGroups(storageKey))
+    const [includeOthers, setIncludeOthers] = useState(true)
+    const [customMetric, setCustomMetric] = useState<'memory' | 'cpu'>('memory')
+    const [customChartMode, setCustomChartMode] = useState<'stacked' | 'individual'>('stacked')
+
+    // Group editor form state
+    const [editingGroupId, setEditingGroupId] = useState<string | 'new' | null>(null)
+    const [draftName, setDraftName] = useState('')
+    const [draftColor, setDraftColor] = useState<string>(WORKLOAD_SERIES_PALETTE[0])
+    const [draftMembers, setDraftMembers] = useState<string[]>([])
+
+    const [historyMap, setHistoryMap] = useState<Record<string, MonitorSeries['series'][string]>>({})
+    const [livePoints, setLivePoints] = useState<LiveSamplePoint[]>([])
+
+    const effectiveMs = refreshIntervalMs ?? (local ? MONITOR_REFRESH_LOCAL_DEFAULT_MS : MONITOR_REFRESH_DEFAULT_MS)
+    const moving = isMovingRange(range)
+    const rangeKey = typeof range === 'string' ? range : `${range.from}/${range.to}`
+
+    const childIdsKey = useMemo(
+        () => [...new Set([...directChildren.map((c) => c.id), ...leafChildren.map((c) => c.id)])].sort().join(','),
+        [directChildren, leafChildren],
+    )
+
+    useEffect(() => {
+        if (!liveSample?.at) return
+        setLivePoints((previous) => appendLiveSamplePoint(previous, liveSample, 600))
+    }, [liveSample])
+
+    useEffect(() => {
+        const ids = childIdsKey ? childIdsKey.split(',').slice(0, 40) : []
+        if (!ids.length) return
+        const allKeys = ids.flatMap((id) => [`${id}.cpu.used`, `${id}.memory.used`])
+        const controller = new AbortController()
+        let timeout: ReturnType<typeof setTimeout>
+
+        async function fetchAll() {
+            try {
+                const chunks: string[][] = []
+                for (let i = 0; i < allKeys.length; i += 40) {
+                    chunks.push(allKeys.slice(i, i + 40))
+                }
+                const { start, end } = timeRangeBounds(range)
+                if (end <= start) return
+                const results = await Promise.all(
+                    chunks.map((chunk) => {
+                        if (local) {
+                            return desktopPlatform()!.localSeries(start, end, chunk, typeof range === 'string')
+                        }
+                        const query =
+                            typeof range === 'string'
+                                ? new URLSearchParams({ range, keys: chunk.join(',') })
+                                : new URLSearchParams({
+                                      from: new Date(start).toISOString(),
+                                      to: new Date(end).toISOString(),
+                                      keys: chunk.join(','),
+                                  })
+                        return monitor<MonitorSeries>(
+                            '/nodes/' + nodeId + '/history/batch?' + query,
+                            'GET',
+                            undefined,
+                            controller.signal,
+                        )
+                    }),
+                )
+                if (controller.signal.aborted) return
+                const merged: Record<string, MonitorSeries['series'][string]> = {}
+                for (const res of results) {
+                    if (res?.series) Object.assign(merged, res.series)
+                }
+                setHistoryMap(merged)
+            } catch {
+                // Keep previous history on transient errors.
+            } finally {
+                if (!controller.signal.aborted && moving) {
+                    timeout = setTimeout(fetchAll, Math.max(2000, effectiveMs * 2))
+                }
+            }
+        }
+
+        void fetchAll()
+        return () => {
+            controller.abort()
+            clearTimeout(timeout)
+        }
+    }, [childIdsKey, effectiveMs, local, moving, nodeId, range, rangeKey])
+
+    const byKey = useMemo(() => new Map(metrics.map((m) => [m.key, m.value])), [metrics])
+
+    const { bounds, cpuSeries, cpuRows, memSeries, memRows } = useMemo(() => {
+        const bounds = timeRangeBounds(range)
+        const buildForResource = (suffix: '.cpu.used' | '.memory.used') => {
+            const byTime = new Map<number, ChartRow>()
+            const lastByChild = new Map<string, number>()
+
+            for (const child of activeChildren) {
+                const key = `${child.id}${suffix}`
+                const hist = historyMap[key] ?? []
+                for (const pt of hist) {
+                    const t = Date.parse(pt.at)
+                    if (!Number.isFinite(t) || t < bounds.start || t > bounds.end) continue
+                    let row = byTime.get(t)
+                    if (!row) {
+                        row = { at: pt.at, t }
+                        byTime.set(t, row)
+                    }
+                    if (pt.value != null && Number.isFinite(pt.value)) {
+                        row[child.id] = pt.value
+                        lastByChild.set(child.id, pt.value)
+                    }
+                }
+            }
+
+            if (moving) {
+                for (const lp of livePoints) {
+                    if (lp.t < bounds.start || lp.t > bounds.end) continue
+                    let row = byTime.get(lp.t)
+                    if (!row) {
+                        row = { at: lp.at, t: lp.t }
+                        byTime.set(lp.t, row)
+                    }
+                    for (const child of activeChildren) {
+                        const val = lp.values[`${child.id}${suffix}`]
+                        if (val != null && Number.isFinite(val)) {
+                            row[child.id] = val
+                            lastByChild.set(child.id, val)
+                        }
+                    }
+                }
+            }
+
+            // Fallback to live snapshot if history hasn't accumulated yet
+            for (const child of activeChildren) {
+                const liveVal = byKey.get(`${child.id}${suffix}`)
+                if (liveVal != null && Number.isFinite(liveVal)) {
+                    lastByChild.set(child.id, liveVal)
+                }
+            }
+
+            const sortedRows = [...byTime.values()].sort((a, b) => a.t - b.t)
+            const series: SeriesDescriptor[] = activeChildren
+                .map((child, idx) => ({
+                    id: child.id,
+                    label: child.label,
+                    color: seriesColor(idx),
+                    last: lastByChild.get(child.id) ?? 0,
+                }))
+                .sort((a, b) => b.last - a.last)
+
+            return { series, rows: sortedRows }
+        }
+
+        const cpu = buildForResource('.cpu.used')
+        const mem = buildForResource('.memory.used')
+        return {
+            bounds,
+            cpuSeries: cpu.series,
+            cpuRows: cpu.rows,
+            memSeries: mem.series,
+            memRows: mem.rows,
+        }
+    }, [activeChildren, byKey, historyMap, livePoints, moving, range])
+
+    const zoom = { ...bounds, rangeKey, onZoom }
+    const dayAxis = bounds.end - bounds.start >= 86_400_000
+
+    const barData = useMemo(() => {
+        const source = barMetric === 'cpu' ? cpuSeries : memSeries
+        return source.slice(0, 12).map((s) => ({
+            name: s.label,
+            value: barMetric === 'cpu' ? Number((s.last * 100).toFixed(2)) : s.last,
+            color: s.color,
+        }))
+    }, [barMetric, cpuSeries, memSeries])
+
+    const barDomain: [number, number] = barZoom ?? [0, Math.max(1, ...barData.map(({ value }) => value))]
+
+    const customChartData = useMemo(() => {
+        const rows = customMetric === 'memory' ? memRows : cpuRows
+        return buildGroupedSeries(rows, activeChildren, customGroups, includeOthers)
+    }, [activeChildren, cpuRows, customGroups, customMetric, includeOthers, memRows])
+
+    function startNewGroup() {
+        setEditingGroupId('new')
+        setDraftName('')
+        setDraftColor(WORKLOAD_SERIES_PALETTE[customGroups.length % WORKLOAD_SERIES_PALETTE.length]!)
+        setDraftMembers([])
+    }
+
+    function startEditGroup(group: CustomWorkloadGroup) {
+        setEditingGroupId(group.id)
+        setDraftName(group.name)
+        setDraftColor(group.color)
+        setDraftMembers(group.memberIds)
+    }
+
+    function saveDraftGroup() {
+        const trimmed = draftName.trim()
+        if (!trimmed || draftMembers.length === 0) return
+        let next: CustomWorkloadGroup[]
+        if (editingGroupId === 'new') {
+            next = [
+                ...customGroups,
+                {
+                    id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+                    name: trimmed.slice(0, 64),
+                    color: draftColor,
+                    memberIds: [...new Set(draftMembers)],
+                },
+            ]
+        } else {
+            next = customGroups.map((g) =>
+                g.id === editingGroupId
+                    ? { ...g, name: trimmed.slice(0, 64), color: draftColor, memberIds: [...new Set(draftMembers)] }
+                    : g,
+            )
+        }
+        setCustomGroups(next)
+        saveCustomWorkloadGroups(storageKey, next)
+        setEditingGroupId(null)
+    }
+
+    function deleteGroup(id: string) {
+        const next = customGroups.filter((g) => g.id !== id)
+        setCustomGroups(next)
+        saveCustomWorkloadGroups(storageKey, next)
+        if (editingGroupId === id) setEditingGroupId(null)
+    }
+
+    function toggleDraftMember(id: string) {
+        setDraftMembers((previous) =>
+            previous.includes(id) ? previous.filter((item) => item !== id) : [...previous, id],
+        )
+    }
+
+    if (activeChildren.length === 0) return null
+
+    return (
+        <div className='mt-6 grid gap-4' aria-label={`${enclosingName} child telemetry`}>
+            <div className='flex flex-wrap items-center justify-between gap-2'>
+                <div className='flex items-center gap-2'>
+                    <LuLayers className='size-4 text-primary' aria-hidden='true' />
+                    <h2 className='text-sm font-semibold text-foreground'>
+                        Children telemetry ({activeChildren.length})
+                    </h2>
+                </div>
+                {canToggleLeaves && (
+                    <div className='inline-flex rounded-md border border-border bg-secondary p-0.5 text-xs'>
+                        <button
+                            type='button'
+                            aria-pressed={scopeMode === 'direct'}
+                            onClick={() => {
+                                setScopeMode('direct')
+                                setBarZoom(undefined)
+                            }}
+                            className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                                scopeMode === 'direct'
+                                    ? 'bg-background text-foreground shadow-xs'
+                                    : 'text-muted-foreground hover:text-foreground'
+                            }`}
+                        >
+                            Direct children ({directChildren.length})
+                        </button>
+                        <button
+                            type='button'
+                            aria-pressed={scopeMode === 'leaves'}
+                            onClick={() => {
+                                setScopeMode('leaves')
+                                setBarZoom(undefined)
+                            }}
+                            className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                                scopeMode === 'leaves'
+                                    ? 'bg-background text-foreground shadow-xs'
+                                    : 'text-muted-foreground hover:text-foreground'
+                            }`}
+                        >
+                            All containers ({leafChildren.length})
+                        </button>
+                    </div>
+                )}
+            </div>
+
+            {/* 1. CPU Usage per Child (Stacked Area / Individual) */}
+            <GrafanaLegendPanel
+                title={`CPU Usage per ${scopeMode === 'leaves' ? 'Container' : 'Child'}`}
+                subtitle='Multi-core CPU utilization (100% = 1 full core)'
+                mode={cpuMode}
+                onModeChange={setCpuMode}
+                series={cpuSeries}
+                rows={cpuRows}
+                formatValue={formatCpuPercent}
+                formatAxis={(v) => formatCpuPercent(v)}
+                dayAxis={dayAxis}
+                zoom={zoom}
+            />
+
+            {/* 2. Memory — Total + Stacked Breakdown */}
+            <GrafanaLegendPanel
+                title='Memory — Total + Breakdown'
+                subtitle='Combined memory footprint across active children'
+                mode={memStackMode}
+                onModeChange={setMemStackMode}
+                series={memSeries}
+                rows={memRows}
+                formatValue={formatMemoryValue}
+                formatAxis={(v) => fmt(v, 'B')}
+                dayAxis={dayAxis}
+                zoom={zoom}
+            />
+
+            {/* 3. Memory — Individual Usage (Overlapping non-stacked areas) */}
+            <GrafanaLegendPanel
+                title='Memory — Individual Usage'
+                subtitle='Compare individual child memory curves on a shared scale'
+                mode='individual'
+                series={memSeries}
+                rows={memRows}
+                formatValue={formatMemoryValue}
+                formatAxis={(v) => fmt(v, 'B')}
+                dayAxis={dayAxis}
+                zoom={zoom}
+            />
+
+            {/* 4. Horizontal Bar Chart — Top Consumers */}
+            <section className='rounded-xl border border-[#2a2c34] bg-[#141519] overflow-hidden'>
+                <div className='flex flex-wrap items-center justify-between gap-2 border-b border-[#23252c] bg-[#18191f] px-4 py-2.5'>
+                    <div>
+                        <h3 className='text-[13px] font-medium text-foreground'>Top Resource Consumers</h3>
+                        <p className='text-[11px] text-muted-foreground'>
+                            Live horizontal distribution across the highest-usage children
+                        </p>
+                    </div>
+                    <div className='inline-flex rounded-md border border-[#2f313a] bg-[#121317] p-0.5 text-[11px]'>
+                        <button
+                            type='button'
+                            aria-pressed={barMetric === 'cpu'}
+                            onClick={() => {
+                                setBarMetric('cpu')
+                                setBarZoom(undefined)
+                            }}
+                            className={`rounded px-2.5 py-0.5 font-medium transition-colors ${
+                                barMetric === 'cpu'
+                                    ? 'bg-primary/15 text-primary'
+                                    : 'text-muted-foreground hover:text-foreground'
+                            }`}
+                        >
+                            CPU %
+                        </button>
+                        <button
+                            type='button'
+                            aria-pressed={barMetric === 'memory'}
+                            onClick={() => {
+                                setBarMetric('memory')
+                                setBarZoom(undefined)
+                            }}
+                            className={`rounded px-2.5 py-0.5 font-medium transition-colors ${
+                                barMetric === 'memory'
+                                    ? 'bg-primary/15 text-primary'
+                                    : 'text-muted-foreground hover:text-foreground'
+                            }`}
+                        >
+                            Memory
+                        </button>
+                    </div>
+                </div>
+                <div className='grid h-[240px] w-full min-w-0 grid-rows-[minmax(0,1fr)_auto] gap-1 p-3'>
+                    {barData.length > 0 ? (
+                        <ResponsiveContainer width='100%' height='100%'>
+                            <BarChart
+                                data={barData}
+                                layout='vertical'
+                                margin={{ top: 4, right: 24, left: 8, bottom: 4 }}
+                            >
+                                <CartesianGrid stroke='#24262f' strokeDasharray='3 3' horizontal={false} />
+                                <XAxis
+                                    type='number'
+                                    domain={barDomain}
+                                    allowDataOverflow
+                                    tickFormatter={(v) =>
+                                        barMetric === 'cpu' ? `${Number(v).toFixed(0)}%` : fmt(Number(v), 'B')
+                                    }
+                                    tick={{ fill: '#8e9099', fontSize: 10.5, fontFamily: 'var(--mono)' }}
+                                    axisLine={{ stroke: '#2a2c34' }}
+                                    tickLine={false}
+                                />
+                                <YAxis
+                                    type='category'
+                                    dataKey='name'
+                                    width={150}
+                                    tick={{ fill: '#d6d7dc', fontSize: 11, fontFamily: 'var(--mono)' }}
+                                    axisLine={false}
+                                    tickLine={false}
+                                    tickFormatter={(v) => {
+                                        const text = String(v)
+                                        return text.length > 20 ? text.slice(0, 19) + '…' : text
+                                    }}
+                                />
+                                <Tooltip
+                                    cursor={{ fill: 'rgba(255,255,255,0.03)' }}
+                                    labelStyle={{ color: 'var(--foreground)' }}
+                                    itemStyle={{ color: colors[barMetric] }}
+                                    formatter={(value) =>
+                                        barMetric === 'cpu'
+                                            ? [`${Number(value).toFixed(2)}%`, 'CPU']
+                                            : [fmt(Number(value), 'B'), 'Memory']
+                                    }
+                                    contentStyle={{
+                                        background: '#16171d',
+                                        border: '1px solid #343640',
+                                        borderRadius: 8,
+                                        fontSize: 12,
+                                    }}
+                                />
+                                <Bar dataKey='value' radius={[0, 4, 4, 0]} maxBarSize={18} isAnimationActive={false}>
+                                    {barData.map((entry) => (
+                                        <Cell key={entry.name} fill={entry.color} fillOpacity={0.85} />
+                                    ))}
+                                </Bar>
+                                <ChartZoom
+                                    key={barMetric + '/' + scopeMode + '/' + (barZoom?.join('/') ?? 'full')}
+                                    start={barDomain[0]}
+                                    end={barDomain[1]}
+                                    onValueZoom={setBarZoom}
+                                />
+                            </BarChart>
+                        </ResponsiveContainer>
+                    ) : (
+                        <div className='flex h-full items-center justify-center text-xs text-muted-foreground'>
+                            No active resource data yet.
+                        </div>
+                    )}
+                    {barData.length > 0 && (
+                        <div className='flex items-center gap-3 px-2 text-[11px] text-muted-foreground'>
+                            <span>Click two points or drag to zoom</span>
+                            {barZoom && (
+                                <button
+                                    type='button'
+                                    className='text-primary hover:underline'
+                                    onClick={() => setBarZoom(undefined)}
+                                >
+                                    Reset zoom
+                                </button>
+                            )}
+                        </div>
+                    )}
+                </div>
+            </section>
+
+            {/* 5. Custom Groups per Enclosing Node */}
+            <section className='rounded-xl border border-[#2a2c34] bg-[#141519] overflow-hidden'>
+                <div className='flex flex-wrap items-center justify-between gap-2 border-b border-[#23252c] bg-[#18191f] px-4 py-2.5'>
+                    <div className='flex items-center gap-2'>
+                        <LuFolderPlus className='size-4 text-primary' aria-hidden='true' />
+                        <div>
+                            <h3 className='text-[13px] font-medium text-foreground'>Custom Groups — {enclosingName}</h3>
+                            <p className='text-[11px] text-muted-foreground'>
+                                Group specific children together and toggle them on the chart
+                            </p>
+                        </div>
+                    </div>
+                    <div className='flex flex-wrap items-center gap-2'>
+                        <label className='inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-muted-foreground hover:text-foreground'>
+                            <input
+                                type='checkbox'
+                                checked={includeOthers}
+                                onChange={(e) => setIncludeOthers(e.target.checked)}
+                                className='accent-primary'
+                            />
+                            <span>Include Others</span>
+                        </label>
+                        <div className='inline-flex rounded-md border border-[#2f313a] bg-[#121317] p-0.5 text-[11px]'>
+                            <button
+                                type='button'
+                                aria-pressed={customMetric === 'memory'}
+                                onClick={() => setCustomMetric('memory')}
+                                className={`rounded px-2 py-0.5 font-medium ${
+                                    customMetric === 'memory'
+                                        ? 'bg-primary/15 text-primary'
+                                        : 'text-muted-foreground hover:text-foreground'
+                                }`}
+                            >
+                                Memory
+                            </button>
+                            <button
+                                type='button'
+                                aria-pressed={customMetric === 'cpu'}
+                                onClick={() => setCustomMetric('cpu')}
+                                className={`rounded px-2 py-0.5 font-medium ${
+                                    customMetric === 'cpu'
+                                        ? 'bg-primary/15 text-primary'
+                                        : 'text-muted-foreground hover:text-foreground'
+                                }`}
+                            >
+                                CPU
+                            </button>
+                        </div>
+                        <button
+                            type='button'
+                            onClick={startNewGroup}
+                            className='inline-flex items-center gap-1 rounded-md border border-primary/40 bg-primary/15 px-2.5 py-1 text-[11.5px] font-medium text-primary hover:bg-primary/25'
+                        >
+                            <LuPlus className='size-3.5' aria-hidden='true' />
+                            New group
+                        </button>
+                    </div>
+                </div>
+
+                {customGroups.length > 0 && (
+                    <div className='flex flex-wrap items-center gap-2 border-b border-[#23252c] bg-[#121317] px-4 py-2'>
+                        {customGroups.map((group) => (
+                            <div
+                                key={group.id}
+                                className='inline-flex items-center gap-2 rounded-md border border-[#2f313a] bg-[#18191f] px-2.5 py-1 text-xs'
+                            >
+                                <span
+                                    className='inline-block size-2.5 rounded-full'
+                                    style={{ backgroundColor: group.color }}
+                                />
+                                <span className='font-medium text-foreground'>{group.name}</span>
+                                <span className='font-mono text-[10.5px] text-muted-foreground'>
+                                    ({group.memberIds.length})
+                                </span>
+                                <button
+                                    type='button'
+                                    aria-label={`Edit ${group.name}`}
+                                    onClick={() => startEditGroup(group)}
+                                    className='text-muted-foreground hover:text-foreground'
+                                >
+                                    <LuPencil className='size-3' />
+                                </button>
+                                <button
+                                    type='button'
+                                    aria-label={`Delete ${group.name}`}
+                                    onClick={() => deleteGroup(group.id)}
+                                    className='text-muted-foreground hover:text-destructive'
+                                >
+                                    <LuTrash2 className='size-3' />
+                                </button>
+                            </div>
+                        ))}
+                    </div>
+                )}
+
+                {editingGroupId !== null && (
+                    <div className='border-b border-[#282a33] bg-[#17181f] p-4'>
+                        <div className='flex flex-wrap items-center justify-between gap-2'>
+                            <h4 className='text-xs font-semibold text-foreground'>
+                                {editingGroupId === 'new' ? 'Create custom group' : 'Edit custom group'}
+                            </h4>
+                            <button
+                                type='button'
+                                aria-label='Cancel group editing'
+                                onClick={() => setEditingGroupId(null)}
+                                className='text-muted-foreground hover:text-foreground'
+                            >
+                                <LuX className='size-4' />
+                            </button>
+                        </div>
+                        <div className='mt-3 flex flex-wrap items-center gap-3'>
+                            <input
+                                type='text'
+                                value={draftName}
+                                onChange={(e) => setDraftName(e.target.value)}
+                                placeholder='Group name (e.g. Databases, Shared services)'
+                                maxLength={64}
+                                className='h-8 min-w-[240px] flex-1 rounded-md border border-[#343640] bg-[#111216] px-2.5 text-xs text-foreground placeholder:text-muted-foreground'
+                            />
+                            <div className='flex flex-wrap items-center gap-1.5'>
+                                {WORKLOAD_SERIES_PALETTE.slice(0, 8).map((swatch) => (
+                                    <button
+                                        key={swatch}
+                                        type='button'
+                                        aria-label={`Select color ${swatch}`}
+                                        onClick={() => setDraftColor(swatch)}
+                                        className={`size-5 rounded-full border-2 transition-transform ${
+                                            draftColor === swatch
+                                                ? 'scale-110 border-white'
+                                                : 'border-transparent opacity-75 hover:opacity-100'
+                                        }`}
+                                        style={{ backgroundColor: swatch }}
+                                    />
+                                ))}
+                            </div>
+                        </div>
+                        <div className='mt-3'>
+                            <p className='mb-1.5 text-[11px] text-muted-foreground'>
+                                Check children to include ({draftMembers.length} selected):
+                            </p>
+                            <div className='grid max-h-[150px] grid-cols-1 gap-1 overflow-y-auto rounded-md border border-[#282a33] bg-[#111216] p-2 sm:grid-cols-2 lg:grid-cols-3'>
+                                {activeChildren.map((child) => {
+                                    const selected = draftMembers.includes(child.id)
+                                    return (
+                                        <label
+                                            key={child.id}
+                                            className={`flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-xs transition-colors ${
+                                                selected
+                                                    ? 'bg-primary/12 text-foreground'
+                                                    : 'text-muted-foreground hover:bg-[#1a1c24] hover:text-foreground'
+                                            }`}
+                                        >
+                                            <input
+                                                type='checkbox'
+                                                checked={selected}
+                                                onChange={() => toggleDraftMember(child.id)}
+                                                className='accent-primary'
+                                            />
+                                            <span className='truncate' title={child.label}>
+                                                {child.label}
+                                            </span>
+                                        </label>
+                                    )
+                                })}
+                            </div>
+                        </div>
+                        <div className='mt-3 flex justify-end gap-2'>
+                            <button
+                                type='button'
+                                onClick={() => setEditingGroupId(null)}
+                                className='rounded-md border border-[#343640] px-3 py-1 text-xs text-muted-foreground hover:text-foreground'
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type='button'
+                                disabled={!draftName.trim() || draftMembers.length === 0}
+                                onClick={saveDraftGroup}
+                                className='rounded-md bg-primary px-3 py-1 text-xs font-semibold text-primary-foreground disabled:opacity-40'
+                            >
+                                Save group
+                            </button>
+                        </div>
+                    </div>
+                )}
+
+                {customGroups.length > 0 ? (
+                    <div className='p-3'>
+                        <GrafanaLegendPanel
+                            title={`${enclosingName} — Custom Groups (${customMetric === 'memory' ? 'Memory' : 'CPU'})`}
+                            mode={customChartMode}
+                            onModeChange={setCustomChartMode}
+                            series={customChartData.series}
+                            rows={customChartData.rows}
+                            formatValue={customMetric === 'memory' ? formatMemoryValue : formatCpuPercent}
+                            formatAxis={customMetric === 'memory' ? (v) => fmt(v, 'B') : (v) => formatCpuPercent(v)}
+                            dayAxis={dayAxis}
+                            zoom={zoom}
+                        />
+                    </div>
+                ) : (
+                    editingGroupId === null && (
+                        <div className='px-4 py-6 text-center text-xs text-muted-foreground'>
+                            No custom groups yet for <strong className='text-foreground'>{enclosingName}</strong>. Click{' '}
+                            <strong className='text-primary'>New group</strong> to combine child workloads into custom
+                            comparison graphs.
+                        </div>
+                    )
+                )}
+            </section>
+        </div>
+    )
+}

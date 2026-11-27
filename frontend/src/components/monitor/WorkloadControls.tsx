@@ -1,0 +1,376 @@
+'use client'
+
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import {
+    LuCheck,
+    LuCircleAlert,
+    LuCircleCheck,
+    LuCopy,
+    LuLoaderCircle,
+    LuPlay,
+    LuRotateCw,
+    LuSlidersHorizontal,
+    LuSquare,
+    LuTerminal,
+} from 'react-icons/lu'
+import {
+    MONITOR_REFRESH_DEFAULT_MS,
+    type MonitorWorkload,
+    type WorkloadActions,
+    type WorkloadOperation,
+} from '@fullstack-starter/shared'
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import { monitor } from './data'
+import { workloadActionLabels as labels, workloadOperations } from './NodeContextMenu'
+
+const messages = {
+    queued: 'Waiting for the host',
+    sent: 'Waiting for the runtime',
+    done: 'The runtime accepted the request',
+    failed: 'The runtime could not complete the request',
+    unavailable: 'The workload or action is unavailable',
+    expired: 'The request expired before delivery',
+    unknown: 'The host did not confirm the outcome',
+}
+
+const operationIcons = {
+    start: LuPlay,
+    stop: LuSquare,
+    restart: LuRotateCw,
+    logs: LuTerminal,
+} as const
+
+const operationStyles: Record<WorkloadOperation, string> = {
+    start: 'border-emerald-500/35 bg-emerald-500/12 text-emerald-300 hover:border-emerald-400/60 hover:bg-emerald-500/20',
+    stop: 'border-rose-500/35 bg-rose-500/12 text-rose-300 hover:border-rose-400/60 hover:bg-rose-500/20',
+    restart: 'border-amber-500/35 bg-amber-500/12 text-amber-200 hover:border-amber-400/60 hover:bg-amber-500/20',
+    logs: 'border-sky-500/35 bg-sky-500/12 text-sky-200 hover:border-sky-400/60 hover:bg-sky-500/20',
+}
+
+export default function WorkloadControls({
+    hostId,
+    item,
+    running,
+    refreshIntervalMs,
+    quickAction,
+}: {
+    hostId?: string
+    item: MonitorWorkload
+    running: boolean
+    refreshIntervalMs?: number | null
+    quickAction?: { operation: WorkloadOperation }
+}) {
+    const endpoint = hostId ? '/nodes/' + encodeURIComponent(hostId) + '/workload-actions' : null
+    const pollIntervalMs = refreshIntervalMs ?? MONITOR_REFRESH_DEFAULT_MS
+    const [state, setState] = useState<WorkloadActions>()
+    const [confirm, setConfirm] = useState<WorkloadOperation | null>(null)
+    const [error, setError] = useState('')
+    const [loadFailed, setLoadFailed] = useState(false)
+    const [sending, setSending] = useState(false)
+    const [copiedLogs, setCopiedLogs] = useState(false)
+    const job = state?.job
+    const busy = sending || job?.status === 'queued' || job?.status === 'sent'
+    const operations = workloadOperations(item, running)
+    const lifecycleOps = operations.filter((op) => op !== 'logs')
+    const hasLogsOp = operations.includes('logs')
+    const handledQuickAction = useRef<typeof quickAction>(undefined)
+
+    useEffect(() => {
+        if (!endpoint) return
+        const controller = new AbortController()
+        let timer: ReturnType<typeof setTimeout>
+        const path = endpoint + '?' + new URLSearchParams({ target: item.id })
+        async function read() {
+            const started = Date.now()
+            try {
+                const next = await monitor<WorkloadActions>(path, 'GET', undefined, controller.signal)
+                if (!controller.signal.aborted) {
+                    setState(next)
+                    setLoadFailed(false)
+                }
+            } catch {
+                if (!controller.signal.aborted) {
+                    setState(undefined)
+                    setLoadFailed(true)
+                }
+            } finally {
+                if (!controller.signal.aborted) {
+                    timer = setTimeout(read, Math.max(0, pollIntervalMs - (Date.now() - started)))
+                }
+            }
+        }
+        void read()
+        return () => {
+            controller.abort()
+            clearTimeout(timer)
+        }
+    }, [endpoint, item.id, pollIntervalMs])
+
+    async function submit(operation: WorkloadOperation) {
+        if (!endpoint || !state?.available || busy || !operations.includes(operation)) return
+        setSending(true)
+        setError('')
+        try {
+            await monitor(endpoint, 'POST', { target: item.id, operation })
+            setState(await monitor<WorkloadActions>(endpoint + '?' + new URLSearchParams({ target: item.id })))
+        } catch (e) {
+            setError(e instanceof Error ? e.message : 'Could not submit this action.')
+        } finally {
+            setSending(false)
+        }
+    }
+
+    function openAction(operation: WorkloadOperation) {
+        if (operation === 'logs') void submit(operation)
+        else setConfirm(operation)
+    }
+
+    async function copyLogs(content: string) {
+        try {
+            await navigator.clipboard.writeText(content)
+            setCopiedLogs(true)
+            setTimeout(() => setCopiedLogs(false), 1500)
+        } catch {
+            // Clipboard access may be unavailable.
+        }
+    }
+
+    const openQuickAction = useEffectEvent((operation: WorkloadOperation) => {
+        if (!state?.available || loadFailed) return
+        if (busy) {
+            setError('Another workload action is in progress.')
+        } else if (!operations.includes(operation)) {
+            setError('This action is unavailable for the current workload state.')
+        } else {
+            setError('')
+            openAction(operation)
+        }
+    })
+
+    useEffect(() => {
+        if (!quickAction || handledQuickAction.current === quickAction || (endpoint && !state && !loadFailed)) return
+        handledQuickAction.current = quickAction
+        openQuickAction(quickAction.operation)
+    }, [quickAction, endpoint, state, loadFailed])
+
+    const readiness = !endpoint
+        ? {
+              tone: 'border-[#33353e] bg-[#1d1f25] text-muted-foreground',
+              dot: 'bg-slate-400',
+              text: 'Pair this host to use workload controls.',
+          }
+        : !state
+          ? loadFailed
+              ? {
+                    tone: 'border-rose-500/35 bg-rose-500/12 text-rose-300',
+                    dot: 'bg-rose-400',
+                    text: 'Could not reach workload controls. Retrying…',
+                }
+              : {
+                    tone: 'border-[#33353e] bg-[#1d1f25] text-muted-foreground',
+                    dot: 'bg-slate-400 animate-pulse',
+                    text: 'Checking host controls…',
+                }
+          : state.available === false
+            ? {
+                  tone: 'border-amber-500/35 bg-amber-500/12 text-amber-200',
+                  dot: 'bg-amber-400',
+                  text: 'Bring the host online and enable remote workload controls on it.',
+              }
+            : {
+                  tone: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300',
+                  dot: 'bg-emerald-400',
+                  text: 'Host controls ready',
+              }
+
+    const logText = job?.operation === 'logs' && job.logs !== undefined ? job.logs : null
+    const logLines = logText ? logText.split('\n').length : 0
+
+    return (
+        <section
+            className='mb-4 overflow-hidden rounded-xl border border-[#2d2f37] bg-[#16171c]/95 shadow-sm'
+            aria-label='Workload actions'
+        >
+            <div className='flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5'>
+                <div className='flex min-w-0 flex-wrap items-center gap-2.5'>
+                    <span className='flex size-8 shrink-0 items-center justify-center rounded-lg border border-primary/35 bg-primary/12 text-primary'>
+                        <LuSlidersHorizontal className='size-4' aria-hidden='true' />
+                    </span>
+                    <div className='min-w-0'>
+                        <div className='flex flex-wrap items-center gap-2'>
+                            <span className='text-xs font-semibold tracking-tight text-foreground'>
+                                Workload controls
+                            </span>
+                            <span
+                                className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium ${readiness.tone}`}
+                            >
+                                <span className={`size-1.5 rounded-full ${readiness.dot}`} aria-hidden='true' />
+                                <span>{readiness.text}</span>
+                            </span>
+                        </div>
+                    </div>
+                </div>
+
+                {operations.length > 0 && (
+                    <div className='flex flex-wrap items-center gap-2'>
+                        {lifecycleOps.map((operation) => {
+                            const Icon = operationIcons[operation]
+                            const activeOp = busy && job?.operation === operation
+                            return (
+                                <button
+                                    key={operation}
+                                    type='button'
+                                    disabled={Boolean(busy || !state?.available)}
+                                    onClick={() => openAction(operation)}
+                                    className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${operationStyles[operation]}`}
+                                >
+                                    {activeOp ? (
+                                        <LuLoaderCircle className='size-3.5 animate-spin' aria-hidden='true' />
+                                    ) : (
+                                        <Icon className='size-3.5' aria-hidden='true' />
+                                    )}
+                                    <span>{labels[operation]}</span>
+                                </button>
+                            )
+                        })}
+                        {lifecycleOps.length > 0 && hasLogsOp && (
+                            <span className='hidden h-5 w-px bg-[#2d2f37] sm:inline-block' aria-hidden='true' />
+                        )}
+                        {hasLogsOp && (
+                            <button
+                                type='button'
+                                disabled={Boolean(busy || !state?.available)}
+                                onClick={() => openAction('logs')}
+                                className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${operationStyles.logs}`}
+                            >
+                                {busy && job?.operation === 'logs' ? (
+                                    <LuLoaderCircle className='size-3.5 animate-spin' aria-hidden='true' />
+                                ) : (
+                                    <LuTerminal className='size-3.5' aria-hidden='true' />
+                                )}
+                                <span>{labels.logs}</span>
+                            </button>
+                        )}
+                    </div>
+                )}
+            </div>
+
+            {error && (
+                <div className='border-t border-rose-500/25 bg-rose-500/10 px-3.5 py-2'>
+                    <p role='alert' className='inline-flex items-center gap-2 text-xs text-rose-300'>
+                        <LuCircleAlert className='size-3.5 shrink-0' aria-hidden='true' />
+                        <span>{error}</span>
+                    </p>
+                </div>
+            )}
+
+            {job && (
+                <div className='border-t border-[#262830] bg-[#121317]/90 px-3.5 py-2'>
+                    <p role='status' className='inline-flex items-center gap-2 text-xs text-[#e2e3e8]'>
+                        {job.status === 'done' ? (
+                            <LuCircleCheck className='size-3.5 shrink-0 text-emerald-400' aria-hidden='true' />
+                        ) : job.status === 'queued' || job.status === 'sent' ? (
+                            <LuLoaderCircle
+                                className='size-3.5 shrink-0 animate-spin text-primary'
+                                aria-hidden='true'
+                            />
+                        ) : (
+                            <LuCircleAlert className='size-3.5 shrink-0 text-amber-300' aria-hidden='true' />
+                        )}
+                        <span>
+                            {job.operation === 'logs' ? 'Logs' : labels[job.operation]} ·{' '}
+                            {job.operation === 'logs' && job.status === 'done'
+                                ? job.logs === undefined
+                                    ? 'Log excerpt expired'
+                                    : 'Recent log excerpt'
+                                : messages[job.status]}
+                        </span>
+                    </p>
+                </div>
+            )}
+
+            {logText !== null && (
+                <div className='border-t border-[#262830] bg-[#0e0f12]'>
+                    <div className='flex items-center justify-between gap-2 border-b border-[#202229] px-3.5 py-1.5 text-[11px] text-muted-foreground'>
+                        <span className='inline-flex items-center gap-1.5 font-mono'>
+                            <LuTerminal className='size-3 text-sky-400' aria-hidden='true' />
+                            <span>stdout / stderr</span>
+                            <span className='rounded bg-[#1e2027] px-1.5 py-0.5 text-[10px] tabular-nums'>
+                                {logLines} {logLines === 1 ? 'line' : 'lines'}
+                            </span>
+                        </span>
+                        {logText && (
+                            <button
+                                type='button'
+                                className='inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-[#1e2027] hover:text-foreground'
+                                onClick={() => void copyLogs(logText)}
+                            >
+                                {copiedLogs ? (
+                                    <>
+                                        <LuCheck className='size-3 text-emerald-400' aria-hidden='true' />
+                                        <span className='text-emerald-300'>Copied</span>
+                                    </>
+                                ) : (
+                                    <>
+                                        <LuCopy className='size-3' aria-hidden='true' />
+                                        <span>Copy logs</span>
+                                    </>
+                                )}
+                            </button>
+                        )}
+                    </div>
+                    <pre
+                        tabIndex={0}
+                        aria-label='Recent workload logs'
+                        className='max-h-72 overflow-auto whitespace-pre-wrap wrap-anywhere p-3.5 font-mono text-xs leading-relaxed text-[#d7dae2]'
+                    >
+                        {logText || 'The workload has no recent log output.'}
+                    </pre>
+                </div>
+            )}
+
+            <AlertDialog
+                open={confirm !== null}
+                onOpenChange={(open) => {
+                    if (!open) setConfirm(null)
+                }}
+            >
+                <AlertDialogContent>
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>
+                            {confirm && labels[confirm]} {item.name}?
+                        </AlertDialogTitle>
+                        <AlertDialogDescription>
+                            {item.deployment && confirm === 'stop'
+                                ? 'This scales the Deployment to zero and saves its replica count for Start.'
+                                : confirm === 'restart'
+                                  ? 'Restarting may interrupt requests or background jobs.'
+                                  : 'The selected host will apply this action to the workload.'}
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel>Cancel</AlertDialogCancel>
+                        <AlertDialogAction
+                            variant={confirm === 'stop' ? 'destructive' : 'default'}
+                            disabled={Boolean(busy || !state?.available || (confirm && !operations.includes(confirm)))}
+                            onClick={() => {
+                                if (confirm) void submit(confirm)
+                            }}
+                        >
+                            {confirm && labels[confirm]}
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
+        </section>
+    )
+}

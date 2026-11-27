@@ -1,72 +1,161 @@
 'use client'
-import { useEffect, useState } from 'react'
+
+import { useEffect, useRef, useState } from 'react'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { LuChartNoAxesCombined, LuClock3 } from 'react-icons/lu'
 import {
-    clock,
-    colors,
-    fmt,
-    groupNames,
-    monitor,
-    overview,
-    primary,
-    ranges,
-    type Point,
-    type Range,
-    type Reading,
-} from './data'
-import { RangeMenu } from './Sidebar'
+    formatRefreshInterval,
+    MONITOR_REFRESH_DEFAULT_MS,
+    MONITOR_REFRESH_LOCAL_DEFAULT_MS,
+    type MonitorHistoryRange,
+    type MonitorSeries,
+} from '@fullstack-starter/shared'
+import { clock, colors, fmt, groupNames, monitor, networkReadings, overview, primary, type Reading } from './data'
+import { desktopPlatform } from '@/lib/native/desktop'
+import TimeRangePicker from './TimeRangePicker'
+import ChartZoom from './ChartZoom'
+import { isMovingRange, timeRangeBounds } from './timeRange'
 
-export type Batch = { resolutionSeconds: number; series: Record<string, Point[]> }
-const labels: Record<Range, string> = {
-    '15m': '15 minutes',
-    '1h': '1 hour',
-    '24h': '24 hours',
-    '7d': '7 days',
-    '30d': '30 days',
+export type Batch = MonitorSeries
+
+export type LiveSamplePoint = {
+    at: string
+    t: number
+    values: Record<string, number>
 }
-const seconds: Record<Range, number> = { '15m': 900, '1h': 3600, '24h': 86400, '7d': 604800, '30d': 2592000 }
+
+export function appendLiveSamplePoint(
+    previous: readonly LiveSamplePoint[],
+    sample: { at: string | null; metrics: ReadonlyArray<{ key: string; value: number | null }> } | null | undefined,
+    maxPoints = 1500,
+): LiveSamplePoint[] {
+    if (!sample?.at) return previous as LiveSamplePoint[]
+    const t = Date.parse(sample.at)
+    if (!Number.isFinite(t)) return previous as LiveSamplePoint[]
+    const last = previous.at(-1)
+    if (last && t <= last.t) return previous as LiveSamplePoint[]
+    const values: Record<string, number> = {}
+    for (const reading of sample.metrics) {
+        if (reading.value != null && Number.isFinite(reading.value)) values[reading.key] = reading.value
+    }
+    const next = [...previous, { at: sample.at, t, values }]
+    return next.length > maxPoints ? next.slice(next.length - maxPoints) : next
+}
+
 export default function Timeline({
     nodeId,
+    local,
     metric,
     metrics,
+    refreshIntervalMs,
+    liveSample,
     onSeries,
+    range,
+    onRangeChange,
+    onZoom,
+    onZoomOut,
+    onMetricChange,
 }: {
     nodeId: string
+    local: boolean
     metric: Reading
     metrics: Reading[]
+    refreshIntervalMs?: number
+    liveSample?: { at: string | null; metrics: Reading[] } | null
     onSeries: (batch: Batch | null) => void
+    range: MonitorHistoryRange
+    onRangeChange: (range: MonitorHistoryRange) => void
+    onZoom: (range: { from: string; to: string }) => void
+    onZoomOut?: () => void
+    onMetricChange: (key: string) => void
 }) {
-    const [range, setRange] = useState<Range>('15m'),
-        [batch, setBatch] = useState<Batch | null>(null),
-        [error, setError] = useState('')
+    const [batch, setBatch] = useState<Batch | null>(null)
+    const [error, setError] = useState('')
+    const [liveBuffer, setLiveBuffer] = useState<{ scope: string; points: LiveSamplePoint[] }>({
+        scope: '',
+        points: [],
+    })
+    const network = metric.group === 'network' ? networkReadings(metrics, !local) : null
     const related = overview
         .map((g) => primary(g, metrics))
         .filter((m): m is Reading => !!m && m.value != null && m.key !== metric.key)
-    const keys = [metric.key, ...related.map((m) => m.key)].join(',')
+    const keys = [
+        ...new Set([
+            metric.key,
+            ...related.map((m) => m.key),
+            ...(network?.flatMap(({ reading }) => (reading ? [reading.key] : [])) ?? []),
+        ]),
+    ]
+        .sort()
+        .join(',')
+    const moving = isMovingRange(range)
+    const liveEnd = typeof range === 'string' || range.to === 'now'
+    const rangeKey = typeof range === 'string' ? range : `${range.from}/${range.to}`
+    const sampleScope = `${nodeId}:${Number(local)}`
+    const effectiveMs = refreshIntervalMs ?? (local ? MONITOR_REFRESH_LOCAL_DEFAULT_MS : MONITOR_REFRESH_DEFAULT_MS)
+    const hasLiveSample = liveSample !== undefined
+    const seriesScope = `${sampleScope}:${keys}:${rangeKey}`
+    const previousSeriesScope = useRef('')
+
+    useEffect(() => {
+        if (!liveSample?.at) return
+        setLiveBuffer((current) => {
+            const base = current.scope === sampleScope ? current.points : []
+            const next = appendLiveSamplePoint(base, liveSample)
+            return current.scope === sampleScope && next === base ? current : { scope: sampleScope, points: next }
+        })
+    }, [liveSample, sampleScope])
+
     useEffect(() => {
         const controller = new AbortController()
         let timeout: ReturnType<typeof setTimeout>
-        setBatch(null)
-        onSeries(null)
+        const scopeChanged = previousSeriesScope.current !== seriesScope
+        previousSeriesScope.current = seriesScope
+        if (scopeChanged) {
+            setBatch(null)
+            onSeries(null)
+        }
         setError('')
         async function read() {
             try {
-                const result = await monitor<Batch>(
-                    '/nodes/' + nodeId + '/history/batch?' + new URLSearchParams({ range, keys }),
-                    'GET',
-                    undefined,
-                    controller.signal,
+                const { start, end } = timeRangeBounds(range)
+                if (end <= start) throw new Error('The selected time window is empty.')
+                const query = new URLSearchParams(
+                    typeof range === 'string'
+                        ? { range, keys }
+                        : { from: new Date(start).toISOString(), to: new Date(end).toISOString(), keys },
                 )
+                const result = local
+                    ? await desktopPlatform()!.localSeries(start, end, keys.split(','), typeof range === 'string')
+                    : await monitor<Batch>(
+                          '/nodes/' + nodeId + '/history/batch?' + query,
+                          'GET',
+                          undefined,
+                          controller.signal,
+                      )
                 if (!controller.signal.aborted) {
                     setBatch(result)
                     onSeries(result)
                     setError('')
                 }
+                if (moving && !controller.signal.aborted) {
+                    const liveDelay =
+                        end - start <= 900_000
+                            ? Math.min(60_000, Math.max(hasLiveSample ? 1000 : 250, effectiveMs))
+                            : Math.max(15_000, effectiveMs)
+                    timeout = setTimeout(read, liveDelay)
+                }
             } catch (e) {
-                if (!controller.signal.aborted) setError(e instanceof Error ? e.message : 'Could not load history.')
-            } finally {
-                if (!controller.signal.aborted) timeout = setTimeout(read, range === '15m' ? 2500 : 15000)
+                if (!controller.signal.aborted) {
+                    setError(
+                        local
+                            ? 'Could not read local history.'
+                            : e instanceof Error
+                              ? e.message
+                              : 'Could not load history.',
+                    )
+                    timeout = setTimeout(read, Math.max(5_000, Math.min(60_000, effectiveMs)))
+                }
             }
         }
         void read()
@@ -74,8 +163,24 @@ export default function Timeline({
             controller.abort()
             clearTimeout(timeout)
         }
-    }, [nodeId, keys, range, onSeries])
+    }, [nodeId, local, keys, range, moving, onSeries, effectiveMs, seriesScope, hasLiveSample])
+
+    const activeLivePoints = liveEnd && liveBuffer.scope === sampleScope ? liveBuffer.points : []
+    const latestLiveT = activeLivePoints.at(-1)?.t
+    const bounds = timeRangeBounds(range)
+    const baseEnd = batch?.to ? Date.parse(batch.to) : bounds.end
+    const baseStart = batch?.from ? Date.parse(batch.from) : bounds.start
+    const baseDuration = Math.max(1, baseEnd - baseStart)
+    const end = liveEnd && latestLiveT != null ? Math.max(baseEnd, latestLiveT) : baseEnd
+    const start = moving && liveEnd && end > baseEnd ? end - baseDuration : baseStart
+    const duration = end - start
+
     const points = batch?.series[metric.key] || []
+    const lastBatchT = points.length ? Date.parse(points[points.length - 1].at) : -Infinity
+    const trailingLive = activeLivePoints.filter(
+        (point) => point.t > lastBatchT && point.t >= start && point.values[metric.key] != null,
+    )
+
     const seriesMap = new Map<string, Record<string, number>>()
     for (const [key, series] of Object.entries(batch?.series || {})) {
         for (const p of series) {
@@ -88,32 +193,86 @@ export default function Timeline({
         }
     }
     const data: { t: number; value: number | null; peak: number | null; values: Record<string, number> }[] = []
+    const gapMs = Math.max((batch?.resolutionSeconds || 1) * 1000, effectiveMs) * 1.8
     for (const p of points) {
-        const t = Date.parse(p.at),
-            last = data.at(-1)
-        if (last && t - last.t > 1.6 * (batch?.resolutionSeconds || 2) * 1000)
-            data.push({ t: (last.t + t) / 2, value: null, peak: null, values: {} })
+        const t = Date.parse(p.at)
+        if (t < start) continue
+        const last = data.at(-1)
+        if (last && t - last.t > gapMs) data.push({ t: (last.t + t) / 2, value: null, peak: null, values: {} })
         data.push({ t, value: p.value, peak: p.max, values: seriesMap.get(p.at) || {} })
     }
-    const end = Date.now()
-    // Fill the chart with recorded history as a freshly paired node starts reporting.
-    const lowerBound = end - seconds[range] * 1000
-    const start = data.length ? Math.max(lowerBound, Math.min(data[0].t, end - 30_000)) : lowerBound
-    const max = points.length ? Math.max(...points.map((p) => p.max)) : null
+    for (const point of trailingLive) {
+        const value = point.values[metric.key]
+        const last = data.at(-1)
+        if (last && point.t - last.t > gapMs)
+            data.push({ t: (last.t + point.t) / 2, value: null, peak: null, values: {} })
+        data.push({ t: point.t, value, peak: value, values: point.values })
+    }
+
+    const peaks = [
+        ...points.map((p) => p.max),
+        ...trailingLive.map((p) => p.values[metric.key]).filter((v): v is number => v != null),
+    ]
+    const max = peaks.length ? Math.max(...peaks) : null
     const color = colors[metric.group]
+    const networkLabel = network?.find(({ reading }) => reading?.key === metric.key)?.name
+    const resolutionLabel =
+        batch && batch.resolutionSeconds < 1
+            ? `${formatRefreshInterval(batch.resolutionSeconds * 1000)} resolution`
+            : batch
+              ? `${batch.resolutionSeconds}s resolution`
+              : 'History'
+
     return (
         <section className='plot-panel' aria-label='Metric history'>
-            <div className='plot-heading'>
+            <div className='plot-heading flex-wrap'>
                 <div>
                     <div className='plot-kicker'>
                         <span className='trace-mark' style={{ background: color }} />
                         {groupNames[metric.group]}
                     </div>
-                    <h2>{metric.label}</h2>
-                    <strong className='trace-value'>{fmt(metric.value, metric.unit)}</strong>
+                    <h2>{networkLabel || metric.label}</h2>
+                    <strong className='trace-value'>
+                        {fmt(
+                            liveEnd ? (trailingLive.at(-1)?.values[metric.key] ?? metric.value) : points.at(-1)?.value,
+                            metric.unit,
+                        )}
+                    </strong>
                 </div>
-                <RangeMenu value={range} items={ranges} labels={labels} onChange={setRange} />
+                <div className='flex max-w-full flex-wrap items-center gap-2'>
+                    <TimeRangePicker value={range} onChange={onRangeChange} onZoomOut={onZoomOut} />
+                </div>
             </div>
+            {network && (
+                <div
+                    className={`grid grid-cols-2 gap-2 px-4 pb-2 sm:px-5 ${local ? 'sm:grid-cols-3' : 'sm:grid-cols-4'}`}
+                    aria-label='Network metrics'
+                    role='group'
+                >
+                    {network.map(({ name, reading }) => {
+                        const previous = reading && batch?.series[reading.key]?.at(-1)?.value
+                        const value = liveEnd ? reading?.value : previous
+                        return (
+                            <button
+                                key={name}
+                                type='button'
+                                disabled={!reading}
+                                aria-pressed={reading?.key === metric.key}
+                                title={
+                                    reading?.reason ?? reading?.scope ?? 'This collector does not report this metric'
+                                }
+                                className='grid min-w-0 gap-1 rounded-md border border-border bg-background px-2 py-1.5 text-left hover:bg-accent aria-pressed:border-primary disabled:opacity-70'
+                                onClick={() => reading && onMetricChange(reading.key)}
+                            >
+                                <span className='text-xs text-muted-foreground'>{name}</span>
+                                <span className='break-words font-mono text-xs text-foreground'>
+                                    {fmt(value, reading?.unit)}
+                                </span>
+                            </button>
+                        )
+                    })}
+                </div>
+            )}
             {data.length > 0 ? (
                 <div className='chart-surface'>
                     <ResponsiveContainer width='100%' height='100%' minWidth={0} minHeight={120}>
@@ -130,16 +289,20 @@ export default function Timeline({
                                 type='number'
                                 scale='time'
                                 domain={[start, end]}
+                                allowDataOverflow
                                 ticks={Array.from({ length: 6 }, (_, i) => start + ((end - start) * i) / 5)}
                                 tickFormatter={(v) =>
                                     new Date(v).toLocaleString(
                                         undefined,
-                                        end - start >= 5 * 86_400_000
+                                        duration >= 5 * 86_400_000
                                             ? { month: 'short', day: 'numeric' }
                                             : {
+                                                  ...(duration >= 86_400_000
+                                                      ? ({ month: 'short', day: 'numeric' } as const)
+                                                      : {}),
                                                   hour: '2-digit',
                                                   minute: '2-digit',
-                                                  ...(end - start < 360_000 ? ({ second: '2-digit' } as const) : {}),
+                                                  ...(duration < 360_000 ? ({ second: '2-digit' } as const) : {}),
                                                   hour12: false,
                                               },
                                     )
@@ -169,14 +332,18 @@ export default function Timeline({
                                     if (!active || !row || row.value == null) return null
                                     return (
                                         <div className='chart-tip'>
-                                            <small>{clock(row.t, seconds[range] > 86400)}</small>
+                                            <small>{clock(row.t, duration >= 86_400_000)}</small>
                                             {[metric, ...related]
                                                 .filter((m) => row.values[m.key] != null)
                                                 .map((m) => (
                                                     <div key={m.key}>
                                                         <span>
                                                             <i style={{ background: colors[m.group] }} />
-                                                            {m.key === metric.key ? metric.label : groupNames[m.group]}
+                                                            {m.key === metric.key
+                                                                ? (networkLabel ?? metric.label)
+                                                                : m.group === 'network'
+                                                                  ? m.label
+                                                                  : groupNames[m.group]}
                                                         </span>
                                                         <b>{fmt(row.values[m.key], m.unit)}</b>
                                                     </div>
@@ -204,8 +371,14 @@ export default function Timeline({
                                 strokeWidth={2}
                                 fill='url(#chart-fill)'
                                 isAnimationActive={false}
-                                dot={points.length === 1 ? { r: 3, fill: color } : false}
+                                dot={data.length === 1 ? { r: 3, fill: color } : false}
                                 activeDot={{ r: 4, stroke: color, fill: '#17181c' }}
+                            />
+                            <ChartZoom
+                                key={typeof range === 'string' ? range : range.from + '/' + range.to}
+                                start={start}
+                                end={end}
+                                onZoom={onZoom}
                             />
                         </AreaChart>
                     </ResponsiveContainer>
@@ -227,9 +400,10 @@ export default function Timeline({
                 <span>
                     Peak <b>{fmt(max, metric.unit)}</b>
                 </span>
+                {data.length > 0 && <span className='text-muted-foreground'>Click two points or drag to zoom</span>}
                 <span className='bucket'>
                     <LuClock3 />
-                    {batch ? batch.resolutionSeconds + 's resolution' : 'History'}
+                    {resolutionLabel}
                 </span>
             </footer>
             {data.length > 0 && error && <p className='inline-error'>{error}</p>}
