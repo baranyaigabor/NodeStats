@@ -133,6 +133,7 @@ export type TaskManagerWindowTarget = {
 }
 
 interface DesktopPlatform {
+    copyWorkspaceLink?(url: string): Promise<void>
     saveMetricsExport(name: string, text: string): Promise<void>
     platform: string
     updateStatus?(): Promise<DesktopUpdateStatus>

@@ -79,7 +79,9 @@ export default function SavedViews({
                             process.env.NEXT_PUBLIC_NATIVE_SCHEME,
                         )
                         try {
-                            await navigator.clipboard.writeText(href)
+                            if (window.nodeStatsDesktop?.copyWorkspaceLink)
+                                await window.nodeStatsDesktop.copyWorkspaceLink(href)
+                            else await navigator.clipboard.writeText(href)
                             setMessage(local ? 'Device-specific link copied.' : 'View link copied.')
                         } catch {
                             setMessage(href)

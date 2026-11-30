@@ -7,6 +7,7 @@ const { pathToFileURL } = require('node:url')
 const {
     app,
     BrowserWindow,
+    clipboard,
     dialog,
     globalShortcut,
     ipcMain,
@@ -477,6 +478,15 @@ ipcMain.handle('native:get-launch-url', (event) => {
 ipcMain.handle('desktop:update-status', (event) => {
     authorize(event)
     return updater.status()
+})
+ipcMain.handle('desktop:copy-workspace-link', (event, href) => {
+    authorize(event)
+    if (typeof href !== 'string' || href.length > 8192) throw new Error('Invalid workspace link')
+    const url = new URL(href)
+    const local = url.protocol === config.scheme + ':' && url.host === 'workspace' && ['', '/'].includes(url.pathname)
+    const paired = url.origin === webOrigin && /^\/user\/[^/]+$/.test(url.pathname)
+    if ((!local && !paired) || url.username || url.password || url.hash) throw new Error('Invalid workspace link')
+    clipboard.writeText(url.href)
 })
 ipcMain.handle('desktop:save-metrics-export', async (event, name, text) => {
     authorize(event)

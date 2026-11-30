@@ -28,6 +28,7 @@ function subscribe(channel, listener) {
 contextBridge.exposeInMainWorld('nodeStatsDesktop', {
     platform: process.platform,
     updateStatus: () => ipcRenderer.invoke('desktop:update-status'),
+    copyWorkspaceLink: (url) => ipcRenderer.invoke('desktop:copy-workspace-link', url),
     saveMetricsExport: (name, text) => ipcRenderer.invoke('desktop:save-metrics-export', name, text),
     downloadUpdate: () => ipcRenderer.invoke('desktop:download-update'),
     installUpdate: () => ipcRenderer.invoke('desktop:install-update'),
