@@ -69,6 +69,16 @@ test('offline alerts happen once per confirmed transition from a live node', () 
     assert.equal(evaluate(state(70, {}, 'Offline'), at(70)).length, 1)
 })
 
+test('an outage restarts the confirmed offline interval for a previously live node', () => {
+    const evaluate = createAlertMonitor()
+    evaluate(state(0), at(0))
+    evaluate(state(4, {}, 'Offline'), at(4))
+    evaluate({ ...snapshot, phase: 'error' }, at(6))
+    assert.deepEqual(evaluate(state(100, {}, 'Offline'), at(100)), [])
+    assert.deepEqual(evaluate(state(105, {}, 'Offline'), at(105)), [])
+    assert.equal(evaluate(state(110, {}, 'Offline'), at(110))[0].rule, 'offline')
+})
+
 test('disk and offline use configured durations; stale or missing readings never resolve a firing incident', () => {
     const evalDisk = createAlertMonitor()
     function read(t, used, sample = t) {

@@ -192,7 +192,13 @@ export function createAlertMonitor(activeRules?: (host: string) => Set<string>) 
             rules.offline,
             rules.overload,
         ])
-        if (previousRules !== signature || state.phase === 'error') nodes.clear()
+        if (previousRules !== signature) nodes.clear()
+        if (state.phase === 'error') {
+            for (const host of nodes.values()) {
+                host.pending.clear()
+                host.workloads.clear()
+            }
+        }
         previousRules = signature
         if (state.phase !== 'ready') return []
         const alerts: AlertTransition[] = []
@@ -239,7 +245,6 @@ export function createAlertMonitor(activeRules?: (host: string) => Set<string>) 
             if (now - was.lastObservation > gap) {
                 was.pending.clear()
                 was.workloads.clear()
-                was.live = false
             }
             was.lastObservation = now
             if (node.status !== 'Live') {
