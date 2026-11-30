@@ -6,10 +6,10 @@ export default function Fleet({
     nodes,
     select,
     availability,
-    inbox,
+    inbox = [],
     loading,
 }: {
-    inbox: Incident[]
+    inbox?: Incident[]
     loading: boolean
     availability: (id: string) => void
     nodes: NodeInfo[]
@@ -19,6 +19,9 @@ export default function Fleet({
     const [platform, setPlatform] = useState('')
     const [state, setState] = useState('')
     const [page, setPage] = useState(0)
+    const activeCounts = new Map<string, number>()
+    for (const incident of inbox)
+        if (incident.status === 'firing') activeCounts.set(incident.id, (activeCounts.get(incident.id) ?? 0) + 1)
     const matching = nodes.filter(
         (n) =>
             (!platform || n.platform === platform) &&
@@ -100,7 +103,7 @@ export default function Fleet({
                                 <td>{fmt(n.utilization?.memory, '%')}</td>
                                 <td>{fmt(n.readings?.temperature?.value, n.readings?.temperature?.unit)}</td>
                                 <td>{n.workloads?.length ?? '—'}</td>
-                                <td>{inbox.filter((r) => r.id === n.id && r.status === 'firing').length}</td>
+                                <td>{activeCounts.get(n.id) ?? 0}</td>
                                 <td>
                                     {n.sampleAt || n.lastSeen
                                         ? new Date((n.sampleAt || n.lastSeen)!).toLocaleString()

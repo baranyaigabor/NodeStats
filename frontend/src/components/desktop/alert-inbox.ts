@@ -18,8 +18,10 @@ const keyFor = (user?: string) => 'nodestats:alerts:v1:' + JSON.stringify(user ?
 const changed = 'nodestats:alert-inbox'
 const memory = new Map<string, string>()
 function read(key: string) {
+    const pending = memory.get(key)
+    if (pending !== undefined) return pending
     try {
-        return localStorage.getItem(key) ?? memory.get(key) ?? ''
+        return localStorage.getItem(key) ?? ''
     } catch {
         return memory.get(key) ?? ''
     }
@@ -43,13 +45,18 @@ function incidents(raw: string): Incident[] {
     }
 }
 function save(key: string, records: Incident[]) {
-    const raw = JSON.stringify(records.slice(-250))
-    memory.set(key, raw)
-    if (memory.size > 4) memory.delete(memory.keys().next().value!)
+    const firing = records.filter((r) => r.status === 'firing').slice(-250)
+    const closedSlots = 250 - firing.length
+    const retained = closedSlots
+        ? [...firing, ...records.filter((r) => r.status === 'resolved').slice(-closedSlots)]
+        : firing
+    const raw = JSON.stringify(retained.sort((a, b) => a.opened - b.opened))
     try {
         localStorage.setItem(key, raw)
+        memory.delete(key)
     } catch {
-        /* Keep alerts available for this session. */
+        memory.set(key, raw)
+        if (memory.size > 4) memory.delete(memory.keys().next().value!)
     }
     window.dispatchEvent(new Event(changed))
 }
@@ -175,5 +182,24 @@ export function previewRules(user: string | undefined, rules: AlertPreferences, 
             at,
         ),
     )
-    return { count: readings.filter((r) => r.node).length, start: readings.at(0)?.at, end: readings.at(-1)?.at, events }
+    const available = new Set<string>()
+    for (const { node } of readings)
+        if (node) {
+            if (node.status !== 'Paired') available.add('Host status')
+            for (const [key, label] of [
+                ['cpu', 'CPU'],
+                ['gpu', 'GPU'],
+                ['memory', 'RAM'],
+            ] as const)
+                if (Number.isFinite(node.values[key])) available.add(label)
+            if (node.readings?.storage?.unit === '%' && Number.isFinite(node.readings.storage.value))
+                available.add('Disk')
+        }
+    return {
+        available: [...available],
+        count: readings.filter((r) => r.node).length,
+        start: readings.at(0)?.at,
+        end: readings.at(-1)?.at,
+        events,
+    }
 }

@@ -209,7 +209,7 @@ export function createAlertMonitor(activeRules?: (host: string) => Set<string>) 
                 workloads: new Map(),
             }
             nodes.set(node.id, was)
-            const gap = Math.max(25_000, (node.refreshIntervalMs ?? 2000) * 2 + 10_000)
+            const gap = node.refreshIntervalMs ? Math.max(3_000, node.refreshIntervalMs * 3) : 25_000
             const transition = (rule: string, on: boolean, title: string, detail: string, at: number) => {
                 if (firing.has(rule) === on) return
                 if (on) firing.add(rule)
@@ -342,7 +342,7 @@ export function createAlertMonitor(activeRules?: (host: string) => Set<string>) 
             }
             for (const id of was.workloads.keys()) if (!observed.has(id)) was.workloads.delete(id)
         }
-        for (const id of nodes.keys())
+        for (const id of active.keys())
             if (!current.has(id)) {
                 nodes.delete(id)
                 active.delete(id)

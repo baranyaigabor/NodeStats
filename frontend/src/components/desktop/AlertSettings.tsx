@@ -140,6 +140,7 @@ export function AlertSettings({
                                     {new Date(result.end!).toLocaleTimeString()}.{' '}
                                     {result.events.filter((e) => e.status === 'firing').length} firing alerts.
                                 </p>
+                                <p>Available inputs: {result.available.join(', ') || 'None'}.</p>
                                 <ul>
                                     {result.events.slice(-20).map((e) => (
                                         <li key={JSON.stringify([e.at, e.rule, e.status])}>

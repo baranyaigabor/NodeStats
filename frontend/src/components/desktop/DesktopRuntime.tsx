@@ -31,7 +31,7 @@ import {
 } from '@/lib/native/desktop'
 import { monitorWorkloads, MONITOR_REFRESH_LOCAL_DEFAULT_MS } from '@fullstack-starter/shared'
 import { useSession } from '@/lib/use-session'
-import { workspacePath } from '@/lib/auth-redirect'
+import { workspaceHref } from '@/lib/auth-redirect'
 import { toast } from 'sonner'
 
 export default function DesktopRuntime({ children }: { children: ReactNode }) {
@@ -167,33 +167,31 @@ function DesktopRuntimeActive({ children }: { children: ReactNode }) {
             if (!transitions.length) return
             void recordAlerts(user, transitions, rules).then((notifications) => {
                 if (signal.aborted || !notifications.length) return
-                if (platform) {
+                if (platform?.notifyAlerts) {
                     void platform
-                        .notifyAlerts?.(user, notifications)
+                        .notifyAlerts(user, notifications)
                         .catch(() => toast.error('Could not deliver a desktop alert.'))
                 } else
                     for (const alert of notifications) {
                         showWebAlert(alert.title, alert.body, () =>
-                            router.push(workspacePath + '?node=' + encodeURIComponent(alert.id)),
+                            router.push(workspaceHref(user) + '?node=' + encodeURIComponent(alert.id)),
                         )
                     }
             })
         }
 
         const publish = (state: Pick<TrayState, 'phase' | 'nodes'>) => {
-            if (signal.aborted) return
+            if (signal.aborted || !platform) return
             const next = {
                 ...state,
+                nodes: state.nodes?.map((node) => ({ ...node, workloads: undefined })),
                 signedIn: Boolean(user),
                 account: user,
                 hudSize,
                 hudFontSize,
                 metrics: groups,
-                alerts: platform?.notifyAlerts ? undefined : rules,
             }
-            if (platform) {
-                void platform.updateTray(next).catch(() => undefined)
-            }
+            void platform.updateTray(next).catch(() => undefined)
         }
 
         const publishCombined = (fallbackPhase: TrayState['phase'] = 'ready') => {
