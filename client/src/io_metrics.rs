@@ -5,6 +5,7 @@ use std::{collections::BTreeMap, time::Instant};
 pub(crate) struct Snapshot {
     values: Vec<Metric>,
     counters: BTreeMap<String, Counter>,
+    interfaces: BTreeMap<String, [Option<u64>; 4]>,
 }
 
 struct Counter {
@@ -18,20 +19,6 @@ struct Counter {
 }
 
 impl Snapshot {
-    fn network(&mut self, name: &str, field: &str, total: u64) {
-        self.counters.insert(
-            format!("network.{}.{field}", id(name)),
-            Counter {
-                label: format!("{name} {}", field.replace('_', " ")),
-                group: "network",
-                unit: "events/s",
-                total,
-                operations: None,
-                scale: 1.0,
-            },
-        );
-    }
-
     pub(crate) fn disk(
         &mut self,
         name: &str,
@@ -72,6 +59,33 @@ impl Snapshot {
 
     fn finish(&mut self, previous: Option<&Self>, seconds: f64) -> Vec<Metric> {
         let mut values = std::mem::take(&mut self.values);
+        if let Some(previous) = previous.filter(|_| seconds > 0.) {
+            for (name, totals) in &self.interfaces {
+                let Some(old) = previous.interfaces.get(name) else {
+                    continue;
+                };
+                for (i, field) in ["rx_errors", "tx_errors", "rx_drops", "tx_drops"]
+                    .iter()
+                    .enumerate()
+                {
+                    // Track quiet channels locally to detect their first fault.
+                    // Publish zeros only once the channel has recorded an event.
+                    let Some(total) = totals[i].filter(|n| *n > 0) else {
+                        continue;
+                    };
+                    if let Some(delta) = old[i].and_then(|before| total.checked_sub(before)) {
+                        values.push(Metric::new(
+                            format!("network.{}.{field}", id(name)),
+                            format!("{name} {}", field.replace('_', " ")),
+                            "network",
+                            "events/s",
+                            delta as f64 / seconds,
+                            "host",
+                        ));
+                    }
+                }
+            }
+        }
         for (key, counter) in &self.counters {
             let value = previous
                 .and_then(|prev| prev.counters.get(key))
@@ -112,7 +126,10 @@ impl History {
         mac(&mut snap);
         #[cfg(windows)]
         windows_network(&mut snap);
-        let now = Instant::now();
+        self.update(snap, Instant::now())
+    }
+
+    pub(crate) fn update(&mut self, mut snap: Snapshot, now: Instant) -> Vec<Metric> {
         let dt = self
             .0
             .as_ref()
@@ -176,16 +193,10 @@ fn linux_files(
             continue;
         };
         let fields: Vec<_> = counters.split_ascii_whitespace().collect();
-        for (key, index) in [
-            ("rx_errors", 2),
-            ("rx_drops", 3),
-            ("tx_errors", 10),
-            ("tx_drops", 11),
-        ] {
-            if let Some(value) = fields.get(index).and_then(|s| s.parse().ok()) {
-                snap.network(name.trim(), key, value);
-            }
-        }
+        snap.interfaces.insert(
+            name.trim().to_owned(),
+            [2, 10, 3, 11].map(|index| fields.get(index).and_then(|s| s.parse().ok())),
+        );
     }
 }
 #[cfg(target_os = "linux")]
@@ -303,16 +314,15 @@ fn mac_network(snap: &mut Snapshot) {
                 continue;
             }
             let name = CStr::from_ptr(name.as_ptr()).to_string_lossy();
-            for (key, value) in [
-                ("rx_errors", row.ifm_data.ifi_ierrors),
-                ("tx_errors", row.ifm_data.ifi_oerrors),
-                ("rx_drops", row.ifm_data.ifi_iqdrops),
-            ] {
-                snap.network(&name, key, value);
-            }
-            if let Ok(value) = u64::try_from(row.ifm_snd_drops) {
-                snap.network(&name, "tx_drops", value);
-            }
+            snap.interfaces.insert(
+                name.into_owned(),
+                [
+                    Some(row.ifm_data.ifi_ierrors),
+                    Some(row.ifm_data.ifi_oerrors),
+                    Some(row.ifm_data.ifi_iqdrops),
+                    u64::try_from(row.ifm_snd_drops).ok(),
+                ],
+            );
         }
     }
 }
@@ -337,14 +347,10 @@ fn windows_network(snap: &mut Snapshot) {
                 .position(|v| *v == 0)
                 .unwrap_or(row.Alias.len());
             let name = String::from_utf16_lossy(&row.Alias[..len]);
-            for (key, value) in [
-                ("rx_errors", row.InErrors),
-                ("tx_errors", row.OutErrors),
-                ("rx_drops", row.InDiscards),
-                ("tx_drops", row.OutDiscards),
-            ] {
-                snap.network(&name, key, value);
-            }
+            snap.interfaces.insert(
+                name,
+                [row.InErrors, row.OutErrors, row.InDiscards, row.OutDiscards].map(Some),
+            );
         }
         FreeMibTable(table.cast());
     }
@@ -353,6 +359,36 @@ fn windows_network(snap: &mut Snapshot) {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    #[test]
+    fn quiet_interfaces_keep_a_baseline_without_repeating_empty_channels() {
+        let snapshot = |eth_drops| {
+            let mut snapshot = Snapshot::default();
+            for index in 0..64 {
+                snapshot
+                    .interfaces
+                    .insert(format!("veth{index}"), [Some(0); 4]);
+            }
+            snapshot
+                .interfaces
+                .insert("eth0".into(), [Some(0), Some(0), Some(eth_drops), None]);
+            snapshot
+        };
+        let quiet = snapshot(0);
+        let mut active = snapshot(3);
+        assert!(snapshot(0).finish(Some(&quiet), 1.).is_empty());
+        let faults = active.finish(Some(&quiet), 2.);
+        assert_eq!(faults.len(), 1);
+        assert!(faults[0].key.ends_with("rx_drops"));
+        assert_eq!(faults[0].value, Some(1.5));
+        assert_eq!(snapshot(3).finish(Some(&active), 2.)[0].value, Some(0.));
+        assert!(snapshot(0).finish(Some(&active), 2.).is_empty());
+        assert!(
+            snapshot(5)
+                .finish(Some(&Snapshot::default()), 2.)
+                .is_empty()
+        );
+    }
+
     #[test]
     fn reads_linux_units_and_directions_and_ignores_invalid_intervals() {
         let mut first = Snapshot::default();
