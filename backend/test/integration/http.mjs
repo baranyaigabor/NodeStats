@@ -123,6 +123,46 @@ await check('authenticated profile read', async () => {
     assert.equal(r.status, 200)
     assert.equal((await r.json()).name, 'Review User')
 })
+await check('Prometheus scrape reads this host through its revocable credential', async () => {
+    const post = (path, body, authenticated = false, headers = {}) =>
+        request('/api/monitor/' + path, { method: 'POST', body, authenticated, headers })
+    const start = await post('pair/start', { name: 'Scrape fixture', platform: 'linux' })
+    assert.equal(start.status, 201)
+    const { code, secret } = await start.json()
+    assert.equal((await post('pair/approve', { code }, true)).status, 201)
+    const poll = await post('pair/poll', { secret })
+    assert.equal(poll.status, 201)
+    const { nodeId, token: collector } = await poll.json()
+    const sample = {
+        at: new Date().toISOString(),
+        metrics: [{ key: 'cpu.usage', label: 'CPU', group: 'cpu', unit: '%', value: 31 }],
+    }
+    const bearer = (token) => ({ Authorization: 'Bearer ' + token })
+    assert.equal((await post('samples', sample, false, bearer(collector))).status, 201)
+    const credential = 'nodes/' + nodeId + '/metrics-token'
+    assert.equal((await post(credential, {})).status, 401)
+    const issue = async () => {
+        const response = await post(credential, {}, true)
+        assert.equal(response.status, 201)
+        assert.equal(response.headers.get('cache-control'), 'no-store')
+        return (await response.json()).token
+    }
+    const scrape = (token) => request('/api/monitor/metrics', { headers: bearer(token) })
+    const first = await issue()
+    const output = await scrape(first)
+    assert.equal(output.status, 200)
+    assert.match(output.headers.get('content-type'), /text\/plain;\s*version=0\.0\.4/)
+    assert.equal(output.headers.get('cache-control'), 'no-store')
+    assert.match(await output.text(), /nodestats_cpu_utilization_percent 31 [0-9]+/)
+    assert.equal((await scrape(collector)).status, 401)
+    assert.equal((await post('samples', sample, false, bearer(first))).status, 401)
+    const second = await issue()
+    assert.equal((await scrape(first)).status, 401)
+    assert.equal((await scrape(second)).status, 200)
+    const revoke = await request('/api/monitor/' + credential, { method: 'DELETE', authenticated: true })
+    assert.equal(revoke.status, 200)
+    assert.equal((await scrape(second)).status, 401)
+})
 await check('profile validation', async () => {
     const r = await request('/api/users/me', {
         method: 'PATCH',
