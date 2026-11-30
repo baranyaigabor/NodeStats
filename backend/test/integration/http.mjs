@@ -31,7 +31,11 @@ async function check(name, action) {
 }
 
 await check('home page and security headers', async () => {
-    const dashboard = await request('/')
+    const home = await request('/')
+    assert.equal(home.status, 200)
+    assert.ok(home.headers.get('content-security-policy'))
+    assert.ok((await home.text()).includes('NodeStats'))
+    const dashboard = await request('/user')
     assert.equal(dashboard.status, 307)
     assert.ok(dashboard.headers.get('location').includes('/login'))
     const r = await request('/login')
