@@ -28,6 +28,15 @@ Select a node in the sidebar, then a metric and time range. The client samples e
 
 Open **Fleet** to search hosts or workloads, check the last sample, and filter for offline hosts or high CPU. In a host, **Events** shows observed changes and links to the affected workload. **Investigate** compares sensors, hosts, workloads, and time windows. Drag across a chart to zoom the comparison. Gaps indicate missing observations. Sensor families appear according to what each collector reports.
 
+| Reading | Linux | macOS | Windows |
+| --- | --- | --- | --- |
+| Memory pressure | PSI memory stall percentage over 10 seconds | Kernel pressure level (normal, warning, critical) | Unreported |
+| Swap activity | Bytes swapped in and out per second | Bytes swapped in and out per second | Unreported |
+| Disk latency | Mean read/write latency per block device | Mean read/write latency per supported storage device | Mean read/write latency per physical disk |
+| Interface errors and drops | Per-interface rates | Per-interface rates | Per-interface rates |
+
+Rates require two compatible counter samples. Disk latency needs at least one completed operation in the interval. An interface fault channel begins reporting after the OS records a fault for that channel. It can then report a measured zero during a quiet interval.
+
 ## Use NodeStats with Grafana
 
 A Prometheus server can scrape a paired host through the NodeStats API. Issue a read-only token for that host in the workspace and store it in a file readable by Prometheus. Configure a separate scrape job for each host and give it a recognizable job name.
