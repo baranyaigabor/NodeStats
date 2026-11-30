@@ -42,6 +42,33 @@ export function appendLiveSamplePoint(
     return next.length > maxPoints ? next.slice(next.length - maxPoints) : next
 }
 
+function metricGaps(
+    points: readonly { at: string }[],
+    buffered: readonly LiveSamplePoint[],
+    key: string,
+    start: number,
+    end: number,
+    gapMs: number,
+    liveEnd: boolean,
+) {
+    const fetched = points.map((point) => Date.parse(point.at)).filter(Number.isFinite)
+    const live = buffered.filter((point) => Number.isFinite(point.values[key])).map((point) => point.t)
+    const times = [...new Set([...fetched, ...live])].sort((a, b) => a - b)
+    const gaps: { from: number; at: number }[] = []
+    for (let index = 1; index < times.length; index++) {
+        const from = times[index - 1]
+        const at = times[index]
+        if (at < start || from > end || at - from <= gapMs) continue
+        // A fixed query in the past and a disjoint live buffer cannot establish coverage between them.
+        const withinFetched = from >= fetched[0] && at <= fetched[fetched.length - 1]
+        const withinBuffer = from >= live[0] && at <= live[live.length - 1]
+        if (withinFetched || withinBuffer || (liveEnd && from === fetched.at(-1) && at === live[0])) {
+            gaps.push({ from, at })
+        }
+    }
+    return gaps
+}
+
 export default function Timeline({
     nodeId,
     local,
@@ -167,7 +194,8 @@ export default function Timeline({
         }
     }, [nodeId, local, keys, range, moving, onSeries, effectiveMs, seriesScope, hasLiveSample])
 
-    const activeLivePoints = liveEnd && liveBuffer.scope === sampleScope ? liveBuffer.points : []
+    const buffered = liveBuffer.scope === sampleScope ? liveBuffer.points : []
+    const activeLivePoints = liveEnd ? buffered : []
     const latestLiveT = activeLivePoints.at(-1)?.t
     const bounds = timeRangeBounds(range)
     const baseEnd = batch?.to ? Date.parse(batch.to) : bounds.end
@@ -394,15 +422,7 @@ export default function Timeline({
                     </p>
                 </div>
             )}
-            {renderEvents?.(
-                start,
-                end,
-                data.flatMap((point, index) =>
-                    point.value === null && data[index - 1] && data[index + 1]
-                        ? [{ from: data[index - 1].t, at: data[index + 1].t }]
-                        : [],
-                ),
-            )}
+            {renderEvents?.(start, end, metricGaps(points, buffered, metric.key, start, end, gapMs, liveEnd))}
             <footer className='plot-foot'>
                 <span>
                     <i className='trace-mark' style={{ background: color }} />

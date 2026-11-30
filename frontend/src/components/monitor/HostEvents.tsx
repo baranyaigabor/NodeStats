@@ -44,18 +44,18 @@ export default function HostEvents({
     const events = saved.filter((event) =>
         intersects(event.kind === 'gap' ? (event.from ?? event.at) : event.at, event.at),
     )
-    const historyGaps: HostEvent[] = gaps
-        .filter(
-            (gap) =>
-                intersects(gap.from, gap.at) && !events.some((event) => event.kind === 'gap' && event.at === gap.at),
-        )
-        .map((gap) => ({
+    const metricIntervals = new Map<string, HostEvent>()
+    for (const gap of gaps) {
+        if (!intersects(gap.from, gap.at)) continue
+        const id = 'metric-gap:' + gap.from + ':' + gap.at
+        metricIntervals.set(id, {
             ...gap,
-            id: 'metric-gap:' + gap.at,
+            id,
             kind: 'gap',
             message: (metricLabel ?? 'Metric') + ' readings unavailable during this interval.',
-        }))
-    const ordered = [...events, ...historyGaps].sort((a, b) => a.at - b.at)
+        })
+    }
+    const ordered = [...events, ...metricIntervals.values()].sort((a, b) => a.at - b.at)
     const markers: { at: number; events: HostEvent[] }[] = []
     for (const event of ordered) {
         const at = Math.min(end, event.at)

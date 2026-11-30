@@ -404,11 +404,12 @@ test('panel-data and Timeline helpers follow configured per-node refresh interva
     assert.equal(panelData.remotePanelRefreshMs([{ refreshIntervalMs: 30_000 }]), 30_000)
     assert.equal(panelData.remotePanelRefreshMs([{ refreshIntervalMs: 50 }, { refreshIntervalMs: 5_000 }]), 250)
 
+    let timelineState = []
     const timeline = compileModule('../src/components/monitor/Timeline.tsx', {
         react: {
             useEffect: () => {},
             useRef: (initial) => ({ current: initial }),
-            useState: (initial) => [initial, () => {}],
+            useState: (initial) => [timelineState.length ? timelineState.shift() : initial, () => {}],
         },
         recharts: makeNamedModule('Recharts'),
         'react-icons/lu': makeNamedModule('Lu'),
@@ -443,6 +444,39 @@ test('panel-data and Timeline helpers follow configured per-node refresh interva
     assert.equal(buf.length, 2)
     assert.equal(buf[0].values['cpu.usage'], 12)
     assert.equal(buf[1].values['cpu.usage'], 34)
+
+    const iso = (t) => new Date(t).toISOString()
+    const observedGaps = (sampleTimes, bufferTimes, moving = false) => {
+        let intervals
+        const metric = { key: 'cpu.usage', label: 'CPU', group: 'cpu', unit: '%', value: 1 }
+        timelineState = [
+            {
+                from: iso(5000),
+                to: iso(6000),
+                resolutionSeconds: 1,
+                series: { 'cpu.usage': sampleTimes.map((t) => ({ at: iso(t), value: 1, max: 1 })) },
+            },
+            '',
+            { scope: 'host:0', points: bufferTimes.map((t) => ({ at: iso(t), t, values: { 'cpu.usage': 1 } })) },
+        ]
+        timeline.default({
+            nodeId: 'host',
+            local: false,
+            range: moving ? '15m' : { from: iso(5000), to: iso(6000) },
+            metric,
+            metrics: [metric],
+            refreshIntervalMs: 1000,
+            renderEvents: (_start, _end, gaps) => {
+                intervals = gaps
+            },
+        })
+        return Array.from(intervals, (gap) => [gap.from, gap.at])
+    }
+    assert.deepEqual(observedGaps([2000, 5500], []), [[2000, 5500]])
+    assert.deepEqual(observedGaps([], [2000, 8000]), [[2000, 8000]])
+    assert.deepEqual(observedGaps([1000], [8000]), [])
+    assert.deepEqual(observedGaps([5500], []), [])
+    assert.deepEqual(observedGaps([5500], [9000], true), [[5500, 9000]])
 
     const timelineSrc = readFileSync(new URL('../src/components/monitor/Timeline.tsx', import.meta.url), 'utf8')
     assert.match(timelineSrc, /hasLiveSample\]/)
@@ -745,14 +779,17 @@ test('host event markers show range-filtered evidence and open workload details 
         host: 'host',
         start: 10,
         end: 50,
-        gaps: [{ from: 30, at: 40 }],
+        gaps: [
+            { from: 30, at: 40 },
+            { from: 30, at: 40 },
+        ],
         workloads: [item],
         openWorkload: (value) => opened.push(value),
     }
     const tree = HostEvents(props)
     assert.deepEqual(
         findElements(tree, (el) => el.type === 'li').map((el) => el.props.id),
-        ['event-changed', 'event-gap'],
+        ['event-changed', 'event-gap', 'event-metric-gap:30:40'],
     )
     const markers = findElements(tree, (el) => el.type === 'button' && el.props.title)
     assert.equal(markers.length, 2)
@@ -765,7 +802,7 @@ test('host event markers show range-filtered evidence and open workload details 
     const partial = HostEvents({ ...props, start: 32, end: 36, gaps: [{ from: 29, at: 41 }] })
     assert.deepEqual(
         findElements(partial, (el) => el.type === 'li').map((el) => el.props.id),
-        ['event-gap', 'event-metric-gap:41'],
+        ['event-gap', 'event-metric-gap:29:41'],
     )
     const intersectingMarkers = findElements(partial, (el) => el.type === 'button' && el.props.title)
     assert.equal(intersectingMarkers.length, 1)
