@@ -35,6 +35,9 @@ import Sidebar, { type Editor } from './Sidebar'
 import EditorDialog from './EditorDialog'
 import Timeline, { type Batch } from './Timeline'
 import MetricIcon from './MetricIcon'
+import HostEvents from './HostEvents'
+import { HostEventHistory, operationEvent, sampleEvents } from './host-events'
+import { timeRangeBounds } from './timeRange'
 import { notifyNodeRefreshChange, openTaskManagerWindow } from '@/lib/task-manager-window'
 import {
     AlertDialog,
@@ -59,6 +62,7 @@ import {
     MonitorTaskPlatformSchema,
     type MonitorHistoryRange,
     type WorkloadOperation,
+    type WorkloadActions,
 } from '@fullstack-starter/shared'
 import {
     clock,
@@ -281,6 +285,8 @@ function withCoreDisplayLabel(reading: Reading): Reading {
 
 function NodeView({
     node,
+    eventHistory,
+    openWorkload,
     folderName,
     local,
     overlayRunning,
@@ -293,6 +299,8 @@ function NodeView({
     onZoomOut,
 }: {
     node: NodeInfo
+    eventHistory: HostEventHistory
+    openWorkload: (item: WorkloadTarget) => void
     folderName?: string
     local?: LocalSnapshot
     overlayRunning: boolean
@@ -359,6 +367,54 @@ function NodeView({
           : sample?.at || node.lastSeen
             ? 'Offline'
             : 'Paired'
+    const previousState = useRef<string | null>(null)
+    const previousSample = useRef<Parameters<typeof sampleEvents>[0]>(null)
+    useEffect(() => {
+        if (!sample && !local) return
+        const current = error ? 'Unknown' : state
+        if (previousState.current && previousState.current !== current) {
+            const at = Date.now()
+            eventHistory.record(node.id, {
+                id: 'availability:' + at + ':' + current,
+                kind: 'availability',
+                at,
+                message: 'Host availability observed: ' + previousState.current + ' → ' + current + '.',
+            })
+        }
+        previousState.current = current
+        if (!sample?.at || error || !isOnline) {
+            if (previousSample.current) previousSample.current = { ...previousSample.current, workloads: [] }
+            return
+        }
+        const at = Date.parse(sample.at)
+        if (!Number.isFinite(at) || (previousSample.current && at <= previousSample.current.at)) return
+        const observation = {
+            at,
+            workloads: monitorWorkloads(sample.metrics.filter((m) => m.value === 0 || m.value === 1)),
+        }
+        const changes = sampleEvents(previousSample.current, observation, effectiveRefreshMs)
+        if (changes.length) eventHistory.record(node.id, ...changes)
+        previousSample.current = observation
+    }, [sample, local, error, state, isOnline, eventHistory, node.id, effectiveRefreshMs])
+    const recordJob = useCallback(
+        (job: NonNullable<WorkloadActions['job']>, name: string) => {
+            const event = operationEvent(job, name, Date.now())
+            if (event) eventHistory.record(node.id, event)
+        },
+        [eventHistory, node.id],
+    )
+    const renderEvents = (start: number, end: number, gaps: { from: number; at: number }[] = []) => (
+        <HostEvents
+            history={eventHistory}
+            host={node.id}
+            start={start}
+            end={end}
+            gaps={gaps}
+            metricLabel={metric?.label}
+            workloads={node.workloads ?? []}
+            openWorkload={openWorkload}
+        />
+    )
     const groups = Object.keys(groupNames) as Group[]
     const cores = metrics
         .filter((m) => /^cpu\.core\.\d+$/.test(m.key) && m.unit === '%')
@@ -376,6 +432,7 @@ function NodeView({
                     managementHostId={managementHostId}
                     refreshIntervalMs={effectiveRefreshMs}
                     liveSample={sample}
+                    onObservedJob={recordJob}
                     quickAction={quickWorkloadAction}
                     range={range}
                     onRangeChange={onRangeChange}
@@ -458,6 +515,7 @@ function NodeView({
                             onRangeChange={onRangeChange}
                             onZoom={onZoom}
                             onZoomOut={onZoomOut}
+                            renderEvents={renderEvents}
                             onMetricChange={setSelected}
                         />
                     ) : (
@@ -473,6 +531,7 @@ function NodeView({
                                         : 'Loading readings…'}
                             </h2>
                             {sample && !local && <p>The graph starts when this client sends a reading.</p>}
+                            {renderEvents(timeRangeBounds(range).start, timeRangeBounds(range).end)}
                         </div>
                     )}
                 </div>
@@ -605,6 +664,8 @@ export default function Dashboard() {
     const { data: session, isPending } = useSession(),
         router = useRouter()
     const user = session?.user.id
+    const [journal, setJournal] = useState(() => ({ user, history: new HostEventHistory() }))
+    if (journal.user !== user) setJournal({ user, history: new HostEventHistory() })
     const search = useSearchParams()
     const pathname = usePathname()
     const localStatus = useCollectorStatus(user)
@@ -956,7 +1017,9 @@ export default function Dashboard() {
                 )}
                 {node ? (
                     <NodeView
-                        key={node.id}
+                        key={JSON.stringify([user, node.id, viewingLocal])}
+                        eventHistory={journal.history}
+                        openWorkload={(item) => setWorkloadSelection({ nodeId: node.id, item })}
                         node={node}
                         local={viewingLocal ? local : undefined}
                         overlayRunning={overlayRunning}

@@ -54,6 +54,7 @@ export default function Timeline({
     onRangeChange,
     onZoom,
     onZoomOut,
+    renderEvents,
     onMetricChange,
 }: {
     nodeId: string
@@ -67,6 +68,7 @@ export default function Timeline({
     onRangeChange: (range: MonitorHistoryRange) => void
     onZoom: (range: { from: string; to: string }) => void
     onZoomOut?: () => void
+    renderEvents?: (start: number, end: number, gaps: { from: number; at: number }[]) => React.ReactNode
     onMetricChange: (key: string) => void
 }) {
     const [batch, setBatch] = useState<Batch | null>(null)
@@ -391,6 +393,15 @@ export default function Timeline({
                             (!batch ? 'Loading history…' : metric.reason || 'Waiting for readings in this time range.')}
                     </p>
                 </div>
+            )}
+            {renderEvents?.(
+                start,
+                end,
+                data.flatMap((point, index) =>
+                    point.value === null && data[index - 1] && data[index + 1]
+                        ? [{ from: data[index - 1].t, at: data[index + 1].t }]
+                        : [],
+                ),
             )}
             <footer className='plot-foot'>
                 <span>

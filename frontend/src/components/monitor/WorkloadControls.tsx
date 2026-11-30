@@ -61,12 +61,14 @@ export default function WorkloadControls({
     item,
     running,
     refreshIntervalMs,
+    onObservedJob,
     quickAction,
 }: {
     hostId?: string
     item: MonitorWorkload
     running: boolean
     refreshIntervalMs?: number | null
+    onObservedJob?: (job: NonNullable<WorkloadActions['job']>, name: string) => void
     quickAction?: { operation: WorkloadOperation }
 }) {
     const endpoint = hostId ? '/nodes/' + encodeURIComponent(hostId) + '/workload-actions' : null
@@ -78,6 +80,9 @@ export default function WorkloadControls({
     const [sending, setSending] = useState(false)
     const [copiedLogs, setCopiedLogs] = useState(false)
     const job = state?.job
+    useEffect(() => {
+        if (job && job.target === item.id) onObservedJob?.(job, item.name)
+    }, [job, item.id, item.name, onObservedJob])
     const busy = sending || job?.status === 'queued' || job?.status === 'sent'
     const operations = workloadOperations(item, running)
     const lifecycleOps = operations.filter((op) => op !== 'logs')

@@ -6,7 +6,10 @@ const observation = (at, states) => ({ at, workloads: states.map(([id, running])
 
 test('only consecutive observed workload states can establish a transition', () => {
     const a = observation(1000, [['app', true]])
-    const b = observation(2000, [['app', false], ['new', true]])
+    const b = observation(2000, [
+        ['app', false],
+        ['new', true],
+    ])
     assert.equal(sampleEvents(a, b, 1000)[0].message, 'app was observed stopped.')
     assert.equal(sampleEvents(a, b, 1000).length, 1)
     assert.deepEqual(sampleEvents(b, a, 1000), [])

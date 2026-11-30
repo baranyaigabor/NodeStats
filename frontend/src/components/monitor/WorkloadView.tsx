@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import type { MonitorHistoryRange, WorkloadOperation } from '@fullstack-starter/shared'
+import type { MonitorHistoryRange, WorkloadActions, WorkloadOperation } from '@fullstack-starter/shared'
 import { fmt, type NodeInfo, type Reading, type Sample } from './data'
 import MetricIcon from './MetricIcon'
 import Timeline, { type Batch } from './Timeline'
@@ -38,6 +38,7 @@ export default function WorkloadView({
     managementHostId,
     refreshIntervalMs,
     liveSample,
+    onObservedJob,
     quickAction,
     range,
     onRangeChange,
@@ -52,6 +53,7 @@ export default function WorkloadView({
     managementHostId?: string
     refreshIntervalMs?: number
     liveSample?: Sample | null
+    onObservedJob?: (job: NonNullable<WorkloadActions['job']>, name: string) => void
     quickAction?: { operation: WorkloadOperation }
     range: MonitorHistoryRange
     onRangeChange: (range: MonitorHistoryRange) => void
@@ -152,6 +154,7 @@ export default function WorkloadView({
                     item={item}
                     running={status === 'Unavailable' ? item.running : status === 'Running'}
                     refreshIntervalMs={refreshIntervalMs}
+                    onObservedJob={onObservedJob}
                     quickAction={quickAction}
                 />
             )}

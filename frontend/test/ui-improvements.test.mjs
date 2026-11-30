@@ -714,3 +714,48 @@ test('WorkloadCharts groups child workloads, supports Others bucket, and NodeTas
     assert.match(tasksSrc, /table-fixed/)
     assert.match(tasksSrc, /<colgroup>/)
 })
+
+test('host event markers show range-filtered evidence and open workload details only on request', () => {
+    const opened = []
+    const focused = []
+    const item = { id: 'app', kind: 'docker', name: 'API' }
+    const events = [
+        { id: 'old', at: 1, kind: 'availability', message: 'Outside range' },
+        { id: 'changed', at: 20, kind: 'workload', workloadId: 'app', message: 'API observed running' },
+        { id: 'gap', at: 40, from: 30, kind: 'gap', message: 'Host telemetry gap' },
+    ]
+    const HostEvents = compileModule(
+        '../src/components/monitor/HostEvents.tsx',
+        {
+            react: {
+                useId: () => 'event-',
+                useState: (initial) => [initial, () => {}],
+                useSyncExternalStore: (_, read) => read(),
+            },
+            './workload-hierarchy': { canManageWorkload: () => true },
+        },
+        {
+            document: { getElementById: (id) => ({ focus: () => focused.push(id) }) },
+        },
+    ).default
+    const tree = HostEvents({
+        history: { read: () => events },
+        host: 'host',
+        start: 10,
+        end: 50,
+        gaps: [{ from: 30, at: 40 }],
+        workloads: [item],
+        openWorkload: (value) => opened.push(value),
+    })
+    assert.deepEqual(
+        findElements(tree, (el) => el.type === 'li').map((el) => el.props.id),
+        ['event-changed', 'event-gap'],
+    )
+    const markers = findElements(tree, (el) => el.type === 'button' && el.props.title)
+    assert.equal(markers.length, 2)
+    markers[0].props.onClick()
+    assert.deepEqual(focused, ['event-changed'])
+    assert.deepEqual(opened, [])
+    findElements(tree, (el) => el.type === 'button' && textContent(el).includes('details and logs'))[0].props.onClick()
+    assert.deepEqual(opened, [item])
+})
