@@ -24,6 +24,7 @@ const { createLocalCollector } = require('./local-collector.cjs')
 const { createOverlayManager } = require('./overlay-manager.cjs')
 const { createTray, normalizeSnapshot } = require('./tray.cjs')
 const { createAlertMonitor } = require('./alert-monitor.cjs')
+const { createDeepLinks } = require('./deep-links.cjs')
 const { createEmailSignIn } = require('./email-sign-in.cjs')
 const { createWindowMotion } = require('./window-motion.cjs')
 const { createUpdater } = require('./update.cjs')
@@ -51,7 +52,6 @@ const emailSignIn = createEmailSignIn({
     origin: appOrigin,
     request: (...args) => net.fetch(...args),
 })
-const pendingLinks = []
 const taskWindows = new Map()
 let mainWindow
 let mainWindowMotion
@@ -202,17 +202,17 @@ app.setPath('userData', join(app.getPath('appData'), config.appId))
 
 if (!app.requestSingleInstanceLock()) app.quit()
 
+const applicationLinks = createDeepLinks(config.scheme, (value) => {
+    if (!linksReady || !mainWindow || mainWindow.isDestroyed()) return false
+    mainWindow.webContents.send('native:deep-link', value)
+    return true
+})
 function deepLink(value) {
-    try {
-        const url = new URL(value)
-        if (url.protocol !== `${config.scheme}:` || !['auth', 'reset'].includes(url.hostname)) return
-        if (linksReady && mainWindow && !mainWindow.isDestroyed())
-            mainWindow.webContents.send('native:deep-link', value)
-        else pendingLinks.push(value)
+    if (!applicationLinks.receive(value)) return
+    if (initialized && (!mainWindow || mainWindow.isDestroyed())) openWorkspace('/')
+    else {
         mainWindowMotion?.show()
         mainWindow?.focus()
-    } catch {
-        // Ignore unrelated command-line values.
     }
 }
 
@@ -471,7 +471,7 @@ ipcMain.handle('native:open-external', async (event, url) => {
 ipcMain.handle('native:get-launch-url', (event) => {
     authorize(event)
     linksReady = true
-    return pendingLinks.shift() || null
+    return applicationLinks.next()
 })
 
 ipcMain.handle('desktop:update-status', (event) => {
@@ -835,7 +835,7 @@ app.whenReady().then(async () => {
         console.warn('Could not enable NodeStats at login', error)
     }
     updater.start()
-    await createWindow('/', !background || !tray || pendingLinks.length > 0)
+    await createWindow('/', !background || !tray || applicationLinks.hasPending())
     initialized = true
 })
 

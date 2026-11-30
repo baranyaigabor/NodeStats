@@ -1,5 +1,6 @@
 'use client'
 import { useSearchParams } from 'next/navigation'
+import { readChannelMap, writeChannelMap } from './saved-view'
 import { downloadCsv, markGaps } from './export-data'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import type { MonitorHistoryRange, MonitorSeries } from '@fullstack-starter/shared'
@@ -253,7 +254,8 @@ export default function Investigation({
     }, [metrics, snapshot.length])
     const share = query.get('share') === 'allocated' ? 'allocated' : 'host'
     const [peerMetadata, setPeerMetadata] = useState<{ id: string; metrics: Reading[]; error?: string }>()
-    const [mapping, setMapping] = useState<Record<string, string>>({})
+    const encodedChannels = query.get('channels')
+    const mapping = useMemo(() => readChannelMap(encodedChannels, node.id, peer), [encodedChannels, node.id, peer])
     const [channelSearch, setChannelSearch] = useState('')
     const [hostFilter, setHostFilter] = useState('')
     const workloads = node.workloads ?? []
@@ -315,7 +317,7 @@ export default function Investigation({
         if (!peerId || peerMetadata?.id !== peerId) return choices
         for (const sensor of active) {
             const candidates = peerMetadata.metrics.filter((candidate) => comparableSensor(sensor, candidate))
-            const chosen = mapping[peerId + '/' + sensor.key]
+            const chosen = mapping.get(sensor.key)
             choices.set(sensor.key, {
                 candidates,
                 selected:
@@ -601,10 +603,10 @@ export default function Investigation({
                                         aria-label={peerName + ' channel for ' + sensor.key}
                                         value={choice.selected?.key ?? ''}
                                         onChange={(e) =>
-                                            setMapping((previous) => ({
-                                                ...previous,
-                                                [peerId + '/' + sensor.key]: e.target.value,
-                                            }))
+                                            editComparison(
+                                                'channels',
+                                                writeChannelMap(node.id, peer, mapping, sensor.key, e.target.value),
+                                            )
                                         }
                                     >
                                         <option value=''>Choose a comparable channel</option>

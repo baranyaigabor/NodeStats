@@ -1,14 +1,15 @@
 'use client'
 import { isDesktop } from '@/lib/native/platform'
-import { localNodeId } from '@/lib/native/desktop'
 import { useState } from 'react'
-import { readSavedViews, viewQuery, type SavedView } from './saved-view'
+import { readSavedViews, viewQuery, workspaceLink, type SavedView } from './saved-view'
 
 export default function SavedViews({
     account,
+    user,
     current,
     restore,
 }: {
+    user?: string
     account: string
     current: () => URLSearchParams
     restore: (query: string) => void
@@ -69,16 +70,19 @@ export default function SavedViews({
                 <button
                     className='outline-btn'
                     onClick={async () => {
-                        const params = current()
-                        const local = isDesktop && [params.get('node'), params.get('peer')].includes(localNodeId)
-                        const base = isDesktop && !local ? process.env.NEXT_PUBLIC_APP_URL : window.location.href
-                        const url = new URL(window.location.pathname, base)
-                        url.search = viewQuery(params)
+                        const { href, local } = workspaceLink(
+                            current(),
+                            isDesktop,
+                            user,
+                            window.location.href,
+                            process.env.NEXT_PUBLIC_APP_URL,
+                            process.env.NEXT_PUBLIC_NATIVE_SCHEME,
+                        )
                         try {
-                            await navigator.clipboard.writeText(url.href)
+                            await navigator.clipboard.writeText(href)
                             setMessage(local ? 'Device-specific link copied.' : 'View link copied.')
                         } catch {
-                            setMessage(url.href)
+                            setMessage(href)
                         }
                     }}
                 >

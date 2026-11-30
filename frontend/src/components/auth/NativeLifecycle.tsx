@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { authClient } from '@/lib/auth-client'
 import { useSession } from '@/lib/use-session'
 import { desktopPlatform } from '@/lib/native/desktop'
+import { desktopWorkspacePath } from '@/components/monitor/saved-view'
 import { handleNativeDeepLink } from '@/lib/native/auth'
 import { apiErrorMessage } from '@/lib/api/errors'
 import { isNative, nativePlatform } from '@/lib/native/platform'
@@ -31,6 +32,12 @@ export default function NativeLifecycle() {
             queue = queue.then(async () => {
                 if (disposed) return
                 try {
+                    const workspace =
+                        desktopPlatform() && desktopWorkspacePath(url, process.env.NEXT_PUBLIC_NATIVE_SCHEME)
+                    if (workspace) {
+                        router.replace(workspace)
+                        return
+                    }
                     const path = await handleNativeDeepLink(url)
                     await refetch()
                     router.replace(path === '/profile' && desktopPlatform() ? '/' : path)
@@ -48,6 +55,10 @@ export default function NativeLifecycle() {
             remove = unsubscribe
             const launch = await platform.getLaunchUrl()
             if (launch) handle(launch)
+            if (launch && desktopPlatform()) {
+                let next: string | null
+                while (!disposed && (next = await platform.getLaunchUrl())) handle(next)
+            }
         })().catch(() => toast.error('Could not initialize application links'))
         return () => {
             disposed = true

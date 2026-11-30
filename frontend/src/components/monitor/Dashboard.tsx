@@ -3,7 +3,7 @@ import Link from 'next/link'
 import dynamic from 'next/dynamic'
 import SavedViews from './SavedViews'
 import MetricsExport from './MetricsExport'
-import { readViewRange, writeViewRange } from './saved-view'
+import { readViewRange, viewQuery, writeViewRange } from './saved-view'
 import TimeRangePicker from './TimeRangePicker'
 import { hostViews, sensorFamilies, workspaceTreePath, type Family, type HostView } from './investigation-data'
 const Investigation = dynamic(() => import('./Investigation'))
@@ -934,7 +934,9 @@ export default function Dashboard() {
     }
     function editLocation(key: string, value: string) {
         const url = new URL(window.location.href)
-        if (node) url.searchParams.set('node', node.id)
+        if (node && !fleetOpen) url.searchParams.set('node', node.id)
+        else url.searchParams.delete('node')
+        if (key === 'peer' && value !== peer) url.searchParams.delete('channels')
         url.searchParams.set('view', fleetOpen ? 'fleet' : hostView)
         if (value) url.searchParams.set(key, value)
         else url.searchParams.delete(key)
@@ -964,11 +966,11 @@ export default function Dashboard() {
     ) {
         const url = new URL(window.location.href)
         if (nodeId !== selected) {
-            for (const key of ['peer', 'prior', 'baseline', 'first', 'second', 'page', 'share'])
+            for (const key of ['peer', 'prior', 'baseline', 'first', 'second', 'page', 'share', 'channels'])
                 url.searchParams.delete(key)
             url.searchParams.delete('sensor')
         }
-        if (nodeId) url.searchParams.set('node', nodeId)
+        if (nodeId && view !== 'fleet') url.searchParams.set('node', nodeId)
         else url.searchParams.delete('node')
         url.searchParams.set('view', view)
         if (view === 'investigate') url.searchParams.set('family', sensorFamily)
@@ -994,7 +996,7 @@ export default function Dashboard() {
         const locationKey = storageKey + '?' + search.toString()
         if (appliedLocation.current === locationKey) return
         const node = search.get('node')
-        if (!node && search.get('view') === 'fleet') {
+        if (search.get('view') === 'fleet') {
             appliedLocation.current = locationKey
             setRanges([readViewRange(search)])
             setFleetOpen(true)
@@ -1216,9 +1218,10 @@ export default function Dashboard() {
                 <SavedViews
                     key={storageKey}
                     account={JSON.stringify([isDesktop ? 'desktop' : 'web', user ?? null])}
+                    user={user}
                     current={currentView}
                     restore={(query) => {
-                        const params = new URLSearchParams(query)
+                        const params = new URLSearchParams(viewQuery(new URLSearchParams(query)))
                         const target = params.get('node')
                         if (
                             target &&

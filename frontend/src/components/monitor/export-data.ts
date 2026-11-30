@@ -1,4 +1,4 @@
-export type ExportPoint = { t: number; value: number | null }
+export type ExportPoint = { t: number; value: number | null; peak?: number | null }
 export type ExportTrace = { source: string; key: string; unit: string; points: ExportPoint[] }
 
 // A null row records a visible break without inventing a measurement.
@@ -20,15 +20,42 @@ function csvText(value: string) {
 }
 
 export function inspectedCsv(traces: ExportTrace[]) {
-    const lines = ['timestamp,source,sensor,unit,value']
+    const includePeak = traces.some((trace) => trace.points.some((point) => point.peak !== undefined))
+    const lines = ['timestamp,source,sensor,unit,value' + (includePeak ? ',peak' : '')]
     for (const trace of traces) {
         const identity = [trace.source, trace.key, trace.unit].map(csvText).join(',')
         for (const point of trace.points)
-            lines.push(new Date(point.t).toISOString() + ',' + identity + ',' + (point.value ?? ''))
+            lines.push(
+                new Date(point.t).toISOString() +
+                    ',' +
+                    identity +
+                    ',' +
+                    (point.value ?? '') +
+                    (includePeak ? ',' + (point.peak ?? '') : ''),
+            )
     }
     return lines.join('\r\n') + '\r\n'
 }
 
+type ExportSensor = { key: string; unit: string }
+export function timelineCsvTraces(
+    source: string,
+    primary: ExportSensor,
+    related: ExportSensor[],
+    rows: (ExportPoint & { values: Record<string, number> })[],
+    showPeak: boolean,
+): ExportTrace[] {
+    return [primary, ...related].map(({ key, unit }) => ({
+        source,
+        key,
+        unit,
+        points: rows.map((row) => ({
+            t: row.t,
+            value: key === primary.key ? row.value : (row.values[key] ?? null),
+            ...(showPeak && key === primary.key ? { peak: row.peak ?? null } : {}),
+        })),
+    }))
+}
 export function downloadText(name: string, type: string, text: string) {
     if (window.nodeStatsDesktop?.saveMetricsExport) {
         void window.nodeStatsDesktop

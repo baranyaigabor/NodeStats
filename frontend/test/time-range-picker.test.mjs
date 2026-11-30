@@ -74,6 +74,7 @@ function compileModule(relativePath, dependencies = {}) {
         exports,
         Intl,
         URLSearchParams,
+        URL,
         localStorage: {
             getItem: () => null,
             setItem() {},
@@ -263,4 +264,69 @@ test('saved views round-trip relative, absolute and calendar ranges and only wor
     assert.equal(saved.readViewRange(new URLSearchParams('range=forever')), '15m')
     assert.equal(saved.readSavedViews('broken').length, 0)
     assert.equal(saved.readSavedViews(' '.repeat(512001)).length, 0)
+})
+
+test('desktop workspace links target a fixed native route and preserve web account paths', () => {
+    const { viewQuery, desktopWorkspacePath, workspaceLink, readChannelMap, writeChannelMap } = compileModule(
+        '../src/components/monitor/saved-view.ts',
+        {
+            '@fullstack-starter/shared': shared,
+            './timeRange': timeRange,
+        },
+    )
+    const params = new URLSearchParams({
+        node: 'this-machine',
+        view: 'investigate',
+        peer: 'other',
+        sensor: 'storage.123.latency.read',
+    })
+    const native = workspaceLink(params, true, undefined, 'app://localhost/', 'https://fixture.test', 'nodestats')
+    assert.match(native.href, /^nodestats:\/\/workspace\?/)
+    assert.equal(desktopWorkspacePath(native.href, 'nodestats'), '/?' + viewQuery(params))
+    assert.equal(
+        desktopWorkspacePath('nodestats://workspace?redirectTo=//evil.test&connect=1&node=this-machine', 'nodestats'),
+        '/?node=this-machine',
+    )
+    for (const bad of [
+        'other://workspace',
+        'nodestats://user@workspace',
+        'nodestats://workspace:42',
+        'nodestats://workspace/path',
+        'nodestats://auth/callback',
+        'https://workspace/',
+        'nodestats://workspace#bad',
+    ])
+        assert.equal(desktopWorkspacePath(bad, 'nodestats'), null)
+    params.set('node', 'paired')
+    assert.match(
+        workspaceLink(params, true, 'owner', 'app://localhost/', 'https://fixture.test', 'nodestats').href,
+        /^https:\/\/fixture.test\/user\/owner\?/,
+    )
+    // Existing fleet bookmarks can still contain a selected node that no longer exists.
+    params.set('view', 'fleet')
+    params.set('folder', 'group')
+    assert.equal(viewQuery(params), 'view=fleet&folder=group')
+    const encoded = writeChannelMap('host', 'other', new Map(), 'storage.1.read', 'storage.2.read')
+    assert.equal(readChannelMap(encoded, 'host', 'other').get('storage.1.read'), 'storage.2.read')
+    for (const [a, b] of [
+        ['host', 'third'],
+        ['third', 'other'],
+        ['other', 'host'],
+    ])
+        assert.equal(readChannelMap(encoded, a, b).size, 0)
+    assert.equal(
+        readChannelMap(
+            JSON.stringify({
+                node: 'host',
+                peer: 'other',
+                channels: [
+                    ['bad/key', 'good'],
+                    ['good', 'bad/key'],
+                ],
+            }),
+            'host',
+            'other',
+        ).size,
+        0,
+    )
 })

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { inspectedCsv, markGaps } from '../src/components/monitor/export-data.ts'
+import { inspectedCsv, markGaps, timelineCsvTraces } from '../src/components/monitor/export-data.ts'
 import { prometheusSnapshot } from '@fullstack-starter/shared'
 
 test('CSV preserves real zeros, negative measurements, unit, quoting and gap rows', () => {
@@ -42,4 +42,24 @@ test('Prometheus exports bounded known samples without private metadata or null 
             '# TYPE nodestats_interface_receive_errors_per_second gauge\nnodestats_interface_receive_errors_per_second{device="deadbeef"} 1.25 1000\n' +
             'nodestats_interface_receive_errors_per_second{device="12345678"} 0 1000\n',
     )
+})
+
+test('timeline CSV matches the plotted peak and synchronized tooltip series', () => {
+    const traces = timelineCsvTraces(
+        'node',
+        { key: 'cpu', unit: '%' },
+        [{ key: 'memory', unit: 'B' }],
+        [
+            { t: 1000, value: 0, peak: 8, values: { cpu: 0, memory: 4096 } },
+            { t: 2000, value: null, peak: null, values: {} },
+            { t: 3000, value: 5, peak: 11, values: { cpu: 5 } },
+        ],
+        true,
+    )
+    const csv = inspectedCsv(traces)
+    assert.match(csv, /sensor,unit,value,peak/)
+    assert.match(csv, /"cpu","%",0,8/)
+    assert.match(csv, /"cpu","%",5,11/)
+    assert.match(csv, /"memory","B",4096,\r/)
+    assert.equal(csv.match(/"memory","B",,\r/g).length, 2)
 })

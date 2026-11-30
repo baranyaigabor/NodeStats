@@ -1,5 +1,5 @@
 'use client'
-import { downloadCsv } from './export-data'
+import { downloadCsv, timelineCsvTraces } from './export-data'
 
 import { useEffect, useRef, useState } from 'react'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
@@ -275,7 +275,15 @@ export default function Timeline({
                         className='outline-btn'
                         disabled={!data.length}
                         onClick={() =>
-                            downloadCsv([{ source: nodeId, key: metric.key, unit: metric.unit, points: data }])
+                            downloadCsv(
+                                timelineCsvTraces(
+                                    nodeId,
+                                    metric,
+                                    related,
+                                    data,
+                                    Boolean(batch && batch.resolutionSeconds > 2),
+                                ),
+                            )
                         }
                     >
                         Export CSV
