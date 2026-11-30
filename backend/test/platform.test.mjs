@@ -97,6 +97,7 @@ test('verified agents behind one address have independent quotas and unknown cre
     const registry = new Map()
     const quota = {
         principal: (digest) => registry.get(digest),
+        intervalForNode: () => null,
     }
     const guard = new RateLimitGuard(
         {

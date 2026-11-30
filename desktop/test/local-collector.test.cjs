@@ -57,7 +57,7 @@ test('local collector supports 10ms–60s intervals cleanly, forwards every samp
         assert.equal(collector.setIntervalMs(200), 200)
         assert.equal(collector.getIntervalMs(), 200)
 
-        const baseAt = Date.parse('2026-11-27T02:00:00.000Z')
+        const baseAt = Math.floor(Date.now() / 1000) * 1000 - 2000
         for (let i = 0; i < 6; i++) {
             const at = new Date(baseAt + i * 200).toISOString()
             const sample = {

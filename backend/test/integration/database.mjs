@@ -37,6 +37,7 @@ try {
         'payment',
         'payment_event',
         'session',
+        'two_factor',
         'user',
         'verification',
     ])
