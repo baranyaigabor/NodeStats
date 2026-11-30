@@ -77,6 +77,8 @@ impl Extras {
         thread::spawn(move || {
             #[cfg(target_os = "linux")]
             let mut counters = crate::linux::EnergyCounters::default();
+            #[cfg(windows)]
+            let disks = host.then(crate::windows::disk_latency::start);
             let mut io_history = crate::io_metrics::History::default();
             #[cfg(target_os = "macos")]
             let mut cached_fps: Option<(Instant, Metric)> = None;
@@ -85,7 +87,7 @@ impl Extras {
                     break;
                 }
                 let begin = Instant::now();
-                let snapshot = crate::io_metrics::Snapshot::default();
+
                 #[cfg(target_os = "linux")]
                 let mut values = crate::linux::sensors(&mut counters);
                 #[cfg(target_os = "macos")]
@@ -109,15 +111,24 @@ impl Extras {
                     values
                 };
                 #[cfg(target_os = "windows")]
-                let (mut values, snapshot) = crate::windows::sensors(snapshot, host);
+                let mut values = crate::windows::sensors();
                 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
                 let mut values = Vec::new();
                 #[cfg(any(target_os = "linux", target_os = "windows"))]
                 values.extend(nvidia());
                 let io = if host {
-                    io_history.sample(snapshot)
+                    io_history.sample(crate::io_metrics::Snapshot::default())
                 } else {
                     Vec::new()
+                };
+                #[cfg(windows)]
+                let io = {
+                    let mut io = io;
+                    if let Some(disks) = &disks {
+                        let cadence = *ticker.0.lock().unwrap();
+                        io.extend(disks.read((cadence * 2).max(Duration::from_secs(12))));
+                    }
+                    io
                 };
                 values.push(crate::network::buffer());
                 if let Some(cache) = reader.upgrade() {

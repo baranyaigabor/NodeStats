@@ -8,14 +8,8 @@ struct Counter {
     kind: String,
     name: String,
     value: f64,
-    ticks: Option<u64>,
-    operations: Option<u64>,
-    frequency: Option<u64>,
 }
-pub fn sensors(
-    mut io: crate::io_metrics::Snapshot,
-    host: bool,
-) -> (Vec<Metric>, crate::io_metrics::Snapshot) {
+pub fn sensors() -> Vec<Metric> {
     // Formatted WMI engine counters are per process. Combine instances of one physical engine.
     let script = r#"
 $ErrorActionPreference='SilentlyContinue'
@@ -35,44 +29,11 @@ if($z.CurrentTemperature -gt 0){$list+=@{kind='temperature';name=$z.InstanceName
 }
 ConvertTo-Json -InputObject @($list) -Compress
 "#;
-    let disk_query = r#"
-foreach($disk in Get-CimInstance Win32_PerfRawData_PerfDisk_PhysicalDisk) {
-    if($disk.Name -eq '_Total'){continue}
-    foreach($direction in 'Read','Write'){
-        $field = "AvgDisksecPer$direction"
-        $base = "${field}_Base"
-        if ($null -ne $disk.$field -and $null -ne $disk.$base -and $disk.Frequency_PerfTime -gt 0) {
-            $list+=@{kind=$direction;name=$disk.Name;value=0;ticks=$disk.$field;operations=$disk.$base;frequency=$disk.Frequency_PerfTime}
-        }
-    }
-}
-"#;
-    let script = script.replace(
-        "ConvertTo-Json",
-        &format!("{}\nConvertTo-Json", if host { disk_query } else { "" }),
-    );
     let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
     let exe = format!("{root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
     let mut m = Vec::new();
-    if let Some(bytes) = probe(
-        &exe,
-        &["-NoProfile", "-NonInteractive", "-Command", &script],
-    ) {
+    if let Some(bytes) = probe(&exe, &["-NoProfile", "-NonInteractive", "-Command", script]) {
         for row in serde_json::from_slice::<Vec<Counter>>(&bytes).unwrap_or_default() {
-            if matches!(row.kind.as_str(), "Read" | "Write") {
-                if let (Some(ticks), Some(ops), Some(freq)) =
-                    (row.ticks, row.operations, row.frequency.filter(|f| *f > 0))
-                {
-                    io.disk(
-                        &row.name,
-                        &row.kind.to_ascii_lowercase(),
-                        ticks,
-                        ops,
-                        1000. / freq as f64,
-                    );
-                }
-                continue;
-            }
             let (group, label, unit, scope) = match row.kind.as_str() {
                 "gpu" => (
                     "gpu",
@@ -100,5 +61,7 @@ foreach($disk in Get-CimInstance Win32_PerfRawData_PerfDisk_PhysicalDisk) {
             ));
         }
     }
-    (m, io)
+    m
 }
+
+pub(crate) mod disk_latency;
