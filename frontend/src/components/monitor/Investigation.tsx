@@ -2,10 +2,18 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import type { MonitorHistoryRange, MonitorSeries } from '@fullstack-starter/shared'
 import { desktopPlatform, localNodeId } from '@/lib/native/desktop'
-import { colors, fmt, monitor, type NodeInfo, type Reading } from './data'
-import { chartBuckets, sensorChannel, sensorFamilies, type Family } from './investigation-data'
+import { colors, fmt, monitor, type NodeInfo, type Reading, type Sample } from './data'
+import {
+    chartBuckets,
+    automaticPeerChannel,
+    comparableSensor,
+    workloadHistorySensors,
+    sensorChannel,
+    sensorFamilies,
+    type Family,
+} from './investigation-data'
 import { timeRangeBounds } from './timeRange'
-import type { WorkloadTarget } from './workload-hierarchy'
+import { isWorkloadSummary, type WorkloadTarget } from './workload-hierarchy'
 import type { ChartTimeZoom } from './ChartZoom'
 
 type WindowData = { id: string; label: string; start: number; end: number; batch: MonitorSeries; cadence: number }
@@ -186,6 +194,7 @@ export default function Investigation({
     node,
     fleet,
     metrics,
+    sampleAt,
     range,
     onZoom,
 }: {
@@ -195,6 +204,7 @@ export default function Investigation({
     node: NodeInfo
     fleet: NodeInfo[]
     metrics: Reading[]
+    sampleAt: string | null
     range: MonitorHistoryRange
     onZoom: ChartTimeZoom
 }) {
@@ -210,6 +220,10 @@ export default function Investigation({
     useEffect(() => {
         if (!snapshot.length && metrics.length) setSnapshot(metrics)
     }, [metrics, snapshot.length])
+    const [share, setShare] = useState<'host' | 'allocated'>('host')
+    const [peerMetadata, setPeerMetadata] = useState<{ id: string; metrics: Reading[]; error?: string }>()
+    const [mapping, setMapping] = useState<Record<string, string>>({})
+    const [channelSearch, setChannelSearch] = useState('')
     const [hostFilter, setHostFilter] = useState('')
     const [baseline, setBaseline] = useState('')
     const [zoomOffset, setZoomOffset] = useState<{ range: MonitorHistoryRange; offset: number }>()
@@ -218,34 +232,31 @@ export default function Investigation({
     const workloads = node.workloads ?? []
     const first = firstId || workloads[0]?.id
     const second = secondId || workloads.find((w) => w.id !== first)?.id
+    const firstItem = workloads.find((w) => w.id === first)
+    const secondItem = workloads.find((w) => w.id === second)
     const channels: readonly string[] = sensorFamilies[family]
-    const sensors = useMemo(
-        () =>
-            snapshot
-                .filter(
-                    (m) =>
-                        channels.includes(sensorChannel(m) ?? '') &&
-                        (family !== 'Workloads' || [first, second].some((id) => id && m.key.startsWith(id + '.'))),
-                )
-                .sort((a, b) => a.key.localeCompare(b.key, undefined, { numeric: true })),
-        [snapshot, channels, family, first, second],
-    )
-    const activePage = Math.min(page, Math.max(0, Math.ceil(sensors.length / 8) - 1))
-    const active = sensors.slice(activePage * 8, activePage * 8 + 8),
-        keyString = active.map((s) => s.key).join(',')
-    const scales = useMemo(() => {
-        const result = new Map<string, { min: number; max: number }>()
-        for (const sensor of sensors.slice(activePage * 8, activePage * 8 + 8)) {
-            const scale = result.get(sensor.unit) ?? { min: 0, max: sensor.unit === '%' ? 100 : 1 }
-            for (const w of windows)
-                for (const p of w.batch.series[sensor.key] ?? []) {
-                    scale.min = Math.min(scale.min, p.min)
-                    scale.max = Math.max(scale.max, p.max)
-                }
-            result.set(sensor.unit, scale)
+    const firstName = firstItem?.name,
+        secondName = secondItem?.name
+    const firstSummary = firstItem ? isWorkloadSummary(firstItem) : false
+    const secondSummary = secondItem ? isWorkloadSummary(secondItem) : false
+    const sensors = useMemo(() => {
+        if (family === 'Workloads') {
+            return [
+                ...(first && firstName
+                    ? workloadHistorySensors({ id: first, name: firstName }, firstSummary, share, snapshot)
+                    : []),
+                ...(second && secondName && second !== first
+                    ? workloadHistorySensors({ id: second, name: secondName }, secondSummary, share, snapshot)
+                    : []),
+            ]
         }
-        return result
-    }, [sensors, activePage, windows])
+        return snapshot
+            .filter((m) => channels.includes(sensorChannel(m) ?? ''))
+            .sort((a, b) => a.key.localeCompare(b.key, undefined, { numeric: true }))
+    }, [family, first, firstName, firstSummary, second, secondName, secondSummary, share, snapshot, channels])
+    const activePage = Math.min(page, Math.max(0, Math.ceil(sensors.length / 8) - 1))
+    const active = useMemo(() => sensors.slice(activePage * 8, activePage * 8 + 8), [sensors, activePage])
+    const keyString = active.map((s) => s.key).join(',')
     const matchingPeer = fleet.find((n) => n.id === peer)
     const candidates = fleet
         .filter((n) => n.id !== node.id && n.name.toLowerCase().includes(hostFilter.toLowerCase()))
@@ -255,14 +266,75 @@ export default function Investigation({
         peerName = matchingPeer?.name,
         peerCadence = matchingPeer?.refreshIntervalMs
     useEffect(() => {
+        if (!peerId) return
+        const controller = new AbortController()
+        const request =
+            peerId === localNodeId
+                ? desktopPlatform()!
+                      .localSnapshot()
+                      .then((value) => value.sample)
+                : monitor<Sample>('/nodes/' + encodeURIComponent(peerId) + '/live', 'GET', undefined, controller.signal)
+        request
+            .then((sample) => {
+                if (!controller.signal.aborted) setPeerMetadata({ id: peerId, metrics: sample.metrics })
+            })
+            .catch((error) => {
+                if (!controller.signal.aborted) setPeerMetadata({ id: peerId, metrics: [], error: String(error) })
+            })
+        return () => controller.abort()
+    }, [peerId])
+    const peerChoices = useMemo(() => {
+        const choices = new Map<string, { candidates: Reading[]; selected?: Reading }>()
+        if (!peerId || peerMetadata?.id !== peerId) return choices
+        for (const sensor of active) {
+            const candidates = peerMetadata.metrics.filter((candidate) => comparableSensor(sensor, candidate))
+            const chosen = mapping[peerId + '/' + sensor.key]
+            choices.set(sensor.key, {
+                candidates,
+                selected:
+                    chosen === undefined
+                        ? automaticPeerChannel(sensor, candidates)
+                        : candidates.find((c) => c.key === chosen),
+            })
+        }
+        return choices
+    }, [active, peerId, peerMetadata, mapping])
+    const peerKeys = [
+        ...new Set([...peerChoices.values()].flatMap(({ selected }) => (selected ? [selected.key] : []))),
+    ].join(',')
+    const waitingForPeer = !!peerId && peerMetadata?.id !== peerId
+    const scales = useMemo(() => {
+        const result = new Map<string, { min: number; max: number }>()
+        for (const sensor of active) {
+            const scale = result.get(sensor.unit) ?? { min: 0, max: sensor.unit === '%' ? 100 : 1 }
+            for (const w of windows)
+                for (const p of w.batch.series[
+                    w.id === peerId ? (peerChoices.get(sensor.key)?.selected?.key ?? '') : sensor.key
+                ] ?? []) {
+                    scale.min = Math.min(scale.min, p.min)
+                    scale.max = Math.max(scale.max, p.max)
+                }
+            result.set(sensor.unit, scale)
+        }
+        return result
+    }, [active, windows, peerId, peerChoices])
+    useEffect(() => {
         const controller = new AbortController()
         setWindows([])
         setError('')
-        if (!keyString) return
+        if (!keyString || waitingForPeer) return
         const { start, end } = timeRangeBounds(range),
             keys = keyString.split(',')
-        const targets = [{ id: node.id, label: node.name, start, end, cadence: node.refreshIntervalMs ?? 1000 }]
-        if (peerId) targets.push({ id: peerId, label: peerName!, start, end, cadence: peerCadence ?? 1000 })
+        const targets = [{ id: node.id, keys, label: node.name, start, end, cadence: node.refreshIntervalMs ?? 1000 }]
+        if (peerId && peerKeys)
+            targets.push({
+                id: peerId,
+                keys: peerKeys.split(','),
+                label: peerName!,
+                start,
+                end,
+                cadence: peerCadence ?? 1000,
+            })
         const baselineStart = Date.parse(baseline)
         const offset =
             zoomOffset?.range === range
@@ -280,7 +352,7 @@ export default function Investigation({
         Promise.allSettled(
             targets.map(async (t) => ({
                 ...t,
-                batch: await loadHistory(t.id, keys, t.start, t.end, controller.signal),
+                batch: await loadHistory(t.id, t.keys, t.start, t.end, controller.signal),
             })),
         ).then((results) => {
             if (controller.signal.aborted) return
@@ -299,6 +371,8 @@ export default function Investigation({
         zoomOffset,
         baseline,
         keyString,
+        peerKeys,
+        waitingForPeer,
         range,
         peerId,
         peerName,
@@ -388,7 +462,21 @@ export default function Investigation({
             )}
             {family === 'Workloads' && (
                 <div className='space-y-2'>
-                    <p>CPU use is in cores. One core equals 100% of one logical CPU.</p>
+                    <p>
+                        Leaf history records CPU and memory as percentages of host capacity or workload allocation.
+                        Aggregate history records CPU cores and memory bytes.
+                    </p>
+                    <label className='text-xs'>
+                        Leaf percentages{' '}
+                        <select
+                            className='outline-btn'
+                            value={share}
+                            onChange={(event) => setShare(event.target.value as 'host' | 'allocated')}
+                        >
+                            <option value='host'>Share of host</option>
+                            <option value='allocated'>Share of allocation</option>
+                        </select>
+                    </label>
                     <div className='flex flex-wrap gap-2'>
                         <WorkloadPicker
                             label='First workload'
@@ -417,7 +505,7 @@ export default function Investigation({
                 <p>Energy counters and estimated session energy are per sensor. Their scopes can overlap.</p>
             )}
             <div className='text-xs text-muted-foreground'>
-                {channels
+                {(family === 'Workloads' ? [] : channels)
                     .filter((c) => !sensors.some((s) => sensorChannel(s) === c))
                     .map((c) => (
                         <span className='mr-3' key={c}>
@@ -442,7 +530,25 @@ export default function Investigation({
             )}
             {error && <p role='alert'>{error}</p>}
             {!!active.length && !windows.length && !error && <p role='status'>Loading history…</p>}
+            {waitingForPeer && <p role='status'>Loading comparison host channels…</p>}
+            {peerMetadata?.id === peerId && peerMetadata?.error && <p role='alert'>{peerMetadata.error}</p>}
+            {peerId && [...peerChoices.values()].some((choice) => choice.candidates.length > 40) && (
+                <input
+                    className='outline-btn'
+                    placeholder='Filter comparison channels'
+                    aria-label='Filter comparison channels'
+                    value={channelSearch}
+                    onChange={(e) => setChannelSearch(e.target.value)}
+                />
+            )}
             {active.map((sensor) => {
+                const current = metrics.find((m) => m.key === sensor.key)
+                const choice = peerChoices.get(sensor.key)
+                const candidates =
+                    choice?.candidates
+                        .filter((c) => (c.label + ' ' + c.key).toLowerCase().includes(channelSearch.toLowerCase()))
+                        .slice(0, 40) ?? []
+                if (choice?.selected && !candidates.includes(choice.selected)) candidates.unshift(choice.selected)
                 const workload =
                     family === 'Workloads' ? node.workloads?.find((w) => sensor.key.startsWith(w.id + '.')) : undefined
                 return (
@@ -452,36 +558,61 @@ export default function Investigation({
                                 Open {workload.name}
                             </button>
                         )}
-                        {sensor.value !== null && (
-                            <span className='text-xs'>
-                                {sensorChannel(sensor)} · Snapshot {fmt(sensor.value, sensor.unit)}
-                            </span>
-                        )}
-                        {sensor.value === null && (
-                            <p>
-                                {sensor.label} · {sensor.reason ?? 'No current reading'}
-                            </p>
-                        )}
-                        {windows.map((w, i) => (
-                            <Trace
-                                key={i}
-                                data={w}
-                                scale={scales.get(sensor.unit)!}
-                                onPoint={workload && w.id === node.id ? () => openWorkload(workload) : undefined}
-                                sensor={sensor}
-                                cursor={cursor}
-                                setCursor={setCursor}
-                                onZoom={(next) => {
-                                    if (prior && windows.length > 1 && windows.at(-1)?.id === node.id)
-                                        setZoomOffset({
-                                            range: next,
-                                            offset: windows[0]!.start - windows[windows.length - 1]!.start,
-                                        })
-                                    onZoom(next)
-                                }}
-                                domainStart={windows[0]!.start}
-                            />
-                        ))}
+                        <p className='text-xs'>
+                            {sensorChannel(sensor)} · Current {fmt(current?.value, sensor.unit)}
+                            {sampleAt && ' · ' + new Date(sampleAt).toLocaleString()}
+                            {current?.value == null && ' · ' + (current?.reason ?? 'No current reading')}
+                        </p>
+                        {choice &&
+                            (choice.candidates.length ? (
+                                <label className='text-xs'>
+                                    {peerName} channel for {sensor.label}{' '}
+                                    <select
+                                        className='outline-btn'
+                                        aria-label={peerName + ' channel for ' + sensor.key}
+                                        value={choice.selected?.key ?? ''}
+                                        onChange={(e) =>
+                                            setMapping((previous) => ({
+                                                ...previous,
+                                                [peerId + '/' + sensor.key]: e.target.value,
+                                            }))
+                                        }
+                                    >
+                                        <option value=''>Choose a comparable channel</option>
+                                        {candidates.map((c) => (
+                                            <option key={c.key} value={c.key}>
+                                                {c.label} · {c.key}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </label>
+                            ) : (
+                                <p className='text-xs'>{peerName} · No comparable reported channel</p>
+                            ))}
+                        {windows.map((w, i) => {
+                            const reading = w.id === peerId ? choice?.selected : sensor
+                            if (!reading) return null
+                            return (
+                                <Trace
+                                    key={i}
+                                    data={w}
+                                    scale={scales.get(sensor.unit)!}
+                                    onPoint={workload && w.id === node.id ? () => openWorkload(workload) : undefined}
+                                    sensor={reading}
+                                    cursor={cursor}
+                                    setCursor={setCursor}
+                                    onZoom={(next) => {
+                                        if (prior && windows.length > 1 && windows.at(-1)?.id === node.id)
+                                            setZoomOffset({
+                                                range: next,
+                                                offset: windows[0]!.start - windows[windows.length - 1]!.start,
+                                            })
+                                        onZoom(next)
+                                    }}
+                                    domainStart={windows[0]!.start}
+                                />
+                            )
+                        })}
                     </section>
                 )
             })}

@@ -250,7 +250,6 @@ export default function WorkloadView({
                     local={local}
                     directChildren={directChildren}
                     leafChildren={leafChildren}
-                    metrics={metrics}
                     refreshIntervalMs={refreshIntervalMs}
                     liveSample={liveSample}
                     range={range}

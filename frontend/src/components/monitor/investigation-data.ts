@@ -31,7 +31,14 @@ export const sensorFamilies = {
         'Receive drops',
         'Transmit drops',
     ],
-    Workloads: ['CPU cores', 'Memory used'],
+    Workloads: [
+        'CPU cores',
+        'Memory used',
+        'CPU share of host',
+        'Memory share of host',
+        'CPU share of allocation',
+        'Memory share of allocation',
+    ],
     Availability: ['Observed OS uptime'],
 } as const
 export type Family = keyof typeof sensorFamilies
@@ -58,6 +65,10 @@ const interfaceChannels: Record<string, string> = {
 }
 export function sensorChannel(m: MonitorMetric): string | undefined {
     const k = m.key
+    if (k.startsWith('workload.')) {
+        const channel = workloadShareChannels[k.split('.').slice(-2).join('.')]
+        if (channel) return channel
+    }
     if (k.startsWith('workload.') && k.endsWith('.cpu.used')) return 'CPU cores'
     if (k.startsWith('workload.') && k.endsWith('.memory.used')) return 'Memory used'
     if (k === 'cpu.usage') return 'Host CPU'
@@ -104,4 +115,61 @@ export function chartBuckets(
         last = t
     }
     return { bins, gaps }
+}
+
+const workloadShareChannels: Record<string, string> = {
+    'cpu.host': 'CPU share of host',
+    'memory.host': 'Memory share of host',
+    'cpu.allocated': 'CPU share of allocation',
+    'memory.allocated': 'Memory share of allocation',
+}
+
+export function comparableSensor(source: MonitorMetric, candidate: MonitorMetric) {
+    if (
+        source.key === 'network.download' ||
+        source.key === 'network.upload' ||
+        candidate.key === 'network.download' ||
+        candidate.key === 'network.upload'
+    )
+        return source.key === candidate.key && source.unit === candidate.unit
+    if (source.group === 'memory' || sensorChannel(source) === 'Volume size') {
+        if (source.key.split('.').at(-1) !== candidate.key.split('.').at(-1)) return false
+    }
+    return (
+        source.unit === candidate.unit &&
+        source.group === candidate.group &&
+        sensorChannel(source) !== undefined &&
+        sensorChannel(source) === sensorChannel(candidate)
+    )
+}
+
+// Device and workload identifiers belong to one host. Let the user pair those channels explicitly.
+export function automaticPeerChannel(source: MonitorMetric, candidates: MonitorMetric[]) {
+    if (
+        !['cpu.usage', 'network.download', 'network.upload', 'system.uptime'].includes(source.key) &&
+        !source.key.startsWith('memory.') &&
+        !/^cpu\.core\.\d+$/.test(source.key)
+    )
+        return undefined
+    return candidates.find((peer) => peer.key === source.key && comparableSensor(source, peer))
+}
+
+export function workloadHistorySensors(
+    item: { id: string; name: string },
+    summary: boolean,
+    share: 'allocated' | 'host',
+    metrics: MonitorMetric[],
+): MonitorMetric[] {
+    return (['cpu', 'memory'] as const).map((group) => {
+        const key = item.id + '.' + group + '.' + (summary ? 'used' : share)
+        const reading = metrics.find((m) => m.key === key)
+        if (reading) return reading
+        return {
+            key,
+            group,
+            unit: summary ? (group === 'cpu' ? 'cores' : 'B') : '%',
+            label: item.name + ' · ' + (group === 'cpu' ? 'CPU' : 'Memory'),
+            value: null,
+        }
+    })
 }

@@ -1,6 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { chartBuckets, sensorChannel, historyKeyBatches } from '../src/components/monitor/investigation-data.ts'
+import {
+    chartBuckets,
+    sensorChannel,
+    historyKeyBatches,
+    comparableSensor,
+    automaticPeerChannel,
+    workloadHistorySensors,
+} from '../src/components/monitor/investigation-data.ts'
 
 test('workload batches fit local and paired history limits without dropping keys', () => {
     const keys = Array.from({ length: 80 }, (_, i) => 'workload.' + i)
@@ -34,4 +41,37 @@ test('collector channels distinguish pressure semantics, I/O latency, error rate
         ['power.battery.voltage', 'power', 'V', undefined],
     ])
         assert.equal(sensorChannel({ key, group, unit }), label)
+})
+
+test('leaf history uses retained capacity percentages even when the current snapshot has no readings', () => {
+    const item = { id: 'workload.docker.abc', name: 'web' }
+    const expected = (suffix, unit) =>
+        [
+            ['cpu', unit],
+            ['memory', unit],
+        ].map(([group, unit]) => [item.id + '.' + group + '.' + suffix, unit, null])
+    for (const share of ['host', 'allocated'])
+        assert.deepEqual(
+            workloadHistorySensors(item, false, share, []).map((m) => [m.key, m.unit, m.value]),
+            expected(share, '%'),
+        )
+    const aggregate = workloadHistorySensors(item, true, 'host', [])
+    assert.deepEqual(
+        aggregate.map((m) => [m.key, m.unit]),
+        [
+            [item.id + '.cpu.used', 'cores'],
+            [item.id + '.memory.used', 'B'],
+        ],
+    )
+})
+test('peer interface choices require explicit pairing and matching direction and unit', () => {
+    const channel = (key, unit = 'B/s') => ({ key, unit, group: 'network' })
+    const source = channel('network.eth0.rx'),
+        peer = channel('network.en0.rx')
+    assert.ok(comparableSensor(source, peer))
+    assert.equal(comparableSensor(source, channel('network.en0.tx')), false)
+    assert.equal(comparableSensor(source, channel('network.en0.rx', 'events/s')), false)
+    assert.equal(automaticPeerChannel(source, [source, peer]), undefined)
+    const total = channel('network.download')
+    assert.equal(automaticPeerChannel(total, [peer, total]), total)
 })

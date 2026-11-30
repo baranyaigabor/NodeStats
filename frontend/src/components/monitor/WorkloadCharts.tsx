@@ -21,11 +21,11 @@ import {
     type MonitorSeries,
 } from '@fullstack-starter/shared'
 import { desktopPlatform } from '@/lib/native/desktop'
-import { clock, colors, fmt, monitor, type Reading, type Sample } from './data'
+import { clock, colors, fmt, monitor, type Sample } from './data'
 import ChartZoom, { type ChartTimeZoom } from './ChartZoom'
 import { appendLiveSamplePoint, type LiveSamplePoint } from './Timeline'
 import { historyKeyBatches } from './investigation-data'
-import { isMovingRange, timeRangeBounds } from './timeRange'
+import { isLiveRange, timeRangeBounds } from './timeRange'
 import type { WorkloadTarget } from './workload-hierarchy'
 
 export const WORKLOAD_SERIES_PALETTE = [
@@ -133,15 +133,20 @@ export function buildGroupedSeries(
     children: readonly WorkloadChildEntry[],
     groups: readonly CustomWorkloadGroup[],
     includeOthers: boolean,
+    pageScoped = false,
 ): { series: SeriesDescriptor[]; rows: ChartRow[] } {
+    const visibleIds = new Set(children.map((c) => c.id))
     const groupedIds = new Set<string>()
     const defs: { id: string; label: string; color: string; members: string[] }[] = groups.map((group) => {
         for (const id of group.memberIds) groupedIds.add(id)
+        const members = pageScoped ? group.memberIds.filter((id) => visibleIds.has(id)) : group.memberIds
         return {
             id: `group:${group.id}`,
-            label: group.name,
+            label: pageScoped
+                ? group.name + ' (' + members.length + '/' + group.memberIds.length + ' members)'
+                : group.name,
             color: group.color,
-            members: group.memberIds,
+            members,
         }
     })
     if (includeOthers) {
@@ -149,7 +154,7 @@ export function buildGroupedSeries(
         if (remaining.length > 0) {
             defs.push({
                 id: 'group:__others__',
-                label: 'Others',
+                label: pageScoped ? 'Others on this page' : 'Others',
                 color: '#f5c451',
                 members: remaining,
             })
@@ -459,7 +464,6 @@ export default function WorkloadCharts({
     local,
     directChildren,
     leafChildren,
-    metrics,
     refreshIntervalMs,
     liveSample,
     range,
@@ -472,7 +476,6 @@ export default function WorkloadCharts({
     openWorkload: (item: WorkloadTarget) => void
     directChildren: WorkloadChildEntry[]
     leafChildren: WorkloadChildEntry[]
-    metrics: Reading[]
     refreshIntervalMs?: number
     liveSample?: Sample | null
     range: MonitorHistoryRange
@@ -515,7 +518,7 @@ export default function WorkloadCharts({
     const [livePoints, setLivePoints] = useState<LiveSamplePoint[]>([])
 
     const effectiveMs = refreshIntervalMs ?? (local ? MONITOR_REFRESH_LOCAL_DEFAULT_MS : MONITOR_REFRESH_DEFAULT_MS)
-    const moving = isMovingRange(range)
+    const moving = isLiveRange(range)
     const rangeKey = typeof range === 'string' ? range : `${range.from}/${range.to}`
 
     const childIdsKey = useMemo(() => activeChildren.map((c) => c.id).join(','), [activeChildren])
@@ -588,8 +591,6 @@ export default function WorkloadCharts({
         }
     }, [childIdsKey, effectiveMs, local, moving, nodeId, range, rangeKey])
 
-    const byKey = useMemo(() => new Map(metrics.map((m) => [m.key, m.value])), [metrics])
-
     const { bounds, cpuSeries, cpuRows, memSeries, memRows } = useMemo(() => {
         const bounds = timeRangeBounds(range)
         const buildForResource = (suffix: '.cpu.used' | '.memory.used') => {
@@ -609,7 +610,6 @@ export default function WorkloadCharts({
                     }
                     if (pt.value != null && Number.isFinite(pt.value)) {
                         row[child.id] = pt.value
-                        lastByChild.set(child.id, pt.value)
                     }
                 }
             }
@@ -626,21 +626,19 @@ export default function WorkloadCharts({
                         const val = lp.values[`${child.id}${suffix}`]
                         if (val != null && Number.isFinite(val)) {
                             row[child.id] = val
-                            lastByChild.set(child.id, val)
                         }
                     }
                 }
             }
 
-            // Fallback to live snapshot if history hasn't accumulated yet
-            for (const child of activeChildren) {
-                const liveVal = byKey.get(`${child.id}${suffix}`)
-                if (moving && liveVal != null && Number.isFinite(liveVal)) {
-                    lastByChild.set(child.id, liveVal)
+            const sortedRows = [...byTime.values()].sort((a, b) => a.t - b.t)
+            // Derive legends and rankings from the same time-filtered rows as the plotted traces.
+            for (const row of sortedRows) {
+                for (const child of activeChildren) {
+                    const value = row[child.id]
+                    if (typeof value === 'number') lastByChild.set(child.id, value)
                 }
             }
-
-            const sortedRows = [...byTime.values()].sort((a, b) => a.t - b.t)
             const series: SeriesDescriptor[] = activeChildren
                 .map((child, idx) => ({
                     id: child.id,
@@ -671,7 +669,7 @@ export default function WorkloadCharts({
             memSeries: mem.series,
             memRows: mem.rows,
         }
-    }, [activeChildren, byKey, historyMap, livePoints, moving, range, resolutionMs, effectiveMs])
+    }, [activeChildren, historyMap, livePoints, moving, range, resolutionMs, effectiveMs])
 
     const zoom = { ...bounds, rangeKey, onZoom }
     const dayAxis = bounds.end - bounds.start >= 86_400_000
@@ -692,8 +690,8 @@ export default function WorkloadCharts({
 
     const customChartData = useMemo(() => {
         const rows = customMetric === 'memory' ? memRows : cpuRows
-        return buildGroupedSeries(rows, activeChildren, customGroups, includeOthers)
-    }, [activeChildren, cpuRows, customGroups, customMetric, includeOthers, memRows])
+        return buildGroupedSeries(rows, activeChildren, customGroups, includeOthers, children.length > 40)
+    }, [activeChildren, cpuRows, customGroups, customMetric, includeOthers, memRows, children.length])
 
     function startNewGroup() {
         setEditingGroupId('new')
@@ -1170,6 +1168,11 @@ export default function WorkloadCharts({
                     <div className='p-3'>
                         <GrafanaLegendPanel
                             title={`${enclosingName} — Custom Groups (${customMetric === 'memory' ? 'Memory' : 'CPU'})`}
+                            subtitle={
+                                children.length > 40
+                                    ? 'Page subtotal for each group. Saved membership spans every page.'
+                                    : undefined
+                            }
                             mode={customChartMode}
                             onModeChange={setCustomChartMode}
                             series={customChartData.series}

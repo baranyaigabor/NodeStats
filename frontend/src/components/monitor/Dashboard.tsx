@@ -538,6 +538,7 @@ function NodeView({
             {view === 'events' && renderEvents(timeRangeBounds(range).start, timeRangeBounds(range).end)}
             {view === 'investigate' && (
                 <Investigation
+                    sampleAt={sample?.at ?? null}
                     family={family}
                     setFamily={setFamily}
                     openWorkload={openWorkload}
@@ -698,7 +699,6 @@ function NodeView({
                             local={isLocal}
                             directChildren={directChildren}
                             leafChildren={leafChildren}
-                            metrics={sample?.metrics ?? []}
                             refreshIntervalMs={effectiveRefreshMs}
                             liveSample={sample}
                             range={range}

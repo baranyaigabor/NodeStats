@@ -710,23 +710,31 @@ test('WorkloadCharts groups child workloads, supports Others bucket, and NodeTas
     const leaves = hierarchy.collectWorkloadLeaves(dockerBranch)
     assert.equal(leaves.length, 2)
 
-    const chartsMod = compileModule('../src/components/monitor/WorkloadCharts.tsx', {
-        './investigation-data': compileModule('../src/components/monitor/investigation-data.ts'),
-        react: {
-            useEffect: () => {},
-            useMemo: (fn) => fn(),
-            useState: (initial) => [typeof initial === 'function' ? initial() : initial, () => {}],
-        },
-        recharts: makeNamedModule('Recharts'),
-        'react-icons/lu': makeNamedModule('Lu'),
-        '@fullstack-starter/shared': shared,
-        '@/lib/native/desktop': { desktopPlatform: () => undefined },
-        './data': { clock: () => '', fmt: (v) => String(v), monitor: async () => ({}) },
-        './ChartZoom': () => null,
-        './Timeline': { appendLiveSamplePoint: (p) => p },
-        './timeRange': { isMovingRange: () => true, timeRangeBounds: () => ({ start: 0, end: 1 }) },
-    })
+    const compileCharts = (useState, moving = false) =>
+        compileModule('../src/components/monitor/WorkloadCharts.tsx', {
+            './investigation-data': compileModule('../src/components/monitor/investigation-data.ts'),
+            react: {
+                useEffect: () => {},
+                useMemo: (fn) => fn(),
+                useState,
+            },
+            recharts: makeNamedModule('Recharts'),
+            'react-icons/lu': makeNamedModule('Lu'),
+            '@fullstack-starter/shared': shared,
+            '@/lib/native/desktop': { desktopPlatform: () => undefined },
+            './data': {
+                colors: { cpu: 'red', memory: 'blue' },
+                clock: () => '',
+                fmt: (v) => String(v),
+                monitor: async () => ({}),
+            },
+            './ChartZoom': () => null,
+            './Timeline': { appendLiveSamplePoint: (p) => p },
+            './timeRange': { isLiveRange: () => moving, timeRangeBounds: () => ({ start: 0, end: 1 }) },
+        })
 
+    const defaultState = (initial) => [typeof initial === 'function' ? initial() : initial, () => {}]
+    const chartsMod = compileCharts(defaultState)
     const children = [
         { id: 'c1', label: 'backend', item: { id: 'c1', kind: 'docker', name: 'backend', running: true } },
         { id: 'c2', label: 'db', item: { id: 'c2', kind: 'docker', name: 'db', running: true } },
@@ -752,6 +760,47 @@ test('WorkloadCharts groups child workloads, supports Others bucket, and NodeTas
     )
     assert.equal(missing.rows[0]['group:g1'], null)
     assert.equal(missing.series[0].last, null)
+
+    const paged = chartsMod.buildGroupedSeries(
+        rows,
+        children,
+        [{ id: 'large', name: 'Large', color: 'red', memberIds: ['c1', 'offpage'] }],
+        true,
+        true,
+    )
+    assert.equal(paged.series.find((s) => s.id === 'group:large').last, 100)
+    assert.match(paged.series.find((s) => s.id === 'group:large').label, /1\/2 members/)
+    assert.equal(paged.series.find((s) => s.id === 'group:__others__').label, 'Others on this page')
+
+    const historic = { at: new Date(1).toISOString(), value: 1, min: 1, max: 1 }
+    const current = { at: new Date(100).toISOString(), metrics: [{ key: 'c2.cpu.used', value: 10 }] }
+    for (const moving of [false, true]) {
+        const WorkloadCharts = compileCharts((initial) => {
+            if (initial && !Array.isArray(initial) && typeof initial === 'object')
+                return [{ 'c1.cpu.used': [historic] }, () => {}]
+            return defaultState(initial)
+        }, moving).default
+        const view = WorkloadCharts({
+            nodeId: 'node',
+            enclosingId: 'host',
+            enclosingName: 'Host',
+            directChildren: children,
+            leafChildren: children,
+            liveSample: current,
+            metrics: current.metrics,
+            range: moving ? '15m' : { from: 'now-1d/d', to: 'now/d' },
+            onZoom: () => {},
+        })
+        const series = findElements(view, (el) => el.props?.title === 'CPU Usage per Child')[0].props.series
+        assert.equal(series[0].id, 'c1')
+        assert.equal(series[0].last, 1)
+        assert.equal(series.find((s) => s.id === 'c2').last, null)
+        const bars = findElements(view, (el) => el.props?.layout === 'vertical')[0].props.data
+        assert.deepEqual(
+            Array.from(bars, (b) => b.name),
+            ['backend'],
+        )
+    }
 
     const tasksSrc = readFileSync(new URL('../src/components/monitor/NodeTasks.tsx', import.meta.url), 'utf8')
     assert.match(tasksSrc, /table-fixed/)
