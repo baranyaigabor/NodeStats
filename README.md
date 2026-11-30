@@ -26,4 +26,24 @@ Approve the displayed pairing code while signed in. Leave the client running to 
 
 Select a node in the sidebar, then a metric and time range. The client samples every two seconds. The server retains detailed samples for 24 hours and minute summaries, including peaks, for 30 days. Move and rename nodes in the sidebar. Use Profile to edit your name or change your password.
 
+Open **Fleet** to search hosts or workloads, check the last sample, and filter for offline hosts or high CPU. In a host, **Events** shows observed changes and links to the affected workload. **Investigate** compares sensors, hosts, workloads, and time windows. Drag across a chart to zoom the comparison. Gaps indicate missing observations. Sensor families appear according to what each collector reports.
+
+## Use NodeStats with Grafana
+
+A Prometheus server can scrape a paired host through the NodeStats API. Issue a read-only token for that host in the workspace and store it in a file readable by Prometheus. Configure a separate scrape job for each host and give it a recognizable job name.
+
+```yaml
+scrape_configs:
+  - job_name: nodestats-cedar
+    scheme: https
+    metrics_path: /api/monitor/metrics
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/secrets/nodestats-cedar
+    static_configs:
+      - targets: ["nodestats.example.org"]
+```
+
+Replace the example domain with your NodeStats server. In Grafana, select your Prometheus data source and query `nodestats_cpu_utilization_percent{job="nodestats-cedar"}`. The token grants access to the selected host's exported metrics. Rotating or revoking it invalidates the previous credential.
+
 The NextStack foundation lives in `frontend/` (Next.js), `backend/` (NestJS and PostgreSQL), and `shared/` (validated TypeScript contracts). The Rust agent lives in `client/`.
