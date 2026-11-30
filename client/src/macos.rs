@@ -19,6 +19,13 @@ type CfRef = *const c_void;
 unsafe extern "C" {
     fn IOServiceMatching(name: *const c_char) -> CfRef;
     fn IOServiceGetMatchingServices(port: u32, matching: CfRef, iterator: *mut u32) -> i32;
+    fn IORegistryEntrySearchCFProperty(
+        entry: u32,
+        plane: *const c_char,
+        key: CfRef,
+        allocator: CfRef,
+        options: u32,
+    ) -> CfRef;
     fn IOIteratorNext(iterator: u32) -> u32;
     fn IOObjectRelease(object: u32) -> i32;
     fn IORegistryEntryCreateCFProperties(
@@ -31,6 +38,7 @@ unsafe extern "C" {
 
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
+    fn CFStringGetCString(string: CfRef, buffer: *mut c_char, size: isize, encoding: u32) -> bool;
     fn CFRelease(object: CfRef);
     fn CFStringCreateWithCString(allocator: CfRef, text: *const c_char, encoding: u32) -> CfRef;
     fn CFDictionaryGetValue(dictionary: CfRef, key: CfRef) -> CfRef;
@@ -86,7 +94,8 @@ fn native_registry(class: &CStr, keys: &[(&str, &CStr)]) -> Option<Vec<Dictionar
                 break;
             }
             let entry = IoObject(entry);
-            if !devices.is_empty() {
+            let storage = class == c"IOBlockStorageDriver";
+            if !storage && !devices.is_empty() {
                 // Retain ioreg's ordering for stable indexed GPU keys.
                 return None;
             }
@@ -96,6 +105,35 @@ fn native_registry(class: &CStr, keys: &[(&str, &CStr)]) -> Option<Vec<Dictionar
             }
             let properties = CfOwned::new(properties)?;
             let mut device = Dictionary::new();
+            if storage {
+                let key = CfOwned::new(CFStringCreateWithCString(
+                    null,
+                    c"BSD Name".as_ptr(),
+                    0x0800_0100,
+                ))?;
+                // Search this driver and its media children in the service plane.
+                let Some(name) = CfOwned::new(IORegistryEntrySearchCFProperty(
+                    entry.0,
+                    c"IOService".as_ptr(),
+                    key.0,
+                    null,
+                    1,
+                )) else {
+                    continue;
+                };
+                let mut bytes = [0; 256];
+                if !CFStringGetCString(name.0, bytes.as_mut_ptr(), 256, 0x0800_0100) {
+                    continue;
+                }
+                device.insert(
+                    "BSD Name".into(),
+                    Value::String(
+                        CStr::from_ptr(bytes.as_ptr())
+                            .to_string_lossy()
+                            .into_owned(),
+                    ),
+                );
+            }
             for (name, key) in keys {
                 let key = CfOwned::new(CFStringCreateWithCString(null, key.as_ptr(), 0x0800_0100))?;
                 let value = CFDictionaryGetValue(properties.0, key.0);
@@ -463,6 +501,30 @@ fn power_line(line: &str) -> Option<Metric> {
         watts,
         "host chip",
     ))
+}
+
+pub(crate) fn disk_times(snap: &mut crate::io_metrics::Snapshot) {
+    for device in native_registry(c"IOBlockStorageDriver", &[("Statistics", c"Statistics")])
+        .unwrap_or_default()
+    {
+        let Some(name) = device.get("BSD Name").and_then(Value::as_string) else {
+            continue;
+        };
+        let Some(stats) = device.get("Statistics").and_then(Value::as_dictionary) else {
+            continue;
+        };
+        for (direction, time, count) in [
+            ("read", "Total Time (Read)", "Operations (Read)"),
+            ("write", "Total Time (Write)", "Operations (Write)"),
+        ] {
+            if let (Some(ns), Some(ops)) = (
+                stats.get(time).and_then(Value::as_unsigned_integer),
+                stats.get(count).and_then(Value::as_unsigned_integer),
+            ) {
+                snap.disk(name, direction, ns, ops, 0.000001);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
