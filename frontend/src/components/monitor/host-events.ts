@@ -52,7 +52,8 @@ export function sampleEvents(previous: Observation | null, current: Observation,
                 kind: 'gap',
                 at: current.at,
                 from: previous.at,
-                message: 'Telemetry resumed after a gap. Host and workload states during the gap are unknown.',
+                message:
+                    'Live observation resumed after a gap. Host and workload states between these observations are unknown.',
             },
         ]
     }

@@ -930,10 +930,18 @@ html:has(.workspace) {
     width: 13px;
     border-radius: 2px;
 }
+.plot-panel {
+    --chart-padding-right: 14px;
+}
+.host-event-strip {
+    /* Match the chart padding, 56px Y axis and 34px right margin, less the section's 1rem padding. */
+    margin-left: calc(60px - 1rem);
+    margin-right: calc(var(--chart-padding-right, 14px) + 34px - 1rem);
+}
 .chart-surface {
     height: clamp(190px, 24vh, 310px);
     width: 100%;
-    padding: 12px 14px 0 4px;
+    padding: 12px var(--chart-padding-right, 14px) 0 4px;
     overflow: clip;
 }
 .chart-surface :is(.recharts-wrapper, .recharts-surface):focus,
@@ -1754,8 +1762,8 @@ html:has(.workspace) {
     .plot-heading h2 {
         font-size: 17px;
     }
-    .chart-surface {
-        padding-right: 6px;
+    .plot-panel {
+        --chart-padding-right: 6px;
     }
     .plot-foot {
         padding: 10px;

@@ -728,8 +728,10 @@ test('host event markers show range-filtered evidence and open workload details 
         '../src/components/monitor/HostEvents.tsx',
         {
             react: {
+                useEffect: () => {},
+                useRef: () => ({ current: null }),
                 useId: () => 'event-',
-                useState: (initial) => [initial, () => {}],
+                useState: (initial) => [initial === 0 ? 300 : initial, () => {}],
                 useSyncExternalStore: (_, read) => read(),
             },
             './workload-hierarchy': { canManageWorkload: () => true },
@@ -738,7 +740,7 @@ test('host event markers show range-filtered evidence and open workload details 
             document: { getElementById: (id) => ({ focus: () => focused.push(id) }) },
         },
     ).default
-    const tree = HostEvents({
+    const props = {
         history: { read: () => events },
         host: 'host',
         start: 10,
@@ -746,7 +748,8 @@ test('host event markers show range-filtered evidence and open workload details 
         gaps: [{ from: 30, at: 40 }],
         workloads: [item],
         openWorkload: (value) => opened.push(value),
-    })
+    }
+    const tree = HostEvents(props)
     assert.deepEqual(
         findElements(tree, (el) => el.type === 'li').map((el) => el.props.id),
         ['event-changed', 'event-gap'],
@@ -758,4 +761,30 @@ test('host event markers show range-filtered evidence and open workload details 
     assert.deepEqual(opened, [])
     findElements(tree, (el) => el.type === 'button' && textContent(el).includes('details and logs'))[0].props.onClick()
     assert.deepEqual(opened, [item])
+
+    const partial = HostEvents({ ...props, start: 32, end: 36, gaps: [{ from: 29, at: 41 }] })
+    assert.deepEqual(
+        findElements(partial, (el) => el.type === 'li').map((el) => el.props.id),
+        ['event-gap', 'event-metric-gap:41'],
+    )
+    const intersectingMarkers = findElements(partial, (el) => el.type === 'button' && el.props.title)
+    assert.equal(intersectingMarkers.length, 1)
+    assert.equal(intersectingMarkers[0].props.style.left, '100%')
+
+    const close = HostEvents({
+        ...props,
+        start: 0,
+        end: 100,
+        gaps: [],
+        history: {
+            read: () => [
+                { ...events[1], at: 49 },
+                { ...events[0], at: 51 },
+                { ...events[2], at: 65 },
+            ],
+        },
+    })
+    const closeMarkers = findElements(close, (el) => el.type === 'button' && el.props.title)
+    assert.equal(closeMarkers.length, 2)
+    assert.match(closeMarkers[0].props.title, /2 nearby events/)
 })

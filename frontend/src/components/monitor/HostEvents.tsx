@@ -1,6 +1,6 @@
 'use client'
 
-import { useId, useState, useSyncExternalStore } from 'react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import type { MonitorWorkload } from '@fullstack-starter/shared'
 import type { HostEvent, HostEventHistory } from './host-events'
 import { canManageWorkload } from './workload-hierarchy'
@@ -27,18 +27,27 @@ export default function HostEvents({
     const prefix = useId()
     const [expanded, setExpanded] = useState(false)
     const [selected, setSelected] = useState('')
+    const strip = useRef<HTMLDivElement>(null)
+    const [stripWidth, setStripWidth] = useState(0)
+    useEffect(() => {
+        if (!strip.current) return
+        const observer = new ResizeObserver(([entry]) => setStripWidth(entry.contentRect.width))
+        observer.observe(strip.current)
+        return () => observer.disconnect()
+    }, [])
     const saved = useSyncExternalStore(
         history.subscribe,
         () => history.read(host),
         () => history.read(host),
     )
-    const events = saved.filter((event) => event.at >= start && event.at <= end)
+    const intersects = (from: number, at: number) => from <= end && at >= start
+    const events = saved.filter((event) =>
+        intersects(event.kind === 'gap' ? (event.from ?? event.at) : event.at, event.at),
+    )
     const historyGaps: HostEvent[] = gaps
         .filter(
             (gap) =>
-                gap.at >= start &&
-                gap.at <= end &&
-                !events.some((event) => event.kind === 'gap' && event.at === gap.at),
+                intersects(gap.from, gap.at) && !events.some((event) => event.kind === 'gap' && event.at === gap.at),
         )
         .map((gap) => ({
             ...gap,
@@ -47,12 +56,13 @@ export default function HostEvents({
             message: (metricLabel ?? 'Metric') + ' readings unavailable during this interval.',
         }))
     const ordered = [...events, ...historyGaps].sort((a, b) => a.at - b.at)
-    const markers = new Map<number, HostEvent[]>()
+    const markers: { at: number; events: HostEvent[] }[] = []
     for (const event of ordered) {
-        const bucket = Math.floor(((event.at - start) / Math.max(1, end - start)) * 20)
-        const group = markers.get(bucket)
-        if (group) group.push(event)
-        else markers.set(bucket, [event])
+        const at = Math.min(end, event.at)
+        const previous = markers.at(-1)
+        const spacing = previous ? ((at - previous.at) / Math.max(1, end - start)) * stripWidth : Infinity
+        if (previous && spacing < 20) previous.events.push(event)
+        else markers.push({ at, events: [event] })
     }
     const stamp = (at: number) => new Date(at).toLocaleString()
     function inspect(id: string) {
@@ -62,15 +72,19 @@ export default function HostEvents({
     }
     return (
         <section aria-label='Host events' className='border-t border-border px-4 py-2 text-xs'>
-            {ordered.length > 0 && end > start && (
-                <div
-                    aria-label='Event markers on the chart time axis'
-                    role='group'
-                    className='relative mr-8 ml-11 h-6 border-b border-border'
-                >
-                    {Array.from(markers.values(), (group) => {
+            <div
+                aria-label='Event markers on the chart time axis'
+                role='group'
+                ref={strip}
+                className={
+                    'host-event-strip relative ' + (ordered.length && end > start ? 'h-6 border-b border-border' : '')
+                }
+            >
+                {end > start &&
+                    markers.map(({ at, events: group }) => {
                         const event = group[0]
                         const label =
+                            (event.from != null ? stamp(event.from) + ' – ' : '') +
                             stamp(event.at) +
                             ' · ' +
                             (group.length > 1 ? group.length + ' nearby events' : event.message)
@@ -80,16 +94,15 @@ export default function HostEvents({
                                 type='button'
                                 title={label}
                                 aria-label={label}
-                                style={{ left: ((event.at - start) / (end - start)) * 100 + '%' }}
-                                className='absolute top-0 h-6 w-4 -translate-x-1/2 text-primary focus:z-10'
+                                style={{ left: ((at - start) / Math.max(1, end - start)) * 100 + '%' }}
+                                className='absolute top-0 h-6 w-[16px] -translate-x-1/2 text-primary focus:z-10'
                                 onClick={() => inspect(event.id)}
                             >
                                 ◆
                             </button>
                         )
                     })}
-                </div>
-            )}
+            </div>
             <button
                 type='button'
                 aria-expanded={expanded}
