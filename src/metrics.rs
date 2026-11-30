@@ -133,7 +133,7 @@ impl Collector {
             temps: Components::new_with_refreshed_list(),
             last: now,
             last_slow_refresh: now.checked_sub(Duration::from_secs(1)).unwrap_or(now),
-            extended: crate::platform::Extras::new(interactive, desktop, interval),
+            extended: crate::platform::Extras::new(interactive, desktop, interval, !workload),
             discovery,
             interval,
             workload,
@@ -367,7 +367,8 @@ impl Collector {
                 ));
             }
         }
-        m.extend(self.extended.read());
+        let extended = self.extended.read();
+        m.extend(extended.sensors);
         // Estimate session energy per sensor, without bridging outages or double-counting domains.
         let mut estimates = Vec::new();
         let max_energy_gap =
@@ -432,6 +433,13 @@ impl Collector {
                     .take(4096usize.saturating_sub(m.len())),
             );
         }
+        // Preserve room for the ping added by the reporting and desktop callers.
+        m.extend(
+            extended
+                .io
+                .into_iter()
+                .take(4095usize.saturating_sub(m.len())),
+        );
         Sample {
             at: OffsetDateTime::now_utc(),
             metrics: m,

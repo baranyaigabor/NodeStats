@@ -55,7 +55,12 @@ pub(crate) fn probe_runtime(
     Some(result)
 }
 
-type Cache = Arc<Mutex<(Instant, Vec<Metric>)>>;
+#[derive(Clone, Default)]
+pub struct Readings {
+    pub sensors: Vec<Metric>,
+    pub io: Vec<Metric>,
+}
+type Cache = Arc<Mutex<(Instant, Readings)>>;
 type IntervalSignal = Arc<(Mutex<Duration>, Condvar)>;
 pub struct Extras {
     cache: Cache,
@@ -64,14 +69,15 @@ pub struct Extras {
     power: crate::macos::Power,
 }
 impl Extras {
-    pub fn new(_interactive: bool, _desktop: bool, interval: Duration) -> Self {
-        let cache: Cache = Arc::new(Mutex::new((Instant::now(), Vec::new())));
+    pub fn new(_interactive: bool, _desktop: bool, interval: Duration, host: bool) -> Self {
+        let cache: Cache = Arc::new(Mutex::new((Instant::now(), Readings::default())));
         let interval_signal: IntervalSignal = Arc::new((Mutex::new(interval), Condvar::new()));
         let reader = Arc::downgrade(&cache);
         let ticker = Arc::clone(&interval_signal);
         thread::spawn(move || {
             #[cfg(target_os = "linux")]
             let mut counters = crate::linux::EnergyCounters::default();
+            let mut io_history = crate::io_metrics::History::default();
             #[cfg(target_os = "macos")]
             let mut cached_fps: Option<(Instant, Metric)> = None;
             loop {
@@ -79,6 +85,7 @@ impl Extras {
                     break;
                 }
                 let begin = Instant::now();
+                let snapshot = crate::io_metrics::Snapshot::default();
                 #[cfg(target_os = "linux")]
                 let mut values = crate::linux::sensors(&mut counters);
                 #[cfg(target_os = "macos")]
@@ -102,14 +109,25 @@ impl Extras {
                     values
                 };
                 #[cfg(target_os = "windows")]
-                let mut values = crate::windows::sensors();
+                let (mut values, snapshot) = crate::windows::sensors(snapshot, host);
                 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
                 let mut values = Vec::new();
                 #[cfg(any(target_os = "linux", target_os = "windows"))]
                 values.extend(nvidia());
+                let io = if host {
+                    io_history.sample(snapshot)
+                } else {
+                    Vec::new()
+                };
                 values.push(crate::network::buffer());
                 if let Some(cache) = reader.upgrade() {
-                    *cache.lock().unwrap() = (Instant::now(), values);
+                    *cache.lock().unwrap() = (
+                        Instant::now(),
+                        Readings {
+                            sensors: values,
+                            io,
+                        },
+                    );
                 } else {
                     break;
                 }
@@ -145,19 +163,19 @@ impl Extras {
         *lock.lock().unwrap() = interval;
         condvar.notify_all();
     }
-    pub fn read(&self) -> Vec<Metric> {
+    pub fn read(&self) -> Readings {
         let interval = *self.interval.0.lock().unwrap();
         let max_age = (interval * 2).max(Duration::from_secs(12));
         let cache = self.cache.lock().unwrap();
         let values = if cache.0.elapsed() < max_age {
             cache.1.clone()
         } else {
-            Vec::new()
+            Readings::default()
         };
         #[cfg(target_os = "macos")]
         {
             let mut values = values;
-            values.extend(self.power.read());
+            values.sensors.extend(self.power.read());
             values
         }
         #[cfg(not(target_os = "macos"))]
