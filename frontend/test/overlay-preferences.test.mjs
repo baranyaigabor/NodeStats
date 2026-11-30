@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import vm from 'node:vm'
 import ts from 'typescript'
+import * as panel from '@fullstack-starter/shared/workspace-panel'
 import * as shared from '@fullstack-starter/shared'
 
 function loadDesktopModule({ desktop = true, platform } = {}) {
@@ -39,6 +40,7 @@ function loadDesktopModule({ desktop = true, platform } = {}) {
         window,
         localStorage,
         require: (specifier) => {
+            if (specifier === '@fullstack-starter/shared/workspace-panel') return panel
             if (specifier === '@fullstack-starter/shared') return shared
             if (specifier === './platform') return { isDesktop: desktop }
             if (specifier === 'react') {

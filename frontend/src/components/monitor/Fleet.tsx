@@ -1,12 +1,15 @@
 'use client'
 import { useState } from 'react'
+import type { Incident } from '../desktop/alert-inbox'
 import { fmt, online, type NodeInfo } from './data'
 export default function Fleet({
     nodes,
     select,
     availability,
+    inbox,
     loading,
 }: {
+    inbox: Incident[]
     loading: boolean
     availability: (id: string) => void
     nodes: NodeInfo[]
@@ -73,6 +76,7 @@ export default function Fleet({
                                 'Memory',
                                 'Temperature',
                                 'Workloads',
+                                'Firing alerts',
                                 'Last sample',
                                 'Availability',
                             ].map((h) => (
@@ -96,6 +100,7 @@ export default function Fleet({
                                 <td>{fmt(n.utilization?.memory, '%')}</td>
                                 <td>{fmt(n.readings?.temperature?.value, n.readings?.temperature?.unit)}</td>
                                 <td>{n.workloads?.length ?? '—'}</td>
+                                <td>{inbox.filter((r) => r.id === n.id && r.status === 'firing').length}</td>
                                 <td>
                                     {n.sampleAt || n.lastSeen
                                         ? new Date((n.sampleAt || n.lastSeen)!).toLocaleString()

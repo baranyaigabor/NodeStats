@@ -38,7 +38,7 @@ export async function checkMonitoring(pool, user, otherUser) {
         running: true,
         level: 'Kubernetes service',
     }
-    const inventory = [workload, runtime, service]
+    const inventory = [workload, runtime, service].map((item) => ({ ...item, stateKnown: true }))
     const sample = {
         at: new Date().toISOString(),
         metrics: [

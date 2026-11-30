@@ -12,12 +12,19 @@ import {
     type MonitorTasks,
     type MonitorTaskTarget,
 } from '@fullstack-starter/shared'
+import {
+    alertDefaults,
+    normalizeAlertPreferences,
+    type AlertNode,
+    type AlertTransition,
+} from '@fullstack-starter/shared/workspace-panel'
 import { isDesktop } from './platform'
 export const utilizationMetrics = ['cpu', 'gpu', 'memory'] as const
 export const extraTrayMetrics = ['network', 'power', 'temperature', 'storage', 'system'] as const
 export const trayMetrics = [...utilizationMetrics, ...extraTrayMetrics] as const
 export type TrayMetric = (typeof trayMetrics)[number]
 export type TrayNode = {
+    workloads?: AlertNode['workloads']
     id: string
     name: string
     favorite: boolean
@@ -133,6 +140,7 @@ interface DesktopPlatform {
     onUpdateStatus?(listener: (status: DesktopUpdateStatus) => void): () => void
     updateTray(state: TrayState): Promise<void>
     setShortcut(enabled: boolean): Promise<boolean>
+    notifyAlerts?(account: string | undefined, alerts: AlertTransition[]): Promise<void>
     testNotification(): Promise<boolean>
     onNotificationFailure(listener: () => void): () => void
     syncCollector(
@@ -179,7 +187,7 @@ const defaults = {
     taskManagement: false,
     workloadManagement: false,
     shortcut: true,
-    alerts: { offline: true, overload: true, threshold: 90 },
+    alerts: alertDefaults,
     overlay: defaultOverlay,
 }
 export function normalizeLocalRefreshIntervalMs(value: unknown): number | null {
@@ -227,11 +235,7 @@ export function useDesktopPreferences(user?: string) {
             taskManagement: saved.taskManagement === true,
             workloadManagement: saved.workloadManagement === true,
             shortcut: saved.shortcut !== false,
-            alerts: {
-                offline: saved.alerts?.offline !== false,
-                overload: saved.alerts?.overload !== false,
-                threshold: normalizeThreshold(saved.alerts?.threshold),
-            },
+            alerts: normalizeAlertPreferences(saved.alerts),
             overlay: normalizeOverlay(saved.overlay),
         }
     } catch {

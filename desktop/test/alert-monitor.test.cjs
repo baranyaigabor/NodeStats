@@ -30,10 +30,19 @@ test('overload needs fresh sustained samples and fires once until utilization re
     const evaluate = createAlertMonitor()
     for (const second of [0, 10, 20]) assert.deepEqual(evaluate(state(second, { cpu: 93, memory: 95 }), at(second)), [])
     assert.deepEqual(evaluate(state(20, { cpu: 93, memory: 95 }), at(30)), [])
-    assert.match(evaluate(state(30, { cpu: 93, memory: 95 }), at(30))[0].body, /CPU 93%.*RAM 95%/)
+    const fired = evaluate(state(30, { cpu: 93, memory: 95 }), at(30))
+    assert.deepEqual(
+        fired.map((e) => e.rule),
+        ['cpu', 'memory'],
+    )
+    assert.match(fired[0].body, /CPU 93%/)
+    assert.match(fired[1].body, /RAM 95%/)
     assert.deepEqual(evaluate(state(40, { cpu: 89 }), at(40)), [])
     assert.deepEqual(evaluate(state(50, { cpu: 91 }), at(50)), [])
-    assert.deepEqual(evaluate(state(60, { cpu: 83 }), at(60)), [])
+    assert.deepEqual(
+        evaluate(state(60, { cpu: 83 }), at(60)).map((e) => [e.rule, e.status]),
+        [['cpu', 'resolved']],
+    )
     for (const second of [70, 80, 90]) assert.deepEqual(evaluate(state(second, { cpu: 91 }), at(second)), [])
     assert.equal(evaluate(state(100, { cpu: 91 }), at(100))[0].title, 'Node overload')
 })
@@ -58,4 +67,64 @@ test('offline alerts happen once per confirmed transition from a live node', () 
     evaluate(state(50), at(50))
     evaluate(state(60, {}, 'Offline'), at(60))
     assert.equal(evaluate(state(70, {}, 'Offline'), at(70)).length, 1)
+})
+
+test('disk and offline use configured durations; stale or missing readings never resolve a firing incident', () => {
+    const evalDisk = createAlertMonitor()
+    function read(t, used, sample = t) {
+        const s = state(sample)
+        s.alerts = { disk: true, durationSeconds: 5 }
+        s.nodes[0].readings = { storage: { value: used, unit: '%' } }
+        return evalDisk(s, at(t))
+    }
+    assert.deepEqual(read(0, 97), [])
+    assert.deepEqual(read(4, 97), [])
+    assert.equal(read(5, 97)[0].rule, 'disk')
+    assert.deepEqual(read(60, 10, 8), [])
+    assert.deepEqual(read(61, null), [])
+    assert.equal(read(62, 60)[0].status, 'resolved')
+    const evalOffline = createAlertMonitor()
+    function status(t, value) {
+        return evalOffline({ ...state(t, {}, value), alerts: { offlineSeconds: 5 } }, at(t))
+    }
+    status(1, 'Live')
+    status(2, 'Offline')
+    assert.deepEqual(status(6, 'Offline'), [])
+    assert.equal(status(7, 'Offline')[0].status, 'firing')
+    assert.deepEqual(status(8, 'Paired'), [])
+    assert.equal(status(9, 'Live')[0].status, 'resolved')
+})
+test('observed running/stopped/running cycles never bridge missing workloads or telemetry gaps', () => {
+    const evaluate = createAlertMonitor()
+    const observe = (t, running) => {
+        const s = state(t)
+        s.alerts = { restarts: true, restartCount: 2, restartMinutes: 1 }
+        if (running !== undefined) s.nodes[0].workloads = [{ id: 'one', name: 'worker', running }]
+        return evaluate(s, at(t))
+    }
+    for (const [t, value] of [
+        [0, true],
+        [1, false],
+        [2, true],
+        [3, false],
+        [4, undefined],
+        [5, true],
+        [6, false],
+        [7, true],
+        [40, false],
+        [41, true],
+        [42, false],
+        [43, true],
+        [44, false],
+    ]) {
+        assert.deepEqual(observe(t, value), [])
+    }
+    assert.equal(observe(45, true)[0].title, 'Repeated workload stop/start cycles')
+    for (const t of [60, 80, 100]) assert.deepEqual(observe(t, true), [])
+    assert.equal(observe(104, true)[0].status, 'resolved')
+})
+test('restored active incidents recover on a new measurement after reload', () => {
+    const evaluate = createAlertMonitor(() => new Set(['cpu']))
+    assert.deepEqual(evaluate(state(1, { cpu: null }), at(1)), [])
+    assert.equal(evaluate(state(2, { cpu: 12 }), at(2))[0].status, 'resolved')
 })

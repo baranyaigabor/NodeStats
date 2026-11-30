@@ -29,6 +29,7 @@ import { Combobox } from '@/components/ui/combobox'
 import { NumberStepper } from '@/components/ui/number-stepper'
 import { toast } from 'sonner'
 import { OpenSourceSection, WebAppSection } from './ExternalLinks'
+import { AlertSettings } from './AlertSettings'
 import { testWebAlert } from './web-alerts'
 
 function SettingsBackLink() {
@@ -337,7 +338,7 @@ export default function DesktopSettings() {
                                     })
                                 }
                             />
-                            CPU, GPU or RAM stays at or above the overload threshold for 30 seconds
+                            CPU, GPU or RAM stays at or above the overload threshold
                         </label>
                         <NumberStepper
                             label='Overload threshold'
@@ -353,6 +354,12 @@ export default function DesktopSettings() {
                                     alerts: { ...preferences.alerts, threshold },
                                 })
                             }
+                        />
+                        <AlertSettings
+                            user={user}
+                            rules={preferences.alerts}
+                            nodes={selectableNodes}
+                            save={(alerts) => saveDesktopPreferences(user, { ...preferences, alerts })}
                         />
                         <Button
                             className='w-fit'

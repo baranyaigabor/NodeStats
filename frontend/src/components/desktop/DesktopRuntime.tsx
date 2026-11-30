@@ -1,12 +1,14 @@
 'use client'
 
-import { useEffect, useState, type ReactNode } from 'react'
-import { createAlertMonitor } from '@fullstack-starter/shared/workspace-panel'
+import { useEffect, useMemo, type ReactNode } from 'react'
+import { firingRules, observeForPreview, recordAlerts } from './alert-inbox'
+import { createAlertMonitor, type AlertPreferences } from '@fullstack-starter/shared/workspace-panel'
 import { showWebAlert } from './web-alerts'
 import { usePathname, useRouter } from 'next/navigation'
 import { monitor, online } from '@/components/monitor/data'
 import {
     extraReadings,
+    observableWorkloads,
     localPanelRefreshMs,
     PANEL_IDLE_REFRESH_MS,
     readPanelNodes,
@@ -27,7 +29,7 @@ import {
     type TrayNode,
     type TrayState,
 } from '@/lib/native/desktop'
-import { MONITOR_REFRESH_LOCAL_DEFAULT_MS } from '@fullstack-starter/shared'
+import { monitorWorkloads, MONITOR_REFRESH_LOCAL_DEFAULT_MS } from '@fullstack-starter/shared'
 import { useSession } from '@/lib/use-session'
 import { workspacePath } from '@/lib/auth-redirect'
 import { toast } from 'sonner'
@@ -39,7 +41,6 @@ export default function DesktopRuntime({ children }: { children: ReactNode }) {
 }
 
 function DesktopRuntimeActive({ children }: { children: ReactNode }) {
-    const [evaluate] = useState(() => createAlertMonitor())
     const { data, isPending } = useSession()
     const user = isPending ? undefined : data?.user.id
     const preferences = useDesktopPreferences(user)
@@ -58,7 +59,14 @@ function DesktopRuntimeActive({ children }: { children: ReactNode }) {
     const collectorPaused = useLocalCollectionPaused(user)
     const metricKey = metrics.join(',')
     const favoriteKey = JSON.stringify(favorites)
-    const { offline, overload, threshold } = alerts
+    const alertKey = JSON.stringify(alerts)
+    const evaluators = useMemo(
+        () => ({
+            local: createAlertMonitor((host) => firingRules(user, host)),
+            remote: createAlertMonitor((host) => firingRules(user, host)),
+        }),
+        [user],
+    )
     const router = useRouter()
     const collector = useCollectorStatus(user)
     const overlayRunning = useOverlayStatus()?.running === true
@@ -132,10 +140,8 @@ function DesktopRuntimeActive({ children }: { children: ReactNode }) {
 
     useEffect(() => {
         const platform = desktopPlatform()
-        if (!platform && !user) {
-            evaluate({ signedIn: false })
-            return
-        }
+        if (isPending || (!platform && !user)) return
+        const rules: AlertPreferences = JSON.parse(alertKey)
 
         const controller = new AbortController()
         const { signal } = controller
@@ -150,6 +156,30 @@ function DesktopRuntimeActive({ children }: { children: ReactNode }) {
         let latestRemote: TrayNode[] = []
         let hasRemote = false
 
+        const observe = (source: 'local' | 'remote', nodes: TrayNode[], failed = false) => {
+            if (signal.aborted) return
+            const at = Date.now()
+            observeForPreview(user, nodes, at, failed)
+            const transitions = evaluators[source](
+                { signedIn: !!user, account: user, phase: failed ? 'error' : 'ready', nodes, alerts: rules },
+                at,
+            )
+            if (!transitions.length) return
+            void recordAlerts(user, transitions, rules).then((notifications) => {
+                if (signal.aborted || !notifications.length) return
+                if (platform) {
+                    void platform
+                        .notifyAlerts?.(user, notifications)
+                        .catch(() => toast.error('Could not deliver a desktop alert.'))
+                } else
+                    for (const alert of notifications) {
+                        showWebAlert(alert.title, alert.body, () =>
+                            router.push(workspacePath + '?node=' + encodeURIComponent(alert.id)),
+                        )
+                    }
+            })
+        }
+
         const publish = (state: Pick<TrayState, 'phase' | 'nodes'>) => {
             if (signal.aborted) return
             const next = {
@@ -159,19 +189,10 @@ function DesktopRuntimeActive({ children }: { children: ReactNode }) {
                 hudSize,
                 hudFontSize,
                 metrics: groups,
-                alerts: { offline, overload, threshold },
+                alerts: platform?.notifyAlerts ? undefined : rules,
             }
             if (platform) {
                 void platform.updateTray(next).catch(() => undefined)
-            } else {
-                for (const alert of evaluate(next)) {
-                    const id = alert.id
-                    showWebAlert(
-                        alert.title,
-                        alert.body,
-                        id ? () => router.push(workspacePath + '?node=' + encodeURIComponent(id)) : undefined,
-                    )
-                }
             }
         }
 
@@ -211,11 +232,16 @@ function DesktopRuntimeActive({ children }: { children: ReactNode }) {
                     refreshIntervalMs: localRefreshIntervalMs ?? MONITOR_REFRESH_LOCAL_DEFAULT_MS,
                     sampleAt: local.sample.at,
                     values: utilization(live ? local.sample.metrics : []),
+                    workloads:
+                        live && rules.restarts
+                            ? observableWorkloads(monitorWorkloads(local.sample.metrics))
+                            : undefined,
                     readings: live ? extraReadings(local.sample.metrics) : undefined,
                 }
+                observe('local', [latestLocal])
                 publishCombined('ready')
             } catch {
-                // Retry local snapshot after interval.
+                observe('local', latestLocal ? [latestLocal] : [], true)
             } finally {
                 if (!signal.aborted) {
                     localTimer = setTimeout(refreshLocal, Math.max(0, localIntervalMs - (Date.now() - started)))
@@ -223,7 +249,10 @@ function DesktopRuntimeActive({ children }: { children: ReactNode }) {
             }
         }
 
+        let remoteInFlight = false
         async function refreshRemote() {
+            if (remoteInFlight || signal.aborted) return
+            remoteInFlight = true
             const started = Date.now()
             let nextDelay = remotePanelRefreshMs(latestRemote)
             try {
@@ -231,7 +260,7 @@ function DesktopRuntimeActive({ children }: { children: ReactNode }) {
                     pinnedNode,
                     favoriteIds,
                     groups,
-                    overload,
+                    overload: rules.overload || rules.disk,
                     signal,
                     local:
                         platform && latestLocal
@@ -244,13 +273,16 @@ function DesktopRuntimeActive({ children }: { children: ReactNode }) {
                 })
                 if (signal.aborted) return
                 latestRemote = platform ? snapshot.filter((entry) => entry.id !== localNodeId) : snapshot
+                observe('remote', latestRemote)
                 hasRemote = true
                 nextDelay = remotePanelRefreshMs(latestRemote)
                 publishCombined('ready')
             } catch {
+                observe('remote', latestRemote, true)
                 if (!signal.aborted && !latestLocal && !hasRemote) publish({ phase: 'error' })
                 nextDelay = PANEL_IDLE_REFRESH_MS
             } finally {
+                remoteInFlight = false
                 if (!signal.aborted) {
                     remoteTimer = setTimeout(refreshRemote, Math.max(0, nextDelay - (Date.now() - started)))
                 }
@@ -286,15 +318,14 @@ function DesktopRuntimeActive({ children }: { children: ReactNode }) {
         pinnedNode,
         metricKey,
         favoriteKey,
-        offline,
-        overload,
-        threshold,
+        alertKey,
+        isPending,
         hudSize,
         hudFontSize,
         localRefreshIntervalMs,
         overlayRunning,
         pairedLocalId,
-        evaluate,
+        evaluators,
         router,
     ])
 

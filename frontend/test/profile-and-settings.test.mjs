@@ -209,6 +209,7 @@ function renderSettings({ desktopRuntime, platformName = 'darwin', sessionUser =
             '@/components/ui/number-stepper': { NumberStepper: ({ label }) => jsx('NumberStepper', { label }) },
             sonner: { toast: { error() {}, success() {} } },
             './ExternalLinks': externalLinks,
+            './AlertSettings': { AlertSettings: () => null },
             './web-alerts': { testWebAlert: async () => {} },
         },
         sharedEnv,

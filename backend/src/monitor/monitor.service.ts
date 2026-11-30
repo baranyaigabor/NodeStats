@@ -335,6 +335,7 @@ export class MonitorService {
             'kind', split_part(item->>'key', '.', 2),
             'name', item->>'label',
             'running', coalesce(item->'value' = '1'::jsonb, false),
+            'stateKnown', CASE WHEN item->'value' IN ('0'::jsonb, '1'::jsonb) THEN true ELSE false END,
             'level', CASE WHEN item->>'scope' = ANY($3::text[]) THEN item->>'scope' END,
             'deployment', CASE WHEN item->>'scope' = 'Kubernetes deployment' THEN true END,
             'composeProject', CASE WHEN split_part(item->>'key', '.', 2) = 'docker' THEN item->>'composeProject' END,

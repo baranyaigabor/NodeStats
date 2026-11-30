@@ -44,6 +44,7 @@ import HostEvents from './HostEvents'
 import { HostEventHistory, operationEvent, sampleEvents } from './host-events'
 import { timeRangeBounds } from './timeRange'
 import { notifyNodeRefreshChange, openTaskManagerWindow } from '@/lib/task-manager-window'
+import { useAlertInbox } from '@/components/desktop/alert-inbox'
 import {
     AlertDialog,
     AlertDialogAction,
@@ -733,6 +734,26 @@ export default function Dashboard() {
     const overlayRunning = useOverlayStatus()?.running === true
     const snapshotInterval = localSnapshotIntervalMs(overlayRunning, localRefreshIntervalMs)
     const [localSnapshot, setLocalSnapshot] = useState<LocalSnapshot>()
+    const inbox = useAlertInbox(user)
+    useEffect(() => {
+        if (journal.user !== user) return
+        for (const incident of inbox) {
+            const id = JSON.stringify([incident.rule, incident.opened])
+            journal.history.record(incident.id, {
+                id: 'alert:open:' + id,
+                at: incident.opened,
+                kind: 'alert',
+                message: 'Firing · ' + incident.body,
+            })
+            if (incident.resolved)
+                journal.history.record(incident.id, {
+                    id: 'alert:close:' + id,
+                    at: incident.resolved,
+                    kind: 'alert',
+                    message: 'Resolved · ' + (incident.resolution ?? incident.title),
+                })
+        }
+    }, [inbox, journal, user])
     useEffect(() => {
         const platform = desktopPlatform()
         if (!platform) return
@@ -1203,6 +1224,7 @@ export default function Dashboard() {
                         toast.success(
                             result?.deletedFolder
                                 ? folderDeletedMessage(result.deletedFolder.movedNodes)
+                        inbox={inbox}
                                 : result?.nodeId
                                   ? 'Node connected.'
                                   : editor.value.kind === 'refresh'

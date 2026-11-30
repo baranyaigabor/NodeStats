@@ -4,6 +4,8 @@ import {
     MONITOR_REFRESH_LOCAL_DEFAULT_MS,
     MONITOR_REFRESH_MAX_MS,
     sameMonitorHost,
+    monitorWorkloads,
+    type MonitorWorkload,
     type MonitorHostIdentity,
 } from '@fullstack-starter/shared'
 import { monitor, online, primary, type Reading, type Sample, type Tree } from '@/components/monitor/data'
@@ -55,6 +57,18 @@ export function extraReadings(metrics: Reading[]): TrayNode['readings'] {
     }
 }
 
+export function observableWorkloads(workloads?: MonitorWorkload[], fromSummary = false) {
+    // Older summaries fold unknown state into false. Only use explicitly observed summary state.
+    return workloads
+        ?.filter(
+            (w) =>
+                (fromSummary ? w.stateKnown === true : w.stateKnown !== false) &&
+                !w.deployment &&
+                (!w.level || w.level === 'Kubernetes container'),
+        )
+        .slice(0, 256)
+}
+
 export async function readPanelNodes({
     pinnedNode,
     favoriteIds,
@@ -101,6 +115,7 @@ export async function readPanelNodes({
     const remoteSnapshot: TrayNode[] = await Promise.all(
         ordered.map(async (node) => {
             const values: TrayNode['values'] = { cpu: null, gpu: null, memory: null }
+            let workloads = observableWorkloads(node.workloads, true)
             let readings: TrayNode['readings']
             let sampleAt = node.sampleAt || null
             const { lastSeen, refreshIntervalMs } = node
@@ -119,6 +134,7 @@ export async function readPanelNodes({
                     sampleAt = sample.at
                     Object.assign(values, utilization(sample.metrics))
                     readings = extraReadings(sample.metrics)
+                    workloads = observableWorkloads(monitorWorkloads(sample.metrics))
                 }
             }
             return {
@@ -129,6 +145,7 @@ export async function readPanelNodes({
                 refreshIntervalMs: refreshIntervalMs ?? null,
                 sampleAt,
                 values,
+                workloads,
                 readings,
             }
         }),

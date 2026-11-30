@@ -75,6 +75,7 @@ export const MonitorWorkloadSchema = z.object({
     kind: z.enum(['docker', 'kubernetes', 'vm']),
     name,
     running: z.boolean(),
+    stateKnown: z.boolean().optional(),
     deployment: z.boolean().optional(),
     level: MonitorWorkloadLevelSchema.optional(),
     composeProject: name.optional(),
@@ -92,6 +93,7 @@ export function monitorWorkloads(metrics: readonly MonitorMetric[]): MonitorWork
                       kind: match[2] as MonitorWorkload['kind'],
                       name: metric.label,
                       running: metric.value === 1,
+                      ...(metric.value !== 0 && metric.value !== 1 ? { stateKnown: false } : {}),
                       ...(level ? { level } : {}),
                       ...(metric.scope === 'Kubernetes deployment' ? { deployment: true } : {}),
                       ...(match[2] === 'docker' && metric.composeProject

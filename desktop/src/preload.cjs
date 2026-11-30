@@ -33,6 +33,7 @@ contextBridge.exposeInMainWorld('nodeStatsDesktop', {
     onUpdateStatus: (listener) => subscribe('desktop:update-status', listener),
     updateTray: (state) => ipcRenderer.invoke('desktop:tray', state),
     setShortcut: (enabled) => ipcRenderer.invoke('desktop:shortcut', enabled),
+    notifyAlerts: (account, alerts) => ipcRenderer.invoke('desktop:notify-alerts', account, alerts),
     testNotification: () => ipcRenderer.invoke('desktop:test-notification'),
     onNotificationFailure: (listener) => subscribe('desktop:notification-failed', listener),
     syncCollector: (account, enabled, taskManagement, workloadManagement) =>

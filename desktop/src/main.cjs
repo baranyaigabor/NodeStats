@@ -494,13 +494,36 @@ ipcMain.handle('desktop:tray', async (event, input) => {
     }
     const state = normalizeSnapshot(input)
     tray?.update(state)
-    const alerts = evaluateAlerts(state)
+    const alerts = evaluateAlerts(state).filter((alert) => alert.status === 'firing')
     if (alerts.length > 3) {
         showNotification({
             title: 'NodeStats alerts',
-            body: `${alerts.length} nodes went offline or reached the overload threshold. Open your workspace for details.`,
+            body: `${alerts.length} host alerts were recorded. Open your workspace for details.`,
         })
     } else for (const alert of alerts) showNotification(alert)
+})
+ipcMain.handle('desktop:notify-alerts', async (event, account, alerts) => {
+    authorize(event)
+    if (account && (await requireAccount()) !== account) throw new Error('Invalid account')
+    if (!Array.isArray(alerts)) throw new Error('Invalid alerts')
+    const valid = alerts
+        .slice(0, 256)
+        .filter(
+            (alert) =>
+                typeof alert?.id === 'string' &&
+                /^[a-z0-9_-]{1,128}$/i.test(alert.id) &&
+                (account || alert.id === 'this-machine') &&
+                typeof alert.title === 'string' &&
+                typeof alert.body === 'string',
+        )
+    if (valid.length > 3)
+        showNotification({
+            title: 'NodeStats alerts',
+            body: valid.length + ' host alerts. Open your alert inbox for details.',
+        })
+    else
+        for (const alert of valid)
+            showNotification({ id: alert.id, title: alert.title.slice(0, 100), body: alert.body.slice(0, 500) })
 })
 ipcMain.handle('desktop:shortcut', (event, enabled) => {
     authorize(event)
