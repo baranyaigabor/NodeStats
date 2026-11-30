@@ -22,17 +22,24 @@ export default function Fleet({
     const activeCounts = new Map<string, number>()
     for (const incident of inbox)
         if (incident.status === 'firing') activeCounts.set(incident.id, (activeCounts.get(incident.id) ?? 0) + 1)
-    const matching = nodes.filter(
-        (n) =>
-            (!platform || n.platform === platform) &&
-            (!state ||
-                (state === 'offline'
-                    ? !online(n.sampleAt || n.lastSeen, n.refreshIntervalMs)
-                    : online(n.sampleAt || n.lastSeen, n.refreshIntervalMs) && (n.utilization?.cpu ?? -1) >= 80)) &&
-            [n.name, n.hostname, ...(n.workloads ?? []).map((w) => w.name)].some((v) =>
-                v?.toLowerCase().includes(query.trim().toLowerCase()),
-            ),
-    )
+    const search = query.trim().toLowerCase()
+    const matching = nodes
+        .map((node) => {
+            const connected = online(node.lastSeen, node.refreshIntervalMs)
+            const status = connected ? 'Online' : node.lastSeen ? 'Offline' : 'Paired'
+            const fresh = connected && online(node.sampleAt ?? null, node.refreshIntervalMs)
+            return { node, status, fresh }
+        })
+        .filter(
+            ({ node, status, fresh }) =>
+                (!platform || node.platform === platform) &&
+                (!state ||
+                    (state === 'offline' ? status === 'Offline' : fresh && (node.utilization?.cpu ?? -1) >= 80)) &&
+                (!search ||
+                    [node.name, node.hostname, ...(node.workloads ?? []).map((w) => w.name)].some((v) =>
+                        v?.toLowerCase().includes(search),
+                    )),
+        )
     const currentPage = Math.min(page, Math.max(0, Math.ceil(matching.length / 50) - 1))
     return (
         <section className='motion-view space-y-4'>
@@ -90,7 +97,7 @@ export default function Fleet({
                         </tr>
                     </thead>
                     <tbody>
-                        {matching.slice(currentPage * 50, (currentPage + 1) * 50).map((n) => (
+                        {matching.slice(currentPage * 50, (currentPage + 1) * 50).map(({ node: n, status, fresh }) => (
                             <tr key={n.id} className='border-t border-border'>
                                 <td className='p-2'>
                                     <button className='text-primary' onClick={() => select(n.id)}>
@@ -98,17 +105,15 @@ export default function Fleet({
                                     </button>
                                 </td>
                                 <td>{n.platform}</td>
-                                <td>{online(n.sampleAt || n.lastSeen, n.refreshIntervalMs) ? 'Online' : 'Offline'}</td>
-                                <td>{fmt(n.utilization?.cpu, '%')}</td>
-                                <td>{fmt(n.utilization?.memory, '%')}</td>
-                                <td>{fmt(n.readings?.temperature?.value, n.readings?.temperature?.unit)}</td>
+                                <td>{status}</td>
+                                <td>{fmt(fresh ? n.utilization?.cpu : null, '%')}</td>
+                                <td>{fmt(fresh ? n.utilization?.memory : null, '%')}</td>
+                                <td>
+                                    {fmt(fresh ? n.readings?.temperature?.value : null, n.readings?.temperature?.unit)}
+                                </td>
                                 <td>{n.workloads?.length ?? '—'}</td>
                                 <td>{activeCounts.get(n.id) ?? 0}</td>
-                                <td>
-                                    {n.sampleAt || n.lastSeen
-                                        ? new Date((n.sampleAt || n.lastSeen)!).toLocaleString()
-                                        : '—'}
-                                </td>
+                                <td>{n.sampleAt ? new Date(n.sampleAt).toLocaleString() : '—'}</td>
                                 <td>
                                     <button className='text-primary' onClick={() => availability(n.id)}>
                                         View history

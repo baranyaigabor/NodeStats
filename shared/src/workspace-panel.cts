@@ -157,6 +157,7 @@ export function presentPanel(state: Snapshot) {
     }
 }
 
+const workloadLimit = 256
 const metricNames = { cpu: 'CPU', gpu: 'GPU', memory: 'RAM' }
 type ObservationState = {
     live: boolean
@@ -205,7 +206,15 @@ export function createAlertMonitor(activeRules?: (host: string) => Set<string>) 
         const current = new Set<string>()
         for (const node of (state.nodes ?? []).slice(0, 256)) {
             current.add(node.id)
-            const firing = active.get(node.id) ?? activeRules?.(node.id) ?? new Set<string>()
+            let persisted: Set<string> | undefined
+            let firing = active.get(node.id)
+            if (!firing) {
+                persisted = activeRules?.(node.id)
+                // Load individual restart incidents when the corresponding workload is observed.
+                firing = new Set(
+                    [...(persisted ?? [])].filter((rule) => !rule.startsWith('restart:') || !rules.restarts),
+                )
+            }
             active.set(node.id, firing)
             const was: ObservationState = nodes.get(node.id) ?? {
                 live: false,
@@ -312,7 +321,7 @@ export function createAlertMonitor(activeRules?: (host: string) => Set<string>) 
             }
             const windowMs = rules.restartMinutes * 60_000
             const observed = new Set<string>()
-            for (const workload of node.workloads.slice(0, 256)) {
+            for (const workload of node.workloads.slice(0, workloadLimit)) {
                 observed.add(workload.id)
                 const previous = was.workloads.get(workload.id)
                 const sample = previous ?? { running: workload.running, sawRunning: false, cycles: [], since: at }
@@ -323,6 +332,10 @@ export function createAlertMonitor(activeRules?: (host: string) => Set<string>) 
                 sample.running = workload.running
                 was.workloads.set(workload.id, sample)
                 const rule = 'restart:' + workload.id
+                if (!previous && !firing.has(rule) && activeRules) {
+                    persisted ??= activeRules(node.id)
+                    if (persisted.has(rule)) firing.add(rule)
+                }
                 if (sample.cycles.length >= rules.restartCount)
                     transition(
                         rule,
@@ -346,6 +359,18 @@ export function createAlertMonitor(activeRules?: (host: string) => Set<string>) 
                     )
             }
             for (const id of was.workloads.keys()) if (!observed.has(id)) was.workloads.delete(id)
+            // Bound volatile incidents when short-lived workload IDs churn. Eviction is not recovery.
+            if (firing.size > workloadLimit) {
+                const restarts = [...firing].filter((rule) => rule.startsWith('restart:'))
+                let excess = restarts.length - workloadLimit
+                for (const rule of restarts) {
+                    if (excess <= 0) break
+                    if (!observed.has(rule.slice('restart:'.length))) {
+                        firing.delete(rule)
+                        excess--
+                    }
+                }
+            }
         }
         for (const id of active.keys())
             if (!current.has(id)) {

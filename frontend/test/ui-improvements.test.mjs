@@ -898,3 +898,56 @@ test('fleet cold entry distinguishes pending tree, empty workspace and populated
     assert.match(render([], false), /No hosts in this workspace/)
     assert.match(render([{ id: 'one', name: 'First host', platform: 'Linux' }], false), /First host/)
 })
+
+test('fleet separates last contact, last sample and fresh sensor summaries', () => {
+    const now = new Date('2026-01-02T00:00:00Z').toISOString()
+    const backfill = new Date('2025-01-02T00:00:00Z').toISOString()
+    const nodes = [
+        ['backfilled', now, backfill],
+        ['online without sample', now, null],
+        ['offline with sample', backfill, now],
+        ['paired', null, null],
+        ['fresh', now, now],
+    ].map(([name, lastSeen, sampleAt]) => ({
+        id: name,
+        name,
+        lastSeen,
+        sampleAt,
+        platform: 'linux',
+        utilization: { cpu: 96, memory: 87 },
+        readings: { temperature: { value: 70, unit: '°C' } },
+    }))
+    function rows(filter) {
+        let index = 0
+        const Fleet = compileModule('../src/components/monitor/Fleet.tsx', {
+            react: { useState: (initial) => [index++ === 2 ? filter : initial, () => {}] },
+            './data': {
+                fmt: (value, unit) => (value == null ? '—' : String(value) + unit),
+                online: (at) => at === now,
+            },
+        }).default
+        const tree = renderTree(Fleet({ nodes, loading: false, select: () => {}, availability: () => {} }))
+        return findElements(tree, (e) => e.type === 'tr')
+            .slice(1)
+            .map((row) => findElements(row, (e) => e.type === 'td').map(textContent))
+    }
+    const all = rows('')
+    assert.deepEqual(
+        all.map((c) => [c[0], c[2], c[3], c[4], c[5], c[8]]),
+        [
+            ['backfilled', 'Online', '—', '—', '—', new Date(backfill).toLocaleString()],
+            ['online without sample', 'Online', '—', '—', '—', '—'],
+            ['offline with sample', 'Offline', '—', '—', '—', new Date(now).toLocaleString()],
+            ['paired', 'Paired', '—', '—', '—', '—'],
+            ['fresh', 'Online', '96%', '87%', '70°C', new Date(now).toLocaleString()],
+        ],
+    )
+    assert.deepEqual(
+        rows('offline').map((c) => c[0]),
+        ['offline with sample'],
+    )
+    assert.deepEqual(
+        rows('busy').map((c) => c[0]),
+        ['fresh'],
+    )
+})

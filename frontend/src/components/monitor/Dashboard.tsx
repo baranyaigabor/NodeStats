@@ -384,22 +384,22 @@ function NodeView({
     )
     const metrics = local ? readings.map(withCoreDisplayLabel) : readings
     const metric = metrics.find((m) => m.key === selected) || primary('cpu', metrics) || metrics[0]
-    const isOnline =
-        (!local || local.status === 'collecting') && online(sample?.at || node.lastSeen, configuredRefreshMs)
+    const sampleFresh = online(sample?.at ?? null, configuredRefreshMs)
+    const isOnline = local ? local.status === 'collecting' && sampleFresh : online(node.lastSeen, configuredRefreshMs)
+    const freshObservation = isOnline && sampleFresh && !error
     const state = local
         ? isOnline
             ? 'Live'
             : { stopped: 'Paused', starting: 'Starting', collecting: 'Waiting', error: 'Unavailable' }[local.status]
         : isOnline
           ? 'Live'
-          : sample?.at || node.lastSeen
+          : node.lastSeen
             ? 'Offline'
             : 'Paired'
     const previousState = useRef<string | null>(null)
     const previousSample = useRef<Parameters<typeof sampleEvents>[0]>(null)
     useEffect(() => {
-        if (!sample && !local) return
-        const current = error ? 'Unknown' : state
+        const current = state
         if (previousState.current && previousState.current !== current) {
             const at = Date.now()
             eventHistory.record(node.id, {
@@ -410,7 +410,7 @@ function NodeView({
             })
         }
         previousState.current = current
-        if (!sample?.at || error || !isOnline) {
+        if (!sample?.at || !freshObservation) {
             if (previousSample.current) previousSample.current = { ...previousSample.current, workloads: [] }
             return
         }
@@ -423,7 +423,7 @@ function NodeView({
         const changes = sampleEvents(previousSample.current, observation, effectiveRefreshMs)
         if (changes.length) eventHistory.record(node.id, ...changes)
         previousSample.current = observation
-    }, [sample, local, error, state, isOnline, eventHistory, node.id, effectiveRefreshMs])
+    }, [sample, state, freshObservation, eventHistory, node.id, effectiveRefreshMs])
     const recordJob = useCallback(
         (job: NonNullable<WorkloadActions['job']>, name: string) => {
             const event = operationEvent(job, name, Date.now())
@@ -476,7 +476,7 @@ function NodeView({
                     item={workload}
                     local={isLocal}
                     metrics={sample?.metrics ?? []}
-                    current={isOnline}
+                    current={freshObservation}
                     managementHostId={managementHostId}
                     refreshIntervalMs={effectiveRefreshMs}
                     liveSample={sample}
@@ -539,7 +539,9 @@ function NodeView({
                     <LuRadio />
                     {formatRefreshInterval(effectiveRefreshMs)} ·{' '}
                     {sample?.at
-                        ? 'Last sample ' + clock(sample.at, false, effectiveRefreshMs < 1000)
+                        ? 'Last sample ' +
+                          clock(sample.at, false, effectiveRefreshMs < 1000) +
+                          (sampleFresh ? '' : ' · Stale')
                         : 'Awaiting first sample'}
                 </span>
             </div>
@@ -851,6 +853,7 @@ export default function Dashboard() {
             memory: local.sample.metrics.find((m) => m.key === 'memory.usage')?.value ?? null,
         },
         workloads: monitorWorkloads(local.sample.metrics),
+        sampleAt: local.sample.at,
         lastSeen: local.status === 'collecting' ? local.sample.at : null,
     }
     const { hostname, platform, arch } = local?.node ?? { platform: '' }

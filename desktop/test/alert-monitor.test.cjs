@@ -138,3 +138,39 @@ test('restored active incidents recover on a new measurement after reload', () =
     assert.deepEqual(evaluate(state(1, { cpu: null }), at(1)), [])
     assert.equal(evaluate(state(2, { cpu: 12 }), at(2))[0].status, 'resolved')
 })
+
+test('restart inventory churn bounds volatile firing rules without resolving missing workloads; returning persisted incidents recover on evidence', () => {
+    const persisted = new Set()
+    const withInbox = createAlertMonitor(() => new Set(persisted))
+    const volatile = createAlertMonitor()
+    const cohort = (prefix) => Array.from({ length: 256 }, (_, i) => prefix + i)
+    const old = cohort('old-'),
+        recent = cohort('new-')
+    function observation(t, ids, running, restarts = true) {
+        const s = state(t)
+        s.alerts = { restarts, restartCount: 2, restartMinutes: 1 }
+        s.nodes[0].workloads = ids.map((id) => ({ id, name: id, running }))
+        return s
+    }
+    for (let t = 0; t < 10; t++) {
+        const ids = t < 5 ? old : recent
+        const s = observation(t, ids, (t % 5) % 2 === 0)
+        const transitions = withInbox(s, at(t))
+        assert.deepEqual(volatile(s, at(t)), transitions)
+        assert.equal(transitions.length, t % 5 === 4 ? 256 : 0)
+        for (const transition of transitions) {
+            assert.equal(transition.status, 'firing')
+            persisted.add(transition.rule)
+        }
+    }
+    // Disabling the volatile evaluator reveals exactly which active records it still tracks.
+    const disabled = volatile(observation(10, [], true, false), at(10))
+    assert.equal(disabled.length, 256)
+    assert.ok(disabled.every((event) => event.rule.startsWith('restart:new-')))
+    for (const t of [10, 20, 30, 40, 50, 60]) assert.deepEqual(withInbox(observation(t, [old[0]], true), at(t)), [])
+    const recovered = withInbox(observation(70, [old[0]], true), at(70))
+    assert.deepEqual(
+        recovered.map(({ rule, status }) => [rule, status]),
+        [['restart:old-0', 'resolved']],
+    )
+})
