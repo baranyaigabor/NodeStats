@@ -711,6 +711,7 @@ test('WorkloadCharts groups child workloads, supports Others bucket, and NodeTas
     assert.equal(leaves.length, 2)
 
     const chartsMod = compileModule('../src/components/monitor/WorkloadCharts.tsx', {
+        './investigation-data': compileModule('../src/components/monitor/investigation-data.ts'),
         react: {
             useEffect: () => {},
             useMemo: (fn) => fn(),
@@ -743,6 +744,14 @@ test('WorkloadCharts groups child workloads, supports Others bucket, and NodeTas
     assert.equal(grouped.series[0].last, 300)
     assert.equal(grouped.series[1].label, 'Others')
     assert.equal(grouped.series[1].last, 50)
+    const missing = chartsMod.buildGroupedSeries(
+        [{ t: 1, at: 'missing', c1: 0 }],
+        children,
+        [{ id: 'g1', name: 'Core', color: '#ff8248', memberIds: ['c1', 'c2'] }],
+        false,
+    )
+    assert.equal(missing.rows[0]['group:g1'], null)
+    assert.equal(missing.series[0].last, null)
 
     const tasksSrc = readFileSync(new URL('../src/components/monitor/NodeTasks.tsx', import.meta.url), 'utf8')
     assert.match(tasksSrc, /table-fixed/)
@@ -824,4 +833,17 @@ test('host event markers show range-filtered evidence and open workload details 
     const closeMarkers = findElements(close, (el) => el.type === 'button' && el.props.title)
     assert.equal(closeMarkers.length, 2)
     assert.match(closeMarkers[0].props.title, /2 nearby events/)
+})
+
+test('fleet cold entry distinguishes pending tree, empty workspace and populated rows', () => {
+    const Fleet = compileModule('../src/components/monitor/Fleet.tsx', {
+        react: { useState: (initial) => [initial, () => {}] },
+        './data': { fmt: () => '—', online: () => false },
+    }).default
+    const render = (nodes, loading) =>
+        textContent(renderTree(Fleet({ nodes, loading, select: () => {}, availability: () => {} })))
+    assert.match(render([], true), /Loading fleet hosts/)
+    assert.doesNotMatch(render([], true), /No matching|No hosts in/)
+    assert.match(render([], false), /No hosts in this workspace/)
+    assert.match(render([{ id: 'one', name: 'First host', platform: 'Linux' }], false), /First host/)
 })

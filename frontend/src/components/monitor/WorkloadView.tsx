@@ -9,7 +9,8 @@ import { workloadGroups } from './WorkloadTree'
 import { dockerService } from './docker-service'
 import { isMovingRange } from './timeRange'
 import WorkloadControls from './WorkloadControls'
-import WorkloadCharts from './WorkloadCharts'
+import dynamic from 'next/dynamic'
+const WorkloadCharts = dynamic(() => import('./WorkloadCharts'))
 import {
     canManageWorkload,
     collectWorkloadLeaves,
@@ -35,6 +36,7 @@ export default function WorkloadView({
     local,
     metrics,
     current,
+    openWorkload,
     managementHostId,
     refreshIntervalMs,
     liveSample,
@@ -50,6 +52,7 @@ export default function WorkloadView({
     local: boolean
     metrics: Reading[]
     current: boolean
+    openWorkload: (item: WorkloadTarget) => void
     managementHostId?: string
     refreshIntervalMs?: number
     liveSample?: Sample | null
@@ -239,6 +242,7 @@ export default function WorkloadView({
             )}
             {directChildren.length > 0 && (
                 <WorkloadCharts
+                    openWorkload={openWorkload}
                     key={`${node.id}:${item.id}`}
                     nodeId={node.id}
                     enclosingId={item.id}

@@ -161,3 +161,28 @@ test('MonitorService.approve reuses existing host node, rotates token, merges du
         ['keeper-id', 'other-id'],
     )
 })
+
+test('Fleet tree opts into scoped sensor summaries and ordinary navigation omits them', async () => {
+    const { MonitorController } = await import('../dist/monitor/monitor.controller.js')
+    const { workspaceTreePath } = await import('../../frontend/src/components/monitor/investigation-data.ts')
+    const queries = []
+    const database = {
+        pool: {
+            async query(sql, args) {
+                queries.push({ sql, args })
+                return { rows: [{ nodes: [], folders: [] }] }
+            },
+        },
+    }
+    const controller = new MonitorController(new MonitorService(database))
+    for (const fleetOpen of [false, true]) {
+        const url = new URL(workspaceTreePath(fleetOpen), 'https://workspace.test')
+        assert.equal(url.pathname, '/tree')
+        await controller.tree({ user: { id: 'account' } }, url.searchParams.get('summary') ?? undefined)
+    }
+    assert.equal(queries[0].args[0], 'account')
+    assert.doesNotMatch(queries[0].sql, /AS utilization/)
+    assert.equal(queries[1].args[0], 'account')
+    assert.match(queries[1].sql, /AS utilization/)
+    assert.match(queries[1].sql, /'temperature'.*jsonb_path_query_first/)
+})

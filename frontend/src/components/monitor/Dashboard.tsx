@@ -1,5 +1,10 @@
 'use client'
 import Link from 'next/link'
+import dynamic from 'next/dynamic'
+import TimeRangePicker from './TimeRangePicker'
+import { hostViews, sensorFamilies, workspaceTreePath, type Family, type HostView } from './investigation-data'
+const Investigation = dynamic(() => import('./Investigation'))
+const Fleet = dynamic(() => import('./Fleet'))
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { toast } from 'sonner'
@@ -50,7 +55,7 @@ import {
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import WorkloadView from './WorkloadView'
-import WorkloadCharts from './WorkloadCharts'
+const WorkloadCharts = dynamic(() => import('./WorkloadCharts'))
 import { collectWorkloadLeaves, findWorkload, workloadHierarchy, type WorkloadTarget } from './workload-hierarchy'
 import { clampSidebarWidth, readSavedSidebarWidth, writeSavedSidebarWidth } from './sidebar-width'
 import {
@@ -284,6 +289,11 @@ function withCoreDisplayLabel(reading: Reading): Reading {
 }
 
 function NodeView({
+    view,
+    setView,
+    family,
+    setFamily,
+    fleet,
     node,
     eventHistory,
     openWorkload,
@@ -299,6 +309,11 @@ function NodeView({
     onZoomOut,
 }: {
     node: NodeInfo
+    family: Family
+    setFamily: (family: Family) => void
+    view: HostView
+    setView: (view: HostView) => void
+    fleet: NodeInfo[]
     eventHistory: HostEventHistory
     openWorkload: (item: WorkloadTarget) => void
     folderName?: string
@@ -419,12 +434,31 @@ function NodeView({
     const cores = metrics
         .filter((m) => /^cpu\.core\.\d+$/.test(m.key) && m.unit === '%')
         .sort((a, b) => Number(a.key.split('.').at(-1)) - Number(b.key.split('.').at(-1)))
+    const navigation = (
+        <nav aria-label='Host views' className='my-3 flex flex-wrap items-center gap-2'>
+            {hostViews.map((tab) => (
+                <button
+                    key={tab}
+                    className='outline-btn capitalize'
+                    aria-pressed={workload ? tab === 'workloads' : view === tab}
+                    onClick={() => setView(tab)}
+                >
+                    {tab}
+                </button>
+            ))}
+            {(view !== 'overview' || workload) && (
+                <TimeRangePicker value={range} onChange={onRangeChange} onZoomOut={onZoomOut} />
+            )}
+        </nav>
+    )
     if (workload) {
         return (
             <div key={workload.id} className='motion-view'>
+                {navigation}
                 <WorkloadView
                     key={workload.id}
                     node={node}
+                    openWorkload={openWorkload}
                     item={workload}
                     local={isLocal}
                     metrics={sample?.metrics ?? []}
@@ -500,158 +534,178 @@ function NodeView({
                     {error} Retrying…
                 </p>
             )}
-            <div className='monitor-console'>
-                <div className='main-trace' ref={graph}>
-                    {metric ? (
-                        <Timeline
+            {navigation}
+            {view === 'events' && renderEvents(timeRangeBounds(range).start, timeRangeBounds(range).end)}
+            {view === 'investigate' && (
+                <Investigation
+                    family={family}
+                    setFamily={setFamily}
+                    openWorkload={openWorkload}
+                    node={node}
+                    fleet={fleet}
+                    metrics={sample?.metrics ?? []}
+                    range={range}
+                    onZoom={onZoom}
+                />
+            )}
+            {view === 'overview' && (
+                <>
+                    <div className='monitor-console'>
+                        <div className='main-trace' ref={graph}>
+                            {metric ? (
+                                <Timeline
+                                    nodeId={node.id}
+                                    local={isLocal}
+                                    metric={metric}
+                                    metrics={metrics}
+                                    refreshIntervalMs={effectiveRefreshMs}
+                                    liveSample={sample}
+                                    onSeries={setHistory}
+                                    range={range}
+                                    onRangeChange={onRangeChange}
+                                    onZoom={onZoom}
+                                    onZoomOut={onZoomOut}
+                                    renderEvents={renderEvents}
+                                    onMetricChange={setSelected}
+                                />
+                            ) : (
+                                <div className='waiting-panel'>
+                                    <LuActivity />
+                                    <h2>
+                                        {local?.status === 'error'
+                                            ? 'Local collector unavailable'
+                                            : local?.status === 'stopped'
+                                              ? 'Collection paused'
+                                              : sample
+                                                ? 'Waiting for the first sample'
+                                                : 'Loading readings…'}
+                                    </h2>
+                                    {sample && !local && <p>The graph starts when this client sends a reading.</p>}
+                                    {renderEvents(timeRangeBounds(range).start, timeRangeBounds(range).end)}
+                                </div>
+                            )}
+                        </div>
+                        <section className='channel-bank' aria-label='Sensor selection'>
+                            <h3>Sensor channels</h3>
+                            <div className='metric-strip'>
+                                {overview.map((group) => {
+                                    const m = primary(group, metrics)
+                                    return (
+                                        <MetricTile
+                                            key={group}
+                                            group={group}
+                                            reading={m}
+                                            history={history}
+                                            refreshIntervalMs={effectiveRefreshMs}
+                                            selected={group === metric?.group}
+                                            onPick={() => m && setSelected(m.key)}
+                                        />
+                                    )
+                                })}
+                            </div>
+                        </section>
+                    </div>
+                    {metric?.group === 'cpu' && cores.length > 0 && (
+                        <section className='cores'>
+                            <div className='overview-title'>
+                                <h2>CPU cores</h2>
+                                <span>{cores.length} logical cores</span>
+                            </div>
+                            <div className='core-grid'>
+                                {cores.map((core) => (
+                                    <button
+                                        key={core.key}
+                                        className='core-cell'
+                                        aria-pressed={metric?.key === core.key}
+                                        aria-label={core.label + ' ' + fmt(core.value, core.unit)}
+                                        onClick={() => {
+                                            setSelected(core.key)
+                                            graph.current?.scrollIntoView({ block: 'nearest' })
+                                        }}
+                                    >
+                                        <span>{Number(core.key.split('.').at(-1)) + 1}</span>
+                                        <b>{fmt(core.value, core.unit)}</b>
+                                        <i
+                                            aria-hidden='true'
+                                            style={{ width: Math.min(100, Math.max(0, core.value || 0)) + '%' }}
+                                        />
+                                    </button>
+                                ))}
+                            </div>
+                        </section>
+                    )}
+                    {metrics.length > 0 && (
+                        <section className='sensors'>
+                            <div className='overview-title'>
+                                <h2>Sensor readings</h2>
+                                <span>{metrics.length} total</span>
+                            </div>
+                            <div className='sensor-list'>
+                                {groups.map((group) => {
+                                    const list = metrics.filter((m) => m.group === group)
+                                    return list.length ? (
+                                        <SensorGroup
+                                            key={group}
+                                            group={group}
+                                            list={list}
+                                            selected={metric?.key}
+                                            onPick={(key) => {
+                                                setSelected(key)
+                                                graph.current?.scrollIntoView({ block: 'nearest' })
+                                            }}
+                                        />
+                                    ) : null
+                                })}
+                            </div>
+                        </section>
+                    )}
+                </>
+            )}
+            {view === 'workloads' &&
+                (() => {
+                    const hostBranches = workloadHierarchy(node.workloads ?? [])
+                    if (!hostBranches.length) return <p>No workloads reported by this host.</p>
+                    const directChildren = hostBranches.flatMap((runtimeBranch) =>
+                        runtimeBranch.children?.length
+                            ? runtimeBranch.children.map((child) => ({
+                                  id: child.item.id,
+                                  label: child.label ?? child.item.name,
+                                  item: child.item,
+                              }))
+                            : [
+                                  {
+                                      id: runtimeBranch.item.id,
+                                      label: runtimeBranch.label ?? runtimeBranch.item.name,
+                                      item: runtimeBranch.item,
+                                  },
+                              ],
+                    )
+                    const leafChildren = hostBranches.flatMap((b) =>
+                        collectWorkloadLeaves(b).map((leaf) => ({
+                            id: leaf.item.id,
+                            label: leaf.label,
+                            item: leaf.item,
+                        })),
+                    )
+                    if (!directChildren.length) return null
+                    return (
+                        <WorkloadCharts
+                            key={`${node.id}:host`}
                             nodeId={node.id}
+                            openWorkload={openWorkload}
+                            enclosingId='host'
+                            enclosingName={node.name}
                             local={isLocal}
-                            metric={metric}
-                            metrics={metrics}
+                            directChildren={directChildren}
+                            leafChildren={leafChildren}
+                            metrics={sample?.metrics ?? []}
                             refreshIntervalMs={effectiveRefreshMs}
                             liveSample={sample}
-                            onSeries={setHistory}
                             range={range}
-                            onRangeChange={onRangeChange}
                             onZoom={onZoom}
-                            onZoomOut={onZoomOut}
-                            renderEvents={renderEvents}
-                            onMetricChange={setSelected}
                         />
-                    ) : (
-                        <div className='waiting-panel'>
-                            <LuActivity />
-                            <h2>
-                                {local?.status === 'error'
-                                    ? 'Local collector unavailable'
-                                    : local?.status === 'stopped'
-                                      ? 'Collection paused'
-                                      : sample
-                                        ? 'Waiting for the first sample'
-                                        : 'Loading readings…'}
-                            </h2>
-                            {sample && !local && <p>The graph starts when this client sends a reading.</p>}
-                            {renderEvents(timeRangeBounds(range).start, timeRangeBounds(range).end)}
-                        </div>
-                    )}
-                </div>
-                <section className='channel-bank' aria-label='Sensor selection'>
-                    <h3>Sensor channels</h3>
-                    <div className='metric-strip'>
-                        {overview.map((group) => {
-                            const m = primary(group, metrics)
-                            return (
-                                <MetricTile
-                                    key={group}
-                                    group={group}
-                                    reading={m}
-                                    history={history}
-                                    refreshIntervalMs={effectiveRefreshMs}
-                                    selected={group === metric?.group}
-                                    onPick={() => m && setSelected(m.key)}
-                                />
-                            )
-                        })}
-                    </div>
-                </section>
-            </div>
-            {metric?.group === 'cpu' && cores.length > 0 && (
-                <section className='cores'>
-                    <div className='overview-title'>
-                        <h2>CPU cores</h2>
-                        <span>{cores.length} logical cores</span>
-                    </div>
-                    <div className='core-grid'>
-                        {cores.map((core) => (
-                            <button
-                                key={core.key}
-                                className='core-cell'
-                                aria-pressed={metric?.key === core.key}
-                                aria-label={core.label + ' ' + fmt(core.value, core.unit)}
-                                onClick={() => {
-                                    setSelected(core.key)
-                                    graph.current?.scrollIntoView({ block: 'nearest' })
-                                }}
-                            >
-                                <span>{Number(core.key.split('.').at(-1)) + 1}</span>
-                                <b>{fmt(core.value, core.unit)}</b>
-                                <i
-                                    aria-hidden='true'
-                                    style={{ width: Math.min(100, Math.max(0, core.value || 0)) + '%' }}
-                                />
-                            </button>
-                        ))}
-                    </div>
-                </section>
-            )}
-            {metrics.length > 0 && (
-                <section className='sensors'>
-                    <div className='overview-title'>
-                        <h2>Sensor readings</h2>
-                        <span>{metrics.length} total</span>
-                    </div>
-                    <div className='sensor-list'>
-                        {groups.map((group) => {
-                            const list = metrics.filter((m) => m.group === group)
-                            return list.length ? (
-                                <SensorGroup
-                                    key={group}
-                                    group={group}
-                                    list={list}
-                                    selected={metric?.key}
-                                    onPick={(key) => {
-                                        setSelected(key)
-                                        graph.current?.scrollIntoView({ block: 'nearest' })
-                                    }}
-                                />
-                            ) : null
-                        })}
-                    </div>
-                </section>
-            )}
-            {(() => {
-                const hostBranches = workloadHierarchy(node.workloads ?? [])
-                if (!hostBranches.length) return null
-                const directChildren = hostBranches.flatMap((runtimeBranch) =>
-                    runtimeBranch.children?.length
-                        ? runtimeBranch.children.map((child) => ({
-                              id: child.item.id,
-                              label: child.label ?? child.item.name,
-                              item: child.item,
-                          }))
-                        : [
-                              {
-                                  id: runtimeBranch.item.id,
-                                  label: runtimeBranch.label ?? runtimeBranch.item.name,
-                                  item: runtimeBranch.item,
-                              },
-                          ],
-                )
-                const leafChildren = hostBranches.flatMap((b) =>
-                    collectWorkloadLeaves(b).map((leaf) => ({
-                        id: leaf.item.id,
-                        label: leaf.label,
-                        item: leaf.item,
-                    })),
-                )
-                if (!directChildren.length) return null
-                return (
-                    <WorkloadCharts
-                        key={`${node.id}:host`}
-                        nodeId={node.id}
-                        enclosingId='host'
-                        enclosingName={node.name}
-                        local={isLocal}
-                        directChildren={directChildren}
-                        leafChildren={leafChildren}
-                        metrics={metrics}
-                        refreshIntervalMs={effectiveRefreshMs}
-                        liveSample={sample}
-                        range={range}
-                        onZoom={onZoom}
-                    />
-                )
-            })()}
+                    )
+                })()}
         </div>
     )
 }
@@ -661,12 +715,15 @@ export const localSnapshotIntervalMs = (overlayRunning: boolean, configuredInter
 }
 
 export default function Dashboard() {
+    const search = useSearchParams()
+    const [hostView, setHostView] = useState<HostView>('overview')
+    const [family, setFamily] = useState<Family>('CPU')
+    const [fleetOpen, setFleetOpen] = useState(search.get('view') === 'fleet')
     const { data: session, isPending } = useSession(),
         router = useRouter()
     const user = session?.user.id
     const [journal, setJournal] = useState(() => ({ user, history: new HostEventHistory() }))
     if (journal.user !== user) setJournal({ user, history: new HostEventHistory() })
-    const search = useSearchParams()
     const pathname = usePathname()
     const localStatus = useCollectorStatus(user)
     const localId = localStatus?.nodeId
@@ -702,7 +759,7 @@ export default function Dashboard() {
     }, [snapshotInterval])
     const [ranges, setRanges] = useState<MonitorHistoryRange[]>(['15m'])
     const range = ranges[ranges.length - 1]
-    const [workspace, setWorkspace] = useState<{ account: string; tree: Tree } | null>(null),
+    const [workspace, setWorkspace] = useState<{ account: string; tree: Tree; summary: boolean } | null>(null),
         [error, setError] = useState(''),
         [selected, setSelected] = useState('')
     const [workloadSelection, setWorkloadSelection] = useState<{
@@ -736,12 +793,26 @@ export default function Dashboard() {
               status: collectorPaused ? 'stopped' : 'starting',
           })
         : undefined
+    const localTemperature = local?.sample.metrics.find((m) => m.group === 'temperature' && m.value !== null)
     const localNode: NodeInfo | undefined = local && {
         ...local.node,
         id: localNodeId,
         folderId: null,
         position: 0,
         refreshIntervalMs: localRefreshIntervalMs,
+        readings: {
+            temperature:
+                localTemperature?.value != null ? { value: localTemperature.value, unit: localTemperature.unit } : null,
+            power: null,
+            storage: null,
+            network: null,
+            system: null,
+        },
+        utilization: {
+            cpu: local.sample.metrics.find((m) => m.key === 'cpu.usage')?.value ?? null,
+            gpu: local.sample.metrics.find((m) => m.key === 'gpu.usage')?.value ?? null,
+            memory: local.sample.metrics.find((m) => m.key === 'memory.usage')?.value ?? null,
+        },
         workloads: monitorWorkloads(local.sample.metrics),
         lastSeen: local.status === 'collecting' ? local.sample.at : null,
     }
@@ -760,16 +831,16 @@ export default function Dashboard() {
     const refresh = useCallback(async () => {
         if (!user) return
         const current = ++sequence.current
-        const result = await monitor<Tree>('/tree')
+        const result = await monitor<Tree>(workspaceTreePath(fleetOpen))
         if (current !== sequence.current) return
-        setWorkspace({ account: user, tree: result })
+        setWorkspace({ account: user, tree: result, summary: fleetOpen })
         setError('')
         setSelected((previous) => {
             const wanted = previous || localStorage.getItem(storageKey) || ''
             if (isDesktop && (!wanted || wanted === localNodeId || wanted === localId)) return localNodeId
             return (isDesktop && wanted === localNodeId) || result.nodes.some((n) => n.id === wanted) ? wanted : ''
         })
-    }, [localId, storageKey, user])
+    }, [localId, storageKey, user, fleetOpen])
     const remoteNodes = useMemo(
         () => visibleNodes.filter(({ id }) => !localNodeIds.has(id)),
         [localNodeIds, visibleNodes],
@@ -784,12 +855,14 @@ export default function Dashboard() {
         return Math.max(1000, Math.min(60_000, fastest))
     }, [remoteNodes])
     const lastTreeFetchAt = useRef(0)
+    const lastTreeRequest = useRef('')
     useEffect(() => {
         if (!user) return
         let active = true,
             timer: ReturnType<typeof setTimeout>
         async function run() {
             const started = Date.now()
+            lastTreeRequest.current = user + workspaceTreePath(fleetOpen)
             lastTreeFetchAt.current = started
             try {
                 await refresh()
@@ -801,7 +874,10 @@ export default function Dashboard() {
                 }
             }
         }
-        const elapsed = lastTreeFetchAt.current ? Date.now() - lastTreeFetchAt.current : treeRefreshMs
+        const elapsed =
+            lastTreeFetchAt.current && lastTreeRequest.current === user + workspaceTreePath(fleetOpen)
+                ? Date.now() - lastTreeFetchAt.current
+                : treeRefreshMs
         const initialDelay = elapsed >= treeRefreshMs ? 0 : treeRefreshMs - elapsed
         if (initialDelay === 0) void run()
         else timer = setTimeout(run, initialDelay)
@@ -810,25 +886,65 @@ export default function Dashboard() {
             sequence.current++
             clearTimeout(timer)
         }
-    }, [user, refresh, localId, treeRefreshMs])
-    function select(id: string) {
-        setWorkloadSelection(undefined)
+    }, [user, refresh, localId, treeRefreshMs, fleetOpen])
+    const appliedLocation = useRef('')
+    function saveLocation(
+        nodeId: string | undefined,
+        view: HostView | 'fleet',
+        item?: WorkloadTarget,
+        sensorFamily: Family = family,
+    ) {
+        const url = new URL(window.location.href)
+        if (nodeId) url.searchParams.set('node', nodeId)
+        else url.searchParams.delete('node')
+        url.searchParams.set('view', view)
+        if (view === 'investigate') url.searchParams.set('family', sensorFamily)
+        else url.searchParams.delete('family')
+        if (item) url.searchParams.set('workload', item.id)
+        else url.searchParams.delete('workload')
+        appliedLocation.current = storageKey + '?' + url.searchParams.toString()
+        window.history.replaceState(null, '', url.pathname + url.search + url.hash)
+    }
+    function select(id: string, item?: WorkloadTarget, operation?: WorkloadOperation) {
+        saveLocation(id, 'overview', item)
+        setFleetOpen(false)
+        setHostView('overview')
+        setWorkloadSelection(
+            item ? { nodeId: id, item, quickAction: operation ? { operation } : undefined } : undefined,
+        )
         setSelected(id)
         localStorage.setItem(storageKey, id)
         setMobile(false)
         main.current?.scrollTo({ top: 0, behavior: 'instant' })
     }
     useEffect(() => {
+        const locationKey = storageKey + '?' + search.toString()
+        if (appliedLocation.current === locationKey) return
         const node = search.get('node')
+        if (!node && search.get('view') === 'fleet') {
+            appliedLocation.current = locationKey
+            setFleetOpen(true)
+            return
+        }
         if (
             (isDesktop && node === localNodeId) ||
             (node && (localNodeIds.has(node) || tree?.nodes.some(({ id }) => id === node)))
         ) {
             const next = isDesktop && node && localNodeIds.has(node) ? localNodeId : node
-            setWorkloadSelection(undefined)
+            const workloadId = search.get('workload')
+            const workloads =
+                next === localNodeId ? localNode?.workloads : tree?.nodes.find((n) => n.id === next)?.workloads
+            if (workloadId && next === localNodeId && !localSnapshot?.sample.at) return
+            const item = workloadId && findWorkload(workloadHierarchy(workloads ?? []), workloadId)
+            setWorkloadSelection(item ? { nodeId: next, item } : undefined)
+            appliedLocation.current = locationKey
+            const requested = search.get('view')
+            const requestedFamily = search.get('family')
+            setFamily((Object.keys(sensorFamilies).find((name) => name === requestedFamily) as Family) ?? 'CPU')
+            setFleetOpen(requested === 'fleet')
+            setHostView(hostViews.find((view) => view === requested) ?? 'overview')
             setSelected(next)
             localStorage.setItem(storageKey, next)
-            router.replace(pathname)
         } else if (!isPending && search.get('connect') === '1') {
             if (user) {
                 setEditor((previous) => ({ value: { kind: 'pair' }, open: true, key: (previous?.key ?? 0) + 1 }))
@@ -837,7 +953,7 @@ export default function Dashboard() {
                 router.replace(connectNodeLoginPath)
             }
         }
-    }, [router, search, storageKey, tree, user, localNodeIds, isPending])
+    }, [router, search, storageKey, tree, user, localNodeIds, isPending, localNode, localSnapshot?.sample.at, pathname])
     async function moved(path: string, body: unknown) {
         try {
             await monitor(path, 'PATCH', body)
@@ -976,13 +1092,10 @@ export default function Dashboard() {
                 local={machine}
                 localNodeIds={localNodeIds}
                 canEdit={Boolean(user)}
-                onSelect={select}
+                onSelect={(id) => select(id)}
                 onOpenTasks={(targetNode, isLocalNode) => openTaskManagerWindow(targetNode, isLocalNode)}
                 workload={workload}
-                onWorkloadSelect={(nodeId, item, operation) => {
-                    select(nodeId)
-                    setWorkloadSelection({ nodeId, item, quickAction: operation ? { operation } : undefined })
-                }}
+                onWorkloadSelect={select}
                 onEdit={edit}
                 onNodeRefresh={(targetNode, intervalMs, isLocalNode) =>
                     void onNodeRefresh(targetNode, intervalMs, isLocalNode)
@@ -1015,11 +1128,45 @@ export default function Dashboard() {
                         {error} Retrying…
                     </p>
                 )}
-                {node ? (
+                <button
+                    className='outline-btn mb-2'
+                    aria-pressed={fleetOpen}
+                    onClick={() => {
+                        saveLocation(node?.id, fleetOpen ? hostView : 'fleet', fleetOpen ? workload : undefined)
+                        setFleetOpen(!fleetOpen)
+                    }}
+                >
+                    Fleet overview
+                </button>
+                {fleetOpen ? (
+                    <Fleet
+                        loading={Boolean(user) && (!visibleTree || !workspace?.summary)}
+                        availability={(id) => {
+                            select(id)
+                            setHostView('investigate')
+                            setFamily('Availability')
+                            saveLocation(id, 'investigate', undefined, 'Availability')
+                        }}
+                        nodes={machine ? [machine, ...remoteNodes] : remoteNodes}
+                        select={select}
+                    />
+                ) : node ? (
                     <NodeView
                         key={JSON.stringify([user, node.id, viewingLocal])}
+                        family={family}
+                        setFamily={(next) => {
+                            setFamily(next)
+                            saveLocation(node.id, 'investigate', undefined, next)
+                        }}
+                        view={hostView}
+                        setView={(next) => {
+                            setWorkloadSelection(undefined)
+                            saveLocation(node.id, next)
+                            setHostView(next)
+                        }}
+                        fleet={machine ? [machine, ...remoteNodes] : remoteNodes}
                         eventHistory={journal.history}
-                        openWorkload={(item) => setWorkloadSelection({ nodeId: node.id, item })}
+                        openWorkload={(item) => select(node.id, item)}
                         node={node}
                         local={viewingLocal ? local : undefined}
                         overlayRunning={overlayRunning}

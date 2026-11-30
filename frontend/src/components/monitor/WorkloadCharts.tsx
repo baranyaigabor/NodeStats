@@ -24,6 +24,7 @@ import { desktopPlatform } from '@/lib/native/desktop'
 import { clock, colors, fmt, monitor, type Reading, type Sample } from './data'
 import ChartZoom, { type ChartTimeZoom } from './ChartZoom'
 import { appendLiveSamplePoint, type LiveSamplePoint } from './Timeline'
+import { historyKeyBatches } from './investigation-data'
 import { isMovingRange, timeRangeBounds } from './timeRange'
 import type { WorkloadTarget } from './workload-hierarchy'
 
@@ -105,7 +106,7 @@ export type SeriesDescriptor = {
     id: string
     label: string
     color: string
-    last: number
+    last: number | null
 }
 
 export type ChartRow = {
@@ -159,16 +160,17 @@ export function buildGroupedSeries(
         const next: ChartRow = { at: row.at, t: row.t }
         for (const def of defs) {
             let sum = 0
-            let hasAny = false
+            let observedMembers = 0
             for (const memberId of def.members) {
                 const value = row[memberId]
                 if (typeof value === 'number' && Number.isFinite(value)) {
                     sum += value
-                    hasAny = true
+                    observedMembers++
                 }
             }
-            next[def.id] = hasAny ? sum : null
-            if (hasAny) lastById.set(def.id, sum)
+            const complete = observedMembers > 0 && observedMembers === def.members.length
+            next[def.id] = complete ? sum : null
+            if (complete) lastById.set(def.id, sum)
         }
         return next
     })
@@ -177,9 +179,9 @@ export function buildGroupedSeries(
             id: def.id,
             label: def.label,
             color: def.color,
-            last: lastById.get(def.id) ?? 0,
+            last: lastById.get(def.id) ?? null,
         }))
-        .sort((a, b) => b.last - a.last)
+        .sort((a, b) => (b.last ?? -Infinity) - (a.last ?? -Infinity))
     return { series, rows: groupedRows }
 }
 
@@ -198,6 +200,7 @@ function GrafanaLegendPanel({
     formatAxis,
     dayAxis,
     zoom,
+    openSeries,
     headerAction,
 }: {
     title: string
@@ -210,6 +213,7 @@ function GrafanaLegendPanel({
     formatAxis: (value: number) => string
     dayAxis: boolean
     zoom: { start: number; end: number; rangeKey: string; onZoom: ChartTimeZoom }
+    openSeries?: (id: string) => void
     headerAction?: React.ReactNode
 }) {
     const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set())
@@ -272,7 +276,12 @@ function GrafanaLegendPanel({
                 <div className='grid h-[240px] min-w-0 grid-rows-[minmax(0,1fr)_auto] gap-1 p-3 pr-2'>
                     {hasData ? (
                         <ResponsiveContainer width='100%' height='100%'>
-                            <AreaChart data={rows} margin={{ top: 8, right: 12, left: 4, bottom: 0 }}>
+                            <AreaChart
+                                syncId={'workload-' + zoom.rangeKey}
+                                syncMethod='value'
+                                data={rows}
+                                margin={{ top: 8, right: 12, left: 4, bottom: 0 }}
+                            >
                                 <CartesianGrid stroke='#24262f' strokeDasharray='3 3' vertical={false} />
                                 <XAxis
                                     dataKey='t'
@@ -344,7 +353,8 @@ function GrafanaLegendPanel({
                                         fill={s.color}
                                         fillOpacity={mode === 'stacked' ? 0.42 : 0.16}
                                         isAnimationActive={false}
-                                        connectNulls
+                                        connectNulls={false}
+                                        activeDot={openSeries ? { onClick: () => openSeries(s.id) } : undefined}
                                     />
                                 ))}
                                 <ChartZoom key={rangeKey} start={start} end={end} onZoom={onZoom} />
@@ -389,38 +399,49 @@ function GrafanaLegendPanel({
                         {series.map((s) => {
                             const checked = !hidden.has(s.id)
                             return (
-                                <button
-                                    key={s.id}
-                                    type='button'
-                                    aria-pressed={checked}
-                                    onClick={() => toggleSeries(s.id)}
-                                    className={`flex w-full items-center justify-between gap-2 rounded px-1.5 py-1 text-left text-[11.5px] transition-colors hover:bg-[#1c1e26] ${
-                                        checked ? 'text-foreground' : 'text-muted-foreground/45'
-                                    }`}
-                                >
-                                    <span className='flex min-w-0 items-center gap-1.5'>
-                                        <span
-                                            className={`inline-flex size-3.5 shrink-0 items-center justify-center rounded border ${
-                                                checked
-                                                    ? 'border-primary/80 bg-primary/20 text-primary'
-                                                    : 'border-[#3a3c46] bg-transparent'
-                                            }`}
-                                            aria-hidden='true'
+                                <div key={s.id} className='flex items-center'>
+                                    <button
+                                        type='button'
+                                        aria-pressed={checked}
+                                        onClick={() => toggleSeries(s.id)}
+                                        className={`flex w-full items-center justify-between gap-2 rounded px-1.5 py-1 text-left text-[11.5px] transition-colors hover:bg-[#1c1e26] ${
+                                            checked ? 'text-foreground' : 'text-muted-foreground/45'
+                                        }`}
+                                    >
+                                        <span className='flex min-w-0 items-center gap-1.5'>
+                                            <span
+                                                className={`inline-flex size-3.5 shrink-0 items-center justify-center rounded border ${
+                                                    checked
+                                                        ? 'border-primary/80 bg-primary/20 text-primary'
+                                                        : 'border-[#3a3c46] bg-transparent'
+                                                }`}
+                                                aria-hidden='true'
+                                            >
+                                                {checked && <LuCheck className='size-2.5' />}
+                                            </span>
+                                            <span
+                                                className='inline-block h-1 w-2.5 shrink-0 rounded-full'
+                                                style={{ backgroundColor: s.color, opacity: checked ? 1 : 0.35 }}
+                                            />
+                                            <span className='truncate' title={s.label}>
+                                                {s.label}
+                                            </span>
+                                        </span>
+                                        <span className='shrink-0 font-mono text-[11px] tabular-nums'>
+                                            {formatValue(s.last)}
+                                        </span>
+                                    </button>
+                                    {openSeries && (
+                                        <button
+                                            className='px-1 text-primary'
+                                            type='button'
+                                            aria-label={'Open ' + s.label}
+                                            onClick={() => openSeries(s.id)}
                                         >
-                                            {checked && <LuCheck className='size-2.5' />}
-                                        </span>
-                                        <span
-                                            className='inline-block h-1 w-2.5 shrink-0 rounded-full'
-                                            style={{ backgroundColor: s.color, opacity: checked ? 1 : 0.35 }}
-                                        />
-                                        <span className='truncate' title={s.label}>
-                                            {s.label}
-                                        </span>
-                                    </span>
-                                    <span className='shrink-0 font-mono text-[11px] tabular-nums'>
-                                        {formatValue(s.last)}
-                                    </span>
-                                </button>
+                                            Open
+                                        </button>
+                                    )}
+                                </div>
                             )
                         })}
                     </div>
@@ -431,6 +452,7 @@ function GrafanaLegendPanel({
 }
 
 export default function WorkloadCharts({
+    openWorkload,
     nodeId,
     enclosingId,
     enclosingName,
@@ -447,6 +469,7 @@ export default function WorkloadCharts({
     enclosingId: string
     enclosingName: string
     local: boolean
+    openWorkload: (item: WorkloadTarget) => void
     directChildren: WorkloadChildEntry[]
     leafChildren: WorkloadChildEntry[]
     metrics: Reading[]
@@ -461,7 +484,14 @@ export default function WorkloadCharts({
             leafChildren.some((leaf, idx) => leaf.id !== directChildren[idx]?.id))
 
     const [scopeMode, setScopeMode] = useState<'direct' | 'leaves'>('direct')
-    const activeChildren = scopeMode === 'leaves' && canToggleLeaves ? leafChildren : directChildren
+    const children = scopeMode === 'leaves' && canToggleLeaves ? leafChildren : directChildren
+    const [page, setPage] = useState(0)
+    const activePage = Math.min(page, Math.max(0, Math.ceil(children.length / 40) - 1))
+    const activeChildren = useMemo(() => children.slice(activePage * 40, (activePage + 1) * 40), [children, activePage])
+    const openSeries = (id: string) => {
+        const entry = activeChildren.find((c) => c.id === id)
+        if (entry) openWorkload(entry.item)
+    }
 
     const [cpuMode, setCpuMode] = useState<'stacked' | 'individual'>('stacked')
     const [memStackMode, setMemStackMode] = useState<'stacked' | 'individual'>('stacked')
@@ -481,21 +511,24 @@ export default function WorkloadCharts({
     const [draftMembers, setDraftMembers] = useState<string[]>([])
 
     const [historyMap, setHistoryMap] = useState<Record<string, MonitorSeries['series'][string]>>({})
+    const [resolutionMs, setResolutionMs] = useState(10000)
     const [livePoints, setLivePoints] = useState<LiveSamplePoint[]>([])
 
     const effectiveMs = refreshIntervalMs ?? (local ? MONITOR_REFRESH_LOCAL_DEFAULT_MS : MONITOR_REFRESH_DEFAULT_MS)
     const moving = isMovingRange(range)
     const rangeKey = typeof range === 'string' ? range : `${range.from}/${range.to}`
 
-    const childIdsKey = useMemo(
-        () => [...new Set([...directChildren.map((c) => c.id), ...leafChildren.map((c) => c.id)])].sort().join(','),
-        [directChildren, leafChildren],
-    )
+    const childIdsKey = useMemo(() => activeChildren.map((c) => c.id).join(','), [activeChildren])
 
+    const requestedKeys = useMemo(
+        () => new Set(childIdsKey.split(',').flatMap((id) => [id + '.cpu.used', id + '.memory.used'])),
+        [childIdsKey],
+    )
     useEffect(() => {
-        if (!liveSample?.at) return
-        setLivePoints((previous) => appendLiveSamplePoint(previous, liveSample, 600))
-    }, [liveSample])
+        if (!moving || !liveSample?.at) return
+        const sample = { at: liveSample.at, metrics: liveSample.metrics.filter((m) => requestedKeys.has(m.key)) }
+        setLivePoints((previous) => appendLiveSamplePoint(previous, sample, 600))
+    }, [liveSample, moving, requestedKeys])
 
     useEffect(() => {
         const ids = childIdsKey ? childIdsKey.split(',').slice(0, 40) : []
@@ -506,38 +539,37 @@ export default function WorkloadCharts({
 
         async function fetchAll() {
             try {
-                const chunks: string[][] = []
-                for (let i = 0; i < allKeys.length; i += 40) {
-                    chunks.push(allKeys.slice(i, i + 40))
-                }
+                const chunks = historyKeyBatches(allKeys)
                 const { start, end } = timeRangeBounds(range)
                 if (end <= start) return
-                const results = await Promise.all(
-                    chunks.map((chunk) => {
-                        if (local) {
-                            return desktopPlatform()!.localSeries(start, end, chunk, typeof range === 'string')
-                        }
-                        const query =
-                            typeof range === 'string'
-                                ? new URLSearchParams({ range, keys: chunk.join(',') })
-                                : new URLSearchParams({
-                                      from: new Date(start).toISOString(),
-                                      to: new Date(end).toISOString(),
-                                      keys: chunk.join(','),
-                                  })
-                        return monitor<MonitorSeries>(
-                            '/nodes/' + nodeId + '/history/batch?' + query,
-                            'GET',
-                            undefined,
-                            controller.signal,
-                        )
-                    }),
-                )
+                const readChunk = (chunk: string[]) => {
+                    if (local) {
+                        return desktopPlatform()!.localSeries(start, end, chunk, false)
+                    }
+                    const query = new URLSearchParams({
+                        from: new Date(start).toISOString(),
+                        to: new Date(end).toISOString(),
+                        keys: chunk.join(','),
+                    })
+                    return monitor<MonitorSeries>(
+                        '/nodes/' + nodeId + '/history/batch?' + query,
+                        'GET',
+                        undefined,
+                        controller.signal,
+                    )
+                }
+                const results = []
+                for (const chunk of chunks) {
+                    if (controller.signal.aborted) return
+                    results.push(await readChunk(chunk))
+                }
+
                 if (controller.signal.aborted) return
                 const merged: Record<string, MonitorSeries['series'][string]> = {}
                 for (const res of results) {
                     if (res?.series) Object.assign(merged, res.series)
                 }
+                setResolutionMs(Math.max(1, ...results.map((r) => r.resolutionSeconds)) * 1000)
                 setHistoryMap(merged)
             } catch {
                 // Keep previous history on transient errors.
@@ -548,6 +580,7 @@ export default function WorkloadCharts({
             }
         }
 
+        setHistoryMap({})
         void fetchAll()
         return () => {
             controller.abort()
@@ -602,7 +635,7 @@ export default function WorkloadCharts({
             // Fallback to live snapshot if history hasn't accumulated yet
             for (const child of activeChildren) {
                 const liveVal = byKey.get(`${child.id}${suffix}`)
-                if (liveVal != null && Number.isFinite(liveVal)) {
+                if (moving && liveVal != null && Number.isFinite(liveVal)) {
                     lastByChild.set(child.id, liveVal)
                 }
             }
@@ -613,11 +646,20 @@ export default function WorkloadCharts({
                     id: child.id,
                     label: child.label,
                     color: seriesColor(idx),
-                    last: lastByChild.get(child.id) ?? 0,
+                    last: lastByChild.get(child.id) ?? null,
                 }))
-                .sort((a, b) => b.last - a.last)
+                .sort((a, b) => (b.last ?? -Infinity) - (a.last ?? -Infinity))
 
-            return { series, rows: sortedRows }
+            const rows: ChartRow[] = []
+            for (const row of sortedRows) {
+                const previous = rows.at(-1)
+                if (previous && row.t - previous.t > Math.max(resolutionMs, effectiveMs) * 1.5) {
+                    const t = (previous.t + row.t) / 2
+                    rows.push({ t, at: new Date(t).toISOString() })
+                }
+                rows.push(row)
+            }
+            return { series, rows }
         }
 
         const cpu = buildForResource('.cpu.used')
@@ -629,18 +671,21 @@ export default function WorkloadCharts({
             memSeries: mem.series,
             memRows: mem.rows,
         }
-    }, [activeChildren, byKey, historyMap, livePoints, moving, range])
+    }, [activeChildren, byKey, historyMap, livePoints, moving, range, resolutionMs, effectiveMs])
 
     const zoom = { ...bounds, rangeKey, onZoom }
     const dayAxis = bounds.end - bounds.start >= 86_400_000
 
     const barData = useMemo(() => {
         const source = barMetric === 'cpu' ? cpuSeries : memSeries
-        return source.slice(0, 12).map((s) => ({
-            name: s.label,
-            value: barMetric === 'cpu' ? Number((s.last * 100).toFixed(2)) : s.last,
-            color: s.color,
-        }))
+        return source
+            .filter((s): s is SeriesDescriptor & { last: number } => s.last !== null)
+            .slice(0, 12)
+            .map((s) => ({
+                name: s.label,
+                value: barMetric === 'cpu' ? Number((s.last * 100).toFixed(2)) : s.last,
+                color: s.color,
+            }))
     }, [barMetric, cpuSeries, memSeries])
 
     const barDomain: [number, number] = barZoom ?? [0, Math.max(1, ...barData.map(({ value }) => value))]
@@ -750,12 +795,29 @@ export default function WorkloadCharts({
                 )}
             </div>
 
+            {children.length > 40 && (
+                <div className='flex items-center gap-2'>
+                    <button className='outline-btn' disabled={!activePage} onClick={() => setPage(activePage - 1)}>
+                        Previous
+                    </button>
+                    Workloads {activePage * 40 + 1}–{Math.min((activePage + 1) * 40, children.length)} of{' '}
+                    {children.length}
+                    <button
+                        className='outline-btn'
+                        disabled={(activePage + 1) * 40 >= children.length}
+                        onClick={() => setPage(activePage + 1)}
+                    >
+                        Next
+                    </button>
+                </div>
+            )}
             {/* 1. CPU Usage per Child (Stacked Area / Individual) */}
             <GrafanaLegendPanel
                 title={`CPU Usage per ${scopeMode === 'leaves' ? 'Container' : 'Child'}`}
                 subtitle='Multi-core CPU utilization (100% = 1 full core)'
                 mode={cpuMode}
                 onModeChange={setCpuMode}
+                openSeries={openSeries}
                 series={cpuSeries}
                 rows={cpuRows}
                 formatValue={formatCpuPercent}
@@ -770,6 +832,7 @@ export default function WorkloadCharts({
                 subtitle='Combined memory footprint across active children'
                 mode={memStackMode}
                 onModeChange={setMemStackMode}
+                openSeries={openSeries}
                 series={memSeries}
                 rows={memRows}
                 formatValue={formatMemoryValue}
@@ -783,6 +846,7 @@ export default function WorkloadCharts({
                 title='Memory — Individual Usage'
                 subtitle='Compare individual child memory curves on a shared scale'
                 mode='individual'
+                openSeries={openSeries}
                 series={memSeries}
                 rows={memRows}
                 formatValue={formatMemoryValue}
