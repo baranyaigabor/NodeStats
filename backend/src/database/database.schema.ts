@@ -131,6 +131,7 @@ export const monitorNode = pgTable(
         tokenHash: text('token_hash').unique().notNull(),
         lastSeen: timestamp('last_seen', { withTimezone: true }),
         sampleAt: timestamp('sample_at', { withTimezone: true }),
+        metricsReadHash: text('metrics_read_hash').unique(),
         metrics: jsonb('metrics').notNull().default([]),
         taskState: jsonb('task_state'),
     },

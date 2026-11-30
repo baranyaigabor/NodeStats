@@ -40,12 +40,14 @@ import type {
     HandleStripeWebhookBody,
     IngestNodeSample201,
     IngestNodeSampleBody,
+    IssueMetricsToken201,
     PollNodePairing201,
     PollNodePairingBody,
     RequestWorkloadAction201,
     RequestWorkloadActionBody,
     ResetNativeAuth201,
     ResetNativeAuthBody,
+    RevokeMetricsToken200,
     StartNativeAuth201,
     StartNativeAuthBody,
     StartNodePairing201,
@@ -816,6 +818,54 @@ export const getNodeSeries = async (
     options?: Parameters<typeof generatedApiRequest>[1],
 ): Promise<GetNodeSeries200> => {
     return generatedApiRequest<GetNodeSeries200>(getGetNodeSeriesUrl(id, params), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getIssueMetricsTokenUrl = (id: string) => {
+    return `/api/monitor/nodes/${id}/metrics-token`
+}
+
+/**
+ * @summary Issue or rotate a read-only token for this node
+ */
+export const issueMetricsToken = async (
+    id: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<IssueMetricsToken201> => {
+    return generatedApiRequest<IssueMetricsToken201>(getIssueMetricsTokenUrl(id), {
+        ...options,
+        method: 'POST',
+    })
+}
+
+export const getRevokeMetricsTokenUrl = (id: string) => {
+    return `/api/monitor/nodes/${id}/metrics-token`
+}
+
+/**
+ * @summary Revoke the metrics token for this node
+ */
+export const revokeMetricsToken = async (
+    id: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<RevokeMetricsToken200> => {
+    return generatedApiRequest<RevokeMetricsToken200>(getRevokeMetricsTokenUrl(id), {
+        ...options,
+        method: 'DELETE',
+    })
+}
+
+export const getScrapeNodeMetricsUrl = () => {
+    return `/api/monitor/metrics`
+}
+
+/**
+ * @summary Scrape permitted gauges for the credential’s node
+ */
+export const scrapeNodeMetrics = async (options?: Parameters<typeof generatedApiRequest>[1]): Promise<string> => {
+    return generatedApiRequest<string>(getScrapeNodeMetricsUrl(), {
         ...options,
         method: 'GET',
     })

@@ -1,3 +1,4 @@
+import { MetricsExportController } from './metrics-export.controller.js'
 import { Module } from '@nestjs/common'
 import { CacheModule } from '../cache/cache.module.js'
 import { WorkloadLogCache } from './workload-log-cache.js'
@@ -9,7 +10,7 @@ import { RetentionService } from './retention.service.js'
 
 @Module({
     imports: [DatabaseModule, RateLimitModule, CacheModule],
-    controllers: [MonitorController],
+    controllers: [MonitorController, MetricsExportController],
     providers: [MonitorService, RetentionService, WorkloadLogCache],
 })
 export class MonitorModule {}

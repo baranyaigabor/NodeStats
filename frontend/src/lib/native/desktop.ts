@@ -133,6 +133,7 @@ export type TaskManagerWindowTarget = {
 }
 
 interface DesktopPlatform {
+    saveMetricsExport(name: string, text: string): Promise<void>
     platform: string
     updateStatus?(): Promise<DesktopUpdateStatus>
     downloadUpdate?(): Promise<void>

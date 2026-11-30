@@ -1,6 +1,9 @@
 'use client'
 import Link from 'next/link'
 import dynamic from 'next/dynamic'
+import SavedViews from './SavedViews'
+import MetricsExport from './MetricsExport'
+import { readViewRange, writeViewRange } from './saved-view'
 import TimeRangePicker from './TimeRangePicker'
 import { hostViews, sensorFamilies, workspaceTreePath, type Family, type HostView } from './investigation-data'
 const Investigation = dynamic(() => import('./Investigation'))
@@ -41,10 +44,10 @@ import EditorDialog from './EditorDialog'
 import Timeline, { type Batch } from './Timeline'
 import MetricIcon from './MetricIcon'
 import HostEvents from './HostEvents'
+import { useAlertInbox } from '@/components/desktop/alert-inbox'
 import { HostEventHistory, operationEvent, sampleEvents } from './host-events'
 import { timeRangeBounds } from './timeRange'
 import { notifyNodeRefreshChange, openTaskManagerWindow } from '@/lib/task-manager-window'
-import { useAlertInbox } from '@/components/desktop/alert-inbox'
 import {
     AlertDialog,
     AlertDialogAction,
@@ -290,6 +293,11 @@ function withCoreDisplayLabel(reading: Reading): Reading {
 }
 
 function NodeView({
+    selected,
+    setSelected,
+    peer,
+    setPeer,
+    editComparison,
     view,
     setView,
     family,
@@ -309,6 +317,11 @@ function NodeView({
     onZoom,
     onZoomOut,
 }: {
+    selected: string
+    setSelected: (key: string) => void
+    editComparison: (key: string, value: string) => void
+    peer: string
+    setPeer: (id: string) => void
     node: NodeInfo
     family: Family
     setFamily: (family: Family) => void
@@ -330,7 +343,6 @@ function NodeView({
 }) {
     const [remoteSample, setSample] = useState<Sample | null>(null),
         [error, setError] = useState('')
-    const [selected, setSelected] = useState('cpu.usage')
     const [history, setHistory] = useState<Batch | null>(null)
     const isLocal = Boolean(local)
     const showTaskControl = !node.workload && MonitorTaskPlatformSchema.safeParse(node.platform).success
@@ -437,6 +449,7 @@ function NodeView({
         .sort((a, b) => Number(a.key.split('.').at(-1)) - Number(b.key.split('.').at(-1)))
     const navigation = (
         <nav aria-label='Host views' className='my-3 flex flex-wrap items-center gap-2'>
+            <MetricsExport nodeId={node.id} local={isLocal} sample={sample} />
             {hostViews.map((tab) => (
                 <button
                     key={tab}
@@ -539,6 +552,9 @@ function NodeView({
             {view === 'events' && renderEvents(timeRangeBounds(range).start, timeRangeBounds(range).end)}
             {view === 'investigate' && (
                 <Investigation
+                    peer={peer}
+                    setPeer={setPeer}
+                    editComparison={editComparison}
                     sampleAt={sample?.at ?? null}
                     family={family}
                     setFamily={setFamily}
@@ -725,15 +741,6 @@ export default function Dashboard() {
     const user = session?.user.id
     const [journal, setJournal] = useState(() => ({ user, history: new HostEventHistory() }))
     if (journal.user !== user) setJournal({ user, history: new HostEventHistory() })
-    const pathname = usePathname()
-    const localStatus = useCollectorStatus(user)
-    const localId = localStatus?.nodeId
-    const preferences = useDesktopPreferences(user)
-    const localRefreshIntervalMs = preferences.localRefreshIntervalMs
-    const collectorPaused = useLocalCollectionPaused(user)
-    const overlayRunning = useOverlayStatus()?.running === true
-    const snapshotInterval = localSnapshotIntervalMs(overlayRunning, localRefreshIntervalMs)
-    const [localSnapshot, setLocalSnapshot] = useState<LocalSnapshot>()
     const inbox = useAlertInbox(user)
     useEffect(() => {
         if (journal.user !== user) return
@@ -754,6 +761,15 @@ export default function Dashboard() {
                 })
         }
     }, [inbox, journal, user])
+    const pathname = usePathname()
+    const localStatus = useCollectorStatus(user)
+    const localId = localStatus?.nodeId
+    const preferences = useDesktopPreferences(user)
+    const localRefreshIntervalMs = preferences.localRefreshIntervalMs
+    const collectorPaused = useLocalCollectionPaused(user)
+    const overlayRunning = useOverlayStatus()?.running === true
+    const snapshotInterval = localSnapshotIntervalMs(overlayRunning, localRefreshIntervalMs)
+    const [localSnapshot, setLocalSnapshot] = useState<LocalSnapshot>()
     useEffect(() => {
         const platform = desktopPlatform()
         if (!platform) return
@@ -778,7 +794,7 @@ export default function Dashboard() {
             clearTimeout(timer)
         }
     }, [snapshotInterval])
-    const [ranges, setRanges] = useState<MonitorHistoryRange[]>(['15m'])
+    const [ranges, setRanges] = useState<MonitorHistoryRange[]>(() => [readViewRange(search)])
     const range = ranges[ranges.length - 1]
     const [workspace, setWorkspace] = useState<{ account: string; tree: Tree; summary: boolean } | null>(null),
         [error, setError] = useState(''),
@@ -909,6 +925,37 @@ export default function Dashboard() {
         }
     }, [user, refresh, localId, treeRefreshMs, fleetOpen])
     const appliedLocation = useRef('')
+    const sensor = search.get('sensor') || 'cpu.usage'
+    const folderFilter = search.get('folder') || ''
+    const peer = search.get('peer') || ''
+    function storeQuery(url: URL) {
+        appliedLocation.current = storageKey + '?' + url.searchParams.toString()
+        window.history.replaceState(null, '', url.pathname + url.search + url.hash)
+    }
+    function editLocation(key: string, value: string) {
+        const url = new URL(window.location.href)
+        if (node) url.searchParams.set('node', node.id)
+        url.searchParams.set('view', fleetOpen ? 'fleet' : hostView)
+        if (value) url.searchParams.set(key, value)
+        else url.searchParams.delete(key)
+        storeQuery(url)
+    }
+    function changeRanges(next: MonitorHistoryRange[]) {
+        const url = new URL(window.location.href)
+        if (node) url.searchParams.set('node', node.id)
+        writeViewRange(url.searchParams, next[next.length - 1])
+        storeQuery(url)
+        setRanges(next)
+    }
+    function currentView() {
+        const params = new URLSearchParams(window.location.search)
+        if (node) params.set('node', node.id)
+        params.set('view', fleetOpen ? 'fleet' : hostView)
+        if (hostView === 'investigate') params.set('family', family)
+        params.set('sensor', sensor)
+        writeViewRange(params, range)
+        return params
+    }
     function saveLocation(
         nodeId: string | undefined,
         view: HostView | 'fleet',
@@ -916,6 +963,11 @@ export default function Dashboard() {
         sensorFamily: Family = family,
     ) {
         const url = new URL(window.location.href)
+        if (nodeId !== selected) {
+            for (const key of ['peer', 'prior', 'baseline', 'first', 'second', 'page', 'share'])
+                url.searchParams.delete(key)
+            url.searchParams.delete('sensor')
+        }
         if (nodeId) url.searchParams.set('node', nodeId)
         else url.searchParams.delete('node')
         url.searchParams.set('view', view)
@@ -944,6 +996,7 @@ export default function Dashboard() {
         const node = search.get('node')
         if (!node && search.get('view') === 'fleet') {
             appliedLocation.current = locationKey
+            setRanges([readViewRange(search)])
             setFleetOpen(true)
             return
         }
@@ -959,6 +1012,7 @@ export default function Dashboard() {
             const item = workloadId && findWorkload(workloadHierarchy(workloads ?? []), workloadId)
             setWorkloadSelection(item ? { nodeId: next, item } : undefined)
             appliedLocation.current = locationKey
+            setRanges([readViewRange(search)])
             const requested = search.get('view')
             const requestedFamily = search.get('family')
             setFamily((Object.keys(sensorFamilies).find((name) => name === requestedFamily) as Family) ?? 'CPU')
@@ -1159,8 +1213,46 @@ export default function Dashboard() {
                 >
                     Fleet overview
                 </button>
+                <SavedViews
+                    key={storageKey}
+                    account={JSON.stringify([isDesktop ? 'desktop' : 'web', user ?? null])}
+                    current={currentView}
+                    restore={(query) => {
+                        const params = new URLSearchParams(query)
+                        const target = params.get('node')
+                        if (
+                            target &&
+                            !(isDesktop && target === localNodeId) &&
+                            !visibleNodes.some((n) => n.id === target)
+                        ) {
+                            toast.error('The saved host is unavailable in this workspace.')
+                            return
+                        }
+                        appliedLocation.current = ''
+                        window.history.pushState(null, '', pathname + '?' + params)
+                    }}
+                />
+                {fleetOpen && (
+                    <label className='my-2 flex items-center gap-2 text-sm'>
+                        Host group
+                        <select
+                            className='outline-btn'
+                            value={folderFilter}
+                            onChange={(e) => editLocation('folder', e.target.value)}
+                        >
+                            <option value=''>All groups</option>
+                            <option value='ungrouped'>Ungrouped</option>
+                            {visibleTree?.folders.map((f) => (
+                                <option key={f.id} value={f.id}>
+                                    {f.name}
+                                </option>
+                            ))}
+                        </select>
+                    </label>
+                )}
                 {fleetOpen ? (
                     <Fleet
+                        inbox={inbox}
                         loading={Boolean(user) && (!visibleTree || !workspace?.summary)}
                         availability={(id) => {
                             select(id)
@@ -1168,12 +1260,19 @@ export default function Dashboard() {
                             setFamily('Availability')
                             saveLocation(id, 'investigate', undefined, 'Availability')
                         }}
-                        nodes={machine ? [machine, ...remoteNodes] : remoteNodes}
+                        nodes={(machine ? [machine, ...remoteNodes] : remoteNodes).filter(
+                            (n) => !folderFilter || (n.folderId ?? 'ungrouped') === folderFilter,
+                        )}
                         select={select}
                     />
                 ) : node ? (
                     <NodeView
                         key={JSON.stringify([user, node.id, viewingLocal])}
+                        editComparison={editLocation}
+                        selected={sensor}
+                        setSelected={(key) => editLocation('sensor', key)}
+                        peer={peer}
+                        setPeer={(id) => editLocation('peer', id)}
                         family={family}
                         setFamily={(next) => {
                             setFamily(next)
@@ -1195,9 +1294,9 @@ export default function Dashboard() {
                         quickWorkloadAction={activeWorkload?.quickAction}
                         managementHostId={viewingLocal ? localId : node.id}
                         range={range}
-                        onRangeChange={(next) => setRanges([next])}
-                        onZoom={(next) => setRanges((previous) => [...previous, next])}
-                        onZoomOut={ranges.length > 1 ? () => setRanges((previous) => previous.slice(0, -1)) : undefined}
+                        onRangeChange={(next) => changeRanges([next])}
+                        onZoom={(next) => changeRanges([...ranges, next])}
+                        onZoomOut={ranges.length > 1 ? () => changeRanges(ranges.slice(0, -1)) : undefined}
                         folderName={
                             node.id === machine?.id
                                 ? 'This machine'
@@ -1224,7 +1323,6 @@ export default function Dashboard() {
                         toast.success(
                             result?.deletedFolder
                                 ? folderDeletedMessage(result.deletedFolder.movedNodes)
-                        inbox={inbox}
                                 : result?.nodeId
                                   ? 'Node connected.'
                                   : editor.value.kind === 'refresh'

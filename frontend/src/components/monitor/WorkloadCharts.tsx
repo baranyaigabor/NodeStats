@@ -1,4 +1,5 @@
 'use client'
+import { downloadCsv } from './export-data'
 
 import { useEffect, useMemo, useState } from 'react'
 import {
@@ -195,6 +196,7 @@ function seriesColor(index: number) {
 }
 
 function GrafanaLegendPanel({
+    unit,
     title,
     subtitle,
     mode,
@@ -214,6 +216,7 @@ function GrafanaLegendPanel({
     onModeChange?: (mode: 'stacked' | 'individual') => void
     series: SeriesDescriptor[]
     rows: ChartRow[]
+    unit: string
     formatValue: (value: number | null | undefined) => string
     formatAxis: (value: number) => string
     dayAxis: boolean
@@ -245,6 +248,25 @@ function GrafanaLegendPanel({
                     {subtitle && <p className='text-[11px] text-muted-foreground'>{subtitle}</p>}
                 </div>
                 <div className='flex flex-wrap items-center gap-2'>
+                    <button
+                        className='outline-btn'
+                        disabled={!hasData}
+                        onClick={() =>
+                            downloadCsv(
+                                visibleSeries.map((s) => ({
+                                    source: s.label,
+                                    key: s.id,
+                                    unit,
+                                    points: rows.map((r) => ({
+                                        t: r.t,
+                                        value: typeof r[s.id] === 'number' ? (r[s.id] as number) : null,
+                                    })),
+                                })),
+                            )
+                        }
+                    >
+                        Export CSV
+                    </button>
                     {onModeChange && (
                         <div className='inline-flex rounded-md border border-[#2f313a] bg-[#121317] p-0.5 text-[11px]'>
                             <button
@@ -818,6 +840,7 @@ export default function WorkloadCharts({
                 openSeries={openSeries}
                 series={cpuSeries}
                 rows={cpuRows}
+                unit='cores'
                 formatValue={formatCpuPercent}
                 formatAxis={(v) => formatCpuPercent(v)}
                 dayAxis={dayAxis}
@@ -833,6 +856,7 @@ export default function WorkloadCharts({
                 openSeries={openSeries}
                 series={memSeries}
                 rows={memRows}
+                unit='B'
                 formatValue={formatMemoryValue}
                 formatAxis={(v) => fmt(v, 'B')}
                 dayAxis={dayAxis}
@@ -847,6 +871,7 @@ export default function WorkloadCharts({
                 openSeries={openSeries}
                 series={memSeries}
                 rows={memRows}
+                unit='B'
                 formatValue={formatMemoryValue}
                 formatAxis={(v) => fmt(v, 'B')}
                 dayAxis={dayAxis}
@@ -1177,6 +1202,7 @@ export default function WorkloadCharts({
                             onModeChange={setCustomChartMode}
                             series={customChartData.series}
                             rows={customChartData.rows}
+                            unit={customMetric === 'memory' ? 'B' : 'cores'}
                             formatValue={customMetric === 'memory' ? formatMemoryValue : formatCpuPercent}
                             formatAxis={customMetric === 'memory' ? (v) => fmt(v, 'B') : (v) => formatCpuPercent(v)}
                             dayAxis={dayAxis}

@@ -1,3 +1,4 @@
+import { MetricsExportController } from './monitor/metrics-export.controller.js'
 import { Module } from '@nestjs/common'
 import { NestFactory } from '@nestjs/core'
 import { DocumentBuilder, SwaggerModule, type OpenAPIObject } from '@nestjs/swagger'
@@ -59,6 +60,7 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         NativeAuthController,
         UserController,
         MonitorController,
+        MetricsExportController,
         ProfileImageController,
         PaymentController,
         StorageController,
@@ -147,6 +149,34 @@ const operations: Record<
         security?: object[]
     }
 > = {
+    'post /api/monitor/nodes/{id}/metrics-token': {
+        ...monitorOperation(
+            'issueMetricsToken',
+            'Issue or rotate a read-only token for this node',
+            z.object({ token: z.string() }),
+            undefined,
+            undefined,
+            201,
+        ),
+        parameters: [nodeParam],
+    },
+    'delete /api/monitor/nodes/{id}/metrics-token': {
+        ...monitorOperation('revokeMetricsToken', 'Revoke the metrics token for this node', ok),
+        parameters: [nodeParam],
+    },
+    'get /api/monitor/metrics': {
+        operationId: 'scrapeNodeMetrics',
+        summary: 'Scrape permitted gauges for the credential’s node',
+        tags: ['monitoring'],
+        security: [{ metricsToken: [] }],
+        responses: {
+            200: {
+                description: 'Prometheus text exposition',
+                content: { 'text/plain': { schema: { type: 'string' } } },
+            },
+            401: problem,
+        },
+    },
     'post /api/monitor/pair/start': monitorOperation(
         'startNodePairing',
         'Request a pairing code',
@@ -463,6 +493,11 @@ export async function createApiContract(): Promise<OpenAPIObject> {
                 description: 'Browser session; native clients use bearer tokens.',
             },
             nodeToken: { type: 'http', scheme: 'bearer', description: 'Write-only NodeStats telemetry credential.' },
+            metricsToken: {
+                type: 'http',
+                scheme: 'bearer',
+                description: 'Read-only token for one node’s metrics export.',
+            },
             nativeToken: {
                 type: 'http',
                 scheme: 'bearer',

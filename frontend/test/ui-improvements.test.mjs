@@ -406,6 +406,7 @@ test('panel-data and Timeline helpers follow configured per-node refresh interva
 
     let timelineState = []
     const timeline = compileModule('../src/components/monitor/Timeline.tsx', {
+        './export-data': { downloadCsv() {} },
         react: {
             useEffect: () => {},
             useRef: (initial) => ({ current: initial }),
@@ -712,6 +713,7 @@ test('WorkloadCharts groups child workloads, supports Others bucket, and NodeTas
 
     const compileCharts = (useState, moving = false) =>
         compileModule('../src/components/monitor/WorkloadCharts.tsx', {
+            './export-data': { downloadCsv() {} },
             './investigation-data': compileModule('../src/components/monitor/investigation-data.ts'),
             react: {
                 useEffect: () => {},

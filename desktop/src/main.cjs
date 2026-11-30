@@ -478,6 +478,22 @@ ipcMain.handle('desktop:update-status', (event) => {
     authorize(event)
     return updater.status()
 })
+ipcMain.handle('desktop:save-metrics-export', async (event, name, text) => {
+    authorize(event)
+    if (
+        !['nodestats-history.csv', 'nodestats-local.prom'].includes(name) ||
+        typeof text !== 'string' ||
+        Buffer.byteLength(text, 'utf8') > 32 * 1024 * 1024
+    ) {
+        throw new Error('Invalid metrics export')
+    }
+    const result = await dialog.showSaveDialog(mainWindow, {
+        title: 'Save metrics export',
+        defaultPath: name,
+        filters: [{ name: name.endsWith('.csv') ? 'CSV' : 'Prometheus text', extensions: [name.split('.').pop()] }],
+    })
+    if (!result.canceled && result.filePath) await writeFile(result.filePath, text, { mode: 0o600 })
+})
 ipcMain.handle('desktop:download-update', (event) => {
     authorize(event)
     return updater.download()

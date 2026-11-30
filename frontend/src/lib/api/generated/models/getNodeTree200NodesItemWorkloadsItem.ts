@@ -16,6 +16,7 @@ export type GetNodeTree200NodesItemWorkloadsItem = {
      */
     name: string
     running: boolean
+    stateKnown?: boolean
     deployment?: boolean
     level?: GetNodeTree200NodesItemWorkloadsItemLevel
     /**

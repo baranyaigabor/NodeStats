@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { MonitorHistoryQuerySchema, MonitorSampleSchema } from '@fullstack-starter/shared'
+import { MetricsExportController } from '../../dist/monitor/metrics-export.controller.js'
 import { MonitorService } from '../../dist/monitor/monitor.service.js'
 import { NodeQuota } from '../../dist/monitor/node-quota.js'
 import { RetentionService } from '../../dist/monitor/retention.service.js'
@@ -83,6 +84,23 @@ export async function checkMonitoring(pool, user, otherUser) {
     const validSample = MonitorSampleSchema.parse(sample)
     await Promise.all([monitor.ingest('Bearer ' + token, validSample), monitor.ingest('Bearer ' + token, validSample)])
     await assert.rejects(() => monitor.ingest('Bearer bogus', sample), /Invalid node credential/)
+    const exporter = new MetricsExportController({ pool })
+    const owner = { user: { id: user } },
+        stranger = { user: { id: otherUser } }
+    await assert.rejects(() => exporter.issue(stranger, nodeId), /Node not found/)
+    const readToken = (await exporter.issue(owner, nodeId)).token
+    const scrape = () => exporter.scrape('Bearer ' + readToken)
+    assert.match(await scrape(), /nodestats_cpu_utilization_percent 30 /)
+    assert.doesNotMatch(await scrape(), /Example container|fixture-project|apps\/web|test node/)
+    await assert.rejects(() => exporter.scrape('Bearer ' + token), /Unauthorized/)
+    await assert.rejects(() => exporter.scrape(), /Unauthorized/)
+    await assert.rejects(() => monitor.ingest('Bearer ' + readToken, sample), /Invalid node credential/)
+    await assert.rejects(() => exporter.revoke(stranger, nodeId), /Node not found/)
+    const replacement = (await exporter.issue(owner, nodeId)).token
+    await assert.rejects(scrape, /Unauthorized/)
+    assert.match(await exporter.scrape('Bearer ' + replacement), /nodestats_cpu_utilization_percent/)
+    await exporter.revoke(owner, nodeId)
+    await assert.rejects(() => exporter.scrape('Bearer ' + replacement), /Unauthorized/)
     const supplied = await monitor.live(user, nodeId)
     assert.deepEqual(supplied.metrics, sample.metrics)
     const aggregateHistory = await monitor.series(user, nodeId, '15m', [

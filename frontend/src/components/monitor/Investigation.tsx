@@ -1,4 +1,6 @@
 'use client'
+import { useSearchParams } from 'next/navigation'
+import { downloadCsv, markGaps } from './export-data'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import type { MonitorHistoryRange, MonitorSeries } from '@fullstack-starter/shared'
 import { desktopPlatform, localNodeId } from '@/lib/native/desktop'
@@ -12,7 +14,7 @@ import {
     sensorFamilies,
     type Family,
 } from './investigation-data'
-import { timeRangeBounds } from './timeRange'
+import { localTimestamp, timeRangeBounds } from './timeRange'
 import { isWorkloadSummary, type WorkloadTarget } from './workload-hierarchy'
 import type { ChartTimeZoom } from './ChartZoom'
 
@@ -116,6 +118,25 @@ const Trace = memo(function Trace({
                 {last ? ' · Last bucket ' + new Date(last.at).toLocaleString() : ' · No recorded samples'}
                 {last && end - Date.parse(last.at) > resolution * 1.5 ? ' · Stale at window end' : ''}
             </div>
+            <button
+                className='outline-btn'
+                disabled={!points?.length}
+                onClick={() =>
+                    downloadCsv([
+                        {
+                            source: data.label,
+                            key: sensor.key,
+                            unit: sensor.unit,
+                            points: markGaps(
+                                (points ?? []).map((p) => ({ t: Date.parse(p.at), value: p.value })),
+                                resolution,
+                            ),
+                        },
+                    ])
+                }
+            >
+                Export trace CSV
+            </button>
             <svg
                 role='img'
                 aria-label={sensor.label + ' history, ' + data.label}
@@ -188,6 +209,9 @@ const Trace = memo(function Trace({
     )
 })
 export default function Investigation({
+    peer,
+    setPeer,
+    editComparison,
     family,
     setFamily,
     openWorkload,
@@ -198,6 +222,9 @@ export default function Investigation({
     range,
     onZoom,
 }: {
+    editComparison: (key: string, value: string) => void
+    peer: string
+    setPeer: (id: string) => void
     family: Family
     setFamily: (family: Family) => void
     openWorkload: (item: WorkloadTarget) => void
@@ -208,10 +235,14 @@ export default function Investigation({
     range: MonitorHistoryRange
     onZoom: ChartTimeZoom
 }) {
-    const [page, setPage] = useState(0),
-        [peer, setPeer] = useState(''),
-        [prior, setPrior] = useState(false),
-        [cursor, setCursor] = useState<number | null>(null)
+    const query = useSearchParams()
+    const prior = query.get('prior') === '1',
+        baseline = query.get('baseline') || ''
+    const firstId = query.get('first'),
+        secondId = query.get('second')
+    const page = Math.max(0, parseInt(query.get('page') || '0', 10) || 0)
+    const setPage = (n: number) => editComparison('page', n ? String(n) : '')
+    const [cursor, setCursor] = useState<number | null>(null)
     const [windows, setWindows] = useState<WindowData[]>([]),
         [error, setError] = useState(''),
         [revision, setRevision] = useState(0)
@@ -220,15 +251,11 @@ export default function Investigation({
     useEffect(() => {
         if (!snapshot.length && metrics.length) setSnapshot(metrics)
     }, [metrics, snapshot.length])
-    const [share, setShare] = useState<'host' | 'allocated'>('host')
+    const share = query.get('share') === 'allocated' ? 'allocated' : 'host'
     const [peerMetadata, setPeerMetadata] = useState<{ id: string; metrics: Reading[]; error?: string }>()
     const [mapping, setMapping] = useState<Record<string, string>>({})
     const [channelSearch, setChannelSearch] = useState('')
     const [hostFilter, setHostFilter] = useState('')
-    const [baseline, setBaseline] = useState('')
-    const [zoomOffset, setZoomOffset] = useState<{ range: MonitorHistoryRange; offset: number }>()
-    const [firstId, setFirstId] = useState(''),
-        [secondId, setSecondId] = useState('')
     const workloads = node.workloads ?? []
     const first = firstId || workloads[0]?.id
     const second = secondId || workloads.find((w) => w.id !== first)?.id
@@ -336,12 +363,7 @@ export default function Investigation({
                 cadence: peerCadence ?? 1000,
             })
         const baselineStart = Date.parse(baseline)
-        const offset =
-            zoomOffset?.range === range
-                ? zoomOffset.offset
-                : Number.isFinite(baselineStart)
-                  ? start - baselineStart
-                  : end - start
+        const offset = Number.isFinite(baselineStart) ? start - baselineStart : end - start
         if (prior)
             targets.push({
                 ...targets[0]!,
@@ -368,7 +390,6 @@ export default function Investigation({
         })
         return () => controller.abort()
     }, [
-        zoomOffset,
         baseline,
         keyString,
         peerKeys,
@@ -422,8 +443,12 @@ export default function Investigation({
                     ))}
                 </select>
                 <label>
-                    <input type='checkbox' checked={prior} onChange={(e) => setPrior(e.target.checked)} /> Compare time
-                    periods
+                    <input
+                        type='checkbox'
+                        checked={prior}
+                        onChange={(e) => editComparison('prior', e.target.checked ? '1' : '')}
+                    />{' '}
+                    Compare time periods
                 </label>
                 {prior && (
                     <label className='text-xs'>
@@ -431,10 +456,14 @@ export default function Investigation({
                         <input
                             className='outline-btn'
                             type='datetime-local'
-                            value={baseline}
+                            value={
+                                Number.isFinite(Date.parse(baseline))
+                                    ? localTimestamp(new Date(baseline)).replace(' ', 'T')
+                                    : ''
+                            }
                             onChange={(e) => {
-                                setBaseline(e.target.value)
-                                setZoomOffset(undefined)
+                                const at = Date.parse(e.target.value)
+                                editComparison('baseline', Number.isFinite(at) ? new Date(at).toISOString() : '')
                             }}
                         />
                     </label>
@@ -471,7 +500,7 @@ export default function Investigation({
                         <select
                             className='outline-btn'
                             value={share}
-                            onChange={(event) => setShare(event.target.value as 'host' | 'allocated')}
+                            onChange={(event) => editComparison('share', event.target.value)}
                         >
                             <option value='host'>Share of host</option>
                             <option value='allocated'>Share of allocation</option>
@@ -483,14 +512,14 @@ export default function Investigation({
                             value={first}
                             exclude={second}
                             workloads={workloads}
-                            onChange={setFirstId}
+                            onChange={(id) => editComparison('first', id)}
                         />
                         <WorkloadPicker
                             label='Second workload'
                             value={second}
                             exclude={first}
                             workloads={workloads}
-                            onChange={setSecondId}
+                            onChange={(id) => editComparison('second', id)}
                         />
                     </div>
                 </div>
@@ -603,10 +632,13 @@ export default function Investigation({
                                     setCursor={setCursor}
                                     onZoom={(next) => {
                                         if (prior && windows.length > 1 && windows.at(-1)?.id === node.id)
-                                            setZoomOffset({
-                                                range: next,
-                                                offset: windows[0]!.start - windows[windows.length - 1]!.start,
-                                            })
+                                            editComparison(
+                                                'baseline',
+                                                new Date(
+                                                    Date.parse(next.from) -
+                                                        (windows[0]!.start - windows[windows.length - 1]!.start),
+                                                ).toISOString(),
+                                            )
                                         onZoom(next)
                                     }}
                                     domainStart={windows[0]!.start}

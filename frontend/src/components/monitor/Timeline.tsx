@@ -1,4 +1,5 @@
 'use client'
+import { downloadCsv } from './export-data'
 
 import { useEffect, useRef, useState } from 'react'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
@@ -270,6 +271,15 @@ export default function Timeline({
                     </strong>
                 </div>
                 <div className='flex max-w-full flex-wrap items-center gap-2'>
+                    <button
+                        className='outline-btn'
+                        disabled={!data.length}
+                        onClick={() =>
+                            downloadCsv([{ source: nodeId, key: metric.key, unit: metric.unit, points: data }])
+                        }
+                    >
+                        Export CSV
+                    </button>
                     <TimeRangePicker value={range} onChange={onRangeChange} onZoomOut={onZoomOut} />
                 </div>
             </div>

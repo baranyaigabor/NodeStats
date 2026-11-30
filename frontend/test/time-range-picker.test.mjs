@@ -73,6 +73,7 @@ function compileModule(relativePath, dependencies = {}) {
     vm.runInNewContext(outputText, {
         exports,
         Intl,
+        URLSearchParams,
         localStorage: {
             getItem: () => null,
             setItem() {},
@@ -228,4 +229,38 @@ test('TimeRangePicker renders Grafana segmented toolbar, centered modal dialog w
     assert.equal(findElements(calendarTree, (el) => el.type === 'input' && el.props?.type === 'time').length, 0)
     assert.ok(findElements(calendarTree, (el) => el.props?.['aria-label'] === 'Hour').length === 1)
     assert.ok(findElements(calendarTree, (el) => el.props?.['aria-label'] === 'Minute').length === 1)
+})
+
+test('saved views round-trip relative, absolute and calendar ranges and only workspace fields', () => {
+    const saved = compileModule('../src/components/monitor/saved-view.ts', {
+        '@fullstack-starter/shared': shared,
+        './timeRange': timeRange,
+    })
+    const params = new URLSearchParams({
+        node: 'host',
+        peer: 'second',
+        sensor: 'memory.pressure',
+        folder: 'lab',
+        prior: '1',
+        first: 'workload.11',
+        token: 'hidden',
+        to: 'old',
+    })
+    const now = new Date(2026, 10, 27, 12).getTime()
+    for (const range of [
+        '45m',
+        { from: '2026-11-25T13:14:15.000Z', to: '2026-11-25T14:15:16.000Z' },
+        { from: 'now/d', to: 'now' },
+    ]) {
+        saved.writeViewRange(params, range)
+        const stored = saved.readSavedViews(JSON.stringify([{ name: 'Morning', query: params.toString() }]))[0]
+        const restored = new URLSearchParams(stored.query)
+        assert.deepEqual(structuredClone(saved.readViewRange(restored, now)), range)
+        assert.equal(restored.get('token'), null)
+        for (const key of ['node', 'peer', 'sensor', 'folder', 'prior', 'first'])
+            assert.equal(restored.get(key), params.get(key))
+    }
+    assert.equal(saved.readViewRange(new URLSearchParams('range=forever')), '15m')
+    assert.equal(saved.readSavedViews('broken').length, 0)
+    assert.equal(saved.readSavedViews(' '.repeat(512001)).length, 0)
 })

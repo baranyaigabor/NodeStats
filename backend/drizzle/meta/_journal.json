@@ -36,6 +36,13 @@
       "when": 1795776870317,
       "tag": "0004_node_refresh_interval",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796075451813,
+      "tag": "0005_node_metrics_read_token",
+      "breakpoints": true
     }
   ]
 }
