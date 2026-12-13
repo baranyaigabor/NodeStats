@@ -28,7 +28,7 @@ async function bootstrap() {
     app.enableCors({
         origin: trustedOrigins(process.env),
         credentials: true,
-        exposedHeaders: ['set-auth-token', 'x-request-id'],
+        exposedHeaders: ['set-auth-token', 'x-request-id', 'Retry-After'],
     })
     app.enableShutdownHooks()
 

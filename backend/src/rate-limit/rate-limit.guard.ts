@@ -4,6 +4,20 @@ import { nodeCredentialHash } from '../monitor/credential.js'
 import type { Request, Response } from 'express'
 import { RateLimitService } from './rate-limit.service.js'
 
+const monitorTreePath = '/api/monitor/tree'
+const ipPrincipal = (request: Request) => request.ip || request.socket.remoteAddress || 'unknown'
+const sanitizeKeyPart = (value: string) => value.replace(/[^a-zA-Z0-9_.:-]/g, '_')
+
+function checkQuota(response: Response, result: Awaited<ReturnType<RateLimitService['consume']>>) {
+    response.setHeader('X-RateLimit-Limit', result.limit.toString())
+    response.setHeader('X-RateLimit-Remaining', Math.max(result.limit - result.count, 0).toString())
+    response.setHeader('X-RateLimit-Reset', result.resetSeconds.toString())
+    if (!result.allowed) {
+        response.setHeader('Retry-After', result.resetSeconds.toString())
+        throw new HttpException('Rate limit exceeded', HttpStatus.TOO_MANY_REQUESTS)
+    }
+}
+
 @Injectable()
 export class RateLimitGuard implements CanActivate {
     constructor(
@@ -20,8 +34,10 @@ export class RateLimitGuard implements CanActivate {
         const request = http.getRequest<Request>()
         const response = http.getResponse<Response>()
         if (request.method === 'GET' && request.path === '/api/health/live') return true
+        // The route guard runs after Better Auth has attached the verified session.
+        if (['GET', 'HEAD'].includes(request.method) && /^\/api\/monitor\/tree\/?$/i.test(request.path)) return true
         const routePath = typeof request.route?.path === 'string' ? request.route.path : request.path
-        let principal = request.ip || request.socket.remoteAddress || 'unknown'
+        let principal = ipPrincipal(request)
         let limitOverride: number | undefined
         let scaledNodeId: string | undefined
         if (request.method === 'POST' && request.path === '/api/monitor/samples') {
@@ -38,15 +54,6 @@ export class RateLimitGuard implements CanActivate {
                     request.path,
                 )
             if (nodeMatch) scaledNodeId = nodeMatch[1]
-            else if (/^\/api\/monitor\/tree$/i.test(request.path)) {
-                const fastestMs = this.nodeQuota.fastestInterval?.() ?? null
-                if (fastestMs != null && fastestMs < 2000) {
-                    const windowSeconds = Number(process.env.RATE_LIMIT_WINDOW_SECONDS || 60)
-                    const defaultLimit = Number(process.env.RATE_LIMIT_MAX_REQUESTS || 120)
-                    const needed = Math.ceil((windowSeconds * 1000) / Math.max(250, fastestMs)) * 2
-                    limitOverride = Math.min(12_000, Math.max(defaultLimit, needed))
-                }
-            }
         }
         if (scaledNodeId) {
             const refreshMs = this.nodeQuota.intervalForNode(scaledNodeId)
@@ -59,26 +66,42 @@ export class RateLimitGuard implements CanActivate {
         }
         const key = [
             'rate-limit',
-            this.sanitizeKeyPart(principal),
+            sanitizeKeyPart(principal),
             request.method,
-            this.sanitizeKeyPart(routePath || request.url),
+            sanitizeKeyPart(routePath || request.url),
         ].join(':')
-        const result = await this.rateLimitService.consume(key, limitOverride)
-        const remaining = Math.max(result.limit - result.count, 0)
-
-        response.setHeader('X-RateLimit-Limit', result.limit.toString())
-        response.setHeader('X-RateLimit-Remaining', remaining.toString())
-        response.setHeader('X-RateLimit-Reset', result.resetSeconds.toString())
-
-        if (!result.allowed) {
-            response.setHeader('Retry-After', result.resetSeconds.toString())
-            throw new HttpException('Rate limit exceeded', HttpStatus.TOO_MANY_REQUESTS)
-        }
-
+        checkQuota(response, await this.rateLimitService.consume(key, limitOverride))
         return true
     }
+}
 
-    private sanitizeKeyPart(value: string) {
-        return value.replace(/[^a-zA-Z0-9_.:-]/g, '_')
+@Injectable()
+export class MonitorTreeRateLimitGuard implements CanActivate {
+    constructor(private readonly rateLimitService: RateLimitService) {}
+
+    async canActivate(context: ExecutionContext) {
+        const http = context.switchToHttp()
+        const request = http.getRequest<Request & { session?: { user: { id: string } } | null }>()
+        const response = http.getResponse<Response>()
+        const accountId = request.session?.user.id
+        const scope = sanitizeKeyPart(monitorTreePath)
+        if (!accountId) {
+            const key = `rate-limit:${sanitizeKeyPart(ipPrincipal(request))}:GET:${scope}`
+            checkQuota(response, await this.rateLimitService.consume(key))
+            return true
+        }
+
+        // Older desktop clients can request summaries four times a second.
+        const summary = request.query.summary === '1'
+        const view = summary ? 'summary' : 'full'
+        const windowSeconds = this.rateLimitService.windowSeconds
+        const account = await this.rateLimitService.consume(
+            `rate-limit:${scope}:account:${view}:${accountId}`,
+            (summary ? 10 : 3) * windowSeconds,
+        )
+        if (!account.allowed) checkQuota(response, account)
+        const aggregate = await this.rateLimitService.consume(`rate-limit:${scope}:aggregate`, 200 * windowSeconds)
+        checkQuota(response, aggregate.allowed ? account : aggregate)
+        return true
     }
 }

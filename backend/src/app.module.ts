@@ -9,6 +9,7 @@ import { createAuth } from './auth/auth.js'
 import { NativeAuthController } from './auth/native-auth.controller.js'
 import { NativeAuthService } from './auth/native-auth.service.js'
 import { CacheModule } from './cache/cache.module.js'
+import { CacheService } from './cache/cache.service.js'
 import { validateEnvironment } from './config/environment.js'
 import { DatabaseModule } from './database/database.module.js'
 import { DatabaseService } from './database/database.service.js'
@@ -40,10 +41,10 @@ import { VirusScannerModule } from './virusscanner/virusscanner.module.js'
         DatabaseModule,
         MailModule,
         AuthModule.forRootAsync({
-            imports: [DatabaseModule, MailModule],
-            inject: [DatabaseService, MailService],
-            useFactory: (databaseService: DatabaseService, mailService: MailService) => ({
-                auth: createAuth(databaseService, mailService),
+            imports: [DatabaseModule, MailModule, CacheModule],
+            inject: [DatabaseService, MailService, CacheService],
+            useFactory: (databaseService: DatabaseService, mailService: MailService, cache: CacheService) => ({
+                auth: createAuth(databaseService, mailService, cache),
                 bodyParser: {
                     json: { limit: '2mb' },
                     urlencoded: { limit: '2mb', extended: true },
