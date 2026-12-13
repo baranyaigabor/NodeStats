@@ -1,8 +1,11 @@
-use crate::metrics::{Metric, id};
+use crate::{
+    disk_activity::{Baselines, Counters},
+    metrics::{Metric, id},
+};
 use std::{
     fs,
     path::{Path, PathBuf},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 fn read(p: impl AsRef<Path>) -> Option<String> {
@@ -178,7 +181,8 @@ pub struct Cgroup {
     account: PathBuf,
     cpuset: PathBuf,
     io: PathBuf,
-    io_last: Option<(f64, f64, Instant)>,
+    io_last: Baselines,
+    io_source: Option<&'static str>,
     last: Option<(f64, Instant)>,
 }
 impl Cgroup {
@@ -233,7 +237,8 @@ impl Cgroup {
             cpuset: locate("cpuset"),
             io: locate("blkio"),
             last: None,
-            io_last: None,
+            io_last: Baselines::default(),
+            io_source: None,
         };
         cg.sample(1);
         cg
@@ -353,46 +358,84 @@ impl Cgroup {
                 ));
             }
         }
-        if let Some(stat) = read(self.io.join("io.stat")) {
-            let mut rx = 0.;
-            let mut tx = 0.;
-            for field in stat.split_whitespace() {
-                if let Some((k, v)) = field.split_once('=')
-                    && let Ok(bytes) = v.parse::<f64>()
-                {
-                    match k {
-                        "rbytes" => rx += bytes,
-                        "wbytes" => tx += bytes,
-                        _ => {}
-                    }
-                }
-            }
+        let counters = read(self.io.join("io.stat"))
+            .and_then(|text| cgroup_io(&text, true).map(|counters| ("v2", counters)))
+            .or_else(|| {
+                ["blkio.throttle.io_service_bytes", "blkio.io_service_bytes"]
+                    .into_iter()
+                    .find_map(|file| {
+                        cgroup_io(&read(self.io.join(file))?, false)
+                            .map(|counters| (file, counters))
+                    })
+            });
+        let active_source = counters.as_ref().map(|(source, _)| *source);
+        if self.io_source != active_source {
+            self.io_last = Baselines::default();
+            self.io_source = active_source;
+        }
+        let (rates, reason) = if let Some((source, counters)) = counters {
             let now = Instant::now();
-            if let Some((old_rx, old_tx, t)) = self.io_last.replace((rx, tx, now)) {
-                let dt = now.duration_since(t).as_secs_f64();
-                if rx >= old_rx && tx >= old_tx {
-                    m.push(Metric::new(
-                        "storage.io.read",
-                        "Workload disk read",
-                        "storage",
-                        "B/s",
-                        (rx - old_rx) / dt,
-                        scope,
-                    ));
-                    m.push(Metric::new(
-                        "storage.io.write",
-                        "Workload disk write",
-                        "storage",
-                        "B/s",
-                        (tx - old_tx) / dt,
-                        scope,
-                    ));
-                }
-            }
+            let max_gap = Duration::from_secs(180);
+            self.io_last.retain(now, max_gap);
+            (
+                self.io_last.update(source, counters, now, max_gap),
+                "Waiting for consecutive disk I/O samples.",
+            )
+        } else {
+            (None, "Disk I/O accounting is unavailable in this cgroup.")
+        };
+        for (index, (key, label)) in [
+            ("storage.io.read", "Workload disk read"),
+            ("storage.io.write", "Workload disk write"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            m.push(match rates {
+                Some(rates) => Metric::new(key, label, "storage", "B/s", rates[index], scope),
+                None => Metric::missing(key, label, "storage", "B/s", scope, reason),
+            });
         }
         m
     }
 }
+fn cgroup_io(text: &str, unified: bool) -> Option<Counters> {
+    let mut devices: std::collections::HashMap<String, [Option<u64>; 2]> =
+        std::collections::HashMap::new();
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+        let mut fields = line.split_whitespace();
+        let device = fields.next()?;
+        if device == "Total" && !unified {
+            continue;
+        }
+        let (major, minor) = device.split_once(':')?;
+        major.parse::<u32>().ok()?;
+        minor.parse::<u32>().ok()?;
+        let counters = devices.entry(device.into()).or_default();
+        let pairs = if unified {
+            fields
+                .map(|field| field.split_once('='))
+                .collect::<Option<Vec<_>>>()?
+        } else {
+            vec![(fields.next()?, fields.next()?)]
+        };
+        for (key, value) in pairs {
+            let index = match key {
+                "rbytes" | "Read" => 0,
+                "wbytes" | "Write" => 1,
+                _ => continue,
+            };
+            if counters[index].replace(value.parse().ok()?).is_some() {
+                return None;
+            }
+        }
+    }
+    devices
+        .into_iter()
+        .map(|(device, [read, write])| Some((device, [read?, write?])))
+        .collect()
+}
+
 fn cpu_count(s: &str) -> Option<usize> {
     let mut sum = 0;
     for range in s.split(',') {
@@ -400,4 +443,27 @@ fn cpu_count(s: &str) -> Option<usize> {
         sum += b.parse::<usize>().ok()?.checked_sub(a.parse().ok()?)? + 1;
     }
     Some(sum)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cgroup_io_preserves_per_device_bytes_and_excludes_totals() {
+        let expected = [("8:0".into(), [10, 4])].into();
+        assert_eq!(
+            cgroup_io("8:0 rbytes=10 wbytes=4 rios=1 wios=1", true),
+            Some(expected)
+        );
+        assert_eq!(
+            cgroup_io(
+                "8:0 Read 10\n8:0 Write 4\n8:0 Sync 10\n8:0 Total 14\nTotal 14",
+                false
+            ),
+            cgroup_io("8:0 rbytes=10 wbytes=4", true),
+        );
+        assert_eq!(cgroup_io("8:0 rbytes=10", true), None);
+        assert!(cgroup_io("", true).unwrap().is_empty());
+    }
 }

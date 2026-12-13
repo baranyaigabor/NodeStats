@@ -19,7 +19,22 @@ pub(crate) fn probe_runtime(
     timeout: Duration,
     logs: bool,
 ) -> Option<Vec<u8>> {
-    let mut child = Command::new(program)
+    probe_with_status(program, args, timeout, logs, |status| status == 0)
+}
+pub(crate) fn probe_with_status(
+    program: &str,
+    args: &[&str],
+    timeout: Duration,
+    logs: bool,
+    accept_status: impl FnOnce(i32) -> bool,
+) -> Option<Vec<u8>> {
+    let mut command = Command::new(program);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    }
+    let mut child = command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -45,7 +60,7 @@ pub(crate) fn probe_runtime(
             return None;
         }
     };
-    if !status.success() {
+    if !status.code().is_some_and(accept_status) {
         return None;
     }
     let mut result = stdout.join().ok()??;

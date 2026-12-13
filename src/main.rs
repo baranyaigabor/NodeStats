@@ -1,3 +1,4 @@
+mod disk_activity;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -6,6 +7,7 @@ mod metrics;
 mod network;
 mod platform;
 mod service;
+mod smart;
 mod tasks;
 mod update;
 #[cfg(target_os = "windows")]

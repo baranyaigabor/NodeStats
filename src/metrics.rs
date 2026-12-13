@@ -64,17 +64,9 @@ impl Metric {
         scope: &'static str,
         reason: &'static str,
     ) -> Self {
-        Self {
-            key: key.into(),
-            label: label.into(),
-            group,
-            unit,
-            value: None,
-            scope,
-            compose_project: None,
-            compose_service: None,
-            reason: Some(reason),
-        }
+        let mut metric = Self::new(key, label, group, unit, f64::NAN, scope);
+        metric.reason = Some(reason);
+        metric
     }
 }
 #[derive(Serialize)]
@@ -100,7 +92,9 @@ pub struct Collector {
     temps: Components,
     last: Instant,
     last_slow_refresh: Instant,
+    disk_interval: Option<Duration>,
     extended: crate::platform::Extras,
+    smart: Option<crate::smart::Smart>,
     discovery: Option<crate::workloads::Discovery>,
     interval: Duration,
     workload: bool,
@@ -132,8 +126,10 @@ impl Collector {
             nets: Networks::new_with_refreshed_list(),
             temps: Components::new_with_refreshed_list(),
             last: now,
-            last_slow_refresh: now.checked_sub(Duration::from_secs(1)).unwrap_or(now),
+            last_slow_refresh: now,
+            disk_interval: None,
             extended: crate::platform::Extras::new(interactive, desktop, interval),
+            smart: (desktop && !workload).then(crate::smart::Smart::new),
             discovery,
             interval,
             workload,
@@ -158,10 +154,12 @@ impl Collector {
             self.sys.refresh_memory();
         }
         self.nets.refresh(true);
-        if now.duration_since(self.last_slow_refresh) >= Duration::from_millis(250) {
+        let slow_interval = now.duration_since(self.last_slow_refresh);
+        if slow_interval >= Duration::from_millis(250) {
             self.disks.refresh(true);
             self.temps.refresh(true);
             self.last_slow_refresh = now;
+            self.disk_interval = Some(slow_interval);
         }
         let mut m = Vec::new();
         let scope = if self.workload { "workload" } else { "host" };
@@ -284,18 +282,32 @@ impl Collector {
                 ));
             }
             if !self.workload {
-                for (field, bytes) in [
-                    ("read", disk.usage().read_bytes),
-                    ("write", disk.usage().written_bytes),
-                ] {
-                    m.push(Metric::new(
-                        format!("storage.{k}.{field}"),
-                        format!("{label} {field}"),
-                        "storage",
-                        "B/s",
-                        bytes as f64 / dt,
-                        ds,
-                    ));
+                let usage = disk.usage();
+                let measured = self
+                    .disk_interval
+                    .filter(|_| usage.total_read_bytes != 0 || usage.total_written_bytes != 0);
+                for (field, bytes) in [("read", usage.read_bytes), ("write", usage.written_bytes)] {
+                    let key = format!("storage.{k}.{field}");
+                    let name = format!("{label} {field}");
+                    let reading = match measured {
+                        Some(interval) => Metric::new(
+                            key,
+                            name,
+                            "storage",
+                            "B/s",
+                            bytes as f64 / interval.as_secs_f64(),
+                            ds,
+                        ),
+                        None => Metric::missing(
+                            &key,
+                            &name,
+                            "storage",
+                            "B/s",
+                            ds,
+                            "Disk throughput counters are not yet available for this volume.",
+                        ),
+                    };
+                    m.push(reading);
                 }
             }
         }
@@ -368,6 +380,9 @@ impl Collector {
             }
         }
         m.extend(self.extended.read());
+        if let Some(smart) = &self.smart {
+            m.extend(smart.readings());
+        }
         // Estimate session energy per sensor, without bridging outages or double-counting domains.
         let mut estimates = Vec::new();
         let max_energy_gap =
