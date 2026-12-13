@@ -145,6 +145,14 @@ The persistent volume claim preserves pairing credentials across pod restarts wi
 
 ---
 
+## Storage monitoring
+
+The workspace **Storage** tab shows volume throughput and capacity on host nodes and block I/O on supported Docker containers, Compose projects, and Kubernetes workloads. A node, its guests, and its containers may report overlapping block activity.
+
+- On Linux and macOS, the host agent reads Docker Engine block I/O through its local Unix socket using curl. Windows named-pipe endpoints use Docker's rounded Block I/O statistics. A Linux agent running inside a container uses its own cgroup counters when readable.
+- Set `NODESTATS_KUBE_DISK_IO=1` in the agent environment to collect kubelet/cAdvisor read and write counters for discoverable pods and containers. This uses the existing local single-node Kubernetes context and requires its credentials to already have access to cAdvisor metrics. The tab shows unavailable or partial coverage when the runtime omits counters or the collector cannot read them.
+- NodeStats desktop installers bundle smartmontools. Drive health is collected automatically for the desktop app’s local machine on a five-minute cadence. Available fields depend on the drive, operating system, and device permissions. The collector uses the current account and reports a pseudonymous drive identifier, model, and supported health readings.
+
 ## Security & Credentials
 
 - **Outbound-only connections**: No listening ports or inbound firewall holes on monitored servers.
