@@ -29,7 +29,7 @@ import { online, type Folder, type NodeInfo, type Tree } from './data'
 import {
     MONITOR_REFRESH_DEFAULT_MS,
     MONITOR_REFRESH_LOCAL_DEFAULT_MS,
-    MonitorTaskPlatformSchema,
+    supportsTaskManager,
     type WorkloadOperation,
 } from '@fullstack-starter/shared'
 import NodeContextMenu, { FolderContextMenu } from './NodeContextMenu'
@@ -87,7 +87,7 @@ function Row({
             name={node.name}
             onOpen={() => onSelect(node.id)}
             onTasks={
-                !node.workload && MonitorTaskPlatformSchema.safeParse(node.platform).success
+                supportsTaskManager(node)
                     ? () => (onOpenTasks ? onOpenTasks(node, false) : onSelect(node.id, true))
                     : undefined
             }
@@ -237,12 +237,20 @@ function UngroupedDropTarget() {
 }
 export default function Sidebar(props: Props) {
     const { tree, mobile, onEdit, local, localNodeIds, canEdit } = props
-    const nodes = tree.nodes.filter(({ id }) => !localNodeIds.has(id))
-    const ungrouped = nodes.filter((node) => node.folderId === null).sort((a, b) => a.position - b.position)
-    const total = nodes.length + Number(Boolean(local))
-    const onlineCount =
-        nodes.filter((node) => online(node.lastSeen, node.refreshIntervalMs)).length +
-        Number(online(local?.lastSeen ?? null, local?.refreshIntervalMs))
+    const nodesByFolder = new Map<string | null, NodeInfo[]>()
+    const localOnline = online(local?.lastSeen ?? null, local?.refreshIntervalMs)
+    let total = Number(Boolean(local))
+    let onlineCount = Number(localOnline)
+    for (const node of tree.nodes) {
+        if (localNodeIds.has(node.id)) continue
+        total++
+        if (online(node.lastSeen, node.refreshIntervalMs)) onlineCount++
+        const folderNodes = nodesByFolder.get(node.folderId)
+        if (folderNodes) folderNodes.push(node)
+        else nodesByFolder.set(node.folderId, [node])
+    }
+    for (const nodes of nodesByFolder.values()) nodes.sort((a, b) => a.position - b.position)
+    const ungrouped = nodesByFolder.get(null) ?? []
     const sensors = useSensors(useSensor(PointerSensor))
     const sideRef = useRef<HTMLElement>(null)
     const dragStateRef = useRef<{ startX: number; startWidth: number; lastWidth: number } | null>(null)
@@ -355,7 +363,7 @@ export default function Sidebar(props: Props) {
                             name={local.name}
                             onOpen={() => props.onSelect(local.id)}
                             onTasks={
-                                !local.workload && MonitorTaskPlatformSchema.safeParse(local.platform).success
+                                supportsTaskManager(local, true)
                                     ? () =>
                                           props.onOpenTasks
                                               ? props.onOpenTasks(local, true)
@@ -385,15 +393,8 @@ export default function Sidebar(props: Props) {
                                     <LuMonitor aria-hidden='true' />
                                     <span>{local.name}</span>
                                     <i
-                                        className={
-                                            'status-dot ' +
-                                            (online(local.lastSeen, local.refreshIntervalMs) ? 'online' : '')
-                                        }
-                                        aria-label={
-                                            online(local.lastSeen, local.refreshIntervalMs)
-                                                ? 'Live'
-                                                : 'Waiting for readings'
-                                        }
+                                        className={'status-dot ' + (localOnline ? 'online' : '')}
+                                        aria-label={localOnline ? 'Live' : 'Waiting for readings'}
                                     />
                                 </button>
                                 {canEdit && local.id !== localNodeId && (
@@ -425,9 +426,7 @@ export default function Sidebar(props: Props) {
                         <Group
                             key={folder.id}
                             folder={folder}
-                            nodes={nodes
-                                .filter((n) => n.folderId === folder.id)
-                                .sort((a, b) => a.position - b.position)}
+                            nodes={nodesByFolder.get(folder.id) ?? []}
                             props={props}
                         />
                     ))}

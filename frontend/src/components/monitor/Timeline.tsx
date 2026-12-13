@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { LuChartNoAxesCombined, LuClock3 } from 'react-icons/lu'
 import {
@@ -23,6 +23,15 @@ export type LiveSamplePoint = {
     t: number
     values: Record<string, number>
 }
+
+type ChartPoint = {
+    t: number
+    value: number | null
+    peak: number | null
+    values: Record<string, number>
+}
+
+const emptyLivePoints: readonly LiveSamplePoint[] = []
 
 export function appendLiveSamplePoint(
     previous: readonly LiveSamplePoint[],
@@ -165,7 +174,7 @@ export default function Timeline({
         }
     }, [nodeId, local, keys, range, moving, onSeries, effectiveMs, seriesScope, hasLiveSample])
 
-    const activeLivePoints = liveEnd && liveBuffer.scope === sampleScope ? liveBuffer.points : []
+    const activeLivePoints = liveEnd && liveBuffer.scope === sampleScope ? liveBuffer.points : emptyLivePoints
     const latestLiveT = activeLivePoints.at(-1)?.t
     const bounds = timeRangeBounds(range)
     const baseEnd = batch?.to ? Date.parse(batch.to) : bounds.end
@@ -175,45 +184,62 @@ export default function Timeline({
     const start = moving && liveEnd && end > baseEnd ? end - baseDuration : baseStart
     const duration = end - start
 
-    const points = batch?.series[metric.key] || []
-    const lastBatchT = points.length ? Date.parse(points[points.length - 1].at) : -Infinity
-    const trailingLive = activeLivePoints.filter(
-        (point) => point.t > lastBatchT && point.t >= start && point.values[metric.key] != null,
-    )
-
-    const seriesMap = new Map<string, Record<string, number>>()
-    for (const [key, series] of Object.entries(batch?.series || {})) {
-        for (const p of series) {
-            let row = seriesMap.get(p.at)
-            if (!row) {
-                row = {}
-                seriesMap.set(p.at, row)
+    const metricKey = metric.key
+    const history = useMemo(() => {
+        const points = batch?.series[metricKey] ?? []
+        const valuesByTime = new Map<string, Record<string, number>>()
+        for (const [key, series] of Object.entries(batch?.series ?? {})) {
+            for (const point of series) {
+                let values = valuesByTime.get(point.at)
+                if (!values) {
+                    values = {}
+                    valuesByTime.set(point.at, values)
+                }
+                values[key] = point.value
             }
-            row[key] = p.value
         }
-    }
-    const data: { t: number; value: number | null; peak: number | null; values: Record<string, number> }[] = []
-    const gapMs = Math.max((batch?.resolutionSeconds || 1) * 1000, effectiveMs) * 1.8
-    for (const p of points) {
-        const t = Date.parse(p.at)
-        if (t < start) continue
-        const last = data.at(-1)
-        if (last && t - last.t > gapMs) data.push({ t: (last.t + t) / 2, value: null, peak: null, values: {} })
-        data.push({ t, value: p.value, peak: p.max, values: seriesMap.get(p.at) || {} })
-    }
-    for (const point of trailingLive) {
-        const value = point.values[metric.key]
-        const last = data.at(-1)
-        if (last && point.t - last.t > gapMs)
-            data.push({ t: (last.t + point.t) / 2, value: null, peak: null, values: {} })
-        data.push({ t: point.t, value, peak: value, values: point.values })
-    }
 
-    const peaks = [
-        ...points.map((p) => p.max),
-        ...trailingLive.map((p) => p.values[metric.key]).filter((v): v is number => v != null),
-    ]
-    const max = peaks.length ? Math.max(...peaks) : null
+        let max: number | null = null
+        const rows: ChartPoint[] = []
+        for (const point of points) {
+            max = max === null ? point.max : Math.max(max, point.max)
+            rows.push({
+                t: Date.parse(point.at),
+                value: point.value,
+                peak: point.max,
+                values: valuesByTime.get(point.at) ?? {},
+            })
+        }
+        return { rows, max, lastValue: points.at(-1)?.value, lastTime: rows.at(-1)?.t ?? -Infinity }
+    }, [batch, metricKey])
+
+    const gapMs = Math.max((batch?.resolutionSeconds || 1) * 1000, effectiveMs) * 1.8
+    const { data, max, latestValue } = useMemo(() => {
+        const data: ChartPoint[] = []
+        let max = history.max
+        let latestValue: number | undefined
+        function append(point: ChartPoint) {
+            const last = data.at(-1)
+            if (last && point.t - last.t > gapMs)
+                data.push({ t: (last.t + point.t) / 2, value: null, peak: null, values: {} })
+            data.push(point)
+        }
+
+        for (const point of history.rows) {
+            if (point.t < start) continue
+            append(point)
+        }
+        for (const point of activeLivePoints) {
+            if (!(point.t > history.lastTime && point.t >= start)) continue
+            const value = point.values[metricKey]
+            if (value == null) continue
+            append({ t: point.t, value, peak: value, values: point.values })
+            max = max === null ? value : Math.max(max, value)
+            latestValue = value
+        }
+        return { data, max, latestValue }
+    }, [activeLivePoints, gapMs, history, metricKey, start])
+
     const color = colors[metric.group]
     const networkLabel = network?.find(({ reading }) => reading?.key === metric.key)?.name
     const resolutionLabel =
@@ -233,10 +259,7 @@ export default function Timeline({
                     </div>
                     <h2>{networkLabel || metric.label}</h2>
                     <strong className='trace-value'>
-                        {fmt(
-                            liveEnd ? (trailingLive.at(-1)?.values[metric.key] ?? metric.value) : points.at(-1)?.value,
-                            metric.unit,
-                        )}
+                        {fmt(liveEnd ? (latestValue ?? metric.value) : history.lastValue, metric.unit)}
                     </strong>
                 </div>
                 <div className='flex max-w-full flex-wrap items-center gap-2'>

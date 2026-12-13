@@ -1,6 +1,6 @@
 'use client'
 import Link from 'next/link'
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { memo, useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { toast } from 'sonner'
 import { Collapsible } from 'radix-ui'
@@ -31,9 +31,11 @@ import {
 import { isDesktop } from '@/lib/native/platform'
 import { connectNodeLoginPath } from '@/lib/auth-redirect'
 import { useSession } from '@/lib/use-session'
+import { ApiError } from '@/lib/api/errors'
 import Sidebar, { type Editor } from './Sidebar'
 import EditorDialog from './EditorDialog'
 import Timeline, { type Batch } from './Timeline'
+import { createWorkspaceTreePoller } from './workspace-tree-poller'
 import MetricIcon from './MetricIcon'
 import { notifyNodeRefreshChange, openTaskManagerWindow } from '@/lib/task-manager-window'
 import {
@@ -56,7 +58,7 @@ import {
     MONITOR_REFRESH_DEFAULT_MS,
     MONITOR_REFRESH_LOCAL_DEFAULT_MS,
     monitorWorkloads,
-    MonitorTaskPlatformSchema,
+    supportsTaskManager,
     type MonitorHistoryRange,
     type WorkloadOperation,
 } from '@fullstack-starter/shared'
@@ -80,6 +82,7 @@ import {
 } from './data'
 
 const emptyTree: Tree = { nodes: [], folders: [] }
+const emptyPoints: Point[] = []
 function folderDeletedMessage(movedNodes: number) {
     if (movedNodes <= 0) return 'Folder deleted.'
     return `Folder deleted. ${movedNodes === 1 ? '1 node' : `${movedNodes} nodes`} moved to Ungrouped.`
@@ -104,7 +107,7 @@ function Empty({ connect }: { connect: () => void }) {
         </section>
     )
 }
-function MiniTrend({
+const MiniTrend = memo(function MiniTrend({
     points,
     resolution,
     refreshIntervalMs,
@@ -120,10 +123,12 @@ function MiniTrend({
     const min = Math.min(...values),
         max = Math.max(...values)
     const gapMs = Math.max(resolution * 1000, refreshIntervalMs ?? 2000) * 1.8
+    let previousTime = start
     const path = points
         .map((point, i) => {
             const time = Date.parse(point.at)
-            const gap = i === 0 || time - Date.parse(points[i - 1].at) > gapMs
+            const gap = i === 0 || time - previousTime > gapMs
+            previousTime = time
             const x = (100 * (time - start)) / (span || 1),
                 y = max === min ? 11 : 19 - (16 * (point.value - min)) / (max - min)
             return (gap ? 'M' : 'L') + x.toFixed(1) + ' ' + y.toFixed(1)
@@ -134,7 +139,7 @@ function MiniTrend({
             <path d={path} fill='none' stroke='currentColor' vectorEffect='non-scaling-stroke' strokeWidth='1.4' />
         </svg>
     )
-}
+})
 function MetricTile({
     group,
     reading,
@@ -166,7 +171,7 @@ function MetricTile({
             <b>{fmt(reading?.value, reading?.unit)}</b>
             <span className='tile-detail'>{reading?.value == null ? 'Unavailable' : reading.label}</span>
             <MiniTrend
-                points={reading ? history?.series[reading.key] || [] : []}
+                points={(reading && history?.series[reading.key]) || emptyPoints}
                 resolution={history?.resolutionSeconds || 2}
                 refreshIntervalMs={refreshIntervalMs}
             />
@@ -309,7 +314,7 @@ function NodeView({
     const [selected, setSelected] = useState('cpu.usage')
     const [history, setHistory] = useState<Batch | null>(null)
     const isLocal = Boolean(local)
-    const showTaskControl = !node.workload && MonitorTaskPlatformSchema.safeParse(node.platform).success
+    const showTaskControl = supportsTaskManager(node, isLocal)
     const graph = useRef<HTMLDivElement>(null)
     const configuredRefreshMs =
         node.refreshIntervalMs !== undefined ? node.refreshIntervalMs : remoteSample?.refreshIntervalMs
@@ -641,9 +646,10 @@ export default function Dashboard() {
     }, [snapshotInterval])
     const [ranges, setRanges] = useState<MonitorHistoryRange[]>(['15m'])
     const range = ranges[ranges.length - 1]
-    const [workspace, setWorkspace] = useState<{ account: string; tree: Tree } | null>(null),
-        [error, setError] = useState(''),
-        [selected, setSelected] = useState('')
+    const [workspace, setWorkspace] = useState<{ account: string; tree: Tree } | null>(null)
+    const [treeError, setTreeError] = useState<{ account: string; message: string; rateLimited: boolean } | null>(null)
+    const [selected, setSelected] = useState('')
+    const refreshWorkspace = useRef<(() => void) | null>(null)
     const [workloadSelection, setWorkloadSelection] = useState<{
         nodeId: string
         item: WorkloadTarget
@@ -656,7 +662,6 @@ export default function Dashboard() {
     const [sidebarWidth, setSidebarWidth] = useState<number | null>(null)
     const [resizingSidebar, setResizingSidebar] = useState(false)
     const main = useRef<HTMLDivElement>(null)
-    const sequence = useRef(0)
     const deletingFolders = useRef(new Set<string>())
     const deletingNodes = useRef(new Set<string>())
     useEffect(() => {
@@ -696,60 +701,47 @@ export default function Dashboard() {
         return new Set(ids)
     }, [arch, hostname, localId, platform, tree])
     const storageKey = 'nodestats:selected:' + user
-    const refresh = useCallback(async () => {
-        if (!user) return
-        const current = ++sequence.current
-        const result = await monitor<Tree>('/tree')
-        if (current !== sequence.current) return
-        setWorkspace({ account: user, tree: result })
-        setError('')
+    const receiveTree = useEffectEvent((account: string, result: Tree) => {
+        if (account !== user) return
+        setWorkspace({ account, tree: result })
+        setTreeError(null)
         setSelected((previous) => {
             const wanted = previous || localStorage.getItem(storageKey) || ''
             if (isDesktop && (!wanted || wanted === localNodeId || wanted === localId)) return localNodeId
             return (isDesktop && wanted === localNodeId) || result.nodes.some((n) => n.id === wanted) ? wanted : ''
         })
-    }, [localId, storageKey, user])
-    const remoteNodes = useMemo(
-        () => visibleNodes.filter(({ id }) => !localNodeIds.has(id)),
-        [localNodeIds, visibleNodes],
-    )
-    const treeRefreshMs = useMemo(() => {
-        if (!remoteNodes.length) return 6000
-        let fastest = 60_000
-        for (const item of remoteNodes) {
-            const ms = item.refreshIntervalMs ?? MONITOR_REFRESH_DEFAULT_MS
-            if (ms < fastest) fastest = ms
-        }
-        return Math.max(1000, Math.min(60_000, fastest))
-    }, [remoteNodes])
-    const lastTreeFetchAt = useRef(0)
+    })
     useEffect(() => {
         if (!user) return
-        let active = true,
-            timer: ReturnType<typeof setTimeout>
-        async function run() {
-            const started = Date.now()
-            lastTreeFetchAt.current = started
-            try {
-                await refresh()
-            } catch (e) {
-                if (active) setError(e instanceof Error ? e.message : 'Could not load nodes.')
-            } finally {
-                if (active) {
-                    timer = setTimeout(run, Math.max(0, treeRefreshMs - (Date.now() - started)))
-                }
-            }
-        }
-        const elapsed = lastTreeFetchAt.current ? Date.now() - lastTreeFetchAt.current : treeRefreshMs
-        const initialDelay = elapsed >= treeRefreshMs ? 0 : treeRefreshMs - elapsed
-        if (initialDelay === 0) void run()
-        else timer = setTimeout(run, initialDelay)
+        const poller = createWorkspaceTreePoller({
+            account: user,
+            visible: () => !document.hidden,
+            read: (signal) => monitor<Tree>('/tree', 'GET', undefined, signal),
+            onTree: (result) => receiveTree(user, result),
+            onError: (error) => {
+                const rateLimited = error instanceof ApiError && error.kind === 'rate-limited'
+                setTreeError({
+                    account: user,
+                    message: rateLimited
+                        ? 'Workspace refresh is paused temporarily. Retrying automatically…'
+                        : error instanceof Error
+                          ? error.message
+                          : 'Could not load nodes.',
+                    rateLimited,
+                })
+            },
+        })
+        refreshWorkspace.current = poller.refresh
+        document.addEventListener('visibilitychange', poller.updateVisibility)
+        window.addEventListener('focus', poller.updateVisibility)
+        poller.updateVisibility()
         return () => {
-            active = false
-            sequence.current++
-            clearTimeout(timer)
+            refreshWorkspace.current = null
+            document.removeEventListener('visibilitychange', poller.updateVisibility)
+            window.removeEventListener('focus', poller.updateVisibility)
+            poller.stop()
         }
-    }, [user, refresh, localId, treeRefreshMs])
+    }, [user])
     function select(id: string) {
         setWorkloadSelection(undefined)
         setSelected(id)
@@ -780,7 +772,7 @@ export default function Dashboard() {
     async function moved(path: string, body: unknown) {
         try {
             await monitor(path, 'PATCH', body)
-            await refresh()
+            refreshWorkspace.current?.()
         } catch (e) {
             toast.error(e instanceof Error ? e.message : 'Could not move item.')
         }
@@ -804,7 +796,7 @@ export default function Dashboard() {
                     ? { ...current, open: false }
                     : current,
             )
-            await refresh()
+            refreshWorkspace.current?.()
             toast.success(folderDeletedMessage(movedNodes))
         } catch (e) {
             toast.error(e instanceof Error ? e.message : 'Could not delete folder.')
@@ -828,7 +820,7 @@ export default function Dashboard() {
             setWorkloadSelection((current) => (current?.nodeId === targetNode.id ? undefined : current))
             if (localStorage.getItem(storageKey) === targetNode.id) localStorage.removeItem(storageKey)
             setNodeToRemove(null)
-            await refresh()
+            refreshWorkspace.current?.()
             toast.success(`${targetNode.name} removed from your account.`)
         } catch (e) {
             toast.error(e instanceof Error ? e.message : 'Could not remove node.')
@@ -845,7 +837,7 @@ export default function Dashboard() {
                 const pairedId = localId ?? [...localNodeIds][0]
                 if (pairedId) {
                     await monitor('/nodes/' + pairedId, 'PATCH', { refreshIntervalMs: intervalMs })
-                    await refresh()
+                    refreshWorkspace.current?.()
                 }
             }
             return
@@ -865,7 +857,7 @@ export default function Dashboard() {
         )
         await monitor('/nodes/' + targetNode.id, 'PATCH', { refreshIntervalMs: intervalMs })
         notifyNodeRefreshChange(targetNode.id, intervalMs)
-        await refresh()
+        refreshWorkspace.current?.()
     }
     async function onNodeRefresh(targetNode: NodeInfo, intervalMs: number | null, isLocalNode: boolean) {
         try {
@@ -886,6 +878,7 @@ export default function Dashboard() {
     const machine = localNode
     const node = remoteNode ?? machine ?? visibleNodes[0]
     const viewingLocal = node?.id === localNodeId
+    const workspaceError = treeError?.account === user ? treeError : null
     const activeWorkload = workloadSelection?.nodeId === node?.id ? workloadSelection : undefined
     const workload = activeWorkload
         ? (findWorkload(workloadHierarchy(node?.workloads ?? []), activeWorkload.item.id) ?? activeWorkload.item)
@@ -949,10 +942,17 @@ export default function Dashboard() {
                     <LuPanelLeftOpen />
                     Nodes
                 </button>
-                {error && !viewingLocal && (
-                    <p className='inline-error' role='alert'>
-                        {error} Retrying…
+                {workspaceError?.rateLimited ? (
+                    <p className='inline-error' role='status'>
+                        {workspaceError.message}
                     </p>
+                ) : (
+                    workspaceError &&
+                    !viewingLocal && (
+                        <p className='inline-error' role='alert'>
+                            {workspaceError.message} Retrying…
+                        </p>
+                    )
                 )}
                 {node ? (
                     <NodeView
@@ -988,8 +988,8 @@ export default function Dashboard() {
                     close={() => setEditor((current) => current && { ...current, open: false })}
                     onSaveRefresh={saveNodeRefresh}
                     done={async (result) => {
-                        if (user && editor.value.kind !== 'refresh') await refresh()
                         if (result?.nodeId) select(result.nodeId)
+                        if (user && editor.value.kind !== 'refresh') refreshWorkspace.current?.()
                         toast.success(
                             result?.deletedFolder
                                 ? folderDeletedMessage(result.deletedFolder.movedNodes)

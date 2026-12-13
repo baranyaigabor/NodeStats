@@ -503,13 +503,15 @@ export default function WorkloadCharts({
         const allKeys = ids.flatMap((id) => [`${id}.cpu.used`, `${id}.memory.used`])
         const controller = new AbortController()
         let timeout: ReturnType<typeof setTimeout>
+        // The desktop IPC accepts fewer keys per history read than the remote API.
+        const chunkSize = local ? 24 : 40
+        const chunks: string[][] = []
+        for (let i = 0; i < allKeys.length; i += chunkSize) {
+            chunks.push(allKeys.slice(i, i + chunkSize))
+        }
 
         async function fetchAll() {
             try {
-                const chunks: string[][] = []
-                for (let i = 0; i < allKeys.length; i += 40) {
-                    chunks.push(allKeys.slice(i, i + 40))
-                }
                 const { start, end } = timeRangeBounds(range)
                 if (end <= start) return
                 const results = await Promise.all(
@@ -556,6 +558,15 @@ export default function WorkloadCharts({
     }, [childIdsKey, effectiveMs, local, moving, nodeId, range, rangeKey])
 
     const byKey = useMemo(() => new Map(metrics.map((m) => [m.key, m.value])), [metrics])
+    const historyTimestamps = useMemo(() => {
+        const timestamps = new Map<string, number>()
+        for (const series of Object.values(historyMap)) {
+            for (const point of series) {
+                if (!timestamps.has(point.at)) timestamps.set(point.at, Date.parse(point.at))
+            }
+        }
+        return timestamps
+    }, [historyMap])
 
     const { bounds, cpuSeries, cpuRows, memSeries, memRows } = useMemo(() => {
         const bounds = timeRangeBounds(range)
@@ -567,8 +578,8 @@ export default function WorkloadCharts({
                 const key = `${child.id}${suffix}`
                 const hist = historyMap[key] ?? []
                 for (const pt of hist) {
-                    const t = Date.parse(pt.at)
-                    if (!Number.isFinite(t) || t < bounds.start || t > bounds.end) continue
+                    const t = historyTimestamps.get(pt.at)
+                    if (t === undefined || !Number.isFinite(t) || t < bounds.start || t > bounds.end) continue
                     let row = byTime.get(t)
                     if (!row) {
                         row = { at: pt.at, t }
@@ -629,7 +640,7 @@ export default function WorkloadCharts({
             memSeries: mem.series,
             memRows: mem.rows,
         }
-    }, [activeChildren, byKey, historyMap, livePoints, moving, range])
+    }, [activeChildren, byKey, historyMap, historyTimestamps, livePoints, moving, range])
 
     const zoom = { ...bounds, rangeKey, onZoom }
     const dayAxis = bounds.end - bounds.start >= 86_400_000

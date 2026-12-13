@@ -19,6 +19,7 @@ type ApiErrorOptions = {
     requestId?: string
     details?: string[]
     retryable?: boolean
+    retryAfterMs?: number
     cause?: unknown
 }
 
@@ -29,6 +30,7 @@ export class ApiError extends Error {
     readonly requestId?: string
     readonly details?: string[]
     readonly retryable: boolean
+    readonly retryAfterMs?: number
 
     constructor(options: ApiErrorOptions) {
         super(options.message, { cause: options.cause })
@@ -39,7 +41,19 @@ export class ApiError extends Error {
         this.requestId = options.requestId
         this.details = options.details
         this.retryable = options.retryable ?? false
+        this.retryAfterMs = options.retryAfterMs
     }
+}
+
+export function parseRetryAfterMs(value: string | null): number | undefined {
+    const header = value?.trim()
+    if (!header) return undefined
+    const delay = /^\d+$/.test(header)
+        ? Number(header) * 1000
+        : /^[A-Za-z]{3},/.test(header)
+          ? Date.parse(header) - Date.now()
+          : NaN
+    return Number.isSafeInteger(delay) ? Math.max(0, delay) : undefined
 }
 
 export function apiErrorMessage(error: unknown, fallback: string): string {

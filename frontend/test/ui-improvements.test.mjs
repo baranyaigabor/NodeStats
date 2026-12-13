@@ -93,9 +93,11 @@ function compileModule(relativePath, dependencies = {}, globals = {}) {
     return exports
 }
 
-test('ChartZoom zooms purely by X coordinates regardless of vertical Y movement and has no onPointerLeave clearing', () => {
+test('ChartZoom batches previews and commits zoom using the release X coordinate', () => {
     const zoomed = []
-    const refs = []
+    const frames = new Map()
+    let nextFrame = 0
+    let layoutReads = 0
     const windowListeners = {}
     const windowMock = {
         addEventListener: (name, fn) => {
@@ -112,18 +114,21 @@ test('ChartZoom zooms purely by X coordinates regardless of vertical Y movement 
             react: {
                 useCallback: (fn) => fn,
                 useEffect: (fn) => fn(),
-                useRef: (initial) => {
-                    const ref = { current: initial }
-                    refs.push(ref)
-                    return ref
-                },
+                useRef: (initial) => ({ current: initial }),
                 useState: (initial) => [typeof initial === 'function' ? initial() : initial, () => {}],
             },
             recharts: {
                 usePlotArea: () => ({ x: 50, y: 10, width: 400, height: 150 }),
             },
         },
-        { window: windowMock },
+        {
+            window: windowMock,
+            requestAnimationFrame: (callback) => {
+                frames.set(++nextFrame, callback)
+                return nextFrame
+            },
+            cancelAnimationFrame: (id) => frames.delete(id),
+        },
     ).default
 
     const start = Date.UTC(2026, 10, 27, 12, 0, 0)
@@ -136,7 +141,12 @@ test('ChartZoom zooms purely by X coordinates regardless of vertical Y movement 
     assert.equal(hitRect.props.height, '100%')
 
     // Assign rect bounding box matching plot X=50..450
-    refs[0].current = { getBoundingClientRect: () => ({ left: 50, width: 400, top: 0, height: 200 }) }
+    hitRect.props.ref.current = {
+        getBoundingClientRect: () => {
+            layoutReads++
+            return { left: 50, width: 400, top: 0, height: 200 }
+        },
+    }
 
     hitRect.props.onPointerDown({
         isPrimary: true,
@@ -148,8 +158,18 @@ test('ChartZoom zooms purely by X coordinates regardless of vertical Y movement 
     })
     // Move far vertically out of plot (clientY = -300 and +999) while dragging horizontally to X=350 (75% -> +45s)
     hitRect.props.onPointerMove({ pointerId: 1, clientX: 250, clientY: -300 })
-    hitRect.props.onPointerUp({ pointerId: 1, clientX: 350, clientY: 999 })
+    hitRect.props.onPointerMove({ pointerId: 1, clientX: 270, clientY: -300 })
+    assert.equal(frames.size, 1)
+    assert.equal(layoutReads, 1)
+    const preview = frames.get(nextFrame)
+    frames.clear()
+    preview()
+    assert.equal(layoutReads, 2)
 
+    hitRect.props.onPointerMove({ pointerId: 1, clientX: 300, clientY: 999 })
+    assert.equal(frames.size, 1)
+    hitRect.props.onPointerUp({ pointerId: 1, clientX: 350, clientY: 999 })
+    assert.equal(frames.size, 0)
     assert.equal(zoomed.length, 1)
     assert.equal(zoomed[0].from, new Date(start + 15_000).toISOString())
     assert.equal(zoomed[0].to, new Date(start + 45_000).toISOString())
@@ -157,7 +177,7 @@ test('ChartZoom zooms purely by X coordinates regardless of vertical Y movement 
     const values = []
     const valueTree = renderTree(ChartZoom({ start: 0, end: 10, onValueZoom: (range) => values.push(range) }))
     const valueRect = findElements(valueTree, (el) => el.type === 'rect' && el.props?.fill === 'transparent')[0]
-    refs[2].current = refs[0].current
+    valueRect.props.ref.current = hitRect.props.ref.current
     valueRect.props.onPointerDown({
         isPrimary: true,
         button: 0,
@@ -512,11 +532,7 @@ test('NodeContextMenu and Sidebar allow removing paired account nodes via right-
         'radix-ui': { Collapsible: makeNamedModule('Collapsible'), Dialog: makeNamedModule('Dialog') },
         'react-icons/lu': makeNamedModule('Lu'),
         './data': { online: () => true },
-        '@fullstack-starter/shared': {
-            MONITOR_REFRESH_DEFAULT_MS: 2000,
-            MONITOR_REFRESH_LOCAL_DEFAULT_MS: 1000,
-            MonitorTaskPlatformSchema: { safeParse: () => ({ success: false }) },
-        },
+        '@fullstack-starter/shared': shared,
         './NodeContextMenu': {
             __esModule: true,
             default: (props) => jsx('NodeContextMenu', props),
@@ -552,7 +568,7 @@ test('NodeContextMenu and Sidebar allow removing paired account nodes via right-
 
     const editableTree = renderTree(
         Sidebar({
-            tree: { nodes: [remoteNode], folders: [] },
+            tree: { nodes: [remoteNode, { ...remoteNode, id: 'node-uuid-2', name: 'desktop-host', desktopApp: true }], folders: [] },
             selected: 'node-uuid-1',
             local: localNode,
             localNodeIds: new Set(),
@@ -570,6 +586,10 @@ test('NodeContextMenu and Sidebar allow removing paired account nodes via right-
     const editableMenus = findElements(editableTree, (el) => el.type === 'NodeContextMenu')
     const remoteMenu = editableMenus.find((el) => el.props.name === 'worker-1')
     const localMenu = editableMenus.find((el) => el.props.name === 'MacBook')
+    const desktopMenu = editableMenus.find((el) => el.props.name === 'desktop-host')
+    assert.equal(remoteMenu.props.onTasks, undefined)
+    assert.equal(typeof localMenu.props.onTasks, 'function')
+    assert.equal(typeof desktopMenu.props.onTasks, 'function')
     assert.ok(remoteMenu.props.onDelete)
     assert.equal(localMenu.props.onDelete, undefined)
     remoteMenu.props.onDelete()

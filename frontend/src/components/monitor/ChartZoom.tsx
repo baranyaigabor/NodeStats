@@ -24,13 +24,24 @@ export default function ChartZoom({
     const [preview, setPreview] = useState<{ from: number; to: number } | null>(null)
     const [dragging, setDragging] = useState(false)
     const pointer = useRef<{ id: number; x: number; at: number; dragged: boolean } | null>(null)
+    const previewFrame = useRef<number | null>(null)
+    const latestPreview = useRef<{ from: number; clientX: number } | null>(null)
+
+    const clearPreviewFrame = useCallback(() => {
+        if (previewFrame.current !== null) cancelAnimationFrame(previewFrame.current)
+        previewFrame.current = null
+        latestPreview.current = null
+    }, [])
+
+    useEffect(() => clearPreviewFrame, [clearPreviewFrame])
 
     const cancel = useCallback(() => {
         pointer.current = null
         setDragging(false)
         setAnchor(null)
         setPreview(null)
-    }, [])
+        clearPreviewFrame()
+    }, [clearPreviewFrame])
 
     const constrain = useCallback((time: number) => Math.min(end, Math.max(start, time)), [end, start])
 
@@ -41,6 +52,33 @@ export default function ChartZoom({
             return constrain(start + ((clientX - bounds.left) / bounds.width) * (end - start))
         },
         [constrain, end, start],
+    )
+
+    const move = useCallback(
+        (clientX: number, pointerId: number) => {
+            const down = pointer.current
+            if (down) {
+                if (down.id !== pointerId) return
+                if (Math.abs(clientX - down.x) >= dragThreshold) down.dragged = true
+                if (!down.dragged) return
+            }
+            const from = down?.at ?? anchor
+            if (from === null) return
+
+            latestPreview.current = { from, clientX }
+            if (previewFrame.current !== null) return
+            previewFrame.current = requestAnimationFrame(() => {
+                previewFrame.current = null
+                const next = latestPreview.current
+                latestPreview.current = null
+                if (!next) return
+                const to = timeAtClientX(next.clientX)
+                setPreview((current) =>
+                    current?.from === next.from && current.to === to ? current : { from: next.from, to },
+                )
+            })
+        },
+        [anchor, timeAtClientX],
     )
 
     const select = useCallback(
@@ -72,6 +110,7 @@ export default function ChartZoom({
             const down = pointer.current
             if (down?.id !== pointerId) return
             pointer.current = null
+            clearPreviewFrame()
             setDragging(false)
             const at = timeAtClientX(clientX)
             if (down.dragged || Math.abs(clientX - down.x) >= dragThreshold) {
@@ -83,27 +122,14 @@ export default function ChartZoom({
                 setPreview({ from: at, to: at })
             }
         },
-        [anchor, select, timeAtClientX],
+        [anchor, clearPreviewFrame, select, timeAtClientX],
     )
 
     useEffect(() => {
         if (!dragging && anchor === null) return
 
         function onPointerMove(event: PointerEvent) {
-            const down = pointer.current
-            if (down) {
-                if (down.id !== event.pointerId) return
-                if (!down.dragged && Math.abs(event.clientX - down.x) >= dragThreshold) {
-                    down.dragged = true
-                }
-                if (down.dragged) {
-                    setPreview({ from: down.at, to: timeAtClientX(event.clientX) })
-                }
-                return
-            }
-            if (anchor !== null) {
-                setPreview({ from: anchor, to: timeAtClientX(event.clientX) })
-            }
+            if (event.target !== rectRef.current) move(event.clientX, event.pointerId)
         }
 
         function onPointerUp(event: PointerEvent) {
@@ -130,7 +156,7 @@ export default function ChartZoom({
             window.removeEventListener('pointercancel', onPointerCancel)
             window.removeEventListener('pointerdown', onWindowPointerDown)
         }
-    }, [anchor, cancel, dragging, finishDrag, timeAtClientX])
+    }, [anchor, cancel, dragging, finishDrag, move])
 
     if (!plot || plot.width <= 0 || plot.height <= 0 || end <= start) return null
 
@@ -171,21 +197,7 @@ export default function ChartZoom({
                     setDragging(true)
                     event.currentTarget.setPointerCapture?.(event.pointerId)
                 }}
-                onPointerMove={(event) => {
-                    const down = pointer.current
-                    if (down?.id === event.pointerId) {
-                        if (!down.dragged && Math.abs(event.clientX - down.x) >= dragThreshold) {
-                            down.dragged = true
-                        }
-                        if (down.dragged) {
-                            setPreview({ from: down.at, to: timeAtClientX(event.clientX) })
-                        }
-                        return
-                    }
-                    if (anchor !== null) {
-                        setPreview({ from: anchor, to: timeAtClientX(event.clientX) })
-                    }
-                }}
+                onPointerMove={(event) => move(event.clientX, event.pointerId)}
                 onPointerUp={(event) => finishDrag(event.clientX, event.pointerId)}
                 onPointerCancel={cancel}
             />
