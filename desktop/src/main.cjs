@@ -47,7 +47,6 @@ const updater = createUpdater({
 })
 const emailSignIn = createEmailSignIn({
     apiUrl: config.apiUrl,
-    appId: config.appId,
     origin: appOrigin,
     request: (...args) => net.fetch(...args),
 })
@@ -386,9 +385,16 @@ function createAccountWindow(title, height) {
     return win
 }
 
-ipcMain.handle('native:email-sign-in', (event, action, input) => {
+ipcMain.handle('native:email-sign-in', async (event, action, input) => {
     authorize(event)
-    return emailSignIn(action, input)
+    const result = await emailSignIn(action, input)
+    if (action === 'oauth' && result.status !== 'pending' && mainWindow && !mainWindow.isDestroyed()) {
+        if (mainWindow.isMinimized()) mainWindow.restore()
+        mainWindowMotion?.show()
+        app.focus({ steal: true })
+        mainWindow.focus()
+    }
+    return result
 })
 
 ipcMain.handle('native:security-check', (event) => {

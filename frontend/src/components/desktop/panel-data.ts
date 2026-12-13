@@ -10,7 +10,7 @@ import { monitor, online, primary, type Reading, type Sample, type Tree } from '
 import { localNodeId, utilizationMetrics, extraTrayMetrics, type TrayMetric, type TrayNode } from '@/lib/native/desktop'
 
 export const PANEL_IDLE_REFRESH_MS = 10_000
-export const PANEL_REMOTE_MIN_REFRESH_MS = 250
+const PANEL_REMOTE_MIN_REFRESH_MS = 5000
 
 export function localPanelRefreshMs(overlayRunning: boolean, localRefreshIntervalMs?: number | null): number {
     const base = localRefreshIntervalMs ?? MONITOR_REFRESH_LOCAL_DEFAULT_MS

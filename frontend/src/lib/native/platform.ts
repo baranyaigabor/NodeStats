@@ -10,9 +10,12 @@ export interface NativePlatform {
     }
     openAccount?(url: string): Promise<void>
     emailSignIn?(
-        action: 'start' | 'send' | 'verify',
-        input?: { email?: string; password?: string; captcha?: string; code?: string },
-    ): Promise<{ ok: true; token?: string }>
+        ...args:
+            | [action: 'start', input: { email: string; password: string; captcha?: string }]
+            | [action: 'send']
+            | [action: 'verify', input: { code: string }]
+            | [action: 'oauth', input: { flow: string; state: string; verifier: string }]
+    ): Promise<{ ok: true; token?: string; status?: 'pending' | 'ready' | 'cancelled' | 'failed' }>
     verifySecurityCheck?(): Promise<string>
     openExternal(url: string): Promise<void>
     onDeepLink(listener: (url: string) => void): Promise<() => void>

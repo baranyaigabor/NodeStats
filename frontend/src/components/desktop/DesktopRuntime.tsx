@@ -5,6 +5,7 @@ import { createAlertMonitor } from '@fullstack-starter/shared/workspace-panel'
 import { showWebAlert } from './web-alerts'
 import { usePathname, useRouter } from 'next/navigation'
 import { monitor, online } from '@/components/monitor/data'
+import { createWorkspaceTreePoller } from '@/components/monitor/workspace-tree-poller'
 import {
     extraReadings,
     localPanelRefreshMs,
@@ -30,6 +31,7 @@ import {
 import { MONITOR_REFRESH_LOCAL_DEFAULT_MS } from '@fullstack-starter/shared'
 import { useSession } from '@/lib/use-session'
 import { workspacePath } from '@/lib/auth-redirect'
+import { ApiError } from '@/lib/api/errors'
 import { toast } from 'sonner'
 
 export default function DesktopRuntime({ children }: { children: ReactNode }) {
@@ -140,7 +142,6 @@ function DesktopRuntimeActive({ children }: { children: ReactNode }) {
         const controller = new AbortController()
         const { signal } = controller
         let localTimer: ReturnType<typeof setTimeout>
-        let remoteTimer: ReturnType<typeof setTimeout>
         const groups = metricKey
             .split(',')
             .filter((group): group is (typeof trayMetrics)[number] => trayMetrics.some((metric) => metric === group))
@@ -223,48 +224,47 @@ function DesktopRuntimeActive({ children }: { children: ReactNode }) {
             }
         }
 
-        async function refreshRemote() {
-            const started = Date.now()
-            let nextDelay = remotePanelRefreshMs(latestRemote)
-            try {
-                const snapshot = await readPanelNodes({
-                    pinnedNode,
-                    favoriteIds,
-                    groups,
-                    overload,
-                    signal,
-                    local:
-                        platform && latestLocal
-                            ? {
-                                  pairedId: pairedLocalId,
-                                  host: localHost,
-                                  node: latestLocal,
-                              }
-                            : undefined,
-                })
-                if (signal.aborted) return
-                latestRemote = platform ? snapshot.filter((entry) => entry.id !== localNodeId) : snapshot
-                hasRemote = true
-                nextDelay = remotePanelRefreshMs(latestRemote)
-                publishCombined('ready')
-            } catch {
-                if (!signal.aborted && !latestLocal && !hasRemote) publish({ phase: 'error' })
-                nextDelay = PANEL_IDLE_REFRESH_MS
-            } finally {
-                if (!signal.aborted) {
-                    remoteTimer = setTimeout(refreshRemote, Math.max(0, nextDelay - (Date.now() - started)))
-                }
-            }
-        }
+        let remoteIntervalMs = PANEL_IDLE_REFRESH_MS
+        const remote = user
+            ? createWorkspaceTreePoller({
+                  account: user,
+                  // Remote alerts and the system tray continue updating in the background.
+                  visible: () => true,
+                  intervalMs: () => remoteIntervalMs,
+                  read: (remoteSignal) =>
+                      readPanelNodes({
+                          pinnedNode,
+                          favoriteIds,
+                          groups,
+                          overload,
+                          signal: remoteSignal,
+                          local:
+                              platform && latestLocal
+                                  ? { pairedId: pairedLocalId, host: localHost, node: latestLocal }
+                                  : undefined,
+                      }),
+                  onTree: (snapshot) => {
+                      latestRemote = platform ? snapshot.filter((entry) => entry.id !== localNodeId) : snapshot
+                      hasRemote = true
+                      remoteIntervalMs = remotePanelRefreshMs(latestRemote)
+                      publishCombined('ready')
+                  },
+                  onError: (error) => {
+                      if (error instanceof ApiError && error.kind === 'rate-limited') return
+                      if (!latestLocal && !hasRemote) publish({ phase: 'error' })
+                      remoteIntervalMs = PANEL_IDLE_REFRESH_MS
+                  },
+              })
+            : undefined
 
         let channel: BroadcastChannel | undefined
-        if (user && typeof BroadcastChannel !== 'undefined') {
+        if (remote && typeof BroadcastChannel !== 'undefined') {
             try {
                 channel = new BroadcastChannel('nodestats:refresh')
-                channel.onmessage = () => {
-                    if (signal.aborted) return
-                    clearTimeout(remoteTimer)
-                    void refreshRemote()
+                channel.onmessage = ({ data }: MessageEvent<{ nodeId?: unknown }>) => {
+                    if (typeof data?.nodeId === 'string' && latestRemote.some(({ id }) => id === data.nodeId)) {
+                        remote.refresh()
+                    }
                 }
             } catch {
                 // BroadcastChannel may be unavailable in restricted contexts.
@@ -272,13 +272,12 @@ function DesktopRuntimeActive({ children }: { children: ReactNode }) {
         }
 
         if (platform) void refreshLocal()
-        if (user) void refreshRemote()
-        else if (!platform) publish({ phase: 'ready', nodes: [] })
+        remote?.updateVisibility()
 
         return () => {
             controller.abort()
             clearTimeout(localTimer)
-            clearTimeout(remoteTimer)
+            remote?.stop()
             channel?.close()
         }
     }, [

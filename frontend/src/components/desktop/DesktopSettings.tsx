@@ -28,7 +28,7 @@ import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
 import { NumberStepper } from '@/components/ui/number-stepper'
 import { toast } from 'sonner'
-import { OpenSourceSection, WebAppSection } from './ExternalLinks'
+import { ExternalLinksSection } from './ExternalLinks'
 import { testWebAlert } from './web-alerts'
 
 function SettingsBackLink() {
@@ -459,8 +459,7 @@ export default function DesktopSettings() {
                     )}
                 </section>
             )}
-            <WebAppSection signedIn={Boolean(user)} />
-            <OpenSourceSection />
+            <ExternalLinksSection signedIn={Boolean(user)} />
         </article>
     )
 }
