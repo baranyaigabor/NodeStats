@@ -1,5 +1,4 @@
 mod disk_activity;
-mod smart;
 mod io_metrics;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -9,6 +8,7 @@ mod metrics;
 mod network;
 mod platform;
 mod service;
+mod smart;
 mod tasks;
 mod update;
 #[cfg(target_os = "windows")]
@@ -774,7 +774,9 @@ fn run(options: RunOptions) -> Result<()> {
             if let Some(ping) = &ping {
                 sample.metrics.push(ping.reading());
             }
-            sample.metrics.retain(|metric| !metric.key.starts_with("storage.smart."));
+            sample
+                .metrics
+                .retain(|metric| !metric.key.starts_with("storage.smart."));
             ReportingSample::Native(sample)
         } else {
             let Some((lock, ready)) = desktop_input.as_deref() else {
@@ -1000,7 +1002,10 @@ fn desktop_local(server: Option<String>, interval_ms: Option<u64>) -> Result<()>
                 write_json_line(&mut output, &tasks.force_quit(command, &processes))?;
             }
             Ok(LocalCommand::WorkloadAction(command)) => {
-                if workload_action.as_ref().is_some_and(|job| !job.is_finished()) {
+                if workload_action
+                    .as_ref()
+                    .is_some_and(|job| !job.is_finished())
+                {
                     write_json_line(&mut output, &command.unavailable())?;
                 } else {
                     let inventory = workload_inventory.clone();
@@ -1026,9 +1031,13 @@ fn desktop_local(server: Option<String>, interval_ms: Option<u64>) -> Result<()>
             let started = Instant::now();
             let mut sample = collector.sample();
             sample.metrics.push(ping.reading());
-            workload_inventory = sample.metrics.iter()
-                .filter(|metric| metric.key.starts_with("workload.")
-                    && (metric.key.ends_with(".present") || metric.key.ends_with(".control")))
+            workload_inventory = sample
+                .metrics
+                .iter()
+                .filter(|metric| {
+                    metric.key.starts_with("workload.")
+                        && (metric.key.ends_with(".present") || metric.key.ends_with(".control"))
+                })
                 .filter_map(|metric| serde_json::to_value(metric).ok())
                 .collect();
             write_json_line(

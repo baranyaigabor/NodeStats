@@ -1,5 +1,5 @@
-use crate::{disk_activity::Baselines, metrics::Metric, platform::probe};
 use crate::workload_control::Engine;
+use crate::{disk_activity::Baselines, metrics::Metric, platform::probe};
 use serde_json::Value;
 
 mod storage;
@@ -394,10 +394,30 @@ impl Discovery {
                 let mut kube_rows = kube_cli
                     .as_deref()
                     .filter(|_| kube_state != Some(false))
-                    .map(|cli| kubernetes(cli, kube_disk_io, &mut kube_disk, max_gap, &mut kube_storage))
+                    .map(|cli| {
+                        kubernetes(
+                            cli,
+                            kube_disk_io,
+                            &mut kube_disk,
+                            max_gap,
+                            &mut kube_storage,
+                        )
+                    })
                     .unwrap_or_default();
-                apply_engine_state(&mut docker_rows, "docker-runtime", docker_runtime_id, "Docker", docker_state);
-                apply_engine_state(&mut kube_rows, "kube-cluster", kube_cluster_id, "Kubernetes", kube_state);
+                apply_engine_state(
+                    &mut docker_rows,
+                    "docker-runtime",
+                    docker_runtime_id,
+                    "Docker",
+                    docker_state,
+                );
+                apply_engine_state(
+                    &mut kube_rows,
+                    "kube-cluster",
+                    kube_cluster_id,
+                    "Kubernetes",
+                    kube_state,
+                );
                 let result = docker_rows
                     .into_iter()
                     .chain(kube_rows)
@@ -831,13 +851,18 @@ fn kubernetes(
 pub(crate) fn restartable_pod(pod: &Value) -> bool {
     pod["metadata"]["deletionTimestamp"].is_null()
         && pod["metadata"]["annotations"]["kubernetes.io/config.mirror"].is_null()
-        && pod["metadata"]["ownerReferences"].as_array().is_some_and(|owners| {
-            owners.iter().any(|owner| {
-                owner["controller"] == true
-                    && owner["apiVersion"] == "apps/v1"
-                    && matches!(owner["kind"].as_str(), Some("ReplicaSet" | "StatefulSet" | "DaemonSet"))
+        && pod["metadata"]["ownerReferences"]
+            .as_array()
+            .is_some_and(|owners| {
+                owners.iter().any(|owner| {
+                    owner["controller"] == true
+                        && owner["apiVersion"] == "apps/v1"
+                        && matches!(
+                            owner["kind"].as_str(),
+                            Some("ReplicaSet" | "StatefulSet" | "DaemonSet")
+                        )
+                })
             })
-        })
 }
 
 fn kube_owner(object: &Value) -> Option<&str> {
@@ -1199,10 +1224,19 @@ mod tests {
     #[test]
     fn stopped_engine_remains_in_inventory_with_controls() {
         let mut rows = Vec::new();
-        apply_engine_state(&mut rows, "docker-runtime", docker_runtime_id, "Docker", Some(false));
+        apply_engine_state(
+            &mut rows,
+            "docker-runtime",
+            docker_runtime_id,
+            "Docker",
+            Some(false),
+        );
         let metrics = rows.pop().unwrap().readings(1., 1.);
         assert_eq!(metrics[0].value, Some(0.));
-        assert_eq!(metrics[1].key, format!("workload.docker.{}.control", docker_runtime_id()));
+        assert_eq!(
+            metrics[1].key,
+            format!("workload.docker.{}.control", docker_runtime_id())
+        );
     }
 
     #[test]
