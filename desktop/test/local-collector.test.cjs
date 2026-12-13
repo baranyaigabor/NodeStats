@@ -57,7 +57,7 @@ test('local collector supports 10ms–60s intervals cleanly, forwards every samp
         assert.equal(collector.setIntervalMs(200), 200)
         assert.equal(collector.getIntervalMs(), 200)
 
-        const baseAt = Date.parse('2026-11-27T02:00:00.000Z')
+        const baseAt = Math.floor(Date.now() / 1000) * 1000 - 2000
         for (let i = 0; i < 6; i++) {
             const at = new Date(baseAt + i * 200).toISOString()
             const sample = {
@@ -70,8 +70,13 @@ test('local collector supports 10ms–60s intervals cleanly, forwards every samp
 
         assert.equal(forwarded.length, 6)
         assert.equal(collector.snapshot().sample.metrics[0].value, 15)
-        const history = collector.series(baseAt - 1000, baseAt + 2000, ['cpu.usage'], true)
+        const [history, narrow] = await Promise.all([
+            collector.series(baseAt - 1000, baseAt + 2000, ['cpu.usage'], true),
+            collector.series(baseAt, baseAt + 500, ['cpu.usage'], false),
+        ])
         assert.equal(history.series['cpu.usage'].length, 2)
+        assert.equal(narrow.series['cpu.usage'].length, 1)
+        assert.equal(narrow.series['cpu.usage'][0].value, 10)
 
         collector.setEnabled(false)
         await new Promise((resolve) => setTimeout(resolve, 25))

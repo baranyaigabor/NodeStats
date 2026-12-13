@@ -5,6 +5,7 @@ const { mkdirSync } = require('node:fs')
 const os = require('node:os')
 const { join } = require('node:path')
 const { createInterface } = require('node:readline')
+const { Worker } = require('node:worker_threads')
 const { openLocalHistory } = require('./local-history.cjs')
 
 const emptyTasks = { available: false, processes: [], job: null }
@@ -19,7 +20,7 @@ function clampIntervalMs(value) {
 }
 
 function createLocalCollector({ executable, stateDirectory, forward, server, spawnProcess = spawn }) {
-    let child, history, historyError
+    let child, history, historyPath, historyError, historyWorker
     let enabled = false
     let intervalMs = defaultIntervalMs
     let lastHistoryWriteAt = 0
@@ -34,10 +35,50 @@ function createLocalCollector({ executable, stateDirectory, forward, server, spa
         if (!history) {
             const path = stateDirectory()
             mkdirSync(path, { recursive: true, mode: 0o700 })
-            history = openLocalHistory(join(path, 'local-history.sqlite'))
+            historyPath = join(path, 'local-history.sqlite')
+            history = openLocalHistory(historyPath)
             if (!sample.at) sample = history.latest() ?? sample
         }
         return history
+    }
+
+    let historyRequestId = 0
+    const historyReads = new Map()
+
+    function startHistoryWorker() {
+        const worker = new Worker(join(__dirname, 'local-history-worker.cjs'), { workerData: historyPath })
+        historyWorker = worker
+        const fail = (error) => {
+            if (worker !== historyWorker) return
+            historyWorker = undefined
+            for (const { reject } of historyReads.values()) reject(error)
+            historyReads.clear()
+        }
+        worker.on('error', fail)
+        worker.on('exit', () => fail(new Error('Local history reader stopped.')))
+        worker.on('message', ({ id, result, error }) => {
+            const read = historyReads.get(id)
+            if (!read) return
+            historyReads.delete(id)
+            if (error) read.reject(new Error(error))
+            else read.resolve(result)
+        })
+        return worker
+    }
+
+    async function readSeries(start, end, keys, relative) {
+        storage()
+        const worker = historyWorker ?? startHistoryWorker()
+        const id = ++historyRequestId
+        return new Promise((resolve, reject) => {
+            historyReads.set(id, { resolve, reject })
+            try {
+                worker.postMessage({ id, start, end, keys, relative })
+            } catch (error) {
+                historyReads.delete(id)
+                reject(error)
+            }
+        })
     }
 
     function sendCommand(message) {
@@ -137,6 +178,7 @@ function createLocalCollector({ executable, stateDirectory, forward, server, spa
         isEnabled: () => enabled,
         close() {
             setEnabled(false)
+            if (historyWorker) void historyWorker.terminate()
             history?.close()
         },
         snapshot() {
@@ -150,7 +192,7 @@ function createLocalCollector({ executable, stateDirectory, forward, server, spa
             }
             return { node, sample, status }
         },
-        series: (start, end, keys, relative) => storage().series(start, end, keys, relative),
+        series: readSeries,
         async tasks() {
             const result = await request('processes')
             return result?.processes ? { available: true, processes: result.processes, job } : emptyTasks

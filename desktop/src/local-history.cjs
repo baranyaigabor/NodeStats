@@ -16,6 +16,63 @@ function workloadHistoryMetric(key, scope) {
     )
 }
 
+function prepareSeriesReader(db) {
+    const seriesQuery = db.prepare(`
+        WITH data AS (
+            SELECT at, reading.key AS key, reading.value AS total, 1 AS n, reading.value AS low, reading.value AS high
+            FROM samples, json_each(samples.readings) AS reading
+            WHERE at BETWEEN max(?, ?) AND ? AND reading.key IN (SELECT value FROM json_each(?))
+            UNION ALL
+            SELECT at, reading.key, reading.value ->> 0, reading.value ->> 1,
+                   reading.value ->> 2, reading.value ->> 3
+            FROM minutes, json_each(minutes.readings) AS reading
+            WHERE at >= ? AND at <= ? AND at < ? AND reading.key IN (SELECT value FROM json_each(?))
+        )
+        SELECT max(at / ? * ?, ?) AS at, key, 1.0 * sum(total) / sum(n) AS value, min(low) AS min, max(high) AS max
+        FROM data
+        GROUP BY 1, 2
+        ORDER BY 1
+    `)
+    return (start, end, keys, relative) => {
+        const now = Date.now()
+        const rawBoundary = Math.floor((now - day) / minute) * minute
+        const seconds = (end - start) / 1000
+        const minimum = start < rawBoundary ? 60 : 1
+        const automatic = resolutions.find((step) => step >= Math.max(minimum, seconds / 1500)) ?? 3600
+        const cadence = keys.every((key) => key.startsWith('workload.')) ? 10 : 1
+        const resolutionSeconds = Math.max(cadence, (relative && presets[Math.round(seconds)]) || automatic)
+        const bucket = resolutionSeconds * 1000
+        const series = Object.fromEntries(keys.map((key) => [key, []]))
+        const filter = JSON.stringify(keys)
+        for (const { at, key, ...reading } of seriesQuery.iterate(
+            start,
+            rawBoundary,
+            end,
+            filter,
+            Math.max(start, now - 30 * day),
+            end,
+            rawBoundary,
+            filter,
+            bucket,
+            bucket,
+            start,
+        )) {
+            series[key].push({ at: new Date(at).toISOString(), ...reading })
+        }
+        return {
+            from: new Date(start).toISOString(),
+            to: new Date(end).toISOString(),
+            resolutionSeconds,
+            series,
+        }
+    }
+}
+
+function openLocalHistoryReader(path) {
+    const db = new DatabaseSync(path, { readOnly: true })
+    return { series: prepareSeriesReader(db), close: () => db.close() }
+}
+
 function openLocalHistory(path) {
     const db = new DatabaseSync(path)
     db.exec(`
@@ -41,22 +98,7 @@ function openLocalHistory(path) {
     `)
     const trimSamples = db.prepare('DELETE FROM samples WHERE at < ?')
     const trimMinutes = db.prepare('DELETE FROM minutes WHERE at < ?')
-    const seriesQuery = db.prepare(`
-        WITH data AS (
-            SELECT at, reading.key AS key, reading.value AS total, 1 AS n, reading.value AS low, reading.value AS high
-            FROM samples, json_each(samples.readings) AS reading
-            WHERE at BETWEEN max(?, ?) AND ? AND reading.key IN (SELECT value FROM json_each(?))
-            UNION ALL
-            SELECT at, reading.key, reading.value ->> 0, reading.value ->> 1,
-                   reading.value ->> 2, reading.value ->> 3
-            FROM minutes, json_each(minutes.readings) AS reading
-            WHERE at >= ? AND at <= ? AND at < ? AND reading.key IN (SELECT value FROM json_each(?))
-        )
-        SELECT max(at / ? * ?, ?) AS at, key, 1.0 * sum(total) / sum(n) AS value, min(low) AS min, max(high) AS max
-        FROM data
-        GROUP BY 1, 2
-        ORDER BY 1
-    `)
+    const series = prepareSeriesReader(db)
     let rolledThrough = (db.prepare('SELECT max(at) AS at FROM minutes').get().at ?? -minute) + minute
     let workloadSlot = Math.floor((db.prepare('SELECT max(at) AS at FROM samples').get().at ?? -10_000) / 10_000)
 
@@ -86,41 +128,9 @@ function openLocalHistory(path) {
             trimSamples.run(current - day)
             trimMinutes.run(current - 30 * day)
         },
-        series(start, end, keys, relative) {
-            const now = Date.now()
-            const rawBoundary = Math.floor((now - day) / minute) * minute
-            const seconds = (end - start) / 1000
-            const minimum = start < rawBoundary ? 60 : 1
-            const automatic = resolutions.find((step) => step >= Math.max(minimum, seconds / 1500)) ?? 3600
-            const cadence = keys.every((key) => key.startsWith('workload.')) ? 10 : 1
-            const resolutionSeconds = Math.max(cadence, (relative && presets[Math.round(seconds)]) || automatic)
-            const bucket = resolutionSeconds * 1000
-            const series = Object.fromEntries(keys.map((key) => [key, []]))
-            const filter = JSON.stringify(keys)
-            for (const { at, key, ...reading } of seriesQuery.iterate(
-                start,
-                rawBoundary,
-                end,
-                filter,
-                Math.max(start, now - 30 * day),
-                end,
-                rawBoundary,
-                filter,
-                bucket,
-                bucket,
-                start,
-            )) {
-                series[key].push({ at: new Date(at).toISOString(), ...reading })
-            }
-            return {
-                from: new Date(start).toISOString(),
-                to: new Date(end).toISOString(),
-                resolutionSeconds,
-                series,
-            }
-        },
+        series,
         close: () => db.close(),
     }
 }
 
-module.exports = { openLocalHistory }
+module.exports = { openLocalHistory, openLocalHistoryReader }
