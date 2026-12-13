@@ -16,7 +16,7 @@ import {
 } from 'react-icons/lu'
 import MetricIcon from '@/components/monitor/MetricIcon'
 import { workspaceHref } from '@/lib/auth-redirect'
-import { siteName, siteUrl } from '@/lib/constants'
+import { siteName } from '@/lib/constants'
 import { useSession } from '@/lib/use-session'
 import BentoShowcase from './BentoShowcase'
 import InstallFlow from './InstallFlow'
@@ -73,18 +73,17 @@ function StatCounter({
     suffix,
     label,
     detail,
-    start,
 }: {
     target: number
     suffix: string
     label: string
     detail: string
-    start: boolean
 }) {
-    const value = useCountUp(target, start, 1300)
+    const [numberRef, numberInView] = useInView<HTMLDivElement>(0.5)
+    const value = useCountUp(target, numberInView, 1300)
     return (
         <div className='lp-stat-box'>
-            <div className='lp-stat-num'>
+            <div className='lp-stat-num' ref={numberRef}>
                 {Math.round(value)}
                 <span>{suffix}</span>
             </div>
@@ -132,7 +131,6 @@ const platformCards = [
 export default function Landing() {
     const rootRef = useRef<HTMLDivElement>(null)
     const ctaRef = usePointerVars<HTMLElement>()
-    const [statsRef, statsInView] = useInView<HTMLDivElement>(0.25)
     const [progress, setProgress] = useState(0)
     const tick = useTicker(1350)
     const { data: session, isPending } = useSession()
@@ -160,13 +158,6 @@ export default function Landing() {
 
     const signedIn = !isPending && Boolean(session?.user)
     const userWorkspace = workspaceHref(session?.user.id)
-    const hostLabel = (() => {
-        try {
-            return new URL(siteUrl).host
-        } catch {
-            return 'nodestats.hu'
-        }
-    })()
 
     return (
         <div ref={rootRef} className='lp-root'>
@@ -319,35 +310,31 @@ export default function Landing() {
                 <InstallFlow tick={tick} />
 
                 {/* Architecture Count-Up Numbers */}
-                <section className='lp-section lp-stats-section' ref={statsRef}>
+                <section className='lp-section lp-stats-section'>
                     <div className='lp-stats-grid' data-reveal=''>
                         <StatCounter
                             target={2}
                             suffix='s'
                             label='Live sample cadence'
                             detail='Crisp sub-minute spikes without agent bloat'
-                            start={statsInView}
                         />
                         <StatCounter
                             target={24}
                             suffix='h'
                             label='Full-resolution buffer'
                             detail='Every raw 2-second reading kept searchable'
-                            start={statsInView}
                         />
                         <StatCounter
                             target={30}
                             suffix='d'
                             label='Minute peak history'
                             detail='Long-range averages and peaks for every sensor'
-                            start={statsInView}
                         />
                         <StatCounter
                             target={8}
                             suffix=''
                             label='Hardware sensor domains'
                             detail='CPU, GPU, RAM, Power, Temp, Storage, Net, System'
-                            start={statsInView}
                         />
                     </div>
                 </section>
@@ -429,40 +416,14 @@ export default function Landing() {
             </main>
 
             <footer className='lp-footer'>
-                <div className='lp-footer-inner'>
-                    <div className='lp-footer-brand'>
-                        <Link href='/' className='wordmark lp-wordmark'>
-                            <BrandMark size={26} />
-                            <span>{siteName}</span>
-                        </Link>
-                        <p>Live hardware monitoring for your machines, desktop HUD, and containerized workloads.</p>
-                    </div>
-                    <nav className='lp-footer-nav' aria-label='Footer navigation'>
-                        <a href='#features'>Features</a>
-                        <a href='#setup'>Setup</a>
-                        <a href='#platforms'>Platforms</a>
-                        {signedIn ? (
-                            <>
-                                <Link href={userWorkspace}>Workspace</Link>
-                                <Link href='/downloads'>Downloads</Link>
-                                <Link href='/profile'>Profile</Link>
-                            </>
-                        ) : (
-                            <>
-                                <Link href='/login'>Log in</Link>
-                                <Link href='/register'>Register</Link>
-                            </>
-                        )}
-                    </nav>
-                </div>
                 <div className='lp-footer-bottom'>
                     <span>
                         © {new Date().getFullYear()} {siteName}
                     </span>
-                    <span className='lp-footer-host'>
+                    <a className='lp-footer-host' href='http://nodestats.hu'>
                         <i className='status-dot online lp-dot-pulse' aria-hidden='true' />
-                        {hostLabel}
-                    </span>
+                        nodestats.hu
+                    </a>
                 </div>
             </footer>
         </div>
