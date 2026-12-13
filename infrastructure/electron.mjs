@@ -7,6 +7,8 @@ import sharp from 'sharp'
 import { pnpmCommand } from './process.mjs'
 import { loadEnvironment } from './config.mjs'
 import { buildNative, nativeBuildSettings } from './native-build.mjs'
+import { stagePresentMon } from './electron-presentmon.mjs'
+import { stageSmartmontools } from './smartmontools.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const desktop = resolve(root, 'desktop')
@@ -112,8 +114,11 @@ export async function prepareElectron(source, development = false) {
     await Promise.all([
         buildNative(desktopBuildSource(source, development), { development, desktop: true }),
         ...binaries.map((binary) => cargoBuild(cargo, binary)),
+        stageSmartmontools(resolve(generated, 'smartmontools'), source),
+        ...(process.platform === 'win32' ? [stagePresentMon(collector)] : []),
     ])
     cpSync(resolve(root, 'shared/dist/workspace-panel.cjs'), resolve(generated, 'workspace-panel.cjs'))
+    cpSync(resolve(root, 'shared/dist/prometheus-alerts.cjs'), resolve(generated, 'prometheus-alerts.cjs'))
     for (const { crate, filename } of binaries)
         cpSync(resolve(root, crate, 'target/release', filename), resolve(collector, filename))
     const renderer = resolve(desktop, 'renderer')

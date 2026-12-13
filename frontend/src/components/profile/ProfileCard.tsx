@@ -6,7 +6,7 @@ import { useState, type SubmitEvent } from 'react'
 import { LuArrowLeft, LuCheck, LuLogOut, LuMail } from 'react-icons/lu'
 import { toast } from 'sonner'
 
-import Turnstile, { turnstileEnabled } from '@/components/Turnstile'
+import Turnstile, { turnstileSiteKey } from '@/components/Turnstile'
 import { WebAppSection } from '@/components/desktop/ExternalLinks'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -23,6 +23,7 @@ export default function ProfileCard() {
     const { data, refetch } = useSession()
     const router = useRouter()
     const publicConfig = usePublicConfig()
+    const siteKey = turnstileSiteKey(publicConfig)
     const [busy, setBusy] = useState<'name' | 'reset' | 'logout' | null>(null)
     const [resetState, setResetState] = useState<{ sent: boolean; message: string } | null>(null)
     const [captchaResponse, setCaptchaResponse] = useState<string | null>(null)
@@ -49,7 +50,7 @@ export default function ProfileCard() {
     async function sendResetLink(event: SubmitEvent<HTMLFormElement>) {
         event.preventDefault()
         if (!user || !resetAvailable || busy || resetState?.sent) return
-        if (turnstileEnabled && !captchaResponse) {
+        if (siteKey && !captchaResponse) {
             setResetState({ sent: false, message: 'Complete the security check before sending a reset link.' })
             return
         }
@@ -64,7 +65,7 @@ export default function ProfileCard() {
                 sent: false,
                 message: apiErrorMessage(error, 'Could not send a reset link. Please try again.'),
             })
-            if (turnstileEnabled) {
+            if (siteKey) {
                 setCaptchaResponse(null)
                 setCaptchaResetSignal((value) => value + 1)
             }
@@ -154,9 +155,13 @@ export default function ProfileCard() {
                                 : 'We’ll send a reset link to your account email.'}
                         </p>
                     </div>
-                    {!(isNative && !isDesktop) && turnstileEnabled && resetAvailable && !resetState?.sent && (
+                    {!(isNative && !isDesktop) && siteKey && resetAvailable && !resetState?.sent && (
                         <div>
-                            <Turnstile onTokenChange={setCaptchaResponse} resetSignal={captchaResetSignal} />
+                            <Turnstile
+                                siteKey={siteKey}
+                                onTokenChange={setCaptchaResponse}
+                                resetSignal={captchaResetSignal}
+                            />
                         </div>
                     )}
                     {isNative && !isDesktop && resetAvailable ? (

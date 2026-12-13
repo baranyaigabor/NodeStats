@@ -99,7 +99,6 @@ export default function BentoShowcase({ tick }: { tick: number }) {
             </div>
 
             <div className='lp-bento'>
-                {/* Card 1: Desktop App & Performance Monitor HUD */}
                 <SpotlightCard className='lp-card-wide' delay={40}>
                     <div className='lp-card-head'>
                         <span className='lp-badge-icon' style={{ color: accents.gpu }}>
@@ -176,8 +175,159 @@ export default function BentoShowcase({ tick }: { tick: number }) {
                     </div>
                 </SpotlightCard>
 
-                {/* Card 2: Docker & Kubernetes Workloads */}
                 <SpotlightCard delay={110}>
+                    <div className='lp-card-head'>
+                        <span className='lp-badge-icon' style={{ color: accents.storage }}>
+                            <LuCpu aria-hidden='true' />
+                        </span>
+                        <div>
+                            <h3>Remote Task Manager</h3>
+                            <p>
+                                See top processes sorted by CPU or memory from anywhere, and opt in to force-quit
+                                runaway jobs with a single confirmation.
+                            </p>
+                        </div>
+                    </div>
+
+                    <div className='lp-proc-table'>
+                        {processList.map((proc, idx) => {
+                            const liveCpu = proc.highlight
+                                ? proc.cpu
+                                : Math.max(2, Math.round(proc.cpu + (((tick * 3 + idx * 5) % 9) - 4)))
+                            return (
+                                <div key={proc.name} className={`lp-proc-row ${proc.highlight ? 'is-agent' : ''}`}>
+                                    <span className='lp-proc-name'>
+                                        {proc.name}
+                                        <small>#{proc.pid}</small>
+                                    </span>
+                                    <div className='lp-proc-bar'>
+                                        <em
+                                            style={{
+                                                width: `${Math.min(100, Math.max(4, liveCpu))}%`,
+                                                background: proc.highlight ? accents.storage : accents.cpu,
+                                            }}
+                                        />
+                                    </div>
+                                    <span className='lp-proc-val'>{liveCpu}%</span>
+                                    <span className='lp-proc-mem'>{proc.mem}</span>
+                                </div>
+                            )
+                        })}
+                    </div>
+                </SpotlightCard>
+
+                <SpotlightCard delay={160}>
+                    <div className='lp-card-head'>
+                        <span className='lp-badge-icon' style={{ color: accents.temperature }}>
+                            <LuBell aria-hidden='true' />
+                        </span>
+                        <div>
+                            <h3>Offline &amp; overload alerts</h3>
+                            <p>
+                                Get native desktop alerts for offline hosts and sustained overload. You can also send
+                                copies to Discord, Telegram, Slack or email.
+                            </p>
+                        </div>
+                    </div>
+
+                    <div className='lp-alert-stack'>
+                        {alertItems.map((alert, idx) => (
+                            <div
+                                key={alert.id}
+                                className={`lp-alert-item tone-${alert.tone} ${idx === activeAlertIndex ? 'is-highlighted' : ''}`}
+                            >
+                                <span className='lp-alert-icon' aria-hidden='true'>
+                                    {alert.tone === 'warn' ? (
+                                        <LuFlame />
+                                    ) : alert.tone === 'ok' ? (
+                                        <LuShieldCheck />
+                                    ) : (
+                                        <LuBell />
+                                    )}
+                                </span>
+                                <div>
+                                    <strong>
+                                        {alert.node} · {alert.title}
+                                    </strong>
+                                    <small>{alert.meta}</small>
+                                </div>
+                                <LuChevronRight className='lp-alert-arrow' aria-hidden='true' />
+                            </div>
+                        ))}
+                    </div>
+                </SpotlightCard>
+
+                <SpotlightCard className='lp-card-wide' delay={210}>
+                    <div className='lp-card-head'>
+                        <span className='lp-badge-icon' style={{ color: accents.cpu }}>
+                            <LuTimer aria-hidden='true' />
+                        </span>
+                        <div>
+                            <h3>30-day history &amp; peak zoom</h3>
+                            <p>
+                                Every 2-second sample is kept for 24 hours, with minute averages and peaks retained for
+                                30 days. Drag across any chart to zoom in.
+                            </p>
+                        </div>
+                    </div>
+
+                    <div className='lp-zoom-demo'>
+                        <LiveChart
+                            series={zoomSeries}
+                            colors={[accents.cpu, accents.memory]}
+                            tick={tick}
+                            height={110}
+                            grid={false}
+                        />
+                        <div className='lp-zoom-window' aria-hidden='true'>
+                            <span>14:12 — 14:18</span>
+                        </div>
+                    </div>
+                    <div className='lp-mini-legend'>
+                        <span>
+                            <i style={{ background: accents.cpu }} /> 2s raw (24h)
+                        </span>
+                        <span>
+                            <i style={{ background: accents.memory }} /> 1m peaks (30d)
+                        </span>
+                    </div>
+                </SpotlightCard>
+
+                <SpotlightCard className='lp-card-wide' delay={260}>
+                    <div className='lp-card-head'>
+                        <span className='lp-badge-icon' style={{ color: accents.power }}>
+                            <MetricIcon group='system' compact />
+                        </span>
+                        <div>
+                            <h3>Tiny Rust agent, private account</h3>
+                            <p>
+                                One lightweight native binary reads OS sensors directly, pairs via a short approval
+                                code, and streams only to your private workspace.
+                            </p>
+                        </div>
+                    </div>
+
+                    <div className='lp-footprint-grid'>
+                        <div className='lp-footprint-pill'>
+                            <small>Agent RAM</small>
+                            <b>&lt; 10 MB</b>
+                        </div>
+                        <div className='lp-footprint-pill'>
+                            <small>CPU overhead</small>
+                            <b>0.2%</b>
+                        </div>
+                        <div className='lp-footprint-pill'>
+                            <small>Auth model</small>
+                            <b>Per-node key</b>
+                        </div>
+                        <div className='lp-footprint-pill'>
+                            <small>Grouping</small>
+                            <b>Drag folders</b>
+                        </div>
+                    </div>
+                </SpotlightCard>
+
+                <SpotlightCard delay={310}>
                     <div className='lp-card-head'>
                         <span className='lp-badge-icon' style={{ color: accents.network }}>
                             <LuLayers aria-hidden='true' />
@@ -223,162 +373,6 @@ export default function BentoShowcase({ tick }: { tick: number }) {
                                 </div>
                             )
                         })}
-                    </div>
-                </SpotlightCard>
-
-                {/* Card 3: 30-Day History & Drag-to-Zoom */}
-                <SpotlightCard delay={160}>
-                    <div className='lp-card-head'>
-                        <span className='lp-badge-icon' style={{ color: accents.cpu }}>
-                            <LuTimer aria-hidden='true' />
-                        </span>
-                        <div>
-                            <h3>30-day history &amp; peak zoom</h3>
-                            <p>
-                                Every 2-second sample is kept for 24 hours, with minute averages and peaks retained for
-                                30 days. Drag across any chart to zoom in.
-                            </p>
-                        </div>
-                    </div>
-
-                    <div className='lp-zoom-demo'>
-                        <LiveChart
-                            series={zoomSeries}
-                            colors={[accents.cpu, accents.memory]}
-                            tick={tick}
-                            height={110}
-                            grid={false}
-                        />
-                        <div className='lp-zoom-window' aria-hidden='true'>
-                            <span>14:12 — 14:18</span>
-                        </div>
-                    </div>
-                    <div className='lp-mini-legend'>
-                        <span>
-                            <i style={{ background: accents.cpu }} /> 2s raw (24h)
-                        </span>
-                        <span>
-                            <i style={{ background: accents.memory }} /> 1m peaks (30d)
-                        </span>
-                    </div>
-                </SpotlightCard>
-
-                {/* Card 4: Proactive Alerts */}
-                <SpotlightCard delay={210}>
-                    <div className='lp-card-head'>
-                        <span className='lp-badge-icon' style={{ color: accents.temperature }}>
-                            <LuBell aria-hidden='true' />
-                        </span>
-                        <div>
-                            <h3>Offline &amp; overload alerts</h3>
-                            <p>
-                                Native OS notifications and browser alerts fire the moment a machine drops off or
-                                crosses your custom utilization threshold.
-                            </p>
-                        </div>
-                    </div>
-
-                    <div className='lp-alert-stack'>
-                        {alertItems.map((alert, idx) => (
-                            <div
-                                key={alert.id}
-                                className={`lp-alert-item tone-${alert.tone} ${idx === activeAlertIndex ? 'is-highlighted' : ''}`}
-                            >
-                                <span className='lp-alert-icon' aria-hidden='true'>
-                                    {alert.tone === 'warn' ? (
-                                        <LuFlame />
-                                    ) : alert.tone === 'ok' ? (
-                                        <LuShieldCheck />
-                                    ) : (
-                                        <LuBell />
-                                    )}
-                                </span>
-                                <div>
-                                    <strong>
-                                        {alert.node} · {alert.title}
-                                    </strong>
-                                    <small>{alert.meta}</small>
-                                </div>
-                                <LuChevronRight className='lp-alert-arrow' aria-hidden='true' />
-                            </div>
-                        ))}
-                    </div>
-                </SpotlightCard>
-
-                {/* Card 5: Remote Task Manager */}
-                <SpotlightCard delay={260}>
-                    <div className='lp-card-head'>
-                        <span className='lp-badge-icon' style={{ color: accents.storage }}>
-                            <LuCpu aria-hidden='true' />
-                        </span>
-                        <div>
-                            <h3>Remote Task Manager</h3>
-                            <p>
-                                See top processes sorted by CPU or memory from anywhere, and opt in to force-quit
-                                runaway jobs with a single confirmation.
-                            </p>
-                        </div>
-                    </div>
-
-                    <div className='lp-proc-table'>
-                        {processList.map((proc, idx) => {
-                            const liveCpu = proc.highlight
-                                ? proc.cpu
-                                : Math.max(2, Math.round(proc.cpu + (((tick * 3 + idx * 5) % 9) - 4)))
-                            return (
-                                <div key={proc.name} className={`lp-proc-row ${proc.highlight ? 'is-agent' : ''}`}>
-                                    <span className='lp-proc-name'>
-                                        {proc.name}
-                                        <small>#{proc.pid}</small>
-                                    </span>
-                                    <div className='lp-proc-bar'>
-                                        <em
-                                            style={{
-                                                width: `${Math.min(100, Math.max(4, liveCpu))}%`,
-                                                background: proc.highlight ? accents.storage : accents.cpu,
-                                            }}
-                                        />
-                                    </div>
-                                    <span className='lp-proc-val'>{liveCpu}%</span>
-                                    <span className='lp-proc-mem'>{proc.mem}</span>
-                                </div>
-                            )
-                        })}
-                    </div>
-                </SpotlightCard>
-
-                {/* Card 6: Built in Rust, Private by Default */}
-                <SpotlightCard delay={310}>
-                    <div className='lp-card-head'>
-                        <span className='lp-badge-icon' style={{ color: accents.power }}>
-                            <MetricIcon group='system' compact />
-                        </span>
-                        <div>
-                            <h3>Tiny Rust agent, private account</h3>
-                            <p>
-                                One lightweight native binary reads OS sensors directly, pairs via a short approval
-                                code, and streams only to your private workspace.
-                            </p>
-                        </div>
-                    </div>
-
-                    <div className='lp-footprint-grid'>
-                        <div className='lp-footprint-pill'>
-                            <small>Agent RAM</small>
-                            <b>&lt; 10 MB</b>
-                        </div>
-                        <div className='lp-footprint-pill'>
-                            <small>CPU overhead</small>
-                            <b>0.2%</b>
-                        </div>
-                        <div className='lp-footprint-pill'>
-                            <small>Auth model</small>
-                            <b>Per-node key</b>
-                        </div>
-                        <div className='lp-footprint-pill'>
-                            <small>Grouping</small>
-                            <b>Drag folders</b>
-                        </div>
                     </div>
                 </SpotlightCard>
             </div>

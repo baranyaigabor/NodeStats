@@ -27,10 +27,9 @@ import { workspaceHref } from '@/lib/auth-redirect'
 import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
 import { NumberStepper } from '@/components/ui/number-stepper'
-import { toast } from 'sonner'
-import { OpenSourceSection, WebAppSection } from './ExternalLinks'
+import { ExternalLinksSection } from './ExternalLinks'
 import { AlertSettings } from './AlertSettings'
-import { testWebAlert } from './web-alerts'
+import { NotificationChannels } from './NotificationChannels'
 
 function SettingsBackLink() {
     const from = useSearchParams().get('from')
@@ -48,15 +47,14 @@ function SettingsBackLink() {
 }
 
 export default function DesktopSettings() {
-    const { data } = useSession()
+    const { data, isPending } = useSession()
     const user = data?.user.id
     const preferences = useDesktopPreferences(user)
     const collectorPaused = useLocalCollectionPaused(user)
     const reporting = useCollectorStatus(user)
     const [available, setAvailable] = useState(false)
-    const [nodes, setNodes] = useState<Tree['nodes']>([])
+    const [nodeInventory, setNodeInventory] = useState<{ account: string; nodes?: Tree['nodes']; failed?: boolean }>()
     const [localHost, setLocalHost] = useState<LocalSnapshot['node']>()
-    const [error, setError] = useState('')
     const [shortcutUnavailable, setShortcutUnavailable] = useState(false)
     const { shortcut } = preferences
 
@@ -96,22 +94,52 @@ export default function DesktopSettings() {
     useEffect(() => {
         if (!user) return
         const controller = new AbortController()
-        void monitor<Tree>('/tree', 'GET', undefined, controller.signal)
-            .then(({ nodes }) => {
-                if (!controller.signal.aborted) setNodes(nodes)
-            })
-            .catch(() => {
-                if (!controller.signal.aborted) setError('Could not load nodes. Reopen settings to retry.')
-            })
-        return () => controller.abort()
+        const { signal } = controller
+        let refresh: ReturnType<typeof setTimeout>
+
+        async function readNodes(account: string) {
+            try {
+                const { nodes } = await monitor<Tree>('/tree', 'GET', undefined, signal)
+                if (!signal.aborted) setNodeInventory({ account, nodes })
+            } catch {
+                if (!signal.aborted)
+                    setNodeInventory((previous) => ({
+                        account,
+                        nodes: previous?.account === account ? previous.nodes : undefined,
+                        failed: true,
+                    }))
+            } finally {
+                if (!signal.aborted) {
+                    refresh = setTimeout(() => void readNodes(account), 15_000)
+                }
+            }
+        }
+
+        void readNodes(user)
+        return () => {
+            controller.abort()
+            clearTimeout(refresh)
+        }
     }, [user])
 
+    const inventory = nodeInventory?.account === user ? nodeInventory : undefined
+    const nodes = inventory?.nodes ?? []
     const dedupedNodes = deduplicateMonitorNodes(nodes, reporting?.nodeId)
     const isLocalHostNode = (node: Tree['nodes'][number]) =>
         isDesktop && (node.id === reporting?.nodeId || (localHost ? sameMonitorHost(node, localHost) : false))
     const remoteNodes = dedupedNodes.filter((node) => !isLocalHostNode(node))
-    const selectableNodes = isDesktop
-        ? [{ id: localNodeId, name: `${localHost?.name || 'This machine'} (This machine)` }, ...remoteNodes]
+    const localNode = { id: localNodeId, name: localHost?.name ? `${localHost.name} (This machine)` : 'This machine' }
+    const selectableNodes = isDesktop ? [localNode, ...remoteNodes] : remoteNodes
+    const deliveryNodes = isDesktop
+        ? [
+              {
+                  ...localNode,
+                  aliases: [reporting?.nodeId, ...nodes.filter(isLocalHostNode).map(({ id }) => id)].filter(
+                      (id): id is string => !!id,
+                  ),
+              },
+              ...remoteNodes,
+          ]
         : remoteNodes
     const featuredValue = remoteNodes.some((node) => node.id === preferences.pinnedNode) ? preferences.pinnedNode : ''
 
@@ -279,9 +307,9 @@ export default function DesktopSettings() {
                                 The system could not register this shortcut.
                             </p>
                         )}
-                        {user && error && (
-                            <p role='alert' className='text-sm'>
-                                {error}
+                        {inventory?.failed && (
+                            <p role='status' className='text-sm text-muted-foreground'>
+                                Could not refresh the workspace’s nodes. Retrying…
                             </p>
                         )}
                     </fieldset>
@@ -304,83 +332,95 @@ export default function DesktopSettings() {
                             />
                         </div>
                     </fieldset>
-                    <fieldset className='grid gap-3 rounded-xl border border-border p-5'>
+                    <fieldset
+                        id='notifications'
+                        className='grid scroll-mt-20 gap-4 rounded-xl border border-border p-5'
+                    >
                         <legend className='px-2 font-semibold'>Notifications</legend>
-                        {!isDesktop && (
-                            <p className='text-sm text-muted-foreground'>
-                                Use the test notification to allow system alerts. NodeStats shows alerts in this tab if
-                                system notifications are unavailable.
+                        {isPending ? (
+                            <p role='status' className='text-sm text-muted-foreground'>
+                                Checking sign-in status…
                             </p>
+                        ) : user ? (
+                            <>
+                                <NotificationChannels
+                                    key={user}
+                                    user={user}
+                                    email={data?.user.email}
+                                    nodes={deliveryNodes}
+                                    loadingNodes={!inventory?.nodes && !inventory?.failed}
+                                />
+                                <section
+                                    aria-labelledby='alert-rules'
+                                    className='grid gap-3 border-t border-border pt-4'
+                                >
+                                    <h2 id='alert-rules' className='font-semibold'>
+                                        Alert rules
+                                    </h2>
+                                    <label className='flex items-center gap-2 text-sm'>
+                                        <input
+                                            className='accent-primary'
+                                            type='checkbox'
+                                            checked={preferences.alerts.offline}
+                                            onChange={(event) =>
+                                                saveDesktopPreferences(user, {
+                                                    ...preferences,
+                                                    alerts: { ...preferences.alerts, offline: event.target.checked },
+                                                })
+                                            }
+                                        />
+                                        A node goes offline
+                                    </label>
+                                    {(
+                                        [
+                                            ['cpu', 'CPU usage'],
+                                            ['gpu', 'GPU usage'],
+                                            ['memory', 'RAM usage'],
+                                        ] as const
+                                    ).map(([key, label]) => (
+                                        <label key={key} className='flex items-center gap-2 text-sm'>
+                                            <input
+                                                className='accent-primary'
+                                                type='checkbox'
+                                                checked={preferences.alerts[key]}
+                                                onChange={(event) =>
+                                                    saveDesktopPreferences(user, {
+                                                        ...preferences,
+                                                        alerts: { ...preferences.alerts, [key]: event.target.checked },
+                                                    })
+                                                }
+                                            />
+                                            {label}
+                                        </label>
+                                    ))}
+                                    <NumberStepper
+                                        label='Overload threshold'
+                                        value={preferences.alerts.threshold}
+                                        min={50}
+                                        max={100}
+                                        step={1}
+                                        suffix='%'
+                                        disabled={
+                                            !preferences.alerts.cpu &&
+                                            !preferences.alerts.gpu &&
+                                            !preferences.alerts.memory
+                                        }
+                                        onChange={(threshold) =>
+                                            saveDesktopPreferences(user, {
+                                                ...preferences,
+                                                alerts: { ...preferences.alerts, threshold },
+                                            })
+                                        }
+                                    />
+                                    <AlertSettings
+                                        rules={preferences.alerts}
+                                        save={(alerts) => saveDesktopPreferences(user, { ...preferences, alerts })}
+                                    />
+                                </section>
+                            </>
+                        ) : (
+                            <p className='text-sm text-muted-foreground'>Log in to use this feature</p>
                         )}
-                        <label className='flex items-center gap-2 text-sm'>
-                            <input
-                                className='accent-primary'
-                                type='checkbox'
-                                checked={preferences.alerts.offline}
-                                onChange={(event) =>
-                                    saveDesktopPreferences(user, {
-                                        ...preferences,
-                                        alerts: { ...preferences.alerts, offline: event.target.checked },
-                                    })
-                                }
-                            />
-                            A node goes offline
-                        </label>
-                        <label className='flex items-center gap-2 text-sm'>
-                            <input
-                                className='accent-primary'
-                                type='checkbox'
-                                checked={preferences.alerts.overload}
-                                onChange={(event) =>
-                                    saveDesktopPreferences(user, {
-                                        ...preferences,
-                                        alerts: { ...preferences.alerts, overload: event.target.checked },
-                                    })
-                                }
-                            />
-                            CPU, GPU or RAM stays at or above the overload threshold
-                        </label>
-                        <NumberStepper
-                            label='Overload threshold'
-                            value={preferences.alerts.threshold}
-                            min={50}
-                            max={100}
-                            step={1}
-                            suffix='%'
-                            disabled={!preferences.alerts.overload}
-                            onChange={(threshold) =>
-                                saveDesktopPreferences(user, {
-                                    ...preferences,
-                                    alerts: { ...preferences.alerts, threshold },
-                                })
-                            }
-                        />
-                        <AlertSettings
-                            user={user}
-                            rules={preferences.alerts}
-                            nodes={selectableNodes}
-                            save={(alerts) => saveDesktopPreferences(user, { ...preferences, alerts })}
-                        />
-                        <Button
-                            className='w-fit'
-                            type='button'
-                            variant='outline'
-                            onClick={() => {
-                                if (!isDesktop) {
-                                    void testWebAlert()
-                                    return
-                                }
-                                void desktopPlatform()
-                                    ?.testNotification()
-                                    .then((supported) => {
-                                        if (!supported)
-                                            toast.error('Desktop notifications are unavailable on this system.')
-                                    })
-                                    .catch(() => toast.error('Could not request a desktop notification.'))
-                            }}
-                        >
-                            Send test notification
-                        </Button>
                     </fieldset>
                 </>
             )}
@@ -437,8 +477,7 @@ export default function DesktopSettings() {
                             <span>
                                 Enable remote workload controls
                                 <small className='block text-muted-foreground'>
-                                    Let this account start, stop, restart, and read recent Docker and Kubernetes logs on
-                                    this host.
+                                    Enable Docker and Kubernetes controls for This machine and for your paired account.
                                 </small>
                             </span>
                         </label>
@@ -466,8 +505,7 @@ export default function DesktopSettings() {
                     )}
                 </section>
             )}
-            <WebAppSection signedIn={Boolean(user)} />
-            <OpenSourceSection />
+            <ExternalLinksSection signedIn={Boolean(user)} />
         </article>
     )
 }

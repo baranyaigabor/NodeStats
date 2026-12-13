@@ -35,6 +35,7 @@ const metricLabels: Record<OverlayMetric, string> = {
     temperature: 'Temperature',
     power: 'Power',
     network: 'Network',
+    displayHz: 'Display refresh rate',
 }
 const metricIcons: Record<OverlayMetric, Group> = {
     fps: 'gpu',
@@ -45,8 +46,17 @@ const metricIcons: Record<OverlayMetric, Group> = {
     temperature: 'temperature',
     power: 'power',
     network: 'network',
+    displayHz: 'gpu',
 }
 const label = (value: string) => value.charAt(0).toUpperCase() + value.slice(1).replace('-', ' ')
+const applicationLabel = (id: string, platform?: string) =>
+    (id.startsWith('wayland:') ? id.slice('wayland:'.length).split('.').at(-1) : undefined) ??
+    (platform === 'linux' ? id.split('#').at(1) : undefined) ??
+    id
+        .replace(/^class:/, '')
+        .split(/[\\/]/)
+        .at(-1) ??
+    id
 
 export default function PerformanceMonitor({
     open,
@@ -86,10 +96,15 @@ export default function PerformanceMonitor({
     const enabled = preferences.overlay.metrics.filter((metric) => overlayMetrics.includes(metric))
     const settings: OverlaySettings = { ...preferences.overlay, metrics: enabled }
     const rows = [...enabled, ...overlayMetrics.filter((metric) => !enabled.includes(metric))]
+    const selectedApp = settings.application
+    const selectedAppName = selectedApp
+        ? (applications[selectedApp] ?? applicationLabel(selectedApp, platform?.platform))
+        : undefined
 
     const [screenAccess, setScreenAccess] = useState<boolean>()
     const [asking, setAsking] = useState(false)
-    const checkAccess = open && enabled.includes('fps') && !!platform?.overlayScreenAccess
+    const checkAccess =
+        open && enabled.includes('fps') && platform?.platform === 'darwin' && !!platform.overlayScreenAccess
     useEffect(() => {
         if (!checkAccess) return
         let active = true
@@ -166,7 +181,7 @@ export default function PerformanceMonitor({
                         Shows live system stats in a floating overlay over your apps without blocking clicks.
                     </Dialog.Description>
                     <div className='mt-5 grid gap-4'>
-                        {platform?.listOverlayApplications && (
+                        {platform?.listOverlayApplications && (status?.applicationTargeting !== false || selectedApp) && (
                             <label className='grid gap-2 text-sm'>
                                 Show overlay over
                                 <select
@@ -175,9 +190,9 @@ export default function PerformanceMonitor({
                                     onChange={(event) => update({ application: event.target.value || undefined })}
                                 >
                                     <option value=''>All applications</option>
-                                    {settings.application && !applications[settings.application] && (
-                                        <option value={settings.application}>
-                                            {settings.application.split('/').pop()} (closed)
+                                    {selectedApp && !applications[selectedApp] && (
+                                        <option value={selectedApp} disabled={status?.applicationTargeting === false}>
+                                            {selectedAppName} {status?.applicationTargeting === false ? '(unavailable)' : '(closed)'}
                                         </option>
                                     )}
                                     {Object.entries(applications)
@@ -188,14 +203,24 @@ export default function PerformanceMonitor({
                                             </option>
                                         ))}
                                 </select>
-                                {settings.application && (
+                                {selectedApp && status?.applicationTargeting !== false && (
                                     <span className='text-xs text-muted-foreground'>
-                                        Switch to{' '}
-                                        {applications[settings.application] || settings.application.split('/').pop()} to
-                                        see the HUD, or choose All applications.
+                                        Switch to {selectedAppName} to see the HUD, or choose All applications.
                                     </span>
                                 )}
                             </label>
+                        )}
+                        {status?.nativeWayland && status.applicationTargeting === false && (
+                            <p className='text-xs text-muted-foreground'>
+                                {selectedApp
+                                    ? 'Choose All applications to launch the HUD on this Wayland compositor.'
+                                    : 'This Wayland compositor supports the HUD in All applications mode.'}
+                            </p>
+                        )}
+                        {status?.nativeWayland && enabled.includes('fps') && (
+                            <p className='text-xs text-muted-foreground'>
+                                FPS is available for supported XWayland apps. Native Wayland apps show a blank FPS reading.
+                            </p>
                         )}
                         {checkAccess && screenAccess !== true && (
                             <section
@@ -204,8 +229,9 @@ export default function PerformanceMonitor({
                             >
                                 <strong>Screen Recording access for FPS</strong>
                                 <span>
-                                    Allow NodeStats to measure window frames. Other metrics can already appear in the
-                                    HUD.
+                                    Allow NodeStats to estimate FPS from window frames. The overlay marks these readings
+                                    as FPS~. Hardware metrics and FPS from Metal HUD logging work without this
+                                    permission.
                                 </span>
                                 <div className='flex flex-wrap gap-2'>
                                     <Button
@@ -241,10 +267,7 @@ export default function PerformanceMonitor({
                             <ul className='overlay-metrics divide-y divide-border rounded-md border border-border'>
                                 {rows.map((metric, index) => {
                                     const active = index < enabled.length
-                                    const name =
-                                        metric === 'fps' && platform?.platform !== 'darwin'
-                                            ? 'Display refresh rate'
-                                            : metricLabels[metric]
+                                    const name = metricLabels[metric]
                                     return (
                                         <li key={metric} className='flex items-center justify-between gap-2 px-3 py-1'>
                                             <label className='flex min-h-8 grow items-center gap-2 text-sm'>
@@ -368,7 +391,7 @@ export default function PerformanceMonitor({
                                         ? 'Choose a metric to see the HUD.'
                                         : platform?.platform === 'win32'
                                           ? 'HUD running. If a game covers it, choose Borderless or Windowed in the game’s display settings.'
-                                          : platform?.platform === 'linux'
+                                          : platform?.platform === 'linux' && !status?.nativeWayland
                                             ? 'HUD running. If a fullscreen app covers it, try windowed mode.'
                                             : 'The HUD is running. Changes apply right away.'}
                                 </span>
@@ -379,7 +402,11 @@ export default function PerformanceMonitor({
                                 disabled={
                                     pending ||
                                     outdated ||
-                                    (!running && (status?.supported === false || enabled.length === 0))
+                                    (!running && (
+                                        status?.supported === false ||
+                                        enabled.length === 0 ||
+                                        (status?.applicationTargeting === false && !!selectedApp)
+                                    ))
                                 }
                                 onClick={() => void toggle()}
                             >

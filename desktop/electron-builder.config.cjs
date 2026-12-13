@@ -1,9 +1,33 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- electron-builder loads this file as CommonJS. */
 const { execFileSync } = require('node:child_process')
-const { readFileSync } = require('node:fs')
+const { readFileSync, writeFileSync } = require('node:fs')
 const { resolve } = require('node:path')
+const { checkAuthPackage } = require('./check-auth-package.cjs')
 
 const config = JSON.parse(readFileSync(resolve(__dirname, '.generated/config.json'), 'utf8'))
+
+const plasmaHudEntry = resolve(__dirname, '.generated/plasma-hud.desktop')
+
+function desktopExec(path) {
+    // Exec is both a desktop-entry string and a quoted command argument.
+    return '"' + path.replace(/[%$`"\\]/g, (char) => (char === '%' ? '%%' : '\\\\' + char)) + '"'
+}
+
+function writePlasmaHudEntry({ electronPlatformName, packager }) {
+    if (electronPlatformName !== 'linux') return
+    const helper = '/opt/' + packager.appInfo.sanitizedProductName + '/resources/collector/nodestats-overlay'
+    writeFileSync(
+        plasmaHudEntry,
+        '[Desktop Entry]\n' +
+            'Type=Application\n' +
+            'Name=NodeStats Performance Monitor\n' +
+            'Exec=' +
+            desktopExec(helper) +
+            ' --help\n' +
+            'NoDisplay=true\n' +
+            'X-KDE-Wayland-Interfaces=org_kde_plasma_window_management\n',
+    )
+}
 
 function macSigningOptions() {
     if (process.platform !== 'darwin' || process.env.CSC_LINK || process.env.CSC_NAME) return {}
@@ -33,11 +57,20 @@ module.exports = {
         'renderer/**',
         '.generated/config.json',
         '.generated/workspace-panel.cjs',
+        '.generated/prometheus-alerts.cjs',
         '.generated/tray*.png',
         'package.json',
     ],
-    extraResources: [{ from: process.env.NODESTATS_PACKAGED_COLLECTOR || '.generated/collector', to: 'collector' }],
-    beforeBuild: () => false,
+    extraResources: [
+        { from: process.env.NODESTATS_PACKAGED_COLLECTOR || '.generated/collector', to: 'collector' },
+        { from: '.generated/smartmontools', to: 'collector/smartmontools' },
+    ],
+    npmRebuild: false,
+    afterPack(context) {
+        const { packager, appOutDir } = context
+        checkAuthPackage(resolve(packager.getResourcesDir(appOutDir), 'app.asar'), config)
+        writePlasmaHudEntry(context)
+    },
     asar: true,
     protocols: [{ name: config.appName, schemes: [config.scheme] }],
     mac: {
@@ -47,6 +80,9 @@ module.exports = {
         ...macSigningOptions(),
     },
     win: { target: ['nsis'], icon: '.generated/icon.png' },
+    deb: {
+        fpm: [plasmaHudEntry + '=/usr/share/applications/' + config.bundleId + '.performance-monitor.desktop'],
+    },
     linux: {
         target: ['AppImage', 'deb'],
         category: 'Utility',

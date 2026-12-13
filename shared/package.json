@@ -11,6 +11,10 @@
         "./workspace-panel": {
             "types": "./dist/workspace-panel.d.cts",
             "default": "./dist/workspace-panel.cjs"
+        },
+        "./prometheus-alerts": {
+            "types": "./dist/prometheus-alerts.d.cts",
+            "default": "./dist/prometheus-alerts.cjs"
         }
     },
     "scripts": {

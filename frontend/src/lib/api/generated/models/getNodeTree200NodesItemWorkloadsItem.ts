@@ -18,6 +18,7 @@ export type GetNodeTree200NodesItemWorkloadsItem = {
     running: boolean
     stateKnown?: boolean
     deployment?: boolean
+    control?: boolean
     level?: GetNodeTree200NodesItemWorkloadsItemLevel
     /**
      * @minLength 1
@@ -29,4 +30,8 @@ export type GetNodeTree200NodesItemWorkloadsItem = {
      * @maxLength 160
      */
     composeService?: string
+    /** @minimum 0 */
+    storageUsedBytes?: number
+    /** @exclusiveMinimum 0 */
+    storageCapacityBytes?: number
 }

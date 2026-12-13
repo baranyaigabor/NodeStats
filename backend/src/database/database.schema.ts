@@ -174,3 +174,32 @@ export const monitorMinute = pgTable(
     },
     (table) => [primaryKey({ columns: [table.nodeId, table.at] }), index('monitor_minute_time_idx').on(table.at)],
 )
+
+export const monitorPrometheusAlert = pgTable(
+    'monitor_prometheus_alert',
+    {
+        id: uuid('id').primaryKey(),
+        userId: text('user_id')
+            .notNull()
+            .references(() => user.id, { onDelete: 'cascade' }),
+        rule: jsonb('rule').notNull(),
+        status: jsonb('status').notNull(),
+        nextAt: timestamp('next_at', { withTimezone: true }).notNull().defaultNow(),
+        attemptId: uuid('attempt_id'),
+    },
+    (table) => [index('monitor_prometheus_alert_schedule_idx').on(table.userId, table.nextAt)],
+)
+
+export const monitorNotificationChannel = pgTable(
+    'monitor_notification_channel',
+    {
+        userId: text('user_id')
+            .notNull()
+            .references(() => user.id, { onDelete: 'cascade' }),
+        channel: text('channel').notNull(),
+        enabled: boolean('enabled').notNull(),
+        destination: text('destination').notNull(),
+        excludedNodeIds: uuid('excluded_node_ids').array().notNull(),
+    },
+    (table) => [primaryKey({ columns: [table.userId, table.channel] })],
+)

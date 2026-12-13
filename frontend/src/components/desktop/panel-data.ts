@@ -8,15 +8,25 @@ import {
     type MonitorWorkload,
     type MonitorHostIdentity,
 } from '@fullstack-starter/shared'
-import { monitor, online, primary, type Reading, type Sample, type Tree } from '@/components/monitor/data'
+import {
+    monitor,
+    networkReadings,
+    online,
+    primary,
+    type Reading,
+    type Sample,
+    type Tree,
+} from '@/components/monitor/data'
 import { localNodeId, utilizationMetrics, extraTrayMetrics, type TrayMetric, type TrayNode } from '@/lib/native/desktop'
 
-export const PANEL_IDLE_REFRESH_MS = 10_000
-export const PANEL_REMOTE_MIN_REFRESH_MS = 250
+import type { AlertPreferences } from '@fullstack-starter/shared/workspace-panel'
 
-export function localPanelRefreshMs(overlayRunning: boolean, localRefreshIntervalMs?: number | null): number {
+export const PANEL_IDLE_REFRESH_MS = 10_000
+export const PANEL_REMOTE_MIN_REFRESH_MS = 5000
+
+export function localPanelRefreshMs(localRefreshIntervalMs?: number | null): number {
     const base = localRefreshIntervalMs ?? MONITOR_REFRESH_LOCAL_DEFAULT_MS
-    return overlayRunning ? 10 : Math.max(100, base)
+    return Math.max(1000, base)
 }
 
 export function remotePanelRefreshMs(nodes?: ReadonlyArray<{ refreshIntervalMs?: number | null }> | null): number {
@@ -39,21 +49,27 @@ export function utilization(metrics: Reading[]): TrayNode['values'] {
 }
 
 export function extraReadings(metrics: Reading[]): TrayNode['readings'] {
-    const measured = metrics.flatMap((metric) => (metric.value == null ? [] : [{ ...metric, value: metric.value }]))
     const power = primary(
         'power',
-        measured.filter((metric) => metric.unit === 'W'),
+        metrics.filter((metric) => metric.group === 'power' && metric.unit === 'W' && metric.value != null),
     )
+    const reading = (matches: (metric: Reading) => boolean) => {
+        const metric = metrics.find((candidate) => candidate.value != null && matches(candidate))
+        return metric?.value == null ? undefined : { value: metric.value, unit: metric.unit }
+    }
+    const [download, upload] = networkReadings(metrics, false)
+    const rate = (metric: Reading | undefined) =>
+        metric?.unit === 'B/s' && metric.value != null ? { value: metric.value, unit: metric.unit } : undefined
     return {
+        download: rate(download.reading),
+        upload: rate(upload.reading),
         power: power?.value == null ? null : { value: power.value, unit: power.unit },
-        temperature: measured.find((metric) => metric.group === 'temperature' && metric.unit === '°C'),
-        storage: measured.find(
+        temperature: reading((metric) => metric.group === 'temperature' && metric.unit === '°C'),
+        storage: reading(
             (metric) => metric.group === 'storage' && metric.unit === '%' && metric.key.endsWith('.usage'),
         ),
-        network: measured.find(
-            (metric) => metric.group === 'network' && metric.unit === 'B/s' && metric.key.endsWith('.rx'),
-        ),
-        system: measured.find((metric) => metric.key === 'system.uptime' && metric.unit === 's'),
+        network: reading((metric) => metric.group === 'network' && metric.unit === 'B/s' && metric.key.endsWith('.rx')),
+        system: reading((metric) => metric.key === 'system.uptime' && metric.unit === 's'),
     }
 }
 
@@ -73,17 +89,21 @@ export async function readPanelNodes({
     pinnedNode,
     favoriteIds,
     groups,
-    overload,
+    alerts,
     signal,
     local,
 }: {
     pinnedNode: string
     favoriteIds: Set<string>
     groups: readonly TrayMetric[]
-    overload: boolean
+    alerts: AlertPreferences
     signal: AbortSignal
     local?: { pairedId: string | undefined; host?: MonitorHostIdentity; node: TrayNode }
 }) {
+    const needsUtilization = alerts.cpu || alerts.gpu || alerts.memory
+    const needsNetworkRate = (node: Tree['nodes'][number], direction: 'upload' | 'download') =>
+        alerts[direction] &&
+        (node.readings?.[direction] === undefined || (node.readings[direction] === null && !!node.readings.network))
     const needsReadings = groups.some((group) => extraTrayMetrics.some((metric) => metric === group))
     const { nodes } = await monitor<Tree>('/tree?summary=1', 'GET', undefined, signal)
     const deduped = deduplicateMonitorNodes(nodes, local?.pairedId)
@@ -107,7 +127,10 @@ export async function readPanelNodes({
             .filter(
                 (node) =>
                     online(node.lastSeen, node.refreshIntervalMs) &&
-                    (!node.utilization || (needsReadings && !node.readings)),
+                    (((needsUtilization || groups.length > 0) && !node.utilization) ||
+                        ((needsReadings || alerts.disk) && !node.readings) ||
+                        needsNetworkRate(node, 'upload') ||
+                        needsNetworkRate(node, 'download')),
             )
             .slice(0, 6)
             .map((node) => node.id),
@@ -123,7 +146,7 @@ export async function readPanelNodes({
                 Object.assign(values, node.utilization)
                 readings = node.readings
             }
-            if ((groups.length || overload) && fallback.has(node.id)) {
+            if (fallback.has(node.id)) {
                 const sample = await monitor<Sample>(
                     '/nodes/' + encodeURIComponent(node.id) + '/live',
                     'GET',

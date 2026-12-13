@@ -53,15 +53,25 @@ to open the compact live panel. On all three platforms, **Command/Ctrl + Shift
   another application uses it. On Wayland, the desktop must support the global
   shortcuts portal.
 
-**Notifications** are enabled by default. NodeStats reports previously live
+When signed in, **Notifications** are enabled by default. NodeStats reports previously live
 nodes that go offline, and CPU, GPU or RAM at or above 90% for at least 30
 seconds. Change the threshold or disable either alert in **Desktop settings**.
 An overload alert fires once per episode and rearms when its reading falls
 five percentage points below the configured threshold. Clicking a node alert
-opens that node in the workspace. Use **Send test notification** to check OS
-delivery. On macOS, use the packaged app and allow NodeStats in System Settings
-under **Notifications**. Local packages use an ad-hoc signature when a Developer
-ID signing identity is unavailable.
+opens that node in the workspace. On macOS, use the packaged app and allow
+NodeStats in System Settings under **Notifications**. Local packages use an
+ad-hoc signature when a Developer ID signing identity is unavailable.
+
+Use the bell to the right of **Profile** to see undismissed notifications.
+Selecting a card opens its node. Use the close button on a card or **Clear all**
+in the panel to dismiss notifications and keep their monitoring history.
+
+In **Settings → Notifications**, configure optional delivery to Discord,
+Telegram, Slack or an SMTP email address. Each enabled channel lists its nodes.
+Uncheck a node to stop copies for that channel. Existing and newly paired nodes
+are included by default. For Slack, paste an Incoming Webhook URL for the
+destination channel and use **Send test** to check delivery. Desktop destinations and selections are stored on
+this device and used while you’re signed in and the app is running.
 
 Closing the workspace leaves NodeStats running and checking for alerts.
 Reopen it from the app launcher, quick panel or tray. **Quit NodeStats**
@@ -71,10 +81,11 @@ checks cover up to six live nodes. Offline checks work for all nodes.
 
 ### Web workspace
 
-The web workspace uses the same node views, settings and quick panel as the
-desktop app. Open the quick panel from the navigation bar or use its shortcut
-while the browser tab is active. Browser notifications appear inside the
-workspace while it is open.
+The web workspace shares the bell, alert rules, node views and quick panel with
+the desktop app. Browser push is off. While a signed-in workspace is open,
+in-app alerts can also send copies through the web account's Discord, Telegram, Slack
+or email settings. Web email uses your verified account address. Open the quick
+panel from the navigation bar or use its shortcut while the browser tab is active.
 
 In **Settings → This machine**, choose a node already paired with your account.
 The browser displays readings reported by that node. Run the collector on

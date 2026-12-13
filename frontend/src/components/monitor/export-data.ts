@@ -1,3 +1,5 @@
+import type { PresentedEvent } from './event-presentation'
+
 export type ExportPoint = { t: number; value: number | null; peak?: number | null }
 export type ExportTrace = { source: string; key: string; unit: string; points: ExportPoint[] }
 
@@ -37,6 +39,30 @@ export function inspectedCsv(traces: ExportTrace[]) {
     return lines.join('\r\n') + '\r\n'
 }
 
+export function eventsCsv(events: readonly PresentedEvent[]) {
+    const lines = ['id,host,type,severity,status,start_utc,end_utc,source,resource,title,message']
+    for (const event of events) {
+        lines.push(
+            [
+                event.id,
+                event.host,
+                event.type,
+                event.severity,
+                event.status,
+                new Date(event.start).toISOString(),
+                event.end === null || event.status === 'instant' ? '' : new Date(event.end).toISOString(),
+                event.source,
+                event.resource,
+                event.title,
+                event.message,
+            ]
+                .map(csvText)
+                .join(','),
+        )
+    }
+    return lines.join('\r\n') + '\r\n'
+}
+
 type ExportSensor = { key: string; unit: string }
 export function timelineCsvTraces(
     source: string,
@@ -56,12 +82,9 @@ export function timelineCsvTraces(
         })),
     }))
 }
-export function downloadText(name: string, type: string, text: string) {
+export async function saveText(name: string, type: string, text: string) {
     if (window.nodeStatsDesktop?.saveMetricsExport) {
-        void window.nodeStatsDesktop
-            .saveMetricsExport(name, text)
-            .catch(() => window.alert('Could not save metrics export.'))
-        return
+        return (await window.nodeStatsDesktop.saveMetricsExport(name, text)) !== false
     }
     const url = URL.createObjectURL(new Blob([text], { type }))
     const link = document.createElement('a')
@@ -69,7 +92,41 @@ export function downloadText(name: string, type: string, text: string) {
     link.download = name
     link.click()
     window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    return true
 }
-export function downloadCsv(traces: ExportTrace[]) {
-    downloadText('nodestats-history.csv', 'text/csv;charset=utf-8', inspectedCsv(traces))
+
+export function tracesInWindow(traces: ExportTrace[], start: number, end: number) {
+    return traces.flatMap((trace) => {
+        const points = trace.points.filter(({ t }) => t >= start && t <= end)
+        return points.some(({ value }) => value !== null) ? [{ ...trace, points }] : []
+    })
+}
+
+export function chartPrometheusSnapshot(traces: ExportTrace[]) {
+    const escape = (label: string) => label.replaceAll('\\', '\\\\').replaceAll('\n', '\\n').replaceAll('"', '\\"')
+    const lines = traces.flatMap(({ key, unit, points }) => {
+        const point = points.reduce<ExportPoint | undefined>(
+            (latest, point) =>
+                Number.isFinite(point.t) &&
+                point.value !== null &&
+                Number.isFinite(point.value) &&
+                (!latest || point.t > latest.t)
+                    ? point
+                    : latest,
+            undefined,
+        )
+        return point
+            ? [
+                  'nodestats_chart_value{series="' +
+                      escape(key) +
+                      '",unit="' +
+                      escape(unit) +
+                      '"} ' +
+                      point.value +
+                      ' ' +
+                      Math.round(point.t),
+              ]
+            : []
+    })
+    return lines.length ? ['# TYPE nodestats_chart_value gauge', ...lines, ''].join('\n') : ''
 }

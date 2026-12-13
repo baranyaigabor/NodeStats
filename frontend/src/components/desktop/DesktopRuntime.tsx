@@ -3,9 +3,10 @@
 import { useEffect, useMemo, type ReactNode } from 'react'
 import { firingRules, observeForPreview, recordAlerts } from './alert-inbox'
 import { createAlertMonitor, type AlertPreferences } from '@fullstack-starter/shared/workspace-panel'
-import { showWebAlert } from './web-alerts'
 import { usePathname, useRouter } from 'next/navigation'
 import { monitor, online } from '@/components/monitor/data'
+import { createWorkspaceTreePoller } from '@/components/monitor/workspace-tree-poller'
+import { ApiError } from '@/lib/api/errors'
 import {
     extraReadings,
     observableWorkloads,
@@ -24,23 +25,33 @@ import {
     useLocalCollectionPaused,
     useCollectorStatus,
     useDesktopPreferences,
-    useOverlayStatus,
     trayMetrics,
     type TrayNode,
     type TrayState,
 } from '@/lib/native/desktop'
 import { monitorWorkloads, MONITOR_REFRESH_LOCAL_DEFAULT_MS } from '@fullstack-starter/shared'
 import { useSession } from '@/lib/use-session'
-import { workspaceHref } from '@/lib/auth-redirect'
+import { isDesktop } from '@/lib/native/platform'
 import { toast } from 'sonner'
 
 export default function DesktopRuntime({ children }: { children: ReactNode }) {
-    const pathname = usePathname()
-    if (pathname === '/tasks' || pathname.startsWith('/tasks/')) return children
-    return <DesktopRuntimeActive>{children}</DesktopRuntimeActive>
+    return (
+        <>
+            {isDesktop && <DesktopRuntimeGate />}
+            {children}
+        </>
+    )
 }
 
-function DesktopRuntimeActive({ children }: { children: ReactNode }) {
+function DesktopRuntimeGate() {
+    const pathname = usePathname()
+    const platform = desktopPlatform()
+    // Older preloads only distinguish the dedicated Task Manager by its route.
+    const taskWindow = platform?.isTaskWindow ?? (pathname === '/tasks' || pathname.startsWith('/tasks/'))
+    return !platform || taskWindow ? null : <DesktopRuntimeActive />
+}
+
+function DesktopRuntimeActive() {
     const { data, isPending } = useSession()
     const user = isPending ? undefined : data?.user.id
     const preferences = useDesktopPreferences(user)
@@ -69,11 +80,20 @@ function DesktopRuntimeActive({ children }: { children: ReactNode }) {
     )
     const router = useRouter()
     const collector = useCollectorStatus(user)
-    const overlayRunning = useOverlayStatus()?.running === true
     const pairedLocalId = collector?.nodeId
     const code = collector?.status === 'pairing' ? collector.code : undefined
 
-    useEffect(() => desktopPlatform()?.onNavigate((path) => router.push(path)), [router])
+    useEffect(
+        () =>
+            desktopPlatform()?.onNavigate((path) => {
+                if (path === '/desktop#alert-inbox') {
+                    window.dispatchEvent(new Event('nodestats:open-alert-inbox'))
+                    return
+                }
+                router.push(path)
+            }),
+        [router],
+    )
     useEffect(
         () =>
             desktopPlatform()?.onNotificationFailure(() => {
@@ -94,6 +114,13 @@ function DesktopRuntimeActive({ children }: { children: ReactNode }) {
         if (user) rememberLocalCollectionPreference(collectorPaused)
         void platform.setLocalCollection(!collectorPaused).catch(() => undefined)
     }, [user, collectorPaused])
+
+    useEffect(() => {
+        if (isPending) return
+        void desktopPlatform()
+            ?.setLocalWorkloadManagement?.(Boolean(user) && workloadManagement)
+            .catch(() => undefined)
+    }, [user, isPending, workloadManagement])
 
     useEffect(() => {
         const platform = desktopPlatform()
@@ -139,14 +166,14 @@ function DesktopRuntimeActive({ children }: { children: ReactNode }) {
     }, [user, code, isPending, collectorPaused])
 
     useEffect(() => {
-        const platform = desktopPlatform()
-        if (isPending || (!platform && !user)) return
+        const bridge = desktopPlatform()
+        if (!bridge || isPending) return
+        const platform = bridge
         const rules: AlertPreferences = JSON.parse(alertKey)
 
         const controller = new AbortController()
         const { signal } = controller
         let localTimer: ReturnType<typeof setTimeout>
-        let remoteTimer: ReturnType<typeof setTimeout>
         const groups = metricKey
             .split(',')
             .filter((group): group is (typeof trayMetrics)[number] => trayMetrics.some((metric) => metric === group))
@@ -157,31 +184,24 @@ function DesktopRuntimeActive({ children }: { children: ReactNode }) {
         let hasRemote = false
 
         const observe = (source: 'local' | 'remote', nodes: TrayNode[], failed = false) => {
-            if (signal.aborted) return
+            if (!user || signal.aborted) return
             const at = Date.now()
             observeForPreview(user, nodes, at, failed)
             const transitions = evaluators[source](
-                { signedIn: !!user, account: user, phase: failed ? 'error' : 'ready', nodes, alerts: rules },
+                { signedIn: true, account: user, phase: failed ? 'error' : 'ready', nodes, alerts: rules },
                 at,
             )
             if (!transitions.length) return
             void recordAlerts(user, transitions, rules).then((notifications) => {
                 if (signal.aborted || !notifications.length) return
-                if (platform?.notifyAlerts) {
-                    void platform
-                        .notifyAlerts(user, notifications)
-                        .catch(() => toast.error('Could not deliver a desktop alert.'))
-                } else
-                    for (const alert of notifications) {
-                        showWebAlert(alert.title, alert.body, () =>
-                            router.push(workspaceHref(user) + '?node=' + encodeURIComponent(alert.id)),
-                        )
-                    }
+                void platform
+                    .notifyAlerts?.(user, notifications)
+                    .catch(() => toast.error('Could not deliver a desktop alert.'))
             })
         }
 
         const publish = (state: Pick<TrayState, 'phase' | 'nodes'>) => {
-            if (signal.aborted || !platform) return
+            if (signal.aborted) return
             const next = {
                 ...state,
                 nodes: state.nodes?.map((node) => ({ ...node, workloads: undefined })),
@@ -209,12 +229,12 @@ function DesktopRuntimeActive({ children }: { children: ReactNode }) {
 
         publish({ phase: 'loading' })
 
-        const localIntervalMs = localPanelRefreshMs(overlayRunning, localRefreshIntervalMs)
+        const localIntervalMs = localPanelRefreshMs(localRefreshIntervalMs)
 
         async function refreshLocal() {
             const started = Date.now()
             try {
-                const local = await platform!.localSnapshot()
+                const local = await platform.localSnapshot()
                 if (signal.aborted) return
                 localHost = {
                     hostname: local.node.hostname,
@@ -231,7 +251,7 @@ function DesktopRuntimeActive({ children }: { children: ReactNode }) {
                     sampleAt: local.sample.at,
                     values: utilization(live ? local.sample.metrics : []),
                     workloads:
-                        live && rules.restarts
+                        live && user && rules.restarts
                             ? observableWorkloads(monitorWorkloads(local.sample.metrics))
                             : undefined,
                     readings: live ? extraReadings(local.sample.metrics) : undefined,
@@ -247,68 +267,56 @@ function DesktopRuntimeActive({ children }: { children: ReactNode }) {
             }
         }
 
-        let remoteInFlight = false
-        async function refreshRemote() {
-            if (remoteInFlight || signal.aborted) return
-            remoteInFlight = true
-            const started = Date.now()
-            let nextDelay = remotePanelRefreshMs(latestRemote)
-            try {
-                const snapshot = await readPanelNodes({
-                    pinnedNode,
-                    favoriteIds,
-                    groups,
-                    overload: rules.overload || rules.disk,
-                    signal,
-                    local:
-                        platform && latestLocal
-                            ? {
-                                  pairedId: pairedLocalId,
-                                  host: localHost,
-                                  node: latestLocal,
-                              }
-                            : undefined,
-                })
-                if (signal.aborted) return
-                latestRemote = platform ? snapshot.filter((entry) => entry.id !== localNodeId) : snapshot
-                observe('remote', latestRemote)
-                hasRemote = true
-                nextDelay = remotePanelRefreshMs(latestRemote)
-                publishCombined('ready')
-            } catch {
-                observe('remote', latestRemote, true)
-                if (!signal.aborted && !latestLocal && !hasRemote) publish({ phase: 'error' })
-                nextDelay = PANEL_IDLE_REFRESH_MS
-            } finally {
-                remoteInFlight = false
-                if (!signal.aborted) {
-                    remoteTimer = setTimeout(refreshRemote, Math.max(0, nextDelay - (Date.now() - started)))
-                }
-            }
-        }
+        let remoteIntervalMs = PANEL_IDLE_REFRESH_MS
+        const remote = user
+            ? createWorkspaceTreePoller({
+                  account: user,
+                  visible: () => true,
+                  intervalMs: () => remoteIntervalMs,
+                  read: (remoteSignal) =>
+                      readPanelNodes({
+                          pinnedNode,
+                          favoriteIds,
+                          groups,
+                          alerts: rules,
+                          signal: remoteSignal,
+                          local: latestLocal
+                              ? { pairedId: pairedLocalId, host: localHost, node: latestLocal }
+                              : undefined,
+                      }),
+                  onTree: (snapshot) => {
+                      latestRemote = snapshot.filter((entry) => entry.id !== localNodeId)
+                      observe('remote', latestRemote)
+                      hasRemote = true
+                      remoteIntervalMs = remotePanelRefreshMs(latestRemote)
+                      publishCombined('ready')
+                  },
+                  onError: (error) => {
+                      if (error instanceof ApiError && error.kind === 'rate-limited') return
+                      observe('remote', latestRemote, true)
+                      if (!latestLocal && !hasRemote) publish({ phase: 'error' })
+                      remoteIntervalMs = PANEL_IDLE_REFRESH_MS
+                  },
+              })
+            : undefined
 
         let channel: BroadcastChannel | undefined
-        if (user && typeof BroadcastChannel !== 'undefined') {
+        if (remote && typeof BroadcastChannel !== 'undefined') {
             try {
                 channel = new BroadcastChannel('nodestats:refresh')
-                channel.onmessage = () => {
-                    if (signal.aborted) return
-                    clearTimeout(remoteTimer)
-                    void refreshRemote()
-                }
+                channel.onmessage = () => remote.refresh()
             } catch {
                 // BroadcastChannel may be unavailable in restricted contexts.
             }
         }
 
-        if (platform) void refreshLocal()
-        if (user) void refreshRemote()
-        else if (!platform) publish({ phase: 'ready', nodes: [] })
+        void refreshLocal()
+        remote?.updateVisibility()
 
         return () => {
             controller.abort()
             clearTimeout(localTimer)
-            clearTimeout(remoteTimer)
+            remote?.stop()
             channel?.close()
         }
     }, [
@@ -321,11 +329,9 @@ function DesktopRuntimeActive({ children }: { children: ReactNode }) {
         hudSize,
         hudFontSize,
         localRefreshIntervalMs,
-        overlayRunning,
         pairedLocalId,
         evaluators,
-        router,
     ])
 
-    return children
+    return null
 }

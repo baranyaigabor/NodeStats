@@ -19,7 +19,23 @@ pub(crate) fn probe_runtime(
     timeout: Duration,
     logs: bool,
 ) -> Option<Vec<u8>> {
-    let mut child = Command::new(program)
+    probe_with_status(program, args, timeout, logs, |status| status == 0)
+}
+
+pub(crate) fn probe_with_status(
+    program: &str,
+    args: &[&str],
+    timeout: Duration,
+    logs: bool,
+    accept_status: impl FnOnce(i32) -> bool,
+) -> Option<Vec<u8>> {
+    let mut command = Command::new(program);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    }
+    let mut child = command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -45,7 +61,7 @@ pub(crate) fn probe_runtime(
             return None;
         }
     };
-    if !status.success() {
+    if !status.code().is_some_and(accept_status) {
         return None;
     }
     let mut result = stdout.join().ok()??;
@@ -59,6 +75,8 @@ pub(crate) fn probe_runtime(
 pub struct Readings {
     pub sensors: Vec<Metric>,
     pub io: Vec<Metric>,
+    #[cfg(target_os = "macos")]
+    pub(crate) metal_fps: Option<crate::macos::MetalFrameRate>,
 }
 type Cache = Arc<Mutex<(Instant, Readings)>>;
 type IntervalSignal = Arc<(Mutex<Duration>, Condvar)>;
@@ -81,7 +99,11 @@ impl Extras {
             let disks = host.then(crate::windows::disk_latency::start);
             let mut io_history = crate::io_metrics::History::default();
             #[cfg(target_os = "macos")]
-            let mut cached_fps: Option<(Instant, Metric)> = None;
+            let mut cached_fps: Option<(
+                Instant,
+                Metric,
+                Option<crate::macos::MetalFrameRate>,
+            )> = None;
             loop {
                 if reader.strong_count() == 0 {
                     break;
@@ -91,24 +113,28 @@ impl Extras {
                 #[cfg(target_os = "linux")]
                 let mut values = crate::linux::sensors(&mut counters);
                 #[cfg(target_os = "macos")]
-                let mut values = {
+                let (mut values, metal_fps) = {
                     let target_interval = (*ticker.0.lock().unwrap())
                         .clamp(Duration::from_millis(200), Duration::from_secs(60));
                     let fps_cadence =
                         target_interval.clamp(Duration::from_millis(500), Duration::from_secs(60));
                     let mut values = crate::macos::sensors();
+                    let mut metal_fps = None;
                     if _desktop {
-                        let fps = match &cached_fps {
-                            Some((at, metric)) if at.elapsed() < fps_cadence => metric.clone(),
+                        let (metric, source) = match &cached_fps {
+                            Some((at, metric, source)) if at.elapsed() < fps_cadence => {
+                                (metric.clone(), *source)
+                            }
                             _ => {
-                                let metric = crate::macos::fps_reading();
-                                cached_fps = Some((Instant::now(), metric.clone()));
-                                metric
+                                let (metric, source) = crate::macos::fps_reading();
+                                cached_fps = Some((Instant::now(), metric.clone(), source));
+                                (metric, source)
                             }
                         };
-                        values.push(fps);
+                        values.push(metric);
+                        metal_fps = source;
                     }
-                    values
+                    (values, metal_fps)
                 };
                 #[cfg(target_os = "windows")]
                 let mut values = crate::windows::sensors();
@@ -137,6 +163,8 @@ impl Extras {
                         Readings {
                             sensors: values,
                             io,
+                            #[cfg(target_os = "macos")]
+                            metal_fps,
                         },
                     );
                 } else {

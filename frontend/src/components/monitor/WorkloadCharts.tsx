@@ -1,7 +1,7 @@
 'use client'
-import { downloadCsv } from './export-data'
+import ChartMetricsExport from './ChartMetricsExport'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import {
     Area,
     AreaChart,
@@ -24,9 +24,10 @@ import {
 import { desktopPlatform } from '@/lib/native/desktop'
 import { clock, colors, fmt, monitor, type Sample } from './data'
 import ChartZoom, { type ChartTimeZoom } from './ChartZoom'
+import TimeRangePicker from './TimeRangePicker'
 import { appendLiveSamplePoint, type LiveSamplePoint } from './Timeline'
-import { historyKeyBatches } from './investigation-data'
-import { isLiveRange, timeRangeBounds } from './timeRange'
+import { historyKeyBatches } from './monitor-queries'
+import { isLiveRange, timeRangeBounds, zoomOutTimeRange } from './timeRange'
 import type { WorkloadTarget } from './workload-hierarchy'
 
 export const WORKLOAD_SERIES_PALETTE = [
@@ -195,6 +196,66 @@ function seriesColor(index: number) {
     return WORKLOAD_SERIES_PALETTE[index % WORKLOAD_SERIES_PALETTE.length]!
 }
 
+const workloadTooltipWrapper = { position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 50 } as const
+
+function WorkloadTooltip({
+    chartRef,
+    x,
+    y,
+    children,
+}: {
+    chartRef: RefObject<SVGSVGElement | null>
+    x: number
+    y: number
+    children: ReactNode
+}) {
+    const tooltipRef = useRef<HTMLDivElement>(null)
+
+    useLayoutEffect(() => {
+        const chart = chartRef.current
+        const tooltip = tooltipRef.current
+        if (!chart || !tooltip) return
+
+        const update = () => {
+            const gap = 8
+            const chartBounds = chart.getBoundingClientRect()
+            const { clientWidth, clientHeight } = document.documentElement
+            const scale = Math.min(1, Math.max(0, clientHeight - gap * 2) / tooltip.offsetHeight)
+            const width = tooltip.offsetWidth * scale
+            const height = tooltip.offsetHeight * scale
+            const anchorX = chartBounds.left + x
+            const anchorY = chartBounds.top + y
+            const right = clientWidth - width - gap
+            const bottom = clientHeight - height - gap
+            const left = anchorX + gap <= right ? anchorX + gap : anchorX - width - gap
+            tooltip.style.transform = scale < 1 ? `scale(${scale})` : ''
+            tooltip.style.left = Math.max(gap, Math.min(left, right)) + 'px'
+            tooltip.style.top = Math.max(gap, Math.min(anchorY + gap, bottom)) + 'px'
+        }
+
+        update()
+        const observer = new ResizeObserver(update)
+        observer.observe(chart)
+        observer.observe(tooltip)
+        window.addEventListener('resize', update)
+        window.addEventListener('scroll', update, true)
+        return () => {
+            observer.disconnect()
+            window.removeEventListener('resize', update)
+            window.removeEventListener('scroll', update, true)
+        }
+    }, [chartRef, x, y])
+
+    return (
+        <div
+            ref={tooltipRef}
+            className='absolute w-max max-w-[min(22rem,calc(100%-16px))] origin-top-left rounded-lg border border-[#343640] bg-[#16171d]/95 px-3 py-2 text-xs shadow-xl backdrop-blur'
+        >
+            {children}
+        </div>
+    )
+}
+
 function GrafanaLegendPanel({
     unit,
     title,
@@ -208,7 +269,8 @@ function GrafanaLegendPanel({
     dayAxis,
     zoom,
     openSeries,
-    headerAction,
+    tooltipActive,
+    activateTooltip,
 }: {
     title: string
     subtitle?: string
@@ -220,10 +282,22 @@ function GrafanaLegendPanel({
     formatValue: (value: number | null | undefined) => string
     formatAxis: (value: number) => string
     dayAxis: boolean
-    zoom: { start: number; end: number; rangeKey: string; onZoom: ChartTimeZoom }
+    zoom: {
+        start: number
+        end: number
+        rangeKey: string
+        range: MonitorHistoryRange
+        onZoom: ChartTimeZoom
+        onZoomOut?: () => void
+    }
     openSeries?: (id: string) => void
-    headerAction?: React.ReactNode
+    tooltipActive: boolean
+    activateTooltip: () => void
 }) {
+    const chartRef = useRef<SVGSVGElement>(null)
+    const [tooltipPortal, setTooltipPortal] = useState<HTMLElement>()
+    useEffect(() => setTooltipPortal(document.body), [])
+
     const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set())
     const visibleSeries = useMemo(() => series.filter((s) => !hidden.has(s.id)), [series, hidden])
 
@@ -238,46 +312,22 @@ function GrafanaLegendPanel({
 
     const allChecked = visibleSeries.length === series.length && series.length > 0
     const hasData = rows.length > 0 && visibleSeries.length > 0
-    const { start, end, onZoom, rangeKey } = zoom
+    const { start, end, onZoom, rangeKey, onZoomOut } = zoom
 
     return (
-        <section className='rounded-xl border border-[#2a2c34] bg-[#141519] overflow-hidden'>
+        <section className='chart-card'>
             <div className='flex flex-wrap items-center justify-between gap-2 border-b border-[#23252c] bg-[#18191f] px-4 py-2.5'>
                 <div className='min-w-0'>
                     <h3 className='text-[13px] font-medium text-foreground'>{title}</h3>
                     {subtitle && <p className='text-[11px] text-muted-foreground'>{subtitle}</p>}
                 </div>
-                <div className='flex flex-wrap items-center gap-2'>
-                    <button
-                        className='outline-btn'
-                        disabled={!hasData}
-                        onClick={() =>
-                            downloadCsv(
-                                visibleSeries.map((s) => ({
-                                    source: s.label,
-                                    key: s.id,
-                                    unit,
-                                    points: rows.map((r) => ({
-                                        t: r.t,
-                                        value: typeof r[s.id] === 'number' ? (r[s.id] as number) : null,
-                                    })),
-                                })),
-                            )
-                        }
-                    >
-                        Export CSV
-                    </button>
+                <div className='ml-auto flex flex-wrap items-center justify-end gap-2'>
                     {onModeChange && (
-                        <div className='inline-flex rounded-md border border-[#2f313a] bg-[#121317] p-0.5 text-[11px]'>
+                        <div className='chart-switch' role='group' aria-label='Chart layout'>
                             <button
                                 type='button'
                                 aria-pressed={mode === 'stacked'}
                                 onClick={() => onModeChange('stacked')}
-                                className={`rounded px-2 py-0.5 font-medium transition-colors ${
-                                    mode === 'stacked'
-                                        ? 'bg-primary/15 text-primary'
-                                        : 'text-muted-foreground hover:text-foreground'
-                                }`}
                             >
                                 Stacked
                             </button>
@@ -285,25 +335,47 @@ function GrafanaLegendPanel({
                                 type='button'
                                 aria-pressed={mode === 'individual'}
                                 onClick={() => onModeChange('individual')}
-                                className={`rounded px-2 py-0.5 font-medium transition-colors ${
-                                    mode === 'individual'
-                                        ? 'bg-primary/15 text-primary'
-                                        : 'text-muted-foreground hover:text-foreground'
-                                }`}
                             >
                                 Individual
                             </button>
                         </div>
                     )}
-                    {headerAction}
+                    <ChartMetricsExport
+                        range={zoom.range}
+                        disabled={!hasData}
+                        readTraces={() =>
+                            visibleSeries.map((series) => ({
+                                source: series.label,
+                                key: series.id,
+                                unit,
+                                points: rows.map((row) => ({
+                                    t: row.t,
+                                    value: typeof row[series.id] === 'number' ? (row[series.id] as number) : null,
+                                })),
+                            }))
+                        }
+                    />
                 </div>
             </div>
 
             <div className='grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_270px]'>
-                <div className='grid h-[240px] min-w-0 grid-rows-[minmax(0,1fr)_auto] gap-1 p-3 pr-2'>
+                <div
+                    className='grid h-[240px] min-w-0 grid-rows-[minmax(0,1fr)_auto] gap-1 p-3 pr-2'
+                    onContextMenu={
+                        hasData
+                            ? (event) => {
+                                  event.preventDefault()
+                                  onZoomOut?.()
+                              }
+                            : undefined
+                    }
+                    onPointerEnter={activateTooltip}
+                    onKeyDown={activateTooltip}
+                >
                     {hasData ? (
                         <ResponsiveContainer width='100%' height='100%'>
                             <AreaChart
+                                ref={chartRef}
                                 syncId={'workload-' + zoom.rangeKey}
                                 syncMethod='value'
                                 data={rows}
@@ -330,15 +402,17 @@ function GrafanaLegendPanel({
                                     width={64}
                                 />
                                 <Tooltip
-                                    content={({ active, payload, label }) => {
-                                        if (!active || !payload?.length) return null
+                                    portal={tooltipPortal}
+                                    wrapperStyle={workloadTooltipWrapper}
+                                    content={({ active, coordinate, payload, label }) => {
+                                        if (!tooltipActive || !active || !coordinate || !payload?.length) return null
                                         const items = [...payload]
                                             .filter((entry) => typeof entry.value === 'number')
                                             .sort((a, b) => Number(b.value ?? 0) - Number(a.value ?? 0))
                                             .slice(0, 10)
                                         if (!items.length) return null
                                         return (
-                                            <div className='rounded-lg border border-[#343640] bg-[#16171d]/95 px-3 py-2 text-xs shadow-xl backdrop-blur'>
+                                            <WorkloadTooltip chartRef={chartRef} x={coordinate.x} y={coordinate.y}>
                                                 <div className='mb-1.5 border-b border-[#282a33] pb-1 font-mono text-[10.5px] text-muted-foreground'>
                                                     {typeof label === 'number' &&
                                                         clock(new Date(label).toISOString(), dayAxis)}
@@ -354,17 +428,17 @@ function GrafanaLegendPanel({
                                                                     className='inline-block h-1.5 w-3 shrink-0 rounded-full'
                                                                     style={{ backgroundColor: String(entry.color) }}
                                                                 />
-                                                                <span className='max-w-[165px] truncate'>
+                                                                <span className='[overflow-wrap:anywhere]'>
                                                                     {String(entry.name)}
                                                                 </span>
                                                             </span>
-                                                            <span className='font-mono tabular-nums text-foreground'>
+                                                            <span className='shrink-0 font-mono tabular-nums text-foreground'>
                                                                 {formatValue(Number(entry.value))}
                                                             </span>
                                                         </div>
                                                     ))}
                                                 </div>
-                                            </div>
+                                            </WorkloadTooltip>
                                         )
                                     }}
                                 />
@@ -397,7 +471,9 @@ function GrafanaLegendPanel({
                         </div>
                     )}
                     {hasData && (
-                        <p className='px-2 text-[11px] text-muted-foreground'>Click two points or drag to zoom</p>
+                        <p className='px-2 text-[11px] text-muted-foreground'>
+                            Click twice or drag to zoom in · Right-click to zoom out
+                        </p>
                     )}
                 </div>
 
@@ -425,48 +501,51 @@ function GrafanaLegendPanel({
                     <div className='flex-1 overflow-y-auto px-1.5 py-1'>
                         {series.map((s) => {
                             const checked = !hidden.has(s.id)
+                            const rowClass = 'flex min-w-0 flex-1 items-center gap-1.5'
+                            const content = (
+                                <>
+                                    <span
+                                        className='h-1 w-2.5 shrink-0 rounded-full'
+                                        style={{ backgroundColor: s.color, opacity: checked ? 1 : 0.35 }}
+                                        aria-hidden='true'
+                                    />
+                                    <span className='min-w-0 truncate'>{s.label}</span>
+                                    <span className='ml-auto shrink-0 pl-1 font-mono text-[11px] tabular-nums'>
+                                        {formatValue(s.last)}
+                                    </span>
+                                </>
+                            )
                             return (
-                                <div key={s.id} className='flex items-center'>
-                                    <button
-                                        type='button'
-                                        aria-pressed={checked}
-                                        onClick={() => toggleSeries(s.id)}
-                                        className={`flex w-full items-center justify-between gap-2 rounded px-1.5 py-1 text-left text-[11.5px] transition-colors hover:bg-[#1c1e26] ${
-                                            checked ? 'text-foreground' : 'text-muted-foreground/45'
-                                        }`}
-                                    >
-                                        <span className='flex min-w-0 items-center gap-1.5'>
-                                            <span
-                                                className={`inline-flex size-3.5 shrink-0 items-center justify-center rounded border ${
-                                                    checked
-                                                        ? 'border-primary/80 bg-primary/20 text-primary'
-                                                        : 'border-[#3a3c46] bg-transparent'
-                                                }`}
-                                                aria-hidden='true'
-                                            >
-                                                {checked && <LuCheck className='size-2.5' />}
-                                            </span>
-                                            <span
-                                                className='inline-block h-1 w-2.5 shrink-0 rounded-full'
-                                                style={{ backgroundColor: s.color, opacity: checked ? 1 : 0.35 }}
-                                            />
-                                            <span className='truncate' title={s.label}>
-                                                {s.label}
-                                            </span>
-                                        </span>
-                                        <span className='shrink-0 font-mono text-[11px] tabular-nums'>
-                                            {formatValue(s.last)}
-                                        </span>
-                                    </button>
-                                    {openSeries && (
+                                <div
+                                    key={s.id}
+                                    className={`flex items-center gap-1.5 rounded px-1.5 text-[11.5px] hover:bg-[#1c1e26] ${
+                                        checked ? 'text-foreground' : 'text-muted-foreground'
+                                    }`}
+                                >
+                                    <input
+                                        type='checkbox'
+                                        checked={checked}
+                                        aria-label={'Show ' + s.label}
+                                        onChange={() => toggleSeries(s.id)}
+                                        className='size-3.5 shrink-0 cursor-pointer rounded accent-primary focus-visible:ring-2 focus-visible:ring-[#6e7075]'
+                                    />
+                                    {openSeries ? (
                                         <button
-                                            className='px-1 text-primary'
                                             type='button'
+                                            className={
+                                                rowClass +
+                                                ' rounded-sm py-1 text-left hover:text-primary focus-visible:ring-2 focus-visible:ring-[#6e7075]'
+                                            }
+                                            title={s.label}
                                             aria-label={'Open ' + s.label}
                                             onClick={() => openSeries(s.id)}
                                         >
-                                            Open
+                                            {content}
                                         </button>
+                                    ) : (
+                                        <span className={rowClass + ' py-1'} title={s.label}>
+                                            {content}
+                                        </span>
                                     )}
                                 </div>
                             )
@@ -479,6 +558,7 @@ function GrafanaLegendPanel({
 }
 
 export default function WorkloadCharts({
+    active = true,
     openWorkload,
     nodeId,
     enclosingId,
@@ -489,8 +569,11 @@ export default function WorkloadCharts({
     refreshIntervalMs,
     liveSample,
     range,
+    onRangeChange,
     onZoom,
+    onZoomOut,
 }: {
+    active?: boolean
     nodeId: string
     enclosingId: string
     enclosingName: string
@@ -501,7 +584,9 @@ export default function WorkloadCharts({
     refreshIntervalMs?: number
     liveSample?: Sample | null
     range: MonitorHistoryRange
+    onRangeChange: (range: MonitorHistoryRange) => void
     onZoom: ChartTimeZoom
+    onZoomOut?: () => void
 }) {
     const canToggleLeaves =
         leafChildren.length > 0 &&
@@ -520,6 +605,7 @@ export default function WorkloadCharts({
 
     const [cpuMode, setCpuMode] = useState<'stacked' | 'individual'>('stacked')
     const [memStackMode, setMemStackMode] = useState<'stacked' | 'individual'>('stacked')
+    const [tooltipChart, setTooltipChart] = useState<'cpu' | 'memory-stack' | 'memory-individual' | 'custom'>()
     const [barMetric, setBarMetric] = useState<'cpu' | 'memory'>('cpu')
     const [barZoom, setBarZoom] = useState<[number, number]>()
 
@@ -550,21 +636,27 @@ export default function WorkloadCharts({
         [childIdsKey],
     )
     useEffect(() => {
-        if (!moving || !liveSample?.at) return
+        if (!active || !moving || !liveSample?.at) return
         const sample = { at: liveSample.at, metrics: liveSample.metrics.filter((m) => requestedKeys.has(m.key)) }
         setLivePoints((previous) => appendLiveSamplePoint(previous, sample, 600))
-    }, [liveSample, moving, requestedKeys])
+    }, [active, liveSample, moving, requestedKeys])
 
+    const previousHistoryScope = useRef('')
     useEffect(() => {
         const ids = childIdsKey ? childIdsKey.split(',').slice(0, 40) : []
-        if (!ids.length) return
+        if (!active || !ids.length) return
+        const scope = JSON.stringify([nodeId, local, rangeKey, childIdsKey])
+        if (previousHistoryScope.current !== scope) {
+            previousHistoryScope.current = scope
+            setHistoryMap({})
+        }
         const allKeys = ids.flatMap((id) => [`${id}.cpu.used`, `${id}.memory.used`])
         const controller = new AbortController()
         let timeout: ReturnType<typeof setTimeout>
 
+        const chunks = historyKeyBatches(allKeys)
         async function fetchAll() {
             try {
-                const chunks = historyKeyBatches(allKeys)
                 const { start, end } = timeRangeBounds(range)
                 if (end <= start) return
                 const readChunk = (chunk: string[]) => {
@@ -605,13 +697,22 @@ export default function WorkloadCharts({
             }
         }
 
-        setHistoryMap({})
         void fetchAll()
         return () => {
             controller.abort()
             clearTimeout(timeout)
         }
-    }, [childIdsKey, effectiveMs, local, moving, nodeId, range, rangeKey])
+    }, [active, childIdsKey, effectiveMs, local, moving, nodeId, range, rangeKey])
+
+    const historyTimestamps = useMemo(() => {
+        const timestamps = new Map<string, number>()
+        for (const series of Object.values(historyMap)) {
+            for (const point of series) {
+                if (!timestamps.has(point.at)) timestamps.set(point.at, Date.parse(point.at))
+            }
+        }
+        return timestamps
+    }, [historyMap])
 
     const { bounds, cpuSeries, cpuRows, memSeries, memRows } = useMemo(() => {
         const bounds = timeRangeBounds(range)
@@ -623,8 +724,8 @@ export default function WorkloadCharts({
                 const key = `${child.id}${suffix}`
                 const hist = historyMap[key] ?? []
                 for (const pt of hist) {
-                    const t = Date.parse(pt.at)
-                    if (!Number.isFinite(t) || t < bounds.start || t > bounds.end) continue
+                    const t = historyTimestamps.get(pt.at)
+                    if (t === undefined || !Number.isFinite(t) || t < bounds.start || t > bounds.end) continue
                     let row = byTime.get(t)
                     if (!row) {
                         row = { at: pt.at, t }
@@ -691,9 +792,20 @@ export default function WorkloadCharts({
             memSeries: mem.series,
             memRows: mem.rows,
         }
-    }, [activeChildren, historyMap, livePoints, moving, range, resolutionMs, effectiveMs])
+    }, [activeChildren, historyMap, historyTimestamps, livePoints, moving, range, resolutionMs, effectiveMs])
 
-    const zoom = { ...bounds, rangeKey, onZoom }
+    const zoom = {
+        ...bounds,
+        rangeKey,
+        range,
+        onZoom,
+        onZoomOut:
+            onZoomOut ??
+            (() => {
+                const widerRange = zoomOutTimeRange(range)
+                if (widerRange) onRangeChange(widerRange)
+            }),
+    }
     const dayAxis = bounds.end - bounds.start >= 86_400_000
 
     const barData = useMemo(() => {
@@ -779,8 +891,9 @@ export default function WorkloadCharts({
                         Children telemetry ({activeChildren.length})
                     </h2>
                 </div>
+                <TimeRangePicker value={range} onChange={onRangeChange} onZoomOut={onZoomOut} />
                 {canToggleLeaves && (
-                    <div className='inline-flex rounded-md border border-border bg-secondary p-0.5 text-xs'>
+                    <div className='chart-switch chart-switch-scope' role='group' aria-label='Workload scope'>
                         <button
                             type='button'
                             aria-pressed={scopeMode === 'direct'}
@@ -788,11 +901,6 @@ export default function WorkloadCharts({
                                 setScopeMode('direct')
                                 setBarZoom(undefined)
                             }}
-                            className={`rounded px-2.5 py-1 font-medium transition-colors ${
-                                scopeMode === 'direct'
-                                    ? 'bg-background text-foreground shadow-xs'
-                                    : 'text-muted-foreground hover:text-foreground'
-                            }`}
                         >
                             Direct children ({directChildren.length})
                         </button>
@@ -803,11 +911,6 @@ export default function WorkloadCharts({
                                 setScopeMode('leaves')
                                 setBarZoom(undefined)
                             }}
-                            className={`rounded px-2.5 py-1 font-medium transition-colors ${
-                                scopeMode === 'leaves'
-                                    ? 'bg-background text-foreground shadow-xs'
-                                    : 'text-muted-foreground hover:text-foreground'
-                            }`}
                         >
                             All containers ({leafChildren.length})
                         </button>
@@ -833,6 +936,8 @@ export default function WorkloadCharts({
             )}
             {/* 1. CPU Usage per Child (Stacked Area / Individual) */}
             <GrafanaLegendPanel
+                tooltipActive={active && tooltipChart === 'cpu'}
+                activateTooltip={() => setTooltipChart('cpu')}
                 title={`CPU Usage per ${scopeMode === 'leaves' ? 'Container' : 'Child'}`}
                 subtitle='Multi-core CPU utilization (100% = 1 full core)'
                 mode={cpuMode}
@@ -849,6 +954,8 @@ export default function WorkloadCharts({
 
             {/* 2. Memory — Total + Stacked Breakdown */}
             <GrafanaLegendPanel
+                tooltipActive={active && tooltipChart === 'memory-stack'}
+                activateTooltip={() => setTooltipChart('memory-stack')}
                 title='Memory — Total + Breakdown'
                 subtitle='Combined memory footprint across active children'
                 mode={memStackMode}
@@ -865,6 +972,8 @@ export default function WorkloadCharts({
 
             {/* 3. Memory — Individual Usage (Overlapping non-stacked areas) */}
             <GrafanaLegendPanel
+                tooltipActive={active && tooltipChart === 'memory-individual'}
+                activateTooltip={() => setTooltipChart('memory-individual')}
                 title='Memory — Individual Usage'
                 subtitle='Compare individual child memory curves on a shared scale'
                 mode='individual'
@@ -879,7 +988,7 @@ export default function WorkloadCharts({
             />
 
             {/* 4. Horizontal Bar Chart — Top Consumers */}
-            <section className='rounded-xl border border-[#2a2c34] bg-[#141519] overflow-hidden'>
+            <section className='chart-card'>
                 <div className='flex flex-wrap items-center justify-between gap-2 border-b border-[#23252c] bg-[#18191f] px-4 py-2.5'>
                     <div>
                         <h3 className='text-[13px] font-medium text-foreground'>Top Resource Consumers</h3>
@@ -887,7 +996,7 @@ export default function WorkloadCharts({
                             Live horizontal distribution across the highest-usage children
                         </p>
                     </div>
-                    <div className='inline-flex rounded-md border border-[#2f313a] bg-[#121317] p-0.5 text-[11px]'>
+                    <div className='chart-switch' role='group' aria-label='Measurement'>
                         <button
                             type='button'
                             aria-pressed={barMetric === 'cpu'}
@@ -895,11 +1004,6 @@ export default function WorkloadCharts({
                                 setBarMetric('cpu')
                                 setBarZoom(undefined)
                             }}
-                            className={`rounded px-2.5 py-0.5 font-medium transition-colors ${
-                                barMetric === 'cpu'
-                                    ? 'bg-primary/15 text-primary'
-                                    : 'text-muted-foreground hover:text-foreground'
-                            }`}
                         >
                             CPU %
                         </button>
@@ -910,17 +1014,22 @@ export default function WorkloadCharts({
                                 setBarMetric('memory')
                                 setBarZoom(undefined)
                             }}
-                            className={`rounded px-2.5 py-0.5 font-medium transition-colors ${
-                                barMetric === 'memory'
-                                    ? 'bg-primary/15 text-primary'
-                                    : 'text-muted-foreground hover:text-foreground'
-                            }`}
                         >
                             Memory
                         </button>
                     </div>
                 </div>
-                <div className='grid h-[240px] w-full min-w-0 grid-rows-[minmax(0,1fr)_auto] gap-1 p-3'>
+                <div
+                    className='grid h-[240px] w-full min-w-0 grid-rows-[minmax(0,1fr)_auto] gap-1 p-3'
+                    onContextMenu={
+                        barData.length
+                            ? (event) => {
+                                  event.preventDefault()
+                                  setBarZoom(undefined)
+                              }
+                            : undefined
+                    }
+                >
                     {barData.length > 0 ? (
                         <ResponsiveContainer width='100%' height='100%'>
                             <BarChart
@@ -988,7 +1097,7 @@ export default function WorkloadCharts({
                     )}
                     {barData.length > 0 && (
                         <div className='flex items-center gap-3 px-2 text-[11px] text-muted-foreground'>
-                            <span>Click two points or drag to zoom</span>
+                            <span>Click twice or drag to zoom in · Right-click to reset</span>
                             {barZoom && (
                                 <button
                                     type='button'
@@ -1004,7 +1113,7 @@ export default function WorkloadCharts({
             </section>
 
             {/* 5. Custom Groups per Enclosing Node */}
-            <section className='rounded-xl border border-[#2a2c34] bg-[#141519] overflow-hidden'>
+            <section className='chart-card'>
                 <div className='flex flex-wrap items-center justify-between gap-2 border-b border-[#23252c] bg-[#18191f] px-4 py-2.5'>
                     <div className='flex items-center gap-2'>
                         <LuFolderPlus className='size-4 text-primary' aria-hidden='true' />
@@ -1025,36 +1134,26 @@ export default function WorkloadCharts({
                             />
                             <span>Include Others</span>
                         </label>
-                        <div className='inline-flex rounded-md border border-[#2f313a] bg-[#121317] p-0.5 text-[11px]'>
-                            <button
-                                type='button'
-                                aria-pressed={customMetric === 'memory'}
-                                onClick={() => setCustomMetric('memory')}
-                                className={`rounded px-2 py-0.5 font-medium ${
-                                    customMetric === 'memory'
-                                        ? 'bg-primary/15 text-primary'
-                                        : 'text-muted-foreground hover:text-foreground'
-                                }`}
-                            >
-                                Memory
-                            </button>
+                        <div className='chart-switch' role='group' aria-label='Measurement'>
                             <button
                                 type='button'
                                 aria-pressed={customMetric === 'cpu'}
                                 onClick={() => setCustomMetric('cpu')}
-                                className={`rounded px-2 py-0.5 font-medium ${
-                                    customMetric === 'cpu'
-                                        ? 'bg-primary/15 text-primary'
-                                        : 'text-muted-foreground hover:text-foreground'
-                                }`}
                             >
                                 CPU
+                            </button>
+                            <button
+                                type='button'
+                                aria-pressed={customMetric === 'memory'}
+                                onClick={() => setCustomMetric('memory')}
+                            >
+                                Memory
                             </button>
                         </div>
                         <button
                             type='button'
                             onClick={startNewGroup}
-                            className='inline-flex items-center gap-1 rounded-md border border-primary/40 bg-primary/15 px-2.5 py-1 text-[11.5px] font-medium text-primary hover:bg-primary/25'
+                            className='outline-btn chart-action chart-action-accent'
                         >
                             <LuPlus className='size-3.5' aria-hidden='true' />
                             New group
@@ -1192,6 +1291,8 @@ export default function WorkloadCharts({
                 {customGroups.length > 0 ? (
                     <div className='p-3'>
                         <GrafanaLegendPanel
+                            tooltipActive={active && tooltipChart === 'custom'}
+                            activateTooltip={() => setTooltipChart('custom')}
                             title={`${enclosingName} — Custom Groups (${customMetric === 'memory' ? 'Memory' : 'CPU'})`}
                             subtitle={
                                 children.length > 40

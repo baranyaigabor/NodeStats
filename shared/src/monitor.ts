@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { MonitorTaskReportSchema } from './monitor-tasks.js'
+import { MonitorTaskPlatformSchema, MonitorTaskReportSchema } from './monitor-tasks.js'
 import { WorkloadReportSchema } from './monitor-workload-actions.js'
 
 const name = z.string().trim().min(1).max(160)
@@ -30,6 +30,7 @@ export const MonitorSampleSchema = z
     .object({
         at: z.iso.datetime({ offset: true }),
         metrics: z.array(MonitorMetricSchema).min(1).max(4096),
+        desktopApp: z.boolean().optional(),
         tasks: MonitorTaskReportSchema.optional(),
         workloadControl: WorkloadReportSchema.optional(),
     })
@@ -61,6 +62,8 @@ export const MonitorNodePatchSchema = MonitorFolderPatchSchema.extend({
 })
 const summaryReading = z.object({ value: z.number(), unit: z.string().max(32) }).nullable()
 export const monitorWorkloadMarker = /^(workload[.](docker|kubernetes|vm)[.][a-f0-9]{1,132})[.]present$/
+export const monitorWorkloadControl = /^(workload[.](docker|kubernetes)[.][a-f0-9]{12,64})[.]control$/
+export const monitorWorkloadStorage = /^(workload[.](docker|kubernetes)[.][a-f0-9]{1,132})[.]storage[.](used|capacity)$/
 export const MonitorWorkloadLevelSchema = z.enum([
     'Docker runtime',
     'Docker Compose project',
@@ -77,34 +80,45 @@ export const MonitorWorkloadSchema = z.object({
     running: z.boolean(),
     stateKnown: z.boolean().optional(),
     deployment: z.boolean().optional(),
+    control: z.boolean().optional(),
     level: MonitorWorkloadLevelSchema.optional(),
     composeProject: name.optional(),
     composeService: name.optional(),
+    storageUsedBytes: z.number().nonnegative().optional(),
+    storageCapacityBytes: z.number().positive().optional(),
 })
 export type MonitorWorkload = z.infer<typeof MonitorWorkloadSchema>
 export function monitorWorkloads(metrics: readonly MonitorMetric[]): MonitorWorkload[] {
+    const storage = new Map<string, number>()
+    const controls = new Set<string>()
+    for (const { key, unit, value } of metrics) {
+        if (monitorWorkloadControl.test(key) && value === 1) controls.add(key)
+        if (unit === 'B' && value != null && Number.isFinite(value) && value >= 0 && monitorWorkloadStorage.test(key)) {
+            storage.set(key, value)
+        }
+    }
     return metrics.flatMap((metric) => {
         const match = monitorWorkloadMarker.exec(metric.key)
+        if (!match) return []
+        const used = storage.get(match[1] + '.storage.used')
+        const capacity = storage.get(match[1] + '.storage.capacity')
         const level = MonitorWorkloadLevelSchema.safeParse(metric.scope).data
-        return match
-            ? [
-                  {
-                      id: match[1],
-                      kind: match[2] as MonitorWorkload['kind'],
-                      name: metric.label,
-                      running: metric.value === 1,
-                      ...(metric.value !== 0 && metric.value !== 1 ? { stateKnown: false } : {}),
-                      ...(level ? { level } : {}),
-                      ...(metric.scope === 'Kubernetes deployment' ? { deployment: true } : {}),
-                      ...(match[2] === 'docker' && metric.composeProject
-                          ? { composeProject: metric.composeProject }
-                          : {}),
-                      ...(match[2] === 'docker' && metric.composeService
-                          ? { composeService: metric.composeService }
-                          : {}),
-                  },
-              ]
-            : []
+        return [
+            {
+                id: match[1],
+                kind: match[2] as MonitorWorkload['kind'],
+                name: metric.label,
+                running: metric.value === 1,
+                ...(metric.value !== 0 && metric.value !== 1 ? { stateKnown: false } : {}),
+                ...(level ? { level } : {}),
+                ...(controls.has(match[1] + '.control') ? { control: true } : {}),
+                ...(metric.scope === 'Kubernetes deployment' ? { deployment: true } : {}),
+                ...(match[2] === 'docker' && metric.composeProject ? { composeProject: metric.composeProject } : {}),
+                ...(match[2] === 'docker' && metric.composeService ? { composeService: metric.composeService } : {}),
+                ...(used !== undefined ? { storageUsedBytes: used } : {}),
+                ...(capacity !== undefined && capacity > 0 ? { storageCapacityBytes: capacity } : {}),
+            },
+        ]
     })
 }
 export const MonitorNodeSchema = MonitorIdentitySchema.extend({
@@ -114,6 +128,7 @@ export const MonitorNodeSchema = MonitorIdentitySchema.extend({
     refreshIntervalMs: MonitorRefreshIntervalSchema.nullable().optional(),
     lastSeen: timestamp.nullable(),
     sampleAt: timestamp.nullable().optional(),
+    desktopApp: z.boolean().optional(),
     workloads: z.array(MonitorWorkloadSchema).optional(),
     utilization: z
         .object({
@@ -128,10 +143,22 @@ export const MonitorNodeSchema = MonitorIdentitySchema.extend({
             temperature: summaryReading,
             storage: summaryReading,
             network: summaryReading,
+            upload: summaryReading.optional(),
+            download: summaryReading.optional(),
             system: summaryReading,
         })
         .optional(),
 })
+export function supportsTaskManager(
+    node: Pick<z.infer<typeof MonitorNodeSchema>, 'platform' | 'workload' | 'desktopApp'>,
+    local = false,
+): boolean {
+    return (
+        (local || node.desktopApp === true) &&
+        !node.workload &&
+        MonitorTaskPlatformSchema.safeParse(node.platform).success
+    )
+}
 export const MonitorTreeSchema = z.object({ nodes: z.array(MonitorNodeSchema), folders: z.array(MonitorFolderSchema) })
 export const MonitorLiveSchema = z.object({
     at: timestamp.nullable(),

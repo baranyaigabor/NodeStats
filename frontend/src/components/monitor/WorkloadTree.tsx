@@ -91,7 +91,7 @@ export default function WorkloadTree({
     items?: MonitorWorkload[]
     selected?: string
     onSelect: (item: WorkloadTarget) => void
-    onAction: (item: WorkloadTarget, operation: WorkloadOperation) => void
+    onAction?: (item: WorkloadTarget, operation: WorkloadOperation) => void
 }) {
     if (!items?.length) return null
 
@@ -131,7 +131,7 @@ export default function WorkloadTree({
                 name={item.name}
                 workload={item}
                 onOpen={() => onSelect(item)}
-                onWorkloadAction={(operation) => onAction(item, operation)}
+                onWorkloadAction={onAction && ((operation) => onAction(item, operation))}
             >
                 {content}
             </NodeContextMenu>

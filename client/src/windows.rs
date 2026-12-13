@@ -65,3 +65,4 @@ ConvertTo-Json -InputObject @($list) -Compress
 }
 
 pub(crate) mod disk_latency;
+pub(crate) mod process_gpu;

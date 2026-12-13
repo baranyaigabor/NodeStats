@@ -8,6 +8,7 @@ import * as panel from '@fullstack-starter/shared/workspace-panel'
 function inbox() {
     const exports = {}
     const storage = new Map()
+    const window = new EventTarget()
     const source = readFileSync(new URL('../src/components/desktop/alert-inbox.ts', import.meta.url), 'utf8')
     const { outputText } = ts.transpileModule(source, {
         compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -16,11 +17,11 @@ function inbox() {
         exports,
         require: (id) => (id === 'react' ? {} : panel),
         Event,
-        window: new EventTarget(),
+        window,
         navigator: { locks: { request: (_key, apply) => apply() } },
         localStorage: { getItem: (key) => storage.get(key), setItem: (key, raw) => storage.set(key, raw) },
     })
-    return { api: exports, storage }
+    return { api: exports, storage, window }
 }
 const prefs = panel.normalizeAlertPreferences({ cooldownMinutes: 2, recovery: true })
 const event = (at, status = 'firing') => ({
@@ -70,6 +71,84 @@ test('acknowledgment and active rule restoration stay within account or local sc
     assert.ok(JSON.parse([...storage.values()][0])[0].acknowledged)
     await api.recordAlerts('a', [event(3000, 'resolved')], prefs)
     assert.equal(api.firingRules('a', 'node').size, 0)
+})
+test('the notification list counts delivered incidents and dismisses without clearing active rules', async () => {
+    const { api, storage } = inbox()
+    await api.recordAlerts('a', [event(1000)], prefs)
+    await api.recordAlerts('a', [{ ...event(1500), rule: 'muted' }], {
+        ...prefs,
+        maintenanceStart: new Date(1200).toISOString(),
+        maintenanceEnd: new Date(2000).toISOString(),
+    })
+    const visible = () => api.visibleNotifications(JSON.parse([...storage.values()][0]))
+    assert.equal(visible().length, 1)
+    await api.acknowledge('a', visible()[0])
+    assert.equal(visible().length, 0)
+    assert.equal(api.firingRules('a', 'node').has('disk'), true)
+})
+test('a configured recovery can notify again after the original notification was dismissed', async () => {
+    const { api, storage } = inbox()
+    await api.recordAlerts('a', [event(1000)], prefs)
+    const visible = () => api.visibleNotifications(JSON.parse([...storage.values()][0]))
+    await api.acknowledge('a', visible()[0])
+    await api.recordAlerts('a', [{ ...event(3000, 'resolved'), title: 'Disk recovered' }], prefs)
+    assert.equal(visible().length, 1)
+    assert.equal(visible()[0]?.title, 'Disk recovered')
+    assert.equal(visible()[0]?.status, 'resolved')
+    assert.equal(api.firingRules('a', 'node').size, 0)
+})
+test('firing and recovery count separately when both were sent and dismiss independently', async () => {
+    const { api, storage } = inbox()
+    await api.recordAlerts('a', [event(1000), { ...event(3000, 'resolved'), title: 'Disk recovered' }], prefs)
+    const visible = () => api.visibleNotifications(JSON.parse([...storage.values()][0]))
+    assert.deepEqual(
+        Array.from(visible(), ({ title }) => title),
+        ['Disk recovered', 'Disk'],
+    )
+    await api.acknowledge('a', visible()[0])
+    assert.deepEqual(
+        Array.from(visible(), ({ status }) => status),
+        ['firing'],
+    )
+    assert.equal(JSON.parse([...storage.values()][0])[0].status, 'resolved')
+})
+test('muted recovery records the resolution without posting a notification or restoring a dismissed one', async () => {
+    const { api, storage } = inbox()
+    await api.recordAlerts('a', [event(1000)], prefs)
+    const records = () => JSON.parse([...storage.values()][0])
+    const visible = () => api.visibleNotifications(records())
+    const original = visible()[0]
+    const rules = {
+        ...prefs,
+        maintenanceStart: new Date(2000).toISOString(),
+        maintenanceEnd: new Date(4000).toISOString(),
+    }
+    await api.acknowledge('a', original)
+    await api.recordAlerts('a', [{ ...event(3000, 'resolved'), title: 'Disk recovered' }], rules)
+    assert.equal(records()[0].status, 'resolved')
+    assert.equal(visible().length, 0)
+})
+test('clear all writes once, preserves incident history and keeps notifications added after the snapshot', async () => {
+    const { api, storage, window } = inbox()
+    const records = (account) => JSON.parse(storage.get('nodestats:alerts:v1:' + JSON.stringify(account)))
+    await api.recordAlerts('a', [event(1000), { ...event(1500), rule: 'cpu' }], prefs)
+    await api.recordAlerts('b', [event(1000)], prefs)
+    const shown = api.visibleNotifications(records('a'))
+    await api.recordAlerts('a', [event(2000, 'resolved')], prefs)
+
+    let changes = 0
+    window.addEventListener('nodestats:alert-inbox', () => changes++)
+    await api.acknowledgeAll('a', shown)
+    await api.acknowledgeAll('a', shown)
+
+    assert.equal(changes, 1)
+    assert.equal(records('a').length, 2)
+    assert.equal(api.firingRules('a', 'node').has('cpu'), true)
+    assert.deepEqual(
+        Array.from(api.visibleNotifications(records('a')), ({ status, at }) => [status, at]),
+        [['resolved', 2000]],
+    )
+    assert.equal(api.visibleNotifications(records('b')).length, 1)
 })
 test('preview replays only the host and scope observed, and interruptions reset duration', () => {
     const { api } = inbox()

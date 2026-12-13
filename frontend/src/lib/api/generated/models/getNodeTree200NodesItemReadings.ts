@@ -4,11 +4,13 @@
  * Fullstack application API
  * OpenAPI spec version: 1.0.0
  */
+import type { GetNodeTree200NodesItemReadingsDownload } from './getNodeTree200NodesItemReadingsDownload'
 import type { GetNodeTree200NodesItemReadingsNetwork } from './getNodeTree200NodesItemReadingsNetwork'
 import type { GetNodeTree200NodesItemReadingsPower } from './getNodeTree200NodesItemReadingsPower'
 import type { GetNodeTree200NodesItemReadingsStorage } from './getNodeTree200NodesItemReadingsStorage'
 import type { GetNodeTree200NodesItemReadingsSystem } from './getNodeTree200NodesItemReadingsSystem'
 import type { GetNodeTree200NodesItemReadingsTemperature } from './getNodeTree200NodesItemReadingsTemperature'
+import type { GetNodeTree200NodesItemReadingsUpload } from './getNodeTree200NodesItemReadingsUpload'
 
 export type GetNodeTree200NodesItemReadings = {
     /** @nullable */
@@ -19,6 +21,10 @@ export type GetNodeTree200NodesItemReadings = {
     storage: GetNodeTree200NodesItemReadingsStorage
     /** @nullable */
     network: GetNodeTree200NodesItemReadingsNetwork
+    /** @nullable */
+    upload?: GetNodeTree200NodesItemReadingsUpload
+    /** @nullable */
+    download?: GetNodeTree200NodesItemReadingsDownload
     /** @nullable */
     system: GetNodeTree200NodesItemReadingsSystem
 }

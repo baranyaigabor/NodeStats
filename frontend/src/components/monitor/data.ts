@@ -1,3 +1,4 @@
+import { ApiError, parseRetryAfterMs } from '@/lib/api/errors'
 import { apiFetch } from '@/lib/api/fetch'
 import { apiUrl } from '@/lib/api/url'
 import { isDesktop } from '@/lib/native/platform'
@@ -123,21 +124,20 @@ export function primary(group: Group, metrics: Reading[]) {
         return measured.find((m) => m.key.endsWith('.usage') && m.unit === '%') || measured[0] || items[0]
     return measured[0] || canonical || items[0]
 }
+const readingNumberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 })
+
 export function fmt(value: number | null | undefined, unit = '') {
     if (value == null || !Number.isFinite(value)) return '—'
     if (['B', 'bytes', 'B/s', 'bytes/s'].includes(unit)) {
         const i = Math.min(4, Math.max(0, Math.floor(Math.log(Math.max(1, Math.abs(value))) / Math.log(1024))))
         return (
-            new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(value / 1024 ** i) +
+            readingNumberFormat.format(value / 1024 ** i) +
             ' ' +
             ['B', 'KiB', 'MiB', 'GiB', 'TiB'][i] +
             (unit.endsWith('/s') ? '/s' : '')
         )
     }
-    return (
-        new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(value) +
-        (unit ? (unit === '%' ? '' : ' ') + unit : '')
-    )
+    return readingNumberFormat.format(value) + (unit ? (unit === '%' ? '' : ' ') + unit : '')
 }
 export const online = (at: string | null, refreshIntervalMs?: number | null) =>
     !!at && Date.now() - Date.parse(at) < nodeOnlineTimeoutMs(refreshIntervalMs)
@@ -169,9 +169,21 @@ export async function monitor<T>(path: string, method = 'GET', body?: unknown, s
         }
         const data = await res.json().catch(() => null)
         const msg = data?.message
-        throw new Error(
-            Array.isArray(msg) ? msg.join('. ') : typeof msg === 'string' ? msg : 'The request could not be completed.',
-        )
+        const message = Array.isArray(msg)
+            ? msg.join('. ')
+            : typeof msg === 'string'
+              ? msg
+              : 'The request could not be completed.'
+        if (res.status === 429) {
+            throw new ApiError({
+                kind: 'rate-limited',
+                status: 429,
+                message,
+                retryAfterMs: parseRetryAfterMs(res.headers.get('retry-after')),
+                retryable: true,
+            })
+        }
+        throw new Error(message)
     }
     const data = await res.text()
     return (data ? JSON.parse(data) : undefined) as T

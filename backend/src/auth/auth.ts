@@ -66,6 +66,13 @@ export const createAuth = (databaseService: DatabaseService, mailService: MailSe
                     throw new APIError('BAD_REQUEST', { message: 'Email verification is required at each sign-in.' })
                 }
             }),
+            after: createAuthMiddleware(async (ctx) => {
+                if (ctx.path !== '/two-factor/verify-otp') return
+                // Better Auth creates this session only after accepting the emailed code.
+                const user = ctx.context.newSession?.user
+                if (user && !user.emailVerified)
+                    await ctx.context.internalAdapter.updateUser(user.id, { emailVerified: true })
+            }),
         },
         databaseHooks: {
             user: {
@@ -88,7 +95,10 @@ export const createAuth = (databaseService: DatabaseService, mailService: MailSe
         },
         account: {
             encryptOAuthTokens: true,
-            accountLinking: { disableImplicitLinking: true },
+            accountLinking: {
+                // Better Auth still requires the OAuth provider to verify the matching address.
+                requireLocalEmailVerified: false,
+            },
         },
         secret: process.env.BETTER_AUTH_SECRET,
         advanced: { cookiePrefix: process.env.APP_ID || 'fullstack-starter' },

@@ -19,7 +19,7 @@ export function postAuthPath(search = new URLSearchParams(window.location.search
     const next = search.get('redirectTo')
     const nativePath = nativeAuthReturnPath(search)
     if (nativePath) return nativePath
-    if (next === '/profile' || next === '/desktop' || next === '/downloads') return next
+    if (next === '/profile' || next === '/desktop' || next === '/downloads' || next === '/prometheus') return next
     return isDesktop && next === connectNodePath ? next : workspacePath
 }
 export function authPagePath(page: 'login' | 'register') {

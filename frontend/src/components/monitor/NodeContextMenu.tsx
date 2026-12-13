@@ -7,7 +7,7 @@ import {
     LuArrowUpRight,
     LuCheck,
     LuChevronRight,
-    LuFileText,
+    LuTerminal,
     LuPlay,
     LuRotateCw,
     LuSettings,
@@ -28,11 +28,34 @@ export const workloadActionLabels = { start: 'Start', stop: 'Stop', restart: 'Re
 
 export function workloadOperations(item: MonitorWorkload, running = item.running): WorkloadOperation[] {
     if (item.kind === 'vm') return []
-    if (item.kind !== 'docker' && !item.deployment) return ['logs']
+    if (item.level === 'Docker runtime' || item.level === 'Kubernetes cluster') {
+        if (!item.control) return []
+        return running ? ['stop', 'restart'] : ['start']
+    }
+    if (item.level && !item.control && !item.deployment) return []
+    if (item.kind === 'kubernetes' && !item.deployment) {
+        return item.control ? ['restart', 'logs'] : ['logs']
+    }
     return running ? ['stop', 'restart', 'logs'] : ['start', 'logs']
 }
 
-const icons = { start: LuPlay, stop: LuSquare, restart: LuRotateCw, logs: LuFileText }
+export const operationIcons = {
+    start: LuPlay,
+    stop: LuSquare,
+    restart: LuRotateCw,
+    logs: LuTerminal,
+} as const
+
+export const operationStyles: Record<WorkloadOperation, string> = {
+    start: 'border-emerald-500/35 bg-emerald-500/12 text-emerald-300 hover:border-emerald-400/60 hover:bg-emerald-500/20 data-[highlighted]:bg-emerald-500/20',
+    stop: 'border-rose-500/35 bg-rose-500/12 text-rose-300 hover:border-rose-400/60 hover:bg-rose-500/20 data-[highlighted]:bg-rose-500/20',
+    restart:
+        'border-amber-500/35 bg-amber-500/12 text-amber-200 hover:border-amber-400/60 hover:bg-amber-500/20 data-[highlighted]:bg-amber-500/20',
+    logs: 'border-sky-500/35 bg-sky-500/12 text-sky-200 hover:border-sky-400/60 hover:bg-sky-500/20 data-[highlighted]:bg-sky-500/20',
+}
+
+export const operationButtonClass =
+    'inline-flex h-8 items-center justify-start gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45'
 
 export default function NodeContextMenu({
     name,
@@ -133,15 +156,26 @@ export default function NodeContextMenu({
                             </ContextMenu.Portal>
                         </ContextMenu.Sub>
                     )}
-                    {operations.length > 0 && <ContextMenu.Separator className='node-context-divider' />}
-                    {operations.map((operation) => {
-                        const Icon = icons[operation]
-                        return (
-                            <ContextMenu.Item key={operation} onSelect={() => onWorkloadAction?.(operation)}>
-                                <Icon aria-hidden='true' /> {workloadActionLabels[operation]}
-                            </ContextMenu.Item>
-                        )
-                    })}
+                    {operations.length > 0 && (
+                        <>
+                            <ContextMenu.Separator className='node-context-divider' />
+                            <ContextMenu.Group className='grid gap-1.5 px-1 py-1'>
+                                {operations.map((operation) => {
+                                    const Icon = operationIcons[operation]
+                                    return (
+                                        <ContextMenu.Item
+                                            key={operation}
+                                            className={`workload-menu-action cursor-pointer select-none ${operationButtonClass} ${operationStyles[operation]}`}
+                                            onSelect={() => onWorkloadAction?.(operation)}
+                                        >
+                                            <Icon className='size-3.5' aria-hidden='true' />
+                                            {workloadActionLabels[operation]}
+                                        </ContextMenu.Item>
+                                    )
+                                })}
+                            </ContextMenu.Group>
+                        </>
+                    )}
                     {onDelete && (
                         <>
                             <ContextMenu.Separator className='node-context-divider' />

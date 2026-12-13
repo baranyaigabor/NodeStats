@@ -194,5 +194,5 @@ export function isWorkloadSummary(item: MonitorWorkload) {
 }
 
 export function canManageWorkload(item: MonitorWorkload) {
-    return item.kind !== 'vm' && (!item.level || item.deployment === true)
+    return item.kind !== 'vm' && (!item.level || item.deployment === true || item.control === true)
 }

@@ -258,8 +258,8 @@ test('saved views round-trip relative, absolute and calendar ranges and only wor
         const restored = new URLSearchParams(stored.query)
         assert.deepEqual(structuredClone(saved.readViewRange(restored, now)), range)
         assert.equal(restored.get('token'), null)
-        for (const key of ['node', 'peer', 'sensor', 'folder', 'prior', 'first'])
-            assert.equal(restored.get(key), params.get(key))
+        for (const key of ['peer', 'prior', 'first']) assert.equal(restored.get(key), null)
+        for (const key of ['node', 'sensor', 'folder']) assert.equal(restored.get(key), params.get(key))
     }
     assert.equal(saved.readViewRange(new URLSearchParams('range=forever')), '15m')
     assert.equal(saved.readSavedViews('broken').length, 0)
@@ -267,7 +267,7 @@ test('saved views round-trip relative, absolute and calendar ranges and only wor
 })
 
 test('desktop workspace links target a fixed native route and preserve web account paths', () => {
-    const { viewQuery, desktopWorkspacePath, workspaceLink, readChannelMap, writeChannelMap } = compileModule(
+    const { viewQuery, desktopWorkspacePath, workspaceLink } = compileModule(
         '../src/components/monitor/saved-view.ts',
         {
             '@fullstack-starter/shared': shared,
@@ -283,6 +283,7 @@ test('desktop workspace links target a fixed native route and preserve web accou
     const native = workspaceLink(params, true, undefined, 'app://localhost/', 'https://fixture.test', 'nodestats')
     assert.match(native.href, /^nodestats:\/\/workspace\?/)
     assert.equal(desktopWorkspacePath(native.href, 'nodestats'), '/?' + viewQuery(params))
+    assert.equal(viewQuery(params), 'node=this-machine&view=overview&sensor=storage.123.latency.read')
     assert.equal(
         desktopWorkspacePath('nodestats://workspace?redirectTo=//evil.test&connect=1&node=this-machine', 'nodestats'),
         '/?node=this-machine',
@@ -306,27 +307,4 @@ test('desktop workspace links target a fixed native route and preserve web accou
     params.set('view', 'fleet')
     params.set('folder', 'group')
     assert.equal(viewQuery(params), 'view=fleet&folder=group')
-    const encoded = writeChannelMap('host', 'other', new Map(), 'storage.1.read', 'storage.2.read')
-    assert.equal(readChannelMap(encoded, 'host', 'other').get('storage.1.read'), 'storage.2.read')
-    for (const [a, b] of [
-        ['host', 'third'],
-        ['third', 'other'],
-        ['other', 'host'],
-    ])
-        assert.equal(readChannelMap(encoded, a, b).size, 0)
-    assert.equal(
-        readChannelMap(
-            JSON.stringify({
-                node: 'host',
-                peer: 'other',
-                channels: [
-                    ['bad/key', 'good'],
-                    ['good', 'bad/key'],
-                ],
-            }),
-            'host',
-            'other',
-        ).size,
-        0,
-    )
 })

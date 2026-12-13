@@ -4,6 +4,7 @@ const { mkdtempSync, rmSync } = require('node:fs')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 const { test } = require('node:test')
+const { DatabaseSync } = require('node:sqlite')
 const { openLocalHistory } = require('../src/local-history.cjs')
 
 test('local history survives a restart and rolls older readings up without losing their peaks', (t) => {
@@ -40,7 +41,39 @@ test('local history survives a restart and rolls older readings up without losin
     assert.equal(reader.series(now - minute, now, ['cpu.usage'], true).series['cpu.usage'][0].value, 30)
 })
 
-test('runtime and service usage have independent history at workload cadence', () => {
+test('a failed snapshot write rolls back readings and leaves the workload slot available to retry', (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'nodestats-history-'))
+    const path = join(dir, 'history.sqlite')
+    const history = openLocalHistory(path)
+    const db = new DatabaseSync(path)
+    t.after(() => {
+        db.close()
+        history.close()
+        rmSync(dir, { recursive: true, force: true })
+    })
+
+    const at = Date.now()
+    const key = 'workload.docker.abc.cpu.used'
+    const sample = {
+        at: new Date(at).toISOString(),
+        metrics: [{ key, value: 1, scope: 'Docker runtime' }],
+    }
+    const readSeries = () => history.series(at - 10_000, at, [key], false).series[key]
+    db.exec("CREATE TRIGGER reject_snapshot BEFORE INSERT ON latest BEGIN SELECT RAISE(ABORT, 'write failed'); END")
+    assert.throws(() => history.append(sample), /write failed/)
+    assert.equal(history.latest(), null)
+    assert.deepEqual(readSeries(), [])
+
+    db.exec('DROP TRIGGER reject_snapshot')
+    history.append(sample)
+    assert.deepEqual(history.latest(), sample)
+    assert.deepEqual(
+        readSeries().map(({ value }) => value),
+        [1],
+    )
+})
+
+test('CPU, memory and storage have independent history at workload cadence', () => {
     const reader = openLocalHistory(':memory:')
     try {
         const at = Math.floor(Date.now() / 10_000) * 10_000 - 20_000
@@ -48,6 +81,8 @@ test('runtime and service usage have independent history at workload cadence', (
         const composeProject = 'workload.docker.proj1.memory.used'
         const service = 'workload.kubernetes.def.memory.used'
         const container = 'workload.docker.bca.cpu.used'
+        const storageUsed = 'workload.docker.bca.storage.used'
+        const storageCapacity = 'workload.docker.bca.storage.capacity'
         for (const offset of [0, 2000, 10000]) {
             reader.append({
                 at: new Date(at + offset).toISOString(),
@@ -56,13 +91,15 @@ test('runtime and service usage have independent history at workload cadence', (
                     { key: composeProject, scope: 'Docker Compose project', value: offset + 50 },
                     { key: service, scope: 'Kubernetes service', value: offset + 100 },
                     { key: container, scope: 'Workload', value: 1 },
+                    { key: storageUsed, scope: 'Workload inventory', value: offset },
+                    { key: storageCapacity, scope: 'Docker runtime', value: 20000 },
                 ],
             })
         }
         const { series, resolutionSeconds } = reader.series(
             at,
             at + 20_000,
-            [docker, composeProject, service, container],
+            [docker, composeProject, service, container, storageUsed, storageCapacity],
             true,
         )
         assert.equal(resolutionSeconds, 10)
@@ -79,6 +116,11 @@ test('runtime and service usage have independent history at workload cadence', (
             [100, 10100],
         )
         assert.deepEqual(series[container], [])
+        assert.deepEqual(
+            series[storageUsed].map(({ value }) => value),
+            [0, 10000],
+        )
+        assert.deepEqual(series[storageCapacity], [])
     } finally {
         reader.close()
     }

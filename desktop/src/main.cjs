@@ -24,9 +24,11 @@ const { createCollector, collectorExecutable } = require('./collector.cjs')
 const { createLocalCollector } = require('./local-collector.cjs')
 const { createOverlayManager } = require('./overlay-manager.cjs')
 const { createTray, normalizeSnapshot } = require('./tray.cjs')
-const { createAlertMonitor } = require('./alert-monitor.cjs')
+const { createNotificationChannels } = require('./notification-channels.cjs')
 const { createDeepLinks } = require('./deep-links.cjs')
 const { createEmailSignIn } = require('./email-sign-in.cjs')
+const { queryPrometheus } = require('./prometheus.cjs')
+const { createPrometheusAlerts } = require('./prometheus-alerts.cjs')
 const { createWindowMotion } = require('./window-motion.cjs')
 const { createUpdater } = require('./update.cjs')
 const startup = require('./startup.cjs')
@@ -49,7 +51,6 @@ const updater = createUpdater({
 })
 const emailSignIn = createEmailSignIn({
     apiUrl: config.apiUrl,
-    appId: config.appId,
     origin: appOrigin,
     request: (...args) => net.fetch(...args),
 })
@@ -61,7 +62,6 @@ let tray
 let quitting = false
 let initialized = false
 const accelerator = 'CommandOrControl+Shift+N'
-const evaluateAlerts = createAlertMonitor()
 const notifications = new Set()
 
 function send(channel, payload) {
@@ -80,19 +80,9 @@ function broadcast(channel, payload) {
 }
 
 const normalSampleIntervalMs = 1000
-const overlaySampleIntervalMs = 10
 let configuredLocalRawMs = null
 let configuredLocalIntervalMs = normalSampleIntervalMs
 let lastLocalRefreshSetAt = 0
-let overlayRunning = false
-let lastCloudForwardAt = 0
-
-function syncLocalInterval() {
-    const target = overlayRunning
-        ? Math.min(configuredLocalIntervalMs, overlaySampleIntervalMs)
-        : configuredLocalIntervalMs
-    localCollector.setIntervalMs(target)
-}
 
 const collector = createCollector({
     app,
@@ -107,45 +97,68 @@ const collector = createCollector({
             refreshIntervalMs === null
                 ? normalSampleIntervalMs
                 : Math.min(60_000, Math.max(10, Math.round(refreshIntervalMs)))
-        lastCloudForwardAt = 0
-        syncLocalInterval()
+        localCollector.setIntervalMs(configuredLocalIntervalMs)
         broadcast('desktop:local-refresh-interval', refreshIntervalMs)
     },
 })
 
-const overlayStatus = (status) => ({
-    ...status,
-    ...(process.platform === 'linux' && !process.env.DISPLAY
-        ? {
-              supported: false,
-              error: 'The HUD needs an X11 display. Enable XWayland in your desktop session or sign in using an X11 session, then reopen NodeStats.',
-          }
-        : {}),
-    collecting: localCollector.isEnabled(),
-})
+const linuxOverlay = process.platform === 'linux'
+const hasX11Display = linuxOverlay && Boolean(process.env.DISPLAY)
+const hasWaylandDisplay =
+    linuxOverlay &&
+    (Boolean(process.env.WAYLAND_DISPLAY || process.env.WAYLAND_SOCKET) || process.env.XDG_SESSION_TYPE === 'wayland')
+let overlayCapabilities
+let overlayProbe
+
+function overlayStatus(status) {
+    const unavailable =
+        linuxOverlay &&
+        status.supported &&
+        (overlayCapabilities ? !overlayCapabilities.supported : !hasX11Display && !hasWaylandDisplay)
+    return {
+        ...status,
+        ...(overlayCapabilities?.nativeWayland
+            ? { nativeWayland: true, applicationTargeting: overlayCapabilities.applicationTargeting }
+            : {}),
+        ...(unavailable
+            ? {
+                  supported: false,
+                  error: 'The HUD needs a Wayland compositor with layer-shell support or an X11 display (including XWayland).',
+              }
+            : {}),
+        collecting: localCollector.isEnabled(),
+    }
+}
+
+async function probeOverlay() {
+    if (!hasWaylandDisplay || !overlay.status().supported) return
+    overlayProbe ??= overlay
+        .capabilities()
+        .then((capabilities) => {
+            overlayCapabilities = capabilities
+        })
+        .catch(() => {
+            // A missing or unreachable native helper can still use the X11 backend.
+            overlayCapabilities = { supported: hasX11Display }
+        })
+    await overlayProbe
+}
+
 const overlay = createOverlayManager({
     executable: join(
         dirname(collectorExecutable(app, root)),
         process.platform === 'win32' ? 'nodestats-overlay.exe' : 'nodestats-overlay',
     ),
-    publish: (status) => {
-        overlayRunning = Boolean(status.running)
-        syncLocalInterval()
-        broadcast('desktop:overlay-status', overlayStatus(status))
-    },
+    getSampleIntervalMs: () => configuredLocalIntervalMs,
+    publish: (status) => broadcast('desktop:overlay-status', overlayStatus(status)),
 })
 
 const localCollector = createLocalCollector({
     executable: collectorExecutable(app, root),
     stateDirectory: () => app.getPath('userData'),
-    forward: (sample) => {
-        overlay.push(sample)
-        const at = Date.parse(sample?.at)
-        const now = Number.isFinite(at) ? at : Date.now()
-        if (lastCloudForwardAt === 0 || now - lastCloudForwardAt >= configuredLocalIntervalMs) {
-            lastCloudForwardAt = now
-            collector.forward(sample)
-        }
+    forward: (sample, metalFps) => {
+        overlay.push(sample, metalFps)
+        collector.forward(sample)
     },
     server: apiOrigin,
 })
@@ -154,14 +167,14 @@ function openWorkspace(path) {
     void showWorkspace(path).catch((error) => console.error('Could not open NodeStats', error))
 }
 
-function showNotification({ title, body, id }) {
+function showNotification({ title, body, id, path }) {
     if (!Notification.isSupported()) return false
     const notification = new Notification({ title, body })
     notifications.add(notification)
     if (notifications.size > 20) notifications.delete(notifications.values().next().value)
     notification.once('click', () => {
         notifications.delete(notification)
-        openWorkspace(id ? '/?node=' + encodeURIComponent(id) : '/')
+        openWorkspace(path ?? (id ? '/?node=' + encodeURIComponent(id) : '/'))
     })
     notification.once('close', () => notifications.delete(notification))
     notification.once('failed', (_event, error) => {
@@ -171,6 +184,27 @@ function showNotification({ title, body, id }) {
     })
     notification.show()
     return true
+}
+
+function showAlertBatch(alerts, summary) {
+    if (!alerts.length) return
+    try {
+        const batch = alerts.length > 3 ? [summary] : alerts
+        for (const alert of batch) {
+            if (!showNotification(alert)) {
+                send('desktop:notification-failed')
+                break
+            }
+        }
+    } catch {
+        send('desktop:notification-failed')
+    }
+}
+
+function publishAlertBatch(account, alerts) {
+    void notificationChannels.publish(account, alerts).catch(() => {
+        console.warn('Could not load NodeStats notification channels.')
+    })
 }
 
 async function showWorkspace(path) {
@@ -269,6 +303,22 @@ async function requireSecureStorage() {
         throw new Error('An operating system keychain is required for native sessions')
 }
 
+const notificationChannels = createNotificationChannels({
+    onStatus: (status) => send('desktop:notification-channel-status', status),
+    fileFor: (account) => {
+        const scope = JSON.stringify([config.apiUrl, account ?? null])
+        return join(app.getPath('userData'), 'notification-channels', createHash('sha256').update(scope).digest('hex'))
+    },
+    encrypt: async (value) => {
+        await requireSecureStorage()
+        return safeStorage.encryptStringAsync(value)
+    },
+    decrypt: async (value) => {
+        await requireSecureStorage()
+        return (await safeStorage.decryptStringAsync(value)).result
+    },
+})
+
 function isTaskWindowSender(event) {
     for (const win of taskWindows.values()) {
         if (!win.isDestroyed() && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame) {
@@ -287,13 +337,15 @@ function authorize(event, { allowTaskWindow = false } = {}) {
 const sessionKey = `${config.appId}:${config.apiUrl}:session`
 let sessionCheck
 let sessionTimer
+let localWorkloadSettingRevision = 0
 
 function clearAccount() {
+    localWorkloadSettingRevision++
+    localCollector.setWorkloadManagement(false)
     sessionCheck = undefined
     clearTimeout(sessionTimer)
     void collector.sync(null, false)
     tray?.update()
-    evaluateAlerts({ signedIn: false })
 }
 
 async function verifyAccount() {
@@ -387,9 +439,16 @@ function createAccountWindow(title, height) {
     return win
 }
 
-ipcMain.handle('native:email-sign-in', (event, action, input) => {
+ipcMain.handle('native:email-sign-in', async (event, action, input) => {
     authorize(event)
-    return emailSignIn(action, input)
+    const result = await emailSignIn(action, input)
+    if (action === 'oauth' && result.status !== 'pending' && mainWindow && !mainWindow.isDestroyed()) {
+        if (mainWindow.isMinimized()) mainWindow.restore()
+        mainWindowMotion?.show()
+        app.focus({ steal: true })
+        mainWindow.focus()
+    }
+    return result
 })
 
 ipcMain.handle('native:security-check', (event) => {
@@ -488,21 +547,37 @@ ipcMain.handle('desktop:copy-workspace-link', (event, href) => {
     if ((!local && !paired) || url.username || url.password || url.hash) throw new Error('Invalid workspace link')
     clipboard.writeText(url.href)
 })
+const metricsExportFilters = new Map([
+    ['nodestats-events.csv', { name: 'CSV', extensions: ['csv'] }],
+    ['nodestats-history.csv', { name: 'CSV', extensions: ['csv'] }],
+    ['nodestats-history.json', { name: 'JSON', extensions: ['json'] }],
+    ['nodestats-chart.prom', { name: 'Prometheus text', extensions: ['prom'] }],
+    ['nodestats-local.prom', { name: 'Prometheus text', extensions: ['prom'] }],
+])
 ipcMain.handle('desktop:save-metrics-export', async (event, name, text) => {
     authorize(event)
-    if (
-        !['nodestats-history.csv', 'nodestats-local.prom'].includes(name) ||
-        typeof text !== 'string' ||
-        Buffer.byteLength(text, 'utf8') > 32 * 1024 * 1024
-    ) {
+    const filter = metricsExportFilters.get(name)
+    if (!filter || typeof text !== 'string' || Buffer.byteLength(text, 'utf8') > 32 * 1024 * 1024) {
         throw new Error('Invalid metrics export')
     }
     const result = await dialog.showSaveDialog(mainWindow, {
         title: 'Save metrics export',
         defaultPath: name,
-        filters: [{ name: name.endsWith('.csv') ? 'CSV' : 'Prometheus text', extensions: [name.split('.').pop()] }],
+        filters: [filter],
     })
-    if (!result.canceled && result.filePath) await writeFile(result.filePath, text, { mode: 0o600 })
+    if (result.canceled || !result.filePath) return false
+    await writeFile(result.filePath, text, { mode: 0o600 })
+    return true
+})
+ipcMain.handle('desktop:query-prometheus', (event, url) => {
+    authorize(event)
+    return queryPrometheus(url)
+})
+let prometheusAlerts
+ipcMain.handle('desktop:prometheus-alerts', (event, request) => {
+    authorize(event)
+    if (!prometheusAlerts) throw new Error('Prometheus alerts are still starting.')
+    return prometheusAlerts.request(request)
 })
 ipcMain.handle('desktop:download-update', (event) => {
     authorize(event)
@@ -518,19 +593,29 @@ ipcMain.handle('desktop:tray', async (event, input) => {
     if (input?.signedIn) {
         if ((await requireAccount()) !== input.account) throw new Error('Invalid account')
     }
-    const state = normalizeSnapshot(input)
-    tray?.update(state)
-    const alerts = evaluateAlerts(state).filter((alert) => alert.status === 'firing')
-    if (alerts.length > 3) {
-        showNotification({
-            title: 'NodeStats alerts',
-            body: `${alerts.length} host alerts were recorded. Open your workspace for details.`,
-        })
-    } else for (const alert of alerts) showNotification(alert)
+    tray?.update(normalizeSnapshot(input))
+})
+
+async function authorizeNotificationAccount(event, account) {
+    authorize(event)
+    if (account === undefined) return
+    if (typeof account !== 'string' || (await requireAccount()) !== account) throw new Error('Invalid account')
+}
+
+ipcMain.handle('desktop:notification-channels', async (event, account) => {
+    await authorizeNotificationAccount(event, account)
+    return notificationChannels.get(account)
+})
+ipcMain.handle('desktop:save-notification-channel', async (event, account, channel, input) => {
+    await authorizeNotificationAccount(event, account)
+    return notificationChannels.save(account, channel, input)
+})
+ipcMain.handle('desktop:test-notification-channel', async (event, account, channel) => {
+    await authorizeNotificationAccount(event, account)
+    return notificationChannels.test(account, channel)
 })
 ipcMain.handle('desktop:notify-alerts', async (event, account, alerts) => {
-    authorize(event)
-    if (account && (await requireAccount()) !== account) throw new Error('Invalid account')
+    await authorizeNotificationAccount(event, account)
     if (!Array.isArray(alerts)) throw new Error('Invalid alerts')
     const valid = alerts
         .slice(0, 256)
@@ -542,14 +627,22 @@ ipcMain.handle('desktop:notify-alerts', async (event, account, alerts) => {
                 typeof alert.title === 'string' &&
                 typeof alert.body === 'string',
         )
-    if (valid.length > 3)
-        showNotification({
-            title: 'NodeStats alerts',
-            body: valid.length + ' host alerts. Open your alert inbox for details.',
-        })
-    else
-        for (const alert of valid)
-            showNotification({ id: alert.id, title: alert.title.slice(0, 100), body: alert.body.slice(0, 500) })
+        .map(({ id, title, body }) => ({ id, title: title.slice(0, 100), body: body.slice(0, 500) }))
+    const collectorStatus = collector.status()
+    const pairedId = account && collectorStatus.account === account ? collectorStatus.nodeId : undefined
+    const deliveryAlerts = pairedId
+        ? valid.map((alert) => {
+              if (alert.id === 'this-machine') return { ...alert, aliasIds: [pairedId] }
+              if (alert.id === pairedId) return { ...alert, aliasIds: ['this-machine'] }
+              return alert
+          })
+        : valid
+    publishAlertBatch(account, deliveryAlerts)
+    showAlertBatch(valid, {
+        title: 'NodeStats alerts',
+        body: valid.length + ' host alerts. Open your alert inbox for details.',
+        path: '/desktop#alert-inbox',
+    })
 })
 ipcMain.handle('desktop:shortcut', (event, enabled) => {
     authorize(event)
@@ -586,6 +679,7 @@ ipcMain.handle('desktop:local-collection', (event, enabled) => {
     authorize(event)
     if (typeof enabled !== 'boolean') throw new Error('Invalid collection setting')
     localCollector.setEnabled(enabled)
+    if (!enabled) overlay.push(undefined)
     broadcast('desktop:overlay-status', overlayStatus(overlay.status()))
 })
 ipcMain.handle('desktop:local-refresh-interval', (event, intervalMs) => {
@@ -597,10 +691,13 @@ ipcMain.handle('desktop:local-refresh-interval', (event, intervalMs) => {
     if (intervalMs === configuredLocalRawMs) return configuredLocalIntervalMs
     configuredLocalRawMs = intervalMs
     configuredLocalIntervalMs = intervalMs ?? normalSampleIntervalMs
-    lastCloudForwardAt = 0
-    syncLocalInterval()
+    localCollector.setIntervalMs(configuredLocalIntervalMs)
     broadcastToTaskWindows('desktop:local-refresh-interval', intervalMs)
     return configuredLocalIntervalMs
+})
+ipcMain.handle('desktop:workspace-visible', (event) => {
+    authorize(event)
+    return mainWindow.isVisible() && !mainWindow.isMinimized()
 })
 ipcMain.handle('desktop:local-snapshot', (event) => {
     authorize(event, { allowTaskWindow: true })
@@ -623,6 +720,24 @@ ipcMain.handle('desktop:local-series', (event, start, end, keys, relative) => {
     )
         throw new Error('Invalid local history window')
     return localCollector.series(start, end, keys, relative)
+})
+const localWorkloadTarget = /^workload[.](docker|kubernetes)[.][a-f0-9]{12,64}$/
+ipcMain.handle('desktop:local-workload-management', async (event, enabled) => {
+    authorize(event)
+    if (typeof enabled !== 'boolean') throw new Error('Invalid local workload setting')
+    const revision = ++localWorkloadSettingRevision
+    localCollector.setWorkloadManagement(false)
+    if (!enabled) return
+    await requireAccount()
+    if (revision === localWorkloadSettingRevision) localCollector.setWorkloadManagement(true)
+})
+ipcMain.handle('desktop:local-workload-actions', async (event, target, operation) => {
+    authorize(event)
+    if (typeof target !== 'string' || !localWorkloadTarget.test(target)) throw new Error('Invalid local workload')
+    if (operation === undefined) return localCollector.workloadActions(target)
+    if (!['start', 'stop', 'restart', 'logs'].includes(operation)) throw new Error('Invalid workload action')
+    await requireAccount()
+    return localCollector.runWorkloadAction(target, operation)
 })
 ipcMain.handle('desktop:local-tasks', (event) => {
     authorize(event, { allowTaskWindow: true })
@@ -695,11 +810,11 @@ ipcMain.handle('desktop:open-task-manager', async (event, input) => {
         show: false,
         webPreferences: {
             preload: resolve(__dirname, 'preload.cjs'),
+            additionalArguments: ['--nodestats-task-window'],
             nodeIntegration: false,
             contextIsolation: true,
             sandbox: true,
             webSecurity: true,
-            backgroundThrottling: false,
         },
     })
     taskWindows.set(key, win)
@@ -717,8 +832,9 @@ function overlaySettings(settings) {
         throw new Error('Invalid Performance Monitor settings')
     return settings
 }
-ipcMain.handle('desktop:overlay-status', (event) => {
+ipcMain.handle('desktop:overlay-status', async (event) => {
     authorize(event, { allowTaskWindow: true })
+    await probeOverlay()
     return overlayStatus(overlay.status())
 })
 ipcMain.handle('desktop:overlay-screen-access', async (event, action) => {
@@ -731,13 +847,21 @@ ipcMain.handle('desktop:overlay-screen-access', async (event, action) => {
     if (action !== 'check' && action !== 'request') throw new Error('Unknown screen access action')
     return overlay.screenAccess(action === 'request')
 })
-ipcMain.handle('desktop:overlay-applications', (event) => {
+ipcMain.handle('desktop:overlay-applications', async (event) => {
     authorize(event)
-    return process.platform === 'darwin' ? overlay.listApplications() : {}
+    await probeOverlay()
+    return overlayStatus(overlay.status()).supported ? overlay.listApplications() : {}
 })
-ipcMain.handle('desktop:overlay-launch', (event, settings) => {
+ipcMain.handle('desktop:overlay-launch', async (event, settings) => {
     authorize(event)
-    return overlayStatus(overlay.launch(overlaySettings(settings)))
+    await probeOverlay()
+    const status = overlayStatus(overlay.status())
+    const next = overlaySettings(settings)
+    if (!status.supported) return status
+    if (status.applicationTargeting === false && next.application) {
+        return { ...status, error: 'Choose All applications for this Wayland session.' }
+    }
+    return overlayStatus(overlay.launch(next))
 })
 ipcMain.handle('desktop:overlay-stop', async (event) => {
     authorize(event)
@@ -799,6 +923,9 @@ async function createWindow(path = '/', show = true) {
     )
     if (show) mainWindow.once('ready-to-show', () => mainWindowMotion?.show())
     attachExternalHandlers(mainWindow)
+    const publishVisibility = () =>
+        send('desktop:workspace-visible', mainWindow.isVisible() && !mainWindow.isMinimized())
+    for (const event of ['show', 'hide', 'minimize', 'restore']) mainWindow.on(event, publishVisibility)
     mainWindow.on('close', (event) => {
         if (!quitting && tray) {
             event.preventDefault()
@@ -818,6 +945,27 @@ async function createWindow(path = '/', show = true) {
 }
 
 app.whenReady().then(async () => {
+    prometheusAlerts = createPrometheusAlerts({
+        filename: join(app.getPath('userData'), 'prometheus-alerts.json'),
+        getAccount: async () => (existsSync(storagePath(sessionKey)) ? requireAccount() : null),
+        notify: (fired) => {
+            const byAccount = new Map()
+            const alerts = fired.map(({ account, name, value }) => {
+                const alert = { title: name, body: 'Prometheus alert firing · ' + value, path: '/prometheus/' }
+                const accountAlerts = byAccount.get(account) ?? []
+                accountAlerts.push(alert)
+                byAccount.set(account, accountAlerts)
+                return alert
+            })
+            for (const [account, accountAlerts] of byAccount) publishAlertBatch(account ?? undefined, accountAlerts)
+            showAlertBatch(alerts, {
+                title: 'Prometheus alerts',
+                body: fired.length + ' rules are firing. Open Prometheus for details.',
+                path: '/prometheus/',
+            })
+        },
+    })
+    prometheusAlerts.start()
     if (app.isPackaged) app.setAsDefaultProtocolClient(config.scheme)
     protocol.handle('app', serve)
     session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
@@ -859,6 +1007,7 @@ app.on('window-all-closed', () => app.quit())
 app.on('before-quit', () => {
     quitting = true
     updater.stop()
+    prometheusAlerts?.stop()
     for (const win of taskWindows.values()) {
         if (!win.isDestroyed()) win.destroy()
     }

@@ -1,12 +1,31 @@
 use serde::{Deserialize, Serialize};
-#[cfg(unix)]
 use std::collections::HashMap;
-use std::{env, ffi::OsString, path::Path, process};
+use std::{
+    env,
+    ffi::OsString,
+    path::Path,
+    process,
+    time::{Duration, Instant},
+};
 use sysinfo::{
     Pid, Process, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System, UpdateKind,
 };
 
 const MAX_JS_SAFE_INT: u64 = (1 << 53) - 1;
+
+#[cfg(target_os = "linux")]
+#[path = "tasks_linux.rs"]
+mod linux_resources;
+#[cfg(target_os = "macos")]
+mod macos;
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[derive(Clone, Copy, Default)]
+struct ProcessReading {
+    gpu_percent: Option<f64>,
+    network_received_per_sec: Option<u64>,
+    network_sent_per_sec: Option<u64>,
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -29,6 +48,12 @@ pub struct TaskProcess {
     memory_percent: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     virtual_memory: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    gpu_percent: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    network_received_per_sec: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    network_sent_per_sec: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     disk_read: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -63,8 +88,57 @@ pub struct Tasks {
     own_pid: Pid,
     can_signal: bool,
     total_memory: u64,
+    io: ProcessIo,
+    #[cfg(target_os = "linux")]
+    resources: linux_resources::ProcessResources,
+    #[cfg(target_os = "macos")]
+    resources: macos::Collector,
+    #[cfg(target_os = "windows")]
+    gpu: crate::windows::process_gpu::ProcessGpu,
     #[cfg(unix)]
     users: HashMap<u32, String>,
+}
+
+#[derive(Default)]
+struct ProcessIo {
+    sampled_at: Option<Instant>,
+    readings: HashMap<u32, (u64, IoReading)>,
+}
+
+struct IoReading {
+    totals: (u64, u64),
+    delta: Option<(u64, u64)>,
+}
+
+impl ProcessIo {
+    fn sample(&mut self, pids: &[(u32, u64)]) {
+        let now = Instant::now();
+        if self
+            .sampled_at
+            .is_some_and(|at| now.duration_since(at) < Duration::from_secs(1))
+        {
+            return;
+        }
+        self.sampled_at = Some(now);
+        self.readings = pids
+            .iter()
+            .filter_map(|&(pid, start)| {
+                let totals = platform::io_totals(pid, start)?;
+                let delta = self.get(pid, start).and_then(|previous| {
+                    Some((
+                        totals.0.checked_sub(previous.totals.0)?,
+                        totals.1.checked_sub(previous.totals.1)?,
+                    ))
+                });
+                Some((pid, (start, IoReading { totals, delta })))
+            })
+            .collect();
+    }
+
+    fn get(&self, pid: u32, start: u64) -> Option<&IoReading> {
+        let (measured_start, reading) = self.readings.get(&pid)?;
+        (*measured_start == start).then_some(reading)
+    }
 }
 
 fn refresh_kind() -> ProcessRefreshKind {
@@ -249,6 +323,17 @@ fn lookup_username(uid: u32) -> Option<String> {
 }
 
 impl Tasks {
+    pub fn for_remote() -> Self {
+        let tasks = Self::new();
+        #[cfg(target_os = "macos")]
+        let tasks = {
+            let mut tasks = tasks;
+            tasks.resources.keep_warm();
+            tasks
+        };
+        tasks
+    }
+
     pub fn new() -> Self {
         let mut system = System::new();
         system.refresh_memory();
@@ -258,6 +343,11 @@ impl Tasks {
             own_pid: Pid::from_u32(process::id()),
             can_signal: can_signal(),
             total_memory,
+            io: ProcessIo::default(),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            resources: Default::default(),
+            #[cfg(target_os = "windows")]
+            gpu: Default::default(),
             #[cfg(unix)]
             users: HashMap::new(),
         }
@@ -274,7 +364,6 @@ impl Tasks {
             refresh_kind()
                 .with_cpu()
                 .with_memory()
-                .with_disk_usage()
                 .with_cmd(UpdateKind::OnlyIfNotSet),
         );
         let can_signal = self.can_signal;
@@ -300,7 +389,6 @@ impl Tasks {
                     let pct = ((memory as f64 / total_memory as f64) * 1000.0).round() / 10.0;
                     (pct as f32).clamp(0.0, 100.0)
                 });
-                let disk = process.disk_usage();
                 let exe_path = process.exe();
                 let app_name = extract_app_name(exe_path);
                 let exe = exe_path.and_then(|path| sanitize_text(&path.to_string_lossy(), 240));
@@ -331,10 +419,13 @@ impl Tasks {
                         .filter(|&p| p <= i32::MAX as u32),
                     memory_percent,
                     virtual_memory: Some(virtual_memory),
-                    disk_read: Some(disk.read_bytes.min(MAX_JS_SAFE_INT)),
-                    disk_written: Some(disk.written_bytes.min(MAX_JS_SAFE_INT)),
-                    total_disk_read: Some(disk.total_read_bytes.min(MAX_JS_SAFE_INT)),
-                    total_disk_written: Some(disk.total_written_bytes.min(MAX_JS_SAFE_INT)),
+                    gpu_percent: None,
+                    network_received_per_sec: None,
+                    network_sent_per_sec: None,
+                    disk_read: None,
+                    disk_written: None,
+                    total_disk_read: None,
+                    total_disk_written: None,
                     run_time: Some(process.run_time().min(MAX_JS_SAFE_INT)),
                     exe,
                     command,
@@ -351,9 +442,56 @@ impl Tasks {
         });
         sorted_entries.truncate(200);
 
+        let identities: Vec<_> = sorted_entries
+            .iter()
+            .filter_map(|(entry, _, _)| {
+                let start = if entry.can_quit {
+                    entry.started.parse().ok()
+                } else {
+                    platform::identity(entry.pid)
+                }?;
+                Some((entry.pid, start))
+            })
+            .collect();
+        self.io.sample(&identities);
+        let identities_by_pid: HashMap<_, _> = identities.iter().copied().collect();
+        #[cfg(target_os = "linux")]
+        let resources = self.resources.sample(&identities);
+        #[cfg(target_os = "macos")]
+        let resources = self.resources.read(&identities);
+        #[cfg(target_os = "windows")]
+        let gpu = self.gpu.read();
+
         sorted_entries
             .into_iter()
             .map(|(mut entry, uid_num, uid_raw)| {
+                if let Some(io) = identities_by_pid
+                    .get(&entry.pid)
+                    .and_then(|&started| self.io.get(entry.pid, started))
+                {
+                    entry.total_disk_read = Some(io.totals.0.min(MAX_JS_SAFE_INT));
+                    entry.total_disk_written = Some(io.totals.1.min(MAX_JS_SAFE_INT));
+                    if let Some((read, written)) = io.delta {
+                        entry.disk_read = Some(read.min(MAX_JS_SAFE_INT));
+                        entry.disk_written = Some(written.min(MAX_JS_SAFE_INT));
+                    }
+                }
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                if let Some(reading) = resources.get(&entry.pid) {
+                    entry.gpu_percent = reading.gpu_percent;
+                    entry.network_received_per_sec = reading
+                        .network_received_per_sec
+                        .map(|value| value.min(MAX_JS_SAFE_INT));
+                    entry.network_sent_per_sec = reading
+                        .network_sent_per_sec
+                        .map(|value| value.min(MAX_JS_SAFE_INT));
+                }
+                #[cfg(target_os = "windows")]
+                if let (Some(gpu), Some(process)) =
+                    (&gpu, self.system.process(Pid::from_u32(entry.pid)))
+                {
+                    entry.gpu_percent = gpu.usage(entry.pid, process.start_time()).map(f64::from);
+                }
                 #[cfg(unix)]
                 {
                     let _ = uid_raw;
@@ -500,6 +638,24 @@ mod platform {
             .ok()
     }
 
+    pub fn io_totals(pid: u32, expected: u64) -> Option<(u64, u64)> {
+        let counters = fs::read_to_string(format!("/proc/{pid}/io")).ok()?;
+        (identity(pid)? == expected).then_some(())?;
+        let read = counters
+            .lines()
+            .find_map(|line| line.strip_prefix("read_bytes:"))?
+            .trim()
+            .parse()
+            .ok()?;
+        let written = counters
+            .lines()
+            .find_map(|line| line.strip_prefix("write_bytes:"))?
+            .trim()
+            .parse()
+            .ok()?;
+        Some((read, written))
+    }
+
     pub fn force_quit(pid: u32, expected: u64) -> &'static str {
         let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0u32) };
         if fd < 0 {
@@ -545,6 +701,18 @@ mod platform {
             .checked_add(info.pbi_start_tvusec)
     }
 
+    pub fn io_totals(pid: u32, expected: u64) -> Option<(u64, u64)> {
+        let mut usage = std::mem::MaybeUninit::<libc::rusage_info_v2>::uninit();
+        let result = unsafe {
+            libc::proc_pid_rusage(pid as i32, libc::RUSAGE_INFO_V2, usage.as_mut_ptr().cast())
+        };
+        if result != 0 || identity(pid)? != expected {
+            return None;
+        }
+        let usage = unsafe { usage.assume_init() };
+        Some((usage.ri_diskio_bytesread, usage.ri_diskio_byteswritten))
+    }
+
     pub fn force_quit(pid: u32, expected: u64) -> &'static str {
         if identity(pid) != Some(expected) {
             return "unavailable";
@@ -563,8 +731,9 @@ mod platform {
         Foundation::{CloseHandle, FILETIME, HANDLE},
         Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation},
         System::Threading::{
-            GetCurrentProcess, GetProcessTimes, OpenProcess, OpenProcessToken,
-            PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, TerminateProcess,
+            GetCurrentProcess, GetProcessIoCounters, GetProcessTimes, IO_COUNTERS, OpenProcess,
+            OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+            TerminateProcess,
         },
     };
 
@@ -607,6 +776,15 @@ mod platform {
     pub fn identity(pid: u32) -> Option<u64> {
         started(&open(pid, PROCESS_QUERY_LIMITED_INFORMATION)?)
     }
+    pub fn io_totals(pid: u32, expected: u64) -> Option<(u64, u64)> {
+        let handle = open(pid, PROCESS_QUERY_LIMITED_INFORMATION)?;
+        if started(&handle)? != expected {
+            return None;
+        }
+        let mut counters = IO_COUNTERS::default();
+        (unsafe { GetProcessIoCounters(handle.0, &mut counters) } != 0)
+            .then_some((counters.ReadTransferCount, counters.WriteTransferCount))
+    }
     pub fn force_quit(pid: u32, expected: u64) -> &'static str {
         let Some(handle) = open(pid, PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE) else {
             return "failed";
@@ -625,6 +803,9 @@ mod platform {
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 mod platform {
     pub fn identity(_: u32) -> Option<u64> {
+        None
+    }
+    pub fn io_totals(_: u32, _: u64) -> Option<(u64, u64)> {
         None
     }
     pub fn force_quit(_: u32, _: u64) -> &'static str {
@@ -668,6 +849,9 @@ mod tests {
                 parent_pid: None,
                 memory_percent: None,
                 virtual_memory: None,
+                gpu_percent: None,
+                network_received_per_sec: None,
+                network_sent_per_sec: None,
                 disk_read: None,
                 disk_written: None,
                 total_disk_read: None,

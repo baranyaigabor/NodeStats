@@ -1,0 +1,153 @@
+'use client'
+
+import Link from 'next/link'
+import { Popover } from 'radix-ui'
+import { useEffect, useId, useRef, useState } from 'react'
+import { LuBell, LuServer, LuX } from 'react-icons/lu'
+import { acknowledge, acknowledgeAll, useAlertInbox, visibleNotifications } from '@/components/desktop/alert-inbox'
+import { workspaceHref } from '@/lib/auth-redirect'
+
+const iconButton =
+    'grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary'
+
+export default function NotificationInbox({ user }: { user?: string }) {
+    const [open, setOpen] = useState(false)
+    const heading = useId()
+    const close = useRef<HTMLButtonElement>(null)
+    const notifications = visibleNotifications(useAlertInbox(user))
+    const count = notifications.length
+
+    useEffect(() => {
+        const show = () => setOpen(true)
+        if (window.location.hash === '#alert-inbox') show()
+        window.addEventListener('nodestats:open-alert-inbox', show)
+        return () => window.removeEventListener('nodestats:open-alert-inbox', show)
+    }, [])
+
+    return (
+        <Popover.Root open={open} onOpenChange={setOpen}>
+            <Popover.Trigger asChild>
+                <button
+                    type='button'
+                    className='nav-account relative min-h-8.5 shrink-0 justify-center focus-visible:ring-2 focus-visible:ring-primary'
+                    aria-label={count ? `Notifications (${count})` : 'Notifications'}
+                    title='Notifications'
+                >
+                    <LuBell aria-hidden='true' />
+                    {count > 0 && (
+                        <span
+                            className='absolute -top-1.5 -right-1.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-primary px-1 text-[10px] leading-none font-bold text-primary-foreground tabular-nums'
+                            aria-hidden='true'
+                        >
+                            {count}
+                        </span>
+                    )}
+                </button>
+            </Popover.Trigger>
+            <Popover.Portal>
+                <Popover.Content
+                    aria-labelledby={heading}
+                    className='motion-popover z-[12] w-[min(360px,calc(100vw-24px))] overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-xl'
+                    align='end'
+                    sideOffset={10}
+                    collisionPadding={12}
+                    onOpenAutoFocus={(event) => {
+                        event.preventDefault()
+                        close.current?.focus()
+                    }}
+                >
+                    <div className='flex items-center justify-between gap-3 border-b border-border px-3.5 py-2.5'>
+                        <h2 id={heading} className='font-semibold'>
+                            Notifications
+                        </h2>
+                        <div className='flex shrink-0 items-center gap-1.5'>
+                            {count > 0 && (
+                                <button
+                                    type='button'
+                                    className='rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary'
+                                    onClick={() => {
+                                        close.current?.focus()
+                                        void acknowledgeAll(user, notifications)
+                                    }}
+                                >
+                                    Clear all
+                                </button>
+                            )}
+                            <Popover.Close ref={close} className={iconButton} aria-label='Close notifications'>
+                                <LuX aria-hidden='true' />
+                            </Popover.Close>
+                        </div>
+                    </div>
+                    {count === 0 ? (
+                        <p className='px-3.5 py-5 text-sm text-muted-foreground'>No notifications.</p>
+                    ) : (
+                        <ul className='grid max-h-[min(440px,calc(var(--radix-popover-content-available-height)-52px))] gap-2 overflow-y-auto overscroll-contain p-2.5'>
+                            {notifications.map((incident) => {
+                                const date = new Date(incident.at)
+                                const detail = incident.body
+                                const nodePrefix = incident.name + ' · '
+                                return (
+                                    <li
+                                        key={JSON.stringify([
+                                            incident.id,
+                                            incident.rule,
+                                            incident.opened,
+                                            incident.status,
+                                        ])}
+                                        className='relative'
+                                    >
+                                        <Link
+                                            className='group grid grid-cols-[auto_minmax(0,1fr)] gap-2.5 rounded-lg border border-border bg-card p-2.5 hover:border-primary/40 focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset'
+                                            href={workspaceHref(user) + '?node=' + encodeURIComponent(incident.id)}
+                                            onNavigate={() => setOpen(false)}
+                                        >
+                                            <LuServer className='mt-0.5 size-4 text-primary' aria-hidden='true' />
+                                            <div className='grid min-w-0 gap-1 wrap-anywhere'>
+                                                <p className='pr-9 font-semibold group-hover:text-primary'>
+                                                    {incident.title}
+                                                </p>
+                                                <p className='pr-9 text-xs text-muted-foreground'>{incident.name}</p>
+                                                <p className='text-sm'>
+                                                    {detail?.startsWith(nodePrefix)
+                                                        ? detail.slice(nodePrefix.length)
+                                                        : detail}
+                                                </p>
+                                                {Number.isFinite(date.getTime()) && (
+                                                    <p className='text-xs text-muted-foreground'>
+                                                        {incident.status === 'resolved' && 'Resolved · '}
+                                                        <time dateTime={date.toISOString()}>
+                                                            {date.toLocaleString()}
+                                                        </time>
+                                                    </p>
+                                                )}
+                                            </div>
+                                        </Link>
+                                        <button
+                                            type='button'
+                                            className={`absolute top-1.5 right-1.5 ${iconButton}`}
+                                            aria-label={`Dismiss ${incident.title} for ${incident.name}`}
+                                            data-dismiss-notification=''
+                                            onClick={({ currentTarget }) => {
+                                                const row = currentTarget.closest('li')
+                                                const adjacent = row?.nextElementSibling ?? row?.previousElementSibling
+                                                const next =
+                                                    adjacent?.querySelector<HTMLButtonElement>(
+                                                        '[data-dismiss-notification]',
+                                                    )
+                                                if (document.activeElement === currentTarget)
+                                                    (next ?? close.current)?.focus()
+                                                void acknowledge(user, incident)
+                                            }}
+                                        >
+                                            <LuX aria-hidden='true' />
+                                        </button>
+                                    </li>
+                                )
+                            })}
+                        </ul>
+                    )}
+                </Popover.Content>
+            </Popover.Portal>
+        </Popover.Root>
+    )
+}

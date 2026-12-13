@@ -101,7 +101,7 @@ const platformCards = [
         desc: 'Open your private /user session from any browser. Drag folders, inspect live timelines, and jump between machines instantly.',
         Icon: LuGlobe,
         color: accents.cpu,
-        badges: ['Private session', 'Live charts', 'Browser alerts'],
+        badges: ['Private session', 'Live charts'],
     },
     {
         title: 'Desktop App',
@@ -262,6 +262,10 @@ export default function Landing() {
                                     </Link>
                                 </>
                             )}
+                            <Link className='lp-btn-ghost' href='/prometheus-showcase'>
+                                Prometheus showcase
+                                <LuArrowUpRight aria-hidden='true' />
+                            </Link>
                         </div>
 
                         <div className='lp-hero-trust lp-enter' style={{ ['--lp-step-i' as string]: 4 }}>
@@ -340,13 +344,6 @@ export default function Landing() {
                             suffix='d'
                             label='Minute peak history'
                             detail='Long-range averages and peaks for every sensor'
-                            start={statsInView}
-                        />
-                        <StatCounter
-                            target={8}
-                            suffix=''
-                            label='Hardware sensor domains'
-                            detail='CPU, GPU, RAM, Power, Temp, Storage, Net, System'
                             start={statsInView}
                         />
                     </div>
@@ -430,13 +427,10 @@ export default function Landing() {
 
             <footer className='lp-footer'>
                 <div className='lp-footer-inner'>
-                    <div className='lp-footer-brand'>
-                        <Link href='/' className='wordmark lp-wordmark'>
-                            <BrandMark size={26} />
-                            <span>{siteName}</span>
-                        </Link>
-                        <p>Live hardware monitoring for your machines, desktop HUD, and containerized workloads.</p>
-                    </div>
+                    <Link href='/' className='wordmark lp-wordmark lp-footer-brand'>
+                        <BrandMark size={36} />
+                        <span>{siteName}</span>
+                    </Link>
                     <nav className='lp-footer-nav' aria-label='Footer navigation'>
                         <a href='#features'>Features</a>
                         <a href='#setup'>Setup</a>

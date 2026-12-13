@@ -7,10 +7,7 @@ import {
     LuCircleCheck,
     LuCopy,
     LuLoaderCircle,
-    LuPlay,
-    LuRotateCw,
     LuSlidersHorizontal,
-    LuSquare,
     LuTerminal,
 } from 'react-icons/lu'
 import {
@@ -30,7 +27,13 @@ import {
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { monitor } from './data'
-import { workloadActionLabels as labels, workloadOperations } from './NodeContextMenu'
+import {
+    operationButtonClass,
+    operationIcons,
+    operationStyles,
+    workloadActionLabels as labels,
+    workloadOperations,
+} from './NodeContextMenu'
 
 const messages = {
     queued: 'Waiting for the host',
@@ -42,22 +45,11 @@ const messages = {
     unknown: 'The host did not confirm the outcome',
 }
 
-const operationIcons = {
-    start: LuPlay,
-    stop: LuSquare,
-    restart: LuRotateCw,
-    logs: LuTerminal,
-} as const
-
-const operationStyles: Record<WorkloadOperation, string> = {
-    start: 'border-emerald-500/35 bg-emerald-500/12 text-emerald-300 hover:border-emerald-400/60 hover:bg-emerald-500/20',
-    stop: 'border-rose-500/35 bg-rose-500/12 text-rose-300 hover:border-rose-400/60 hover:bg-rose-500/20',
-    restart: 'border-amber-500/35 bg-amber-500/12 text-amber-200 hover:border-amber-400/60 hover:bg-amber-500/20',
-    logs: 'border-sky-500/35 bg-sky-500/12 text-sky-200 hover:border-sky-400/60 hover:bg-sky-500/20',
-}
-
 export default function WorkloadControls({
     hostId,
+    local = false,
+    signedIn,
+    actionsEnabled,
     item,
     running,
     refreshIntervalMs,
@@ -65,13 +57,19 @@ export default function WorkloadControls({
     quickAction,
 }: {
     hostId?: string
+    local?: boolean
+    signedIn: boolean
+    actionsEnabled: boolean
     item: MonitorWorkload
     running: boolean
     refreshIntervalMs?: number | null
     onObservedJob?: (job: NonNullable<WorkloadActions['job']>, name: string) => void
     quickAction?: { operation: WorkloadOperation }
 }) {
-    const endpoint = hostId ? '/nodes/' + encodeURIComponent(hostId) + '/workload-actions' : null
+    const localActions =
+        local && typeof window !== 'undefined' ? window.nodeStatsDesktop?.localWorkloadActions : undefined
+    const endpoint = !localActions && hostId ? '/nodes/' + encodeURIComponent(hostId) + '/workload-actions' : null
+    const connected = Boolean(localActions || endpoint)
     const pollIntervalMs = refreshIntervalMs ?? MONITOR_REFRESH_DEFAULT_MS
     const [state, setState] = useState<WorkloadActions>()
     const [confirm, setConfirm] = useState<WorkloadOperation | null>(null)
@@ -79,7 +77,8 @@ export default function WorkloadControls({
     const [loadFailed, setLoadFailed] = useState(false)
     const [sending, setSending] = useState(false)
     const [copiedLogs, setCopiedLogs] = useState(false)
-    const job = state?.job
+    const allowed = signedIn && actionsEnabled
+    const job = allowed ? state?.job : undefined
     useEffect(() => {
         if (job && job.target === item.id) onObservedJob?.(job, item.name)
     }, [job, item.id, item.name, onObservedJob])
@@ -90,14 +89,23 @@ export default function WorkloadControls({
     const handledQuickAction = useRef<typeof quickAction>(undefined)
 
     useEffect(() => {
-        if (!endpoint) return
+        if (!allowed) {
+            setConfirm(null)
+            setState(undefined)
+            setError('')
+            setLoadFailed(false)
+            return
+        }
+        if (!localActions && !endpoint) return
         const controller = new AbortController()
         let timer: ReturnType<typeof setTimeout>
         const path = endpoint + '?' + new URLSearchParams({ target: item.id })
         async function read() {
             const started = Date.now()
             try {
-                const next = await monitor<WorkloadActions>(path, 'GET', undefined, controller.signal)
+                const next = localActions
+                    ? await localActions(item.id)
+                    : await monitor<WorkloadActions>(path, 'GET', undefined, controller.signal)
                 if (!controller.signal.aborted) {
                     setState(next)
                     setLoadFailed(false)
@@ -118,15 +126,19 @@ export default function WorkloadControls({
             controller.abort()
             clearTimeout(timer)
         }
-    }, [endpoint, item.id, pollIntervalMs])
+    }, [allowed, endpoint, item.id, localActions, pollIntervalMs])
 
     async function submit(operation: WorkloadOperation) {
-        if (!endpoint || !state?.available || busy || !operations.includes(operation)) return
+        if (!allowed || !connected || !state?.available || busy || !operations.includes(operation)) return
         setSending(true)
         setError('')
         try {
-            await monitor(endpoint, 'POST', { target: item.id, operation })
-            setState(await monitor<WorkloadActions>(endpoint + '?' + new URLSearchParams({ target: item.id })))
+            if (localActions) {
+                setState(await localActions(item.id, operation))
+            } else if (endpoint) {
+                await monitor(endpoint, 'POST', { target: item.id, operation })
+                setState(await monitor<WorkloadActions>(endpoint + '?' + new URLSearchParams({ target: item.id })))
+            }
         } catch (e) {
             setError(e instanceof Error ? e.message : 'Could not submit this action.')
         } finally {
@@ -135,6 +147,7 @@ export default function WorkloadControls({
     }
 
     function openAction(operation: WorkloadOperation) {
+        if (!allowed) return
         if (operation === 'logs') void submit(operation)
         else setConfirm(operation)
     }
@@ -150,7 +163,7 @@ export default function WorkloadControls({
     }
 
     const openQuickAction = useEffectEvent((operation: WorkloadOperation) => {
-        if (!state?.available || loadFailed) return
+        if (!allowed || !state?.available || loadFailed) return
         if (busy) {
             setError('Another workload action is in progress.')
         } else if (!operations.includes(operation)) {
@@ -162,40 +175,45 @@ export default function WorkloadControls({
     })
 
     useEffect(() => {
-        if (!quickAction || handledQuickAction.current === quickAction || (endpoint && !state && !loadFailed)) return
+        if (!quickAction || handledQuickAction.current === quickAction) return
+        if (allowed && connected && !state && !loadFailed) return
         handledQuickAction.current = quickAction
         openQuickAction(quickAction.operation)
-    }, [quickAction, endpoint, state, loadFailed])
+    }, [quickAction, allowed, connected, state, loadFailed])
 
-    const readiness = !endpoint
-        ? {
-              tone: 'border-[#33353e] bg-[#1d1f25] text-muted-foreground',
-              dot: 'bg-slate-400',
-              text: 'Pair this host to use workload controls.',
-          }
-        : !state
-          ? loadFailed
-              ? {
-                    tone: 'border-rose-500/35 bg-rose-500/12 text-rose-300',
-                    dot: 'bg-rose-400',
-                    text: 'Could not reach workload controls. Retrying…',
-                }
-              : {
-                    tone: 'border-[#33353e] bg-[#1d1f25] text-muted-foreground',
-                    dot: 'bg-slate-400 animate-pulse',
-                    text: 'Checking host controls…',
-                }
-          : state.available === false
+    const needsLogin = !signedIn
+    const readiness =
+        needsLogin || !connected
             ? {
-                  tone: 'border-amber-500/35 bg-amber-500/12 text-amber-200',
-                  dot: 'bg-amber-400',
-                  text: 'Bring the host online and enable remote workload controls on it.',
+                  tone: 'border-[#33353e] bg-[#1d1f25] text-muted-foreground',
+                  dot: 'bg-slate-400',
+                  text: needsLogin ? 'Log in to use this feature' : 'Pair this host to use workload controls.',
               }
-            : {
-                  tone: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300',
-                  dot: 'bg-emerald-400',
-                  text: 'Host controls ready',
-              }
+            : !actionsEnabled || state?.available === false
+              ? {
+                    tone: 'border-amber-500/35 bg-amber-500/12 text-amber-200',
+                    dot: 'bg-amber-400',
+                    text: localActions
+                        ? 'Enable workload controls in Settings → This machine and keep local collection running.'
+                        : 'Workload controls are unavailable for this target on the paired host.',
+                }
+              : !state
+                ? loadFailed
+                    ? {
+                          tone: 'border-rose-500/35 bg-rose-500/12 text-rose-300',
+                          dot: 'bg-rose-400',
+                          text: 'Could not reach workload controls. Retrying…',
+                      }
+                    : {
+                          tone: 'border-[#33353e] bg-[#1d1f25] text-muted-foreground',
+                          dot: 'bg-slate-400 animate-pulse',
+                          text: 'Checking host controls…',
+                      }
+                : {
+                      tone: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300',
+                      dot: 'bg-emerald-400',
+                      text: 'Host controls ready',
+                  }
 
     const logText = job?.operation === 'logs' && job.logs !== undefined ? job.logs : null
     const logLines = logText ? logText.split('\n').length : 0
@@ -225,7 +243,7 @@ export default function WorkloadControls({
                     </div>
                 </div>
 
-                {operations.length > 0 && (
+                {signedIn && operations.length > 0 && (
                     <div className='flex flex-wrap items-center gap-2'>
                         {lifecycleOps.map((operation) => {
                             const Icon = operationIcons[operation]
@@ -234,9 +252,9 @@ export default function WorkloadControls({
                                 <button
                                     key={operation}
                                     type='button'
-                                    disabled={Boolean(busy || !state?.available)}
+                                    disabled={Boolean(!allowed || busy || !state?.available)}
                                     onClick={() => openAction(operation)}
-                                    className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${operationStyles[operation]}`}
+                                    className={`${operationButtonClass} ${operationStyles[operation]}`}
                                 >
                                     {activeOp ? (
                                         <LuLoaderCircle className='size-3.5 animate-spin' aria-hidden='true' />
@@ -253,9 +271,9 @@ export default function WorkloadControls({
                         {hasLogsOp && (
                             <button
                                 type='button'
-                                disabled={Boolean(busy || !state?.available)}
+                                disabled={Boolean(!allowed || busy || !state?.available)}
                                 onClick={() => openAction('logs')}
-                                className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${operationStyles.logs}`}
+                                className={`${operationButtonClass} ${operationStyles.logs}`}
                             >
                                 {busy && job?.operation === 'logs' ? (
                                     <LuLoaderCircle className='size-3.5 animate-spin' aria-hidden='true' />
@@ -269,7 +287,7 @@ export default function WorkloadControls({
                 )}
             </div>
 
-            {error && (
+            {allowed && error && (
                 <div className='border-t border-rose-500/25 bg-rose-500/10 px-3.5 py-2'>
                     <p role='alert' className='inline-flex items-center gap-2 text-xs text-rose-300'>
                         <LuCircleAlert className='size-3.5 shrink-0' aria-hidden='true' />
@@ -344,7 +362,7 @@ export default function WorkloadControls({
             )}
 
             <AlertDialog
-                open={confirm !== null}
+                open={allowed && confirm !== null}
                 onOpenChange={(open) => {
                     if (!open) setConfirm(null)
                 }}
@@ -357,16 +375,23 @@ export default function WorkloadControls({
                         <AlertDialogDescription>
                             {item.deployment && confirm === 'stop'
                                 ? 'This scales the Deployment to zero and saves its replica count for Start.'
-                                : confirm === 'restart'
-                                  ? 'Restarting may interrupt requests or background jobs.'
-                                  : 'The selected host will apply this action to the workload.'}
+                                : item.kind === 'kubernetes' && !item.level && !item.deployment && confirm === 'restart'
+                                  ? 'This evicts the Pod so its controller can replace it. The cluster may deny eviction.'
+                                  : (item.level === 'Docker runtime' || item.level === 'Kubernetes cluster') &&
+                                      (confirm === 'stop' || confirm === 'restart')
+                                    ? 'This affects the entire runtime and may interrupt its workloads.'
+                                    : confirm === 'restart'
+                                      ? 'Restarting may interrupt requests or background jobs.'
+                                      : 'The selected host will apply this action to the workload.'}
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
                         <AlertDialogCancel>Cancel</AlertDialogCancel>
                         <AlertDialogAction
                             variant={confirm === 'stop' ? 'destructive' : 'default'}
-                            disabled={Boolean(busy || !state?.available || (confirm && !operations.includes(confirm)))}
+                            disabled={Boolean(
+                                !allowed || busy || !state?.available || (confirm && !operations.includes(confirm)),
+                            )}
                             onClick={() => {
                                 if (confirm) void submit(confirm)
                             }}

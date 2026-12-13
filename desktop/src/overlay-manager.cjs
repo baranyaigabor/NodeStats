@@ -2,7 +2,7 @@
 const { spawn, execFile } = require('node:child_process')
 const { existsSync } = require('node:fs')
 
-const overlayMetrics = ['fps', 'cpu', 'gpu', 'memory', 'memoryUsed', 'network', 'temperature', 'power']
+const overlayMetrics = ['fps', 'cpu', 'gpu', 'memory', 'memoryUsed', 'network', 'temperature', 'power', 'displayHz']
 const overlayPositions = ['top-left', 'top-right', 'bottom-left', 'bottom-right']
 const overlaySizes = ['Compact', 'Standard', 'Large']
 const overlayColors = ['green', 'white', 'yellow', 'cyan', 'orange']
@@ -16,6 +16,7 @@ const defaultOverlaySettings = Object.freeze({
     opacity: 80,
 })
 const staleAfter = 10_000
+const metalFpsStaleAfter = 3000
 const missing = '--'
 
 const pick = (value, allowed, fallback) => (allowed.includes(value) ? value : fallback)
@@ -45,35 +46,48 @@ const measured = (metric) => metric != null && typeof metric.value === 'number' 
 
 // Mirrors networkReadings() in frontend/src/components/monitor/data.ts.
 function networkReadings(metrics) {
-    const rx = metrics
-        .filter(
-            (metric) =>
-                /^network\.[a-f0-9]+\.rx$/.test(metric.key) && !/^(lo\d*|loopback)\b/i.test(String(metric.label)),
-        )
-        .sort((a, b) => String(a.label).localeCompare(String(b.label)))[0]
-    const tx = rx && metrics.find((metric) => metric.key === rx.key.replace(/\.rx$/, '.tx'))
+    const download = metrics.find((metric) => metric.key === 'network.download')
+    const upload = metrics.find((metric) => metric.key === 'network.upload')
+    if (download && upload) return { download, upload }
+
+    let rx
+    for (const metric of metrics) {
+        if (!/^network\.[a-f0-9]+\.rx$/.test(metric.key) || /^(lo\d*|loopback)\b/i.test(String(metric.label))) continue
+        if (!rx || String(metric.label).localeCompare(String(rx.label)) < 0) rx = metric
+    }
+    const pairedTxKey = rx?.key.replace(/\.rx$/, '.tx')
     return {
-        download: metrics.find((metric) => metric.key === 'network.download') ?? rx,
-        upload: metrics.find((metric) => metric.key === 'network.upload') ?? tx,
+        download: download ?? rx,
+        upload: upload ?? (pairedTxKey && metrics.find((metric) => metric.key === pairedTxKey)),
     }
 }
 
 // Mirrors primary() in frontend/src/components/monitor/data.ts for the non-network groups.
 function primary(group, metrics) {
-    const items = metrics.filter((metric) => metric.group === group)
-    const canonical = items.find((metric) => metric.key === group + '.usage')
-    const values = items.filter(measured)
-    if (measured(canonical)) return canonical
-    if (group === 'power')
-        return (
-            values.find((metric) => metric.key === 'power.system.load') ||
-            values.find((metric) => metric.unit === 'W') ||
-            values[0] ||
-            items[0]
-        )
-    if (group === 'storage' || group === 'gpu')
-        return values.find((metric) => metric.key.endsWith('.usage') && metric.unit === '%') || values[0] || items[0]
-    return values[0] || canonical || items[0]
+    const canonicalKey = group + '.usage'
+    let first
+    let canonical
+    let firstMeasured
+    let preferred
+    let watts
+    for (const metric of metrics) {
+        if (metric.group !== group) continue
+        first ??= metric
+        if (!canonical && metric.key === canonicalKey) {
+            canonical = metric
+            if (measured(metric)) return metric
+        }
+        if (!measured(metric)) continue
+        firstMeasured ??= metric
+        if (group === 'power') {
+            if (metric.key === 'power.system.load') preferred ??= metric
+            if (metric.unit === 'W') watts ??= metric
+        } else if (group === 'gpu' && metric.unit === '%' && metric.key.endsWith('.usage')) {
+            preferred ??= metric
+        }
+    }
+    if (group === 'power' || group === 'gpu') return preferred ?? watts ?? firstMeasured ?? first
+    return firstMeasured ?? canonical ?? first
 }
 
 function decimal(value) {
@@ -180,12 +194,14 @@ const metricLines = {
         ),
     ],
     temperature: (metrics) => {
-        const hottest = metrics
-            .filter((metric) => metric.unit === '°C' && measured(metric))
-            .reduce((max, metric) => (!max || metric.value > max.value ? metric : max), undefined)
+        let hottest
+        for (const metric of metrics) {
+            if (metric.unit === '°C' && measured(metric) && (!hottest || metric.value > hottest.value)) hottest = metric
+        }
         return [line('temperature', 'TEMP', hottest, '°C', metrics)]
     },
     power: (metrics) => [line('power', 'PWR', primary('power', metrics), 'W', metrics)],
+    displayHz: () => [line('displayHz', 'DISPLAY', undefined, 'Hz')],
     network: (metrics) => {
         const { download, upload } = networkReadings(metrics)
         return [line('network', 'DL', download, 'B/s', metrics), line('network', 'UL', upload, 'B/s', metrics)]
@@ -193,13 +209,26 @@ const metricLines = {
 }
 
 function overlayFrame(sample, settings, now = Date.now()) {
-    const at = Date.parse(sample?.at)
-    const fresh = Number.isFinite(at) && now - at <= staleAfter && Array.isArray(sample?.metrics)
-    const metrics = fresh ? sample.metrics.filter((metric) => metric && typeof metric.key === 'string') : []
+    return frameFromMetrics(sample, normalizeOverlaySettings(settings), now <= Date.parse(sample?.at) + staleAfter)
+}
+
+function frameFromMetrics(sample, settings, fresh) {
+    const metrics =
+        fresh && Array.isArray(sample?.metrics)
+            ? sample.metrics.filter((metric) => metric && typeof metric.key === 'string')
+            : []
     return {
         type: 'frame',
-        lines: normalizeOverlaySettings(settings).metrics.flatMap((metric) => metricLines[metric](metrics)),
+        lines: settings.metrics.flatMap((metric) => metricLines[metric](metrics)),
     }
+}
+
+function currentMetalFps(reading, now) {
+    if (!reading) return
+    const { pid, value, at } = reading
+    if (!Number.isInteger(pid) || pid <= 0 || pid > 0x7fff_ffff || !Number.isFinite(value) || value <= 0) return
+    if (!Number.isSafeInteger(at) || at <= 0 || at > now || now - at > metalFpsStaleAfter) return
+    return { pid, value, at }
 }
 
 function overlayConfig(settings) {
@@ -207,12 +236,21 @@ function overlayConfig(settings) {
     return { type: 'config', position, size, color, layout, opacity }
 }
 
-function createOverlayManager({ executable, publish = () => undefined, spawnProcess = spawn, exists = existsSync }) {
+function createOverlayManager({
+    executable,
+    publish = () => undefined,
+    getSampleIntervalMs = () => 0,
+    spawnProcess = spawn,
+    exists = existsSync,
+}) {
     let child
     let latest
+    let latestMetalFps
     let settings = normalizeOverlaySettings()
     let error
     let staleTimer
+    let queuedFrame
+    let lastFrame
 
     const status = () =>
         child
@@ -221,22 +259,43 @@ function createOverlayManager({ executable, publish = () => undefined, spawnProc
               ? { running: false, supported: true, ...(error ? { error } : {}) }
               : { running: false, supported: false, error: 'Performance Monitor is not available in this build.' }
 
-    function write(message, optional = false) {
-        const input = child?.stdin
-        // Frames are disposable: skip one when the overlay has not drained the previous one yet.
-        if (!input?.writable || (optional && input.writableLength > 16_384)) return
-        input.write(JSON.stringify(message) + '\n')
+    function flushFrame(running) {
+        if (!running || running !== child || queuedFrame === undefined) return
+        const input = running.stdin
+        // Keep only the newest frame while older writes are in flight.
+        if (!input?.writable || input.writableLength) return
+        const frame = queuedFrame
+        queuedFrame = undefined
+        if (frame === lastFrame) return
+        lastFrame = frame
+        send(running, frame)
+    }
+
+    function send(running, line) {
+        running.stdin.write(line, (error) => {
+            if (!error) flushFrame(running)
+        })
+    }
+
+    function write(message) {
+        if (child?.stdin?.writable) send(child, JSON.stringify(message) + '\n')
     }
 
     function render() {
         if (!child) return
         clearTimeout(staleTimer)
-        write(overlayFrame(latest, settings), true)
-        const at = Date.parse(latest?.at)
-        // Blank the HUD when samples stop arriving, e.g. after local collection is paused.
-        const wait = Number.isFinite(at) ? at + staleAfter + 500 - Date.now() : -1
-        if (wait > 0) {
-            staleTimer = setTimeout(render, wait)
+        const now = Date.now()
+        const expiresAt = Date.parse(latest?.at) + Math.max(staleAfter, getSampleIntervalMs() * 2)
+        const remaining = expiresAt - now
+        const frame = frameFromMetrics(latest, settings, remaining >= 0)
+        if (process.platform === 'darwin' && settings.metrics.includes('fps')) {
+            const metalFps = currentMetalFps(latestMetalFps, now)
+            if (metalFps) frame.metalFps = metalFps
+        }
+        queuedFrame = JSON.stringify(frame) + '\n'
+        flushFrame(child)
+        if (remaining >= 0) {
+            staleTimer = setTimeout(render, remaining + 1)
             staleTimer.unref?.()
         }
     }
@@ -257,6 +316,8 @@ function createOverlayManager({ executable, publish = () => undefined, spawnProc
             return status()
         }
         child = running
+        queuedFrame = undefined
+        lastFrame = undefined
         let finished = false
         const finish = (message) => {
             if (finished) return
@@ -279,11 +340,19 @@ function createOverlayManager({ executable, publish = () => undefined, spawnProc
     }
 
     function configure(next) {
-        const previous = settings.application
+        const previous = settings
         settings = normalizeOverlaySettings(next)
         if (!child) return
-        if (previous !== settings.application) write({ type: 'application', application: settings.application || '' })
-        write(overlayConfig(settings))
+        if (previous.application !== settings.application)
+            write({ type: 'application', application: settings.application || '' })
+        if (
+            previous.position !== settings.position ||
+            previous.size !== settings.size ||
+            previous.color !== settings.color ||
+            previous.layout !== settings.layout ||
+            previous.opacity !== settings.opacity
+        )
+            write(overlayConfig(settings))
         render()
     }
 
@@ -308,13 +377,12 @@ function createOverlayManager({ executable, publish = () => undefined, spawnProc
                 fallback = setTimeout(done, 1000)
             }, 2000)
             running.stdin?.end()
-            running.kill()
         })
     }
 
     function queryHelper(argument, timeout) {
         return new Promise((resolve, reject) => {
-            execFile(executable, [argument], { timeout }, (error, output) => {
+            execFile(executable, [argument], { timeout, windowsHide: true }, (error, output) => {
                 if (error) return reject(error)
                 try {
                     resolve(JSON.parse(output))
@@ -327,14 +395,16 @@ function createOverlayManager({ executable, publish = () => undefined, spawnProc
 
     return {
         listApplications: () => queryHelper('--list-apps', 5000),
+        capabilities: () => queryHelper('--capabilities', 3000),
         screenAccess: (request) =>
             queryHelper(request ? '--request-screen-access' : '--check-screen-access', request ? 0 : 5000),
         launch,
         stop,
         configure,
         status,
-        push(sample) {
+        push(sample, metalFps) {
             latest = sample
+            latestMetalFps = metalFps
             if (child) render()
         },
         close() {
@@ -342,7 +412,6 @@ function createOverlayManager({ executable, publish = () => undefined, spawnProc
             child = undefined
             clearTimeout(staleTimer)
             running?.stdin?.end()
-            running?.kill()
         },
     }
 }

@@ -1,18 +1,20 @@
 'use client'
 import { useState } from 'react'
-import { prometheusSnapshot } from '@fullstack-starter/shared'
+import type { MonitorHistoryRange } from '@fullstack-starter/shared'
 import { apiUrl } from '@/lib/api/url'
 import { monitor, type Sample } from './data'
-import { downloadText } from './export-data'
+import LocalMetricsExport from './LocalMetricsExport'
 
 export default function MetricsExport({
     nodeId,
     local,
     sample,
+    range,
 }: {
     nodeId: string
     local: boolean
     sample?: Sample | null
+    range: MonitorHistoryRange
 }) {
     const [token, setToken] = useState('')
     const [message, setMessage] = useState('')
@@ -30,23 +32,7 @@ export default function MetricsExport({
             setPending(false)
         }
     }
-    if (local)
-        return (
-            <button
-                className='outline-btn'
-                disabled={!sample?.at}
-                onClick={() => {
-                    if (sample?.at)
-                        downloadText(
-                            'nodestats-local.prom',
-                            'text/plain',
-                            prometheusSnapshot(sample.metrics, sample.at),
-                        )
-                }}
-            >
-                Export local metrics
-            </button>
-        )
+    if (local) return <LocalMetricsExport nodeId={nodeId} range={range} sample={sample} />
     return (
         <details
             onToggle={(e) => {

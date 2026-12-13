@@ -298,14 +298,21 @@ pub fn sensors() -> Vec<Metric> {
     m
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
+pub(crate) struct MetalFrameRate {
+    pub pid: i32,
+    pub value: f64,
+    pub at: i64,
+}
+
 /// Metal HUD logs expose the first frame number of each batch even when macOS
 /// redacts the per-frame timings. Compare consecutive batches from the same process.
-fn metal_fps(log: &[u8]) -> Option<f64> {
+fn metal_fps(log: &[u8]) -> Option<MetalFrameRate> {
     #[derive(serde::Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Entry<'a> {
         #[serde(rename = "processID")]
-        process_id: u64,
+        process_id: i32,
         timestamp: &'a str,
         event_message: &'a str,
     }
@@ -320,6 +327,9 @@ fn metal_fps(log: &[u8]) -> Option<f64> {
         let Ok(entry) = serde_json::from_slice::<Entry>(line) else {
             continue;
         };
+        if entry.process_id <= 0 {
+            continue;
+        }
         let Some(frame) = entry
             .event_message
             .strip_prefix("metal-HUD: ")
@@ -336,15 +346,21 @@ fn metal_fps(log: &[u8]) -> Option<f64> {
             if let Some(frames) = frame.checked_sub(old_frame)
                 && frames > 0
                 && (0.25..=2.5).contains(&elapsed)
+                && let Ok(timestamp) = i64::try_from(at.unix_timestamp_nanos() / 1_000_000)
+                && latest.is_none_or(|reading: MetalFrameRate| timestamp >= reading.at)
             {
-                latest = Some(frames as f64 / elapsed);
+                latest = Some(MetalFrameRate {
+                    pid: entry.process_id,
+                    value: frames as f64 / elapsed,
+                    at: timestamp,
+                });
             }
         }
     }
     latest
 }
 
-pub fn fps_reading() -> Metric {
+pub(crate) fn fps_reading() -> (Metric, Option<MetalFrameRate>) {
     let fps = probe(
         "/usr/bin/log",
         &[
@@ -360,8 +376,15 @@ pub fn fps_reading() -> Metric {
     )
     .and_then(|log| metal_fps(&log));
     let scope = "Most recent app reporting Metal HUD frames";
-    if let Some(fps) = fps {
-        Metric::new("gpu.metal.fps", "Metal app FPS", "gpu", "FPS", fps, scope)
+    let metric = if let Some(fps) = fps {
+        Metric::new(
+            "gpu.metal.fps",
+            "Metal app FPS",
+            "gpu",
+            "FPS",
+            fps.value,
+            scope,
+        )
     } else {
         Metric::missing(
             "gpu.metal.fps",
@@ -371,7 +394,8 @@ pub fn fps_reading() -> Metric {
             scope,
             "Waiting for an app launched with Metal HUD logging enabled.",
         )
-    }
+    };
+    (metric, fps)
 }
 
 type PowerCache = Arc<Mutex<HashMap<String, (Instant, Metric)>>>;
@@ -536,7 +560,10 @@ mod tests {
             {"processID":5,"timestamp":"2026-11-23 19:00:00.500000+0100","eventMessage":"metal-HUD: 90,3,175<private>"}
             {"processID":4,"timestamp":"2026-11-23 19:00:01.000000+0100","eventMessage":"metal-HUD: 60,3,175<private>"}
         "#;
-        assert_eq!(super::metal_fps(log), Some(30.0));
+        let reading = super::metal_fps(log).unwrap();
+        assert_eq!(reading.pid, 4);
+        assert_eq!(reading.value, 30.0);
+        assert_eq!(reading.at, 1_795_456_801_000);
         assert_eq!(super::metal_fps(b""), None);
         assert_eq!(
             super::metal_fps(log.split(|byte| *byte == b'\n').nth(1).unwrap()),

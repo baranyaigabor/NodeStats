@@ -661,10 +661,12 @@ export default function TimeRangePicker({
     value,
     onChange,
     onZoomOut,
+    fullWidth = false,
 }: {
     value: MonitorHistoryRange
     onChange: (range: MonitorHistoryRange) => void
     onZoomOut?: () => void
+    fullWidth?: boolean
 }) {
     const [open, setOpen] = useState(false)
     const [dialogContainer, setDialogContainer] = useState<HTMLDivElement | null>(null)
@@ -675,7 +677,7 @@ export default function TimeRangePicker({
     return (
         <Dialog.Root open={open} onOpenChange={setOpen}>
             <div
-                className='inline-flex max-w-full shrink-0 items-stretch overflow-hidden rounded-[6px] border border-[#3e4046] bg-[#1e1f23]'
+                className={`inline-flex max-w-full shrink-0 items-stretch overflow-hidden rounded-[6px] border border-[#3e4046] bg-[#1e1f23] ${fullWidth ? 'w-full' : ''}`}
                 role='group'
                 aria-label='Time range controls'
             >
@@ -692,7 +694,7 @@ export default function TimeRangePicker({
                 <Dialog.Trigger asChild>
                     <button
                         type='button'
-                        className='inline-flex min-h-[31px] min-w-0 items-center gap-2 border-r border-[#3e4046] px-2.5 py-1 text-[11px] font-medium text-[#ebecef] transition-colors hover:bg-[#2a2c31] active:bg-[#32343a]'
+                        className={`inline-flex min-h-[31px] min-w-0 items-center gap-2 border-r border-[#3e4046] px-2.5 py-1 text-[11px] font-medium text-[#ebecef] transition-colors hover:bg-[#2a2c31] active:bg-[#32343a] ${fullWidth ? 'flex-1 justify-center' : ''}`}
                         aria-label={`Time range, ${rangeLabel(value)}`}
                     >
                         <LuClock3 className='size-3.5 shrink-0 text-primary' aria-hidden='true' />

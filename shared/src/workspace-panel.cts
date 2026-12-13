@@ -23,7 +23,13 @@ type NodeStatus = 'Live' | 'Offline' | 'Paired'
 type Phase = 'loading' | 'error' | 'ready'
 export const alertDefaults = {
     offline: true,
-    overload: true,
+    cpu: true,
+    gpu: true,
+    memory: true,
+    upload: false,
+    download: false,
+    uploadThreshold: 100,
+    downloadThreshold: 100,
     threshold: 90,
     durationSeconds: 30,
     offlineSeconds: 10,
@@ -40,7 +46,8 @@ export const alertDefaults = {
     maintenanceEnd: '',
 }
 export type AlertPreferences = typeof alertDefaults
-export function normalizeAlertPreferences(raw?: Partial<AlertPreferences>): AlertPreferences {
+type SavedAlertPreferences = Partial<AlertPreferences> & { overload?: boolean }
+export function normalizeAlertPreferences(raw?: SavedAlertPreferences): AlertPreferences {
     const number = (key: keyof AlertPreferences, min: number, max: number) => {
         const value = raw?.[key]
         return typeof value === 'number' && Number.isFinite(value)
@@ -50,9 +57,16 @@ export function normalizeAlertPreferences(raw?: Partial<AlertPreferences>): Aler
     const time = (value?: string) => (typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value) ? value : '')
     const date = (value?: string) =>
         typeof value === 'string' && value.length <= 32 && Number.isFinite(Date.parse(value)) ? value : ''
+    const overload = raw?.overload !== false
     return {
         offline: raw?.offline !== false,
-        overload: raw?.overload !== false,
+        cpu: typeof raw?.cpu === 'boolean' ? raw.cpu : overload,
+        gpu: typeof raw?.gpu === 'boolean' ? raw.gpu : overload,
+        memory: typeof raw?.memory === 'boolean' ? raw.memory : overload,
+        upload: raw?.upload === true,
+        download: raw?.download === true,
+        uploadThreshold: number('uploadThreshold', 1, 100000),
+        downloadThreshold: number('downloadThreshold', 1, 100000),
         threshold: number('threshold', 50, 100),
         durationSeconds: number('durationSeconds', 1, 3600),
         offlineSeconds: number('offlineSeconds', 1, 3600),
@@ -86,7 +100,7 @@ export type AlertTransition = {
     at: number
     status: 'firing' | 'resolved'
 }
-type Readings = Partial<Record<Extra, { value: number; unit: string } | null>>
+type Readings = Partial<Record<Extra | 'upload' | 'download', { value: number; unit: string } | null>>
 export type AlertNode = {
     workloads?: { id: string; name: string; running: boolean }[]
     id: string
@@ -106,7 +120,7 @@ type Snapshot = {
     phase?: Phase
     metrics?: readonly Metric[]
     nodes?: AlertNode[]
-    alerts?: Partial<AlertPreferences>
+    alerts?: SavedAlertPreferences
 }
 
 const numberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 })
@@ -191,7 +205,13 @@ export function createAlertMonitor(activeRules?: (host: string) => Set<string>) 
             rules.restarts,
             rules.disk,
             rules.offline,
-            rules.overload,
+            rules.cpu,
+            rules.gpu,
+            rules.memory,
+            rules.upload,
+            rules.download,
+            rules.uploadThreshold,
+            rules.downloadThreshold,
         ])
         if (previousRules !== signature) nodes.clear()
         if (state.phase === 'error') {
@@ -240,14 +260,9 @@ export function createAlertMonitor(activeRules?: (host: string) => Set<string>) 
                 })
             }
             for (const rule of [...firing]) {
-                const enabled =
-                    rule === 'offline'
-                        ? rules.offline
-                        : rule === 'disk'
-                          ? rules.disk
-                          : rule.startsWith('restart:')
-                            ? rules.restarts
-                            : rules.overload
+                const enabled = rule.startsWith('restart:')
+                    ? rules.restarts
+                    : rules[rule as keyof AlertPreferences] === true
                 if (!enabled)
                     transition(rule, false, 'Alert rule disabled', 'Monitoring for this rule was disabled.', now)
             }
@@ -282,15 +297,22 @@ export function createAlertMonitor(activeRules?: (host: string) => Set<string>) 
                 was.workloads.clear()
             }
             was.sampleAt = at
-            const percentage = (rule: string, value: number | null | undefined, threshold: number, label: string) => {
-                if (value == null || !Number.isFinite(value) || value < 0 || value > 100) {
+            const measure = (
+                rule: string,
+                value: number | null | undefined,
+                threshold: number,
+                label: string,
+                rate = false,
+            ) => {
+                if (value == null || !Number.isFinite(value) || value < 0 || (!rate && value > 100)) {
                     was.pending.delete(rule)
                     return
                 }
+                const reading = rate ? numberFormat.format(value) + ' MiB/s' : Math.round(value) + '%'
                 if (value < threshold) {
                     was.pending.delete(rule)
-                    if (value <= threshold - 5)
-                        transition(rule, false, label + ' recovered', label + ' at ' + Math.round(value) + '%.', at)
+                    if (value <= (rate ? threshold * 0.95 : threshold - 5))
+                        transition(rule, false, label + ' recovered', label + ' at ' + reading + '.', at)
                     return
                 }
                 const since = was.pending.get(rule) ?? at
@@ -299,17 +321,27 @@ export function createAlertMonitor(activeRules?: (host: string) => Set<string>) 
                     transition(
                         rule,
                         true,
-                        rule === 'disk' ? 'Disk space low' : 'Node overload',
-                        label + ' ' + Math.round(value) + '% for at least ' + rules.durationSeconds + ' seconds.',
+                        rate ? label + ' rate high' : rule === 'disk' ? 'Disk space low' : 'Node overload',
+                        label + ' ' + reading + ' for at least ' + rules.durationSeconds + ' seconds.',
                         at,
                     )
                 }
             }
-            if (rules.overload)
-                for (const metric of utilization)
-                    percentage(metric, node.values[metric], rules.threshold, metricNames[metric])
+            for (const metric of utilization)
+                if (rules[metric]) measure(metric, node.values[metric], rules.threshold, metricNames[metric])
+            for (const direction of ['upload', 'download'] as const) {
+                if (!rules[direction]) continue
+                const reading = node.readings?.[direction]
+                measure(
+                    direction,
+                    reading?.unit === 'B/s' ? reading.value / 1024 ** 2 : null,
+                    rules[`${direction}Threshold`],
+                    direction === 'upload' ? 'Upload' : 'Download',
+                    true,
+                )
+            }
             if (rules.disk)
-                percentage(
+                measure(
                     'disk',
                     node.readings?.storage?.unit === '%' ? node.readings.storage.value : null,
                     rules.diskThreshold,

@@ -1,6 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { inspectedCsv, markGaps, timelineCsvTraces } from '../src/components/monitor/export-data.ts'
+import {
+    chartPrometheusSnapshot,
+    inspectedCsv,
+    markGaps,
+    timelineCsvTraces,
+    tracesInWindow,
+} from '../src/components/monitor/export-data.ts'
 import { prometheusSnapshot } from '@fullstack-starter/shared'
 
 test('CSV preserves real zeros, negative measurements, unit, quoting and gap rows', () => {
@@ -62,4 +68,38 @@ test('timeline CSV matches the plotted peak and synchronized tooltip series', ()
     assert.match(csv, /"cpu","%",5,11/)
     assert.match(csv, /"memory","B",4096,\r/)
     assert.equal(csv.match(/"memory","B",,\r/g).length, 2)
+})
+
+test('chart export crops plotted readings and preserves gaps and measured zeros', () => {
+    const trace = {
+        source: 'host',
+        key: 'cpu',
+        unit: '%',
+        points: [
+            { t: 1, value: 9 },
+            { t: 2, value: 0 },
+            { t: 3, value: null },
+            { t: 4, value: 5 },
+        ],
+    }
+    assert.deepEqual(tracesInWindow([trace], 2, 3), [{ ...trace, points: trace.points.slice(1, 3) }])
+    assert.deepEqual(tracesInWindow([trace], 3, 3), [])
+})
+
+test('chart Prometheus snapshot uses latest finite values and escapes labels', () => {
+    const trace = {
+        source: 'host',
+        key: 'cpu"channel',
+        unit: '%',
+        points: [
+            { t: 3, value: 0 },
+            { t: 1, value: 2 },
+            { t: 4, value: null },
+        ],
+    }
+    assert.equal(
+        chartPrometheusSnapshot([trace]),
+        '# TYPE nodestats_chart_value gauge\nnodestats_chart_value{series="cpu\\"channel",unit="%"} 0 3\n',
+    )
+    assert.equal(chartPrometheusSnapshot([]), '')
 })

@@ -5,12 +5,14 @@ import SavedViews from './SavedViews'
 import MetricsExport from './MetricsExport'
 import { readViewRange, viewQuery, writeViewRange } from './saved-view'
 import TimeRangePicker from './TimeRangePicker'
-import { hostViews, sensorFamilies, workspaceTreePath, type Family, type HostView } from './investigation-data'
-const Investigation = dynamic(() => import('./Investigation'))
+import { hostViews, workspaceTreePath, type HostView } from './monitor-queries'
+import { supportsDriveHealth } from './storage-data'
 const Fleet = dynamic(() => import('./Fleet'))
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { memo, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { toast } from 'sonner'
+import { ApiError } from '@/lib/api/errors'
+import { createWorkspaceTreePoller } from './workspace-tree-poller'
 import { Collapsible } from 'radix-ui'
 import {
     LuActivity,
@@ -18,6 +20,8 @@ import {
     LuContainer,
     LuChevronRight,
     LuExternalLink,
+    LuHardDrive,
+    LuListTree,
     LuLayers,
     LuMonitor,
     LuPanelLeftOpen,
@@ -33,7 +37,6 @@ import {
     useCollectorStatus,
     useDesktopPreferences,
     useLocalCollectionPaused,
-    useOverlayStatus,
     type LocalSnapshot,
 } from '@/lib/native/desktop'
 import { isDesktop } from '@/lib/native/platform'
@@ -41,12 +44,15 @@ import { connectNodeLoginPath } from '@/lib/auth-redirect'
 import { useSession } from '@/lib/use-session'
 import Sidebar, { type Editor } from './Sidebar'
 import EditorDialog from './EditorDialog'
-import Timeline, { type Batch } from './Timeline'
+import type { Batch } from './Timeline'
 import MetricIcon from './MetricIcon'
 import HostEvents from './HostEvents'
+import type { MetricEventGap } from './event-presentation'
+const StorageView = dynamic(() => import('./StorageView'))
 import { useAlertInbox } from '@/components/desktop/alert-inbox'
-import { HostEventHistory, operationEvent, sampleEvents } from './host-events'
+import { operationEvent, sampleEvents, workspaceHostEventHistory, type HostEventHistory } from './host-events'
 import { timeRangeBounds } from './timeRange'
+import { useWorkspaceVisibility } from './useWorkspaceVisibility'
 import { notifyNodeRefreshChange, openTaskManagerWindow } from '@/lib/task-manager-window'
 import {
     AlertDialog,
@@ -58,7 +64,13 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import WorkloadView from './WorkloadView'
+const WorkloadView = dynamic(() => import('./WorkloadView'), {
+    loading: () => (
+        <div className='loading-pane' role='status'>
+            Opening workload…
+        </div>
+    ),
+})
 const WorkloadCharts = dynamic(() => import('./WorkloadCharts'))
 import { collectWorkloadLeaves, findWorkload, workloadHierarchy, type WorkloadTarget } from './workload-hierarchy'
 import { clampSidebarWidth, readSavedSidebarWidth, writeSavedSidebarWidth } from './sidebar-width'
@@ -68,7 +80,7 @@ import {
     MONITOR_REFRESH_DEFAULT_MS,
     MONITOR_REFRESH_LOCAL_DEFAULT_MS,
     monitorWorkloads,
-    MonitorTaskPlatformSchema,
+    supportsTaskManager,
     type MonitorHistoryRange,
     type WorkloadOperation,
     type WorkloadActions,
@@ -93,6 +105,8 @@ import {
 } from './data'
 
 const emptyTree: Tree = { nodes: [], folders: [] }
+const emptyPoints: Point[] = []
+const hostViewIcons = { overview: LuActivity, storage: LuHardDrive, events: LuListTree, workloads: LuContainer }
 function folderDeletedMessage(movedNodes: number) {
     if (movedNodes <= 0) return 'Folder deleted.'
     return `Folder deleted. ${movedNodes === 1 ? '1 node' : `${movedNodes} nodes`} moved to Ungrouped.`
@@ -117,7 +131,7 @@ function Empty({ connect }: { connect: () => void }) {
         </section>
     )
 }
-function MiniTrend({
+const MiniTrend = memo(function MiniTrend({
     points,
     resolution,
     refreshIntervalMs,
@@ -133,10 +147,12 @@ function MiniTrend({
     const min = Math.min(...values),
         max = Math.max(...values)
     const gapMs = Math.max(resolution * 1000, refreshIntervalMs ?? 2000) * 1.8
+    let previousTime = start
     const path = points
         .map((point, i) => {
             const time = Date.parse(point.at)
-            const gap = i === 0 || time - Date.parse(points[i - 1].at) > gapMs
+            const gap = i === 0 || time - previousTime > gapMs
+            previousTime = time
             const x = (100 * (time - start)) / (span || 1),
                 y = max === min ? 11 : 19 - (16 * (point.value - min)) / (max - min)
             return (gap ? 'M' : 'L') + x.toFixed(1) + ' ' + y.toFixed(1)
@@ -147,7 +163,7 @@ function MiniTrend({
             <path d={path} fill='none' stroke='currentColor' vectorEffect='non-scaling-stroke' strokeWidth='1.4' />
         </svg>
     )
-}
+})
 function MetricTile({
     group,
     reading,
@@ -179,7 +195,7 @@ function MetricTile({
             <b>{fmt(reading?.value, reading?.unit)}</b>
             <span className='tile-detail'>{reading?.value == null ? 'Unavailable' : reading.label}</span>
             <MiniTrend
-                points={reading ? history?.series[reading.key] || [] : []}
+                points={(reading && history?.series[reading.key]) || emptyPoints}
                 resolution={history?.resolutionSeconds || 2}
                 refreshIntervalMs={refreshIntervalMs}
             />
@@ -293,25 +309,22 @@ function withCoreDisplayLabel(reading: Reading): Reading {
 }
 
 function NodeView({
+    openNodeStorage,
     selected,
     setSelected,
-    peer,
-    setPeer,
-    editComparison,
-    view,
+    view: requestedView,
     setView,
-    family,
-    setFamily,
-    fleet,
     node,
     eventHistory,
     openWorkload,
     folderName,
     local,
-    overlayRunning,
+    active,
     workload,
     quickWorkloadAction,
     managementHostId,
+    signedIn,
+    workloadActionsEnabled,
     range,
     onRangeChange,
     onZoom,
@@ -319,23 +332,20 @@ function NodeView({
 }: {
     selected: string
     setSelected: (key: string) => void
-    editComparison: (key: string, value: string) => void
-    peer: string
-    setPeer: (id: string) => void
     node: NodeInfo
-    family: Family
-    setFamily: (family: Family) => void
     view: HostView
-    setView: (view: HostView) => void
-    fleet: NodeInfo[]
+    setView: (view: HostView, item?: WorkloadTarget) => void
+    openNodeStorage: () => void
     eventHistory: HostEventHistory
     openWorkload: (item: WorkloadTarget) => void
     folderName?: string
     local?: LocalSnapshot
-    overlayRunning: boolean
+    active: boolean
     workload?: WorkloadTarget
     quickWorkloadAction?: { operation: WorkloadOperation }
     managementHostId?: string
+    signedIn: boolean
+    workloadActionsEnabled: boolean
     range: MonitorHistoryRange
     onRangeChange: (range: MonitorHistoryRange) => void
     onZoom: (range: { from: string; to: string }) => void
@@ -344,16 +354,40 @@ function NodeView({
     const [remoteSample, setSample] = useState<Sample | null>(null),
         [error, setError] = useState('')
     const [history, setHistory] = useState<Batch | null>(null)
+    const [timeline, setTimeline] = useState<typeof import('./Timeline').default | 'unavailable'>()
+    const Timeline = timeline === 'unavailable' ? undefined : timeline
+    const sample = local?.sample ?? remoteSample
+    const canShowStorage = supportsDriveHealth(node, sample?.metrics ?? [])
+    const view = requestedView === 'storage' && !canShowStorage ? 'overview' : requestedView
+    const showTimeline = active && (view === 'overview' || view === 'events') && !workload
+
+    useEffect(() => {
+        if (!showTimeline || Timeline) return
+        let active = true
+        // Fetch the chart code alongside the first live reading.
+        void import('./Timeline').then(
+            (module) => {
+                if (active) setTimeline(() => module.default)
+            },
+            () => {
+                if (active) setTimeline('unavailable')
+            },
+        )
+        return () => {
+            active = false
+        }
+    }, [showTimeline, Timeline])
+
     const isLocal = Boolean(local)
-    const showTaskControl = !node.workload && MonitorTaskPlatformSchema.safeParse(node.platform).success
+    const showTaskControl = supportsTaskManager(node, isLocal)
     const graph = useRef<HTMLDivElement>(null)
     const configuredRefreshMs =
         node.refreshIntervalMs !== undefined ? node.refreshIntervalMs : remoteSample?.refreshIntervalMs
     const effectiveRefreshMs = isLocal
-        ? localSnapshotIntervalMs(overlayRunning, node.refreshIntervalMs)
+        ? localSnapshotIntervalMs(node.refreshIntervalMs)
         : (configuredRefreshMs ?? MONITOR_REFRESH_DEFAULT_MS)
     useEffect(() => {
-        if (isLocal) return
+        if (isLocal || !active) return
         const controller = new AbortController()
         let timer: ReturnType<typeof setTimeout>
         async function read() {
@@ -368,7 +402,7 @@ function NodeView({
                 if (!controller.signal.aborted) setError(e instanceof Error ? e.message : 'Could not load readings.')
             } finally {
                 if (!controller.signal.aborted) {
-                    timer = setTimeout(read, Math.max(0, effectiveRefreshMs - (Date.now() - started)))
+                    timer = setTimeout(read, Math.max(0, Math.max(250, effectiveRefreshMs) - (Date.now() - started)))
                 }
             }
         }
@@ -377,12 +411,12 @@ function NodeView({
             controller.abort()
             clearTimeout(timer)
         }
-    }, [node.id, isLocal, effectiveRefreshMs])
-    const sample = local?.sample ?? remoteSample
+    }, [node.id, isLocal, effectiveRefreshMs, active])
     const readings = (sample?.metrics ?? []).filter(
         (reading) => !reading.key.startsWith('workload.') && (!local || reading.key !== 'network.ping'),
     )
-    const metrics = local ? readings.map(withCoreDisplayLabel) : readings
+    const hostReadings = readings.filter(({ key }) => !key.startsWith('storage.smart.'))
+    const metrics = local ? hostReadings.map(withCoreDisplayLabel) : hostReadings
     const metric = metrics.find((m) => m.key === selected) || primary('cpu', metrics) || metrics[0]
     const sampleFresh = online(sample?.at ?? null, configuredRefreshMs)
     const isOnline = local ? local.status === 'collecting' && sampleFresh : online(node.lastSeen, configuredRefreshMs)
@@ -431,16 +465,35 @@ function NodeView({
         },
         [eventHistory, node.id],
     )
-    const renderEvents = (start: number, end: number, gaps: { from: number; at: number }[] = []) => (
+    function zoomToEvent(start: number, end: number, from: number, to: number) {
+        const duration = to - from
+        const context = Math.max(15_000, Math.min(120_000, duration / 2))
+        const nextStart = Math.max(start, from - context)
+        const nextEnd = Math.min(end, to + context)
+        if (nextEnd <= nextStart || (nextStart === start && nextEnd === end)) return
+        onZoom({ from: new Date(nextStart).toISOString(), to: new Date(nextEnd).toISOString() })
+    }
+
+    const renderEvents = (
+        start: number,
+        end: number,
+        gaps: MetricEventGap[] = [],
+        historyStatus?: 'loading' | 'unavailable',
+    ) => (
         <HostEvents
             history={eventHistory}
+            includeAlerts
             host={node.id}
+            hostLabel={node.name}
             start={start}
             end={end}
             gaps={gaps}
+            metricKey={metric?.key}
             metricLabel={metric?.label}
+            historyStatus={historyStatus}
             workloads={node.workloads ?? []}
             openWorkload={openWorkload}
+            onZoomEvent={(from, to) => zoomToEvent(start, end, from, to)}
         />
     )
     const groups = Object.keys(groupNames) as Group[]
@@ -448,36 +501,58 @@ function NodeView({
         .filter((m) => /^cpu\.core\.\d+$/.test(m.key) && m.unit === '%')
         .sort((a, b) => Number(a.key.split('.').at(-1)) - Number(b.key.split('.').at(-1)))
     const navigation = (
-        <nav aria-label='Host views' className='my-3 flex flex-wrap items-center gap-2'>
-            <MetricsExport nodeId={node.id} local={isLocal} sample={sample} />
-            {hostViews.map((tab) => (
-                <button
-                    key={tab}
-                    className='outline-btn capitalize'
-                    aria-pressed={workload ? tab === 'workloads' : view === tab}
-                    onClick={() => setView(tab)}
-                >
-                    {tab}
-                </button>
-            ))}
-            {(view !== 'overview' || workload) && (
+        <div className='host-view-toolbar'>
+            <nav aria-label='Host views' className='host-view-nav'>
+                {hostViews.map((tab) => {
+                    if (tab === 'storage' && !canShowStorage) return null
+                    const Icon = hostViewIcons[tab]
+                    const selectedView = workload && view !== 'storage' ? 'workloads' : view
+                    return (
+                        <button
+                            key={tab}
+                            className={tab === 'workloads' ? 'host-view-workloads' : undefined}
+                            type='button'
+                            aria-pressed={selectedView === tab}
+                            onClick={() =>
+                                setView(
+                                    tab,
+                                    tab === 'storage' || (tab === 'overview' && view === 'storage')
+                                        ? workload
+                                        : undefined,
+                                )
+                            }
+                        >
+                            <Icon aria-hidden='true' />
+                            {tab}
+                        </button>
+                    )
+                })}
+            </nav>
+            {!workload && !isLocal && <MetricsExport nodeId={node.id} local={false} sample={sample} range={range} />}
+            {!workload && view === 'events' && (!metric || !Timeline) && (
                 <TimeRangePicker value={range} onChange={onRangeChange} onZoomOut={onZoomOut} />
             )}
-        </nav>
+            {!workload && isLocal && <MetricsExport nodeId={node.id} local sample={sample} range={range} />}
+        </div>
     )
     if (workload) {
         return (
             <div key={workload.id} className='motion-view'>
                 {navigation}
                 <WorkloadView
+                    active={active}
                     key={workload.id}
                     node={node}
                     openWorkload={openWorkload}
                     item={workload}
+                    showStorage={view === 'storage'}
+                    openNodeStorage={canShowStorage ? openNodeStorage : undefined}
                     local={isLocal}
                     metrics={sample?.metrics ?? []}
                     current={freshObservation}
                     managementHostId={managementHostId}
+                    signedIn={signedIn}
+                    workloadActionsEnabled={workloadActionsEnabled}
                     refreshIntervalMs={effectiveRefreshMs}
                     liveSample={sample}
                     onObservedJob={recordJob}
@@ -519,7 +594,7 @@ function NodeView({
                     {showTaskControl && (
                         <button
                             type='button'
-                            className='inline-flex items-center gap-2 rounded-full border border-[#3a3d45] bg-[#1e2026] px-3 py-1.5 text-xs font-medium text-[#e7e8ec] transition-colors hover:border-primary/60 hover:bg-[#262830] hover:text-white'
+                            className='outline-btn'
                             onClick={() => openTaskManagerWindow(node, isLocal)}
                         >
                             <LuActivity className='size-3.5 text-primary' aria-hidden='true' />
@@ -527,53 +602,84 @@ function NodeView({
                             <LuExternalLink className='size-3 text-muted-foreground' aria-hidden='true' />
                         </button>
                     )}
-                    <span className={'live-state !mt-0' + (isOnline ? ' online' : '')}>
+                    <span className={'live-state !mt-0 h-[34px]' + (isOnline ? ' online' : '')}>
                         <i className={'status-dot ' + (isOnline ? 'online' : '')} />
                         {state}
                     </span>
                 </div>
             </div>
-            <div className='overview-title'>
-                <h2>Signal monitor</h2>
-                <span>
-                    <LuRadio />
-                    {formatRefreshInterval(effectiveRefreshMs)} ·{' '}
-                    {sample?.at
-                        ? 'Last sample ' +
-                          clock(sample.at, false, effectiveRefreshMs < 1000) +
-                          (sampleFresh ? '' : ' · Stale')
-                        : 'Awaiting first sample'}
-                </span>
-            </div>
+            {navigation}
+            {view === 'overview' && (
+                <div className='overview-title'>
+                    <h2>Signal monitor</h2>
+                    <span>
+                        <LuRadio />
+                        {formatRefreshInterval(effectiveRefreshMs)} ·{' '}
+                        {sample?.at
+                            ? 'Last sample ' +
+                              clock(sample.at, false, effectiveRefreshMs < 1000) +
+                              (sampleFresh ? '' : ' · Stale')
+                            : 'Awaiting first sample'}
+                    </span>
+                </div>
+            )}
             {error && (
                 <p role='alert' className='inline-error'>
                     {error} Retrying…
                 </p>
             )}
-            {navigation}
-            {view === 'events' && renderEvents(timeRangeBounds(range).start, timeRangeBounds(range).end)}
-            {view === 'investigate' && (
-                <Investigation
-                    peer={peer}
-                    setPeer={setPeer}
-                    editComparison={editComparison}
-                    sampleAt={sample?.at ?? null}
-                    family={family}
-                    setFamily={setFamily}
-                    openWorkload={openWorkload}
-                    node={node}
-                    fleet={fleet}
-                    metrics={sample?.metrics ?? []}
+            {view === 'storage' && (
+                <StorageView
+                    active={active}
+                    nodeId={node.id}
+                    local={isLocal}
+                    metrics={readings}
+                    liveSample={sample}
+                    current={freshObservation}
+                    physicalDriveHealth={canShowStorage}
+                    refreshIntervalMs={effectiveRefreshMs}
                     range={range}
+                    onRangeChange={onRangeChange}
                     onZoom={onZoom}
+                    onZoomOut={onZoomOut}
                 />
+            )}
+            {view === 'events' && (
+                <section aria-label='Events' className={metric && Timeline ? undefined : 'chart-card'}>
+                    {metric && Timeline ? (
+                        <Timeline
+                            active={active}
+                            nodeId={node.id}
+                            local={isLocal}
+                            metric={metric}
+                            metrics={metrics}
+                            refreshIntervalMs={effectiveRefreshMs}
+                            liveSample={sample}
+                            onSeries={setHistory}
+                            range={range}
+                            onRangeChange={onRangeChange}
+                            onZoom={onZoom}
+                            onZoomOut={onZoomOut}
+                            renderEvents={renderEvents}
+                            onMetricChange={setSelected}
+                        />
+                    ) : (
+                        renderEvents(
+                            timeRangeBounds(range).start,
+                            timeRangeBounds(range).end,
+                            [],
+                            !metric || timeline === 'unavailable' ? 'unavailable' : 'loading',
+                        )
+                    )}
+                </section>
             )}
             {view === 'overview' && (
                 <>
-                    <div className='monitor-console'>
+                    <div className='monitor-console chart-card'>
                         <div className='main-trace' ref={graph}>
-                            {metric ? (
+                            {metric && Timeline ? (
                                 <Timeline
+                                    active={active}
                                     nodeId={node.id}
                                     local={isLocal}
                                     metric={metric}
@@ -585,9 +691,14 @@ function NodeView({
                                     onRangeChange={onRangeChange}
                                     onZoom={onZoom}
                                     onZoomOut={onZoomOut}
-                                    renderEvents={renderEvents}
                                     onMetricChange={setSelected}
                                 />
+                            ) : metric ? (
+                                <div className='waiting-panel' role='status'>
+                                    {timeline === 'unavailable'
+                                        ? 'Chart unavailable. Reload to try again.'
+                                        : 'Loading chart…'}
+                                </div>
                             ) : (
                                 <div className='waiting-panel'>
                                     <LuActivity />
@@ -601,7 +712,6 @@ function NodeView({
                                                 : 'Loading readings…'}
                                     </h2>
                                     {sample && !local && <p>The graph starts when this client sends a reading.</p>}
-                                    {renderEvents(timeRangeBounds(range).start, timeRangeBounds(range).end)}
                                 </div>
                             )}
                         </div>
@@ -710,6 +820,7 @@ function NodeView({
                     if (!directChildren.length) return null
                     return (
                         <WorkloadCharts
+                            active={active}
                             key={`${node.id}:host`}
                             nodeId={node.id}
                             openWorkload={openWorkload}
@@ -721,31 +832,31 @@ function NodeView({
                             refreshIntervalMs={effectiveRefreshMs}
                             liveSample={sample}
                             range={range}
+                            onRangeChange={onRangeChange}
                             onZoom={onZoom}
+                            onZoomOut={onZoomOut}
                         />
                     )
                 })()}
         </div>
     )
 }
-export const localSnapshotIntervalMs = (overlayRunning: boolean, configuredIntervalMs?: number | null) => {
-    const base = configuredIntervalMs ?? MONITOR_REFRESH_LOCAL_DEFAULT_MS
-    return overlayRunning ? Math.min(base, 10) : base
+export const localSnapshotIntervalMs = (configuredIntervalMs?: number | null) => {
+    return Math.max(250, configuredIntervalMs ?? MONITOR_REFRESH_LOCAL_DEFAULT_MS)
 }
 
 export default function Dashboard() {
     const search = useSearchParams()
     const [hostView, setHostView] = useState<HostView>('overview')
-    const [family, setFamily] = useState<Family>('CPU')
     const [fleetOpen, setFleetOpen] = useState(search.get('view') === 'fleet')
     const { data: session, isPending } = useSession(),
         router = useRouter()
     const user = session?.user.id
-    const [journal, setJournal] = useState(() => ({ user, history: new HostEventHistory() }))
-    if (journal.user !== user) setJournal({ user, history: new HostEventHistory() })
-    const inbox = useAlertInbox(user)
+    const [journal, setJournal] = useState(() => ({ user, history: workspaceHostEventHistory(user) }))
+    if (journal.user !== user) setJournal({ user, history: workspaceHostEventHistory(user) })
+    const inbox = useAlertInbox(user, isDesktop || Boolean(user))
     useEffect(() => {
-        if (journal.user !== user) return
+        if ((!isDesktop && !user) || journal.user !== user) return
         for (const incident of inbox) {
             const id = JSON.stringify([incident.rule, incident.opened])
             journal.history.record(incident.id, {
@@ -769,19 +880,24 @@ export default function Dashboard() {
     const preferences = useDesktopPreferences(user)
     const localRefreshIntervalMs = preferences.localRefreshIntervalMs
     const collectorPaused = useLocalCollectionPaused(user)
-    const overlayRunning = useOverlayStatus()?.running === true
-    const snapshotInterval = localSnapshotIntervalMs(overlayRunning, localRefreshIntervalMs)
+    const snapshotInterval = localSnapshotIntervalMs(localRefreshIntervalMs)
+    const polling = useWorkspaceVisibility()
     const [localSnapshot, setLocalSnapshot] = useState<LocalSnapshot>()
     useEffect(() => {
         const platform = desktopPlatform()
-        if (!platform) return
+        if (!platform || !polling) return
         let active = true
         let timer: ReturnType<typeof setTimeout>
         async function read() {
             const started = Date.now()
             try {
                 const snapshot = await platform!.localSnapshot()
-                if (active) setLocalSnapshot(snapshot)
+                if (active)
+                    setLocalSnapshot((previous) =>
+                        snapshot.status === previous?.status && snapshot.sample.at === previous.sample.at
+                            ? previous
+                            : snapshot,
+                    )
             } catch {
                 // Retry the local bridge after a renderer or collector restart.
             } finally {
@@ -795,7 +911,7 @@ export default function Dashboard() {
             active = false
             clearTimeout(timer)
         }
-    }, [snapshotInterval])
+    }, [snapshotInterval, polling])
     const [ranges, setRanges] = useState<MonitorHistoryRange[]>(() => [readViewRange(search)])
     const range = ranges[ranges.length - 1]
     const [workspace, setWorkspace] = useState<{ account: string; tree: Tree; summary: boolean } | null>(null),
@@ -813,7 +929,7 @@ export default function Dashboard() {
     const [sidebarWidth, setSidebarWidth] = useState<number | null>(null)
     const [resizingSidebar, setResizingSidebar] = useState(false)
     const main = useRef<HTMLDivElement>(null)
-    const sequence = useRef(0)
+    const refreshWorkspace = useRef<(() => void) | null>(null)
     const deletingFolders = useRef(new Set<string>())
     const deletingNodes = useRef(new Set<string>())
     useEffect(() => {
@@ -868,69 +984,47 @@ export default function Dashboard() {
         return new Set(ids)
     }, [arch, hostname, localId, platform, tree])
     const storageKey = 'nodestats:selected:' + user
-    const refresh = useCallback(async () => {
-        if (!user) return
-        const current = ++sequence.current
-        const result = await monitor<Tree>(workspaceTreePath(fleetOpen))
-        if (current !== sequence.current) return
-        setWorkspace({ account: user, tree: result, summary: fleetOpen })
+    const receiveWorkspace = useEffectEvent((account: string, summary: boolean, result: Tree) => {
+        if (account !== user || summary !== fleetOpen) return
+        setWorkspace({ account, tree: result, summary })
         setError('')
         setSelected((previous) => {
             const wanted = previous || localStorage.getItem(storageKey) || ''
             if (isDesktop && (!wanted || wanted === localNodeId || wanted === localId)) return localNodeId
             return (isDesktop && wanted === localNodeId) || result.nodes.some((n) => n.id === wanted) ? wanted : ''
         })
-    }, [localId, storageKey, user, fleetOpen])
+    })
     const remoteNodes = useMemo(
         () => visibleNodes.filter(({ id }) => !localNodeIds.has(id)),
         [localNodeIds, visibleNodes],
     )
-    const treeRefreshMs = useMemo(() => {
-        if (!remoteNodes.length) return 6000
-        let fastest = 60_000
-        for (const item of remoteNodes) {
-            const ms = item.refreshIntervalMs ?? MONITOR_REFRESH_DEFAULT_MS
-            if (ms < fastest) fastest = ms
-        }
-        return Math.max(1000, Math.min(60_000, fastest))
-    }, [remoteNodes])
-    const lastTreeFetchAt = useRef(0)
-    const lastTreeRequest = useRef('')
     useEffect(() => {
-        if (!user) return
-        let active = true,
-            timer: ReturnType<typeof setTimeout>
-        async function run() {
-            const started = Date.now()
-            lastTreeRequest.current = user + workspaceTreePath(fleetOpen)
-            lastTreeFetchAt.current = started
-            try {
-                await refresh()
-            } catch (e) {
-                if (active) setError(e instanceof Error ? e.message : 'Could not load nodes.')
-            } finally {
-                if (active) {
-                    timer = setTimeout(run, Math.max(0, treeRefreshMs - (Date.now() - started)))
+        if (!user || !polling) return
+        const poller = createWorkspaceTreePoller({
+            account: user,
+            visible: () => !document.hidden,
+            read: (signal) => monitor<Tree>(workspaceTreePath(fleetOpen), 'GET', undefined, signal),
+            onTree: (result) => receiveWorkspace(user, fleetOpen, result),
+            onError: (error) => {
+                if (error instanceof ApiError && error.kind === 'rate-limited') {
+                    setError('Workspace refresh is paused temporarily.')
+                    return
                 }
-            }
-        }
-        const elapsed =
-            lastTreeFetchAt.current && lastTreeRequest.current === user + workspaceTreePath(fleetOpen)
-                ? Date.now() - lastTreeFetchAt.current
-                : treeRefreshMs
-        const initialDelay = elapsed >= treeRefreshMs ? 0 : treeRefreshMs - elapsed
-        if (initialDelay === 0) void run()
-        else timer = setTimeout(run, initialDelay)
+                setError(error instanceof Error ? error.message : 'Could not load nodes.')
+            },
+        })
+        refreshWorkspace.current = poller.refresh
+        window.addEventListener('focus', poller.updateVisibility)
+        poller.updateVisibility()
         return () => {
-            active = false
-            sequence.current++
-            clearTimeout(timer)
+            refreshWorkspace.current = null
+            window.removeEventListener('focus', poller.updateVisibility)
+            poller.stop()
         }
-    }, [user, refresh, localId, treeRefreshMs, fleetOpen])
+    }, [user, fleetOpen, polling])
     const appliedLocation = useRef('')
     const sensor = search.get('sensor') || 'cpu.usage'
     const folderFilter = search.get('folder') || ''
-    const peer = search.get('peer') || ''
     function storeQuery(url: URL) {
         appliedLocation.current = storageKey + '?' + url.searchParams.toString()
         window.history.replaceState(null, '', url.pathname + url.search + url.hash)
@@ -939,7 +1033,6 @@ export default function Dashboard() {
         const url = new URL(window.location.href)
         if (node && !fleetOpen) url.searchParams.set('node', node.id)
         else url.searchParams.delete('node')
-        if (key === 'peer' && value !== peer) url.searchParams.delete('channels')
         url.searchParams.set('view', fleetOpen ? 'fleet' : hostView)
         if (value) url.searchParams.set(key, value)
         else url.searchParams.delete(key)
@@ -956,37 +1049,25 @@ export default function Dashboard() {
         const params = new URLSearchParams(window.location.search)
         if (node) params.set('node', node.id)
         params.set('view', fleetOpen ? 'fleet' : hostView)
-        if (hostView === 'investigate') params.set('family', family)
         params.set('sensor', sensor)
         writeViewRange(params, range)
         return params
     }
-    function saveLocation(
-        nodeId: string | undefined,
-        view: HostView | 'fleet',
-        item?: WorkloadTarget,
-        sensorFamily: Family = family,
-    ) {
+    function saveLocation(nodeId: string | undefined, view: HostView | 'fleet', item?: WorkloadTarget) {
         const url = new URL(window.location.href)
-        if (nodeId !== selected) {
-            for (const key of ['peer', 'prior', 'baseline', 'first', 'second', 'page', 'share', 'channels'])
-                url.searchParams.delete(key)
-            url.searchParams.delete('sensor')
-        }
+        if (nodeId !== selected) url.searchParams.delete('sensor')
         if (nodeId && view !== 'fleet') url.searchParams.set('node', nodeId)
         else url.searchParams.delete('node')
         url.searchParams.set('view', view)
-        if (view === 'investigate') url.searchParams.set('family', sensorFamily)
-        else url.searchParams.delete('family')
         if (item) url.searchParams.set('workload', item.id)
         else url.searchParams.delete('workload')
         appliedLocation.current = storageKey + '?' + url.searchParams.toString()
         window.history.replaceState(null, '', url.pathname + url.search + url.hash)
     }
-    function select(id: string, item?: WorkloadTarget, operation?: WorkloadOperation) {
-        saveLocation(id, 'overview', item)
+    function select(id: string, item?: WorkloadTarget, operation?: WorkloadOperation, view: HostView = 'overview') {
+        saveLocation(id, view, item)
         setFleetOpen(false)
-        setHostView('overview')
+        setHostView(view)
         setWorkloadSelection(
             item ? { nodeId: id, item, quickAction: operation ? { operation } : undefined } : undefined,
         )
@@ -996,7 +1077,10 @@ export default function Dashboard() {
         main.current?.scrollTo({ top: 0, behavior: 'instant' })
     }
     useEffect(() => {
-        const locationKey = storageKey + '?' + search.toString()
+        const query = search.toString()
+        // The router can still expose the previous query after replaceState.
+        if (query !== new URLSearchParams(window.location.search).toString()) return
+        const locationKey = storageKey + '?' + query
         if (appliedLocation.current === locationKey) return
         const node = search.get('node')
         if (search.get('view') === 'fleet') {
@@ -1019,8 +1103,6 @@ export default function Dashboard() {
             appliedLocation.current = locationKey
             setRanges([readViewRange(search)])
             const requested = search.get('view')
-            const requestedFamily = search.get('family')
-            setFamily((Object.keys(sensorFamilies).find((name) => name === requestedFamily) as Family) ?? 'CPU')
             setFleetOpen(requested === 'fleet')
             setHostView(hostViews.find((view) => view === requested) ?? 'overview')
             setSelected(next)
@@ -1037,7 +1119,7 @@ export default function Dashboard() {
     async function moved(path: string, body: unknown) {
         try {
             await monitor(path, 'PATCH', body)
-            await refresh()
+            refreshWorkspace.current?.()
         } catch (e) {
             toast.error(e instanceof Error ? e.message : 'Could not move item.')
         }
@@ -1061,7 +1143,7 @@ export default function Dashboard() {
                     ? { ...current, open: false }
                     : current,
             )
-            await refresh()
+            refreshWorkspace.current?.()
             toast.success(folderDeletedMessage(movedNodes))
         } catch (e) {
             toast.error(e instanceof Error ? e.message : 'Could not delete folder.')
@@ -1085,7 +1167,7 @@ export default function Dashboard() {
             setWorkloadSelection((current) => (current?.nodeId === targetNode.id ? undefined : current))
             if (localStorage.getItem(storageKey) === targetNode.id) localStorage.removeItem(storageKey)
             setNodeToRemove(null)
-            await refresh()
+            refreshWorkspace.current?.()
             toast.success(`${targetNode.name} removed from your account.`)
         } catch (e) {
             toast.error(e instanceof Error ? e.message : 'Could not remove node.')
@@ -1102,7 +1184,7 @@ export default function Dashboard() {
                 const pairedId = localId ?? [...localNodeIds][0]
                 if (pairedId) {
                     await monitor('/nodes/' + pairedId, 'PATCH', { refreshIntervalMs: intervalMs })
-                    await refresh()
+                    refreshWorkspace.current?.()
                 }
             }
             return
@@ -1122,7 +1204,7 @@ export default function Dashboard() {
         )
         await monitor('/nodes/' + targetNode.id, 'PATCH', { refreshIntervalMs: intervalMs })
         notifyNodeRefreshChange(targetNode.id, intervalMs)
-        await refresh()
+        refreshWorkspace.current?.()
     }
     async function onNodeRefresh(targetNode: NodeInfo, intervalMs: number | null, isLocalNode: boolean) {
         try {
@@ -1164,6 +1246,7 @@ export default function Dashboard() {
     return (
         <div
             className={'workspace' + (resizingSidebar ? ' resizing-sidebar' : '')}
+            data-workspace-hidden={!polling ? '' : undefined}
             style={sidebarWidth != null ? ({ '--sidebar-width': `${sidebarWidth}px` } as CSSProperties) : undefined}
         >
             <Sidebar
@@ -1172,6 +1255,7 @@ export default function Dashboard() {
                 local={machine}
                 localNodeIds={localNodeIds}
                 canEdit={Boolean(user)}
+                localWorkloadActionsEnabled={Boolean(user) && preferences.workloadManagement}
                 onSelect={(id) => select(id)}
                 onOpenTasks={(targetNode, isLocalNode) => openTaskManagerWindow(targetNode, isLocalNode)}
                 workload={workload}
@@ -1208,36 +1292,42 @@ export default function Dashboard() {
                         {error} Retrying…
                     </p>
                 )}
-                <button
-                    className='outline-btn mb-2'
-                    aria-pressed={fleetOpen}
-                    onClick={() => {
-                        saveLocation(node?.id, fleetOpen ? hostView : 'fleet', fleetOpen ? workload : undefined)
-                        setFleetOpen(!fleetOpen)
-                    }}
-                >
-                    Fleet overview
-                </button>
-                <SavedViews
-                    key={storageKey}
-                    account={JSON.stringify([isDesktop ? 'desktop' : 'web', user ?? null])}
-                    user={user}
-                    current={currentView}
-                    restore={(query) => {
-                        const params = new URLSearchParams(viewQuery(new URLSearchParams(query)))
-                        const target = params.get('node')
-                        if (
-                            target &&
-                            !(isDesktop && target === localNodeId) &&
-                            !visibleNodes.some((n) => n.id === target)
-                        ) {
-                            toast.error('The saved host is unavailable in this workspace.')
-                            return
-                        }
-                        appliedLocation.current = ''
-                        window.history.pushState(null, '', pathname + '?' + params)
-                    }}
-                />
+                <nav aria-label='Workspace views' className='workspace-view-toolbar'>
+                    <button
+                        type='button'
+                        className='outline-btn'
+                        aria-pressed={fleetOpen}
+                        onClick={() => {
+                            saveLocation(node?.id, fleetOpen ? hostView : 'fleet', fleetOpen ? workload : undefined)
+                            setFleetOpen(!fleetOpen)
+                        }}
+                    >
+                        Fleet view
+                    </button>
+                    <Link href='/prometheus' className='outline-btn'>
+                        Prometheus
+                    </Link>
+                    <SavedViews
+                        key={storageKey}
+                        account={JSON.stringify([isDesktop ? 'desktop' : 'web', user ?? null])}
+                        user={user}
+                        current={currentView}
+                        restore={(query) => {
+                            const params = new URLSearchParams(viewQuery(new URLSearchParams(query)))
+                            const target = params.get('node')
+                            if (
+                                target &&
+                                !(isDesktop && target === localNodeId) &&
+                                !visibleNodes.some((n) => n.id === target)
+                            ) {
+                                toast.error('The saved host is unavailable in this workspace.')
+                                return
+                            }
+                            appliedLocation.current = ''
+                            window.history.pushState(null, '', pathname + '?' + params)
+                        }}
+                    />
+                </nav>
                 {fleetOpen && (
                     <label className='my-2 flex items-center gap-2 text-sm'>
                         Host group
@@ -1260,12 +1350,6 @@ export default function Dashboard() {
                     <Fleet
                         inbox={inbox}
                         loading={Boolean(user) && (!visibleTree || !workspace?.summary)}
-                        availability={(id) => {
-                            select(id)
-                            setHostView('investigate')
-                            setFamily('Availability')
-                            saveLocation(id, 'investigate', undefined, 'Availability')
-                        }}
                         nodes={(machine ? [machine, ...remoteNodes] : remoteNodes).filter(
                             (n) => !folderFilter || (n.folderId ?? 'ungrouped') === folderFilter,
                         )}
@@ -1274,31 +1358,27 @@ export default function Dashboard() {
                 ) : node ? (
                     <NodeView
                         key={JSON.stringify([user, node.id, viewingLocal])}
-                        editComparison={editLocation}
                         selected={sensor}
                         setSelected={(key) => editLocation('sensor', key)}
-                        peer={peer}
-                        setPeer={(id) => editLocation('peer', id)}
-                        family={family}
-                        setFamily={(next) => {
-                            setFamily(next)
-                            saveLocation(node.id, 'investigate', undefined, next)
-                        }}
                         view={hostView}
-                        setView={(next) => {
-                            setWorkloadSelection(undefined)
-                            saveLocation(node.id, next)
+                        setView={(next, item) => {
+                            if (!item) setWorkloadSelection(undefined)
+                            saveLocation(node.id, next, item)
                             setHostView(next)
                         }}
-                        fleet={machine ? [machine, ...remoteNodes] : remoteNodes}
+                        openNodeStorage={() => select(node.id, undefined, undefined, 'storage')}
                         eventHistory={journal.history}
-                        openWorkload={(item) => select(node.id, item)}
+                        openWorkload={(item) =>
+                            select(node.id, item, undefined, hostView === 'storage' ? 'storage' : 'overview')
+                        }
                         node={node}
                         local={viewingLocal ? local : undefined}
-                        overlayRunning={overlayRunning}
+                        active={polling}
                         workload={workload}
                         quickWorkloadAction={activeWorkload?.quickAction}
                         managementHostId={viewingLocal ? localId : node.id}
+                        signedIn={Boolean(user)}
+                        workloadActionsEnabled={Boolean(user) && (!viewingLocal || preferences.workloadManagement)}
                         range={range}
                         onRangeChange={(next) => changeRanges([next])}
                         onZoom={(next) => changeRanges([...ranges, next])}
@@ -1324,7 +1404,7 @@ export default function Dashboard() {
                     close={() => setEditor((current) => current && { ...current, open: false })}
                     onSaveRefresh={saveNodeRefresh}
                     done={async (result) => {
-                        if (user && editor.value.kind !== 'refresh') await refresh()
+                        if (user && editor.value.kind !== 'refresh') refreshWorkspace.current?.()
                         if (result?.nodeId) select(result.nodeId)
                         toast.success(
                             result?.deletedFolder

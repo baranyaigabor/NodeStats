@@ -22,6 +22,14 @@ if (process.env.OTEL_ENABLED === 'true') {
                 '@opentelemetry/instrumentation-http': {
                     ignoreIncomingRequestHook: (request) => request.url === '/api/health/live',
                 },
+                '@opentelemetry/instrumentation-undici': {
+                    // Provider credentials are embedded in these URL paths.
+                    ignoreRequestHook: ({ origin }) =>
+                        origin === 'https://discord.com' ||
+                        origin === 'https://api.telegram.org' ||
+                        origin === 'https://hooks.slack.com' ||
+                        origin === 'https://hooks.slack-gov.com',
+                },
             }),
         ],
     })

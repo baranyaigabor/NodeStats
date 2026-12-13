@@ -174,3 +174,53 @@ test('restart inventory churn bounds volatile firing rules without resolving mis
         [['restart:old-0', 'resolved']],
     )
 })
+
+test('metric rules fire independently and legacy overload preferences carry forward', () => {
+    const evaluate = createAlertMonitor()
+    const sample = (second, upload, download, extra = {}) => {
+        const input = state(second, { cpu: 95, gpu: 95, memory: 95 })
+        return {
+            ...input,
+            alerts: {
+                overload: false,
+                cpu: true,
+                disk: true,
+                upload: true,
+                download: true,
+                uploadThreshold: 10,
+                downloadThreshold: 20,
+                durationSeconds: 10,
+                ...extra,
+            },
+            nodes: [
+                {
+                    ...input.nodes[0],
+                    readings: {
+                        storage: { value: 97, unit: '%' },
+                        upload: upload == null ? null : { value: upload * 1024 ** 2, unit: 'B/s' },
+                        download: { value: download * 1024 ** 2, unit: 'B/s' },
+                    },
+                },
+            ],
+        }
+    }
+
+    assert.deepEqual(evaluate(sample(0, 12, 19), at(0)), [])
+    const fired = evaluate(sample(10, 12, 21), at(10))
+    assert.deepEqual(
+        fired.map(({ rule }) => rule),
+        ['cpu', 'upload', 'disk'],
+    )
+    assert.match(fired[1].body, /Upload 12 MiB\/s/)
+    assert.deepEqual(
+        evaluate(sample(20, null, 21), at(20)).map(({ rule, status }) => [rule, status]),
+        [['download', 'firing']],
+    )
+    assert.deepEqual(
+        evaluate(sample(30, 8, 21, { download: false }), at(30)).map(({ rule, status }) => [rule, status]),
+        [
+            ['download', 'resolved'],
+            ['upload', 'resolved'],
+        ],
+    )
+})

@@ -1,7 +1,8 @@
 'use client'
-import { downloadCsv, timelineCsvTraces } from './export-data'
+import { timelineCsvTraces } from './export-data'
+import ChartMetricsExport from './ChartMetricsExport'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { LuChartNoAxesCombined, LuClock3 } from 'react-icons/lu'
 import {
@@ -15,9 +16,19 @@ import { clock, colors, fmt, groupNames, monitor, networkReadings, overview, pri
 import { desktopPlatform } from '@/lib/native/desktop'
 import TimeRangePicker from './TimeRangePicker'
 import ChartZoom from './ChartZoom'
-import { isMovingRange, timeRangeBounds } from './timeRange'
+import { isMovingRange, timeRangeBounds, zoomOutTimeRange } from './timeRange'
+import type { MetricEventGap } from './event-presentation'
 
 export type Batch = MonitorSeries
+
+type ChartPoint = {
+    t: number
+    value: number | null
+    peak: number | null
+    values: Record<string, number>
+}
+
+const emptyLivePoints: readonly LiveSamplePoint[] = []
 
 export type LiveSamplePoint = {
     at: string
@@ -44,18 +55,19 @@ export function appendLiveSamplePoint(
 }
 
 function metricGaps(
-    points: readonly { at: string }[],
+    historyRows: readonly ChartPoint[],
     buffered: readonly LiveSamplePoint[],
     key: string,
     start: number,
     end: number,
     gapMs: number,
     liveEnd: boolean,
+    canDetectOngoing: boolean,
 ) {
-    const fetched = points.map((point) => Date.parse(point.at)).filter(Number.isFinite)
+    const fetched = historyRows.map((point) => point.t).filter(Number.isFinite)
     const live = buffered.filter((point) => Number.isFinite(point.values[key])).map((point) => point.t)
     const times = [...new Set([...fetched, ...live])].sort((a, b) => a - b)
-    const gaps: { from: number; at: number }[] = []
+    const gaps: MetricEventGap[] = []
     for (let index = 1; index < times.length; index++) {
         const from = times[index - 1]
         const at = times[index]
@@ -67,16 +79,22 @@ function metricGaps(
             gaps.push({ from, at })
         }
     }
+    const latestReading = times.at(-1)
+    if (canDetectOngoing && latestReading != null && end - latestReading > gapMs) {
+        gaps.push({ from: latestReading, at: null })
+    }
     return gaps
 }
 
 export default function Timeline({
+    active = true,
     nodeId,
     local,
     metric,
     metrics,
     refreshIntervalMs,
     liveSample,
+    seriesReadings,
     onSeries,
     range,
     onRangeChange,
@@ -85,18 +103,25 @@ export default function Timeline({
     renderEvents,
     onMetricChange,
 }: {
+    active?: boolean
     nodeId: string
     local: boolean
     metric: Reading
     metrics: Reading[]
     refreshIntervalMs?: number
     liveSample?: { at: string | null; metrics: Reading[] } | null
+    seriesReadings?: readonly Reading[]
     onSeries: (batch: Batch | null) => void
     range: MonitorHistoryRange
     onRangeChange: (range: MonitorHistoryRange) => void
     onZoom: (range: { from: string; to: string }) => void
     onZoomOut?: () => void
-    renderEvents?: (start: number, end: number, gaps: { from: number; at: number }[]) => React.ReactNode
+    renderEvents?: (
+        start: number,
+        end: number,
+        gaps: MetricEventGap[],
+        historyStatus?: 'loading' | 'unavailable',
+    ) => React.ReactNode
     onMetricChange: (key: string) => void
 }) {
     const [batch, setBatch] = useState<Batch | null>(null)
@@ -106,9 +131,11 @@ export default function Timeline({
         points: [],
     })
     const network = metric.group === 'network' ? networkReadings(metrics, !local) : null
-    const related = overview
-        .map((g) => primary(g, metrics))
-        .filter((m): m is Reading => !!m && m.value != null && m.key !== metric.key)
+    const related = seriesReadings
+        ? seriesReadings.filter(({ key }) => key !== metric.key)
+        : overview
+              .map((g) => primary(g, metrics))
+              .filter((m): m is Reading => !!m && m.value != null && m.key !== metric.key)
     const keys = [
         ...new Set([
             metric.key,
@@ -121,22 +148,25 @@ export default function Timeline({
     const moving = isMovingRange(range)
     const liveEnd = typeof range === 'string' || range.to === 'now'
     const rangeKey = typeof range === 'string' ? range : `${range.from}/${range.to}`
-    const sampleScope = `${nodeId}:${Number(local)}`
+    const sampleScope = `${nodeId}:${Number(local)}:${keys}`
     const effectiveMs = refreshIntervalMs ?? (local ? MONITOR_REFRESH_LOCAL_DEFAULT_MS : MONITOR_REFRESH_DEFAULT_MS)
     const hasLiveSample = liveSample !== undefined
-    const seriesScope = `${sampleScope}:${keys}:${rangeKey}`
+    const seriesScope = `${sampleScope}:${rangeKey}`
     const previousSeriesScope = useRef('')
+    const liveKeys = useMemo(() => new Set(keys.split(',')), [keys])
 
     useEffect(() => {
-        if (!liveSample?.at) return
+        if (!active || !liveSample?.at) return
+        const sample = { at: liveSample.at, metrics: liveSample.metrics.filter((reading) => liveKeys.has(reading.key)) }
         setLiveBuffer((current) => {
             const base = current.scope === sampleScope ? current.points : []
-            const next = appendLiveSamplePoint(base, liveSample)
+            const next = appendLiveSamplePoint(base, sample)
             return current.scope === sampleScope && next === base ? current : { scope: sampleScope, points: next }
         })
-    }, [liveSample, sampleScope])
+    }, [active, liveSample, liveKeys, sampleScope])
 
     useEffect(() => {
+        if (!active) return
         const controller = new AbortController()
         let timeout: ReturnType<typeof setTimeout>
         const scopeChanged = previousSeriesScope.current !== seriesScope
@@ -169,9 +199,10 @@ export default function Timeline({
                     setError('')
                 }
                 if (moving && !controller.signal.aborted) {
+                    const minLiveDelay = hasLiveSample ? (local ? 5000 : 1000) : 250
                     const liveDelay =
                         end - start <= 900_000
-                            ? Math.min(60_000, Math.max(hasLiveSample ? 1000 : 250, effectiveMs))
+                            ? Math.min(60_000, Math.max(minLiveDelay, effectiveMs))
                             : Math.max(15_000, effectiveMs)
                     timeout = setTimeout(read, liveDelay)
                 }
@@ -193,10 +224,10 @@ export default function Timeline({
             controller.abort()
             clearTimeout(timeout)
         }
-    }, [nodeId, local, keys, range, moving, onSeries, effectiveMs, seriesScope, hasLiveSample])
+    }, [active, nodeId, local, keys, range, moving, onSeries, effectiveMs, seriesScope, hasLiveSample])
 
-    const buffered = liveBuffer.scope === sampleScope ? liveBuffer.points : []
-    const activeLivePoints = liveEnd ? buffered : []
+    const buffered = liveBuffer.scope === sampleScope ? liveBuffer.points : emptyLivePoints
+    const activeLivePoints = liveEnd ? buffered : emptyLivePoints
     const latestLiveT = activeLivePoints.at(-1)?.t
     const bounds = timeRangeBounds(range)
     const baseEnd = batch?.to ? Date.parse(batch.to) : bounds.end
@@ -206,45 +237,62 @@ export default function Timeline({
     const start = moving && liveEnd && end > baseEnd ? end - baseDuration : baseStart
     const duration = end - start
 
-    const points = batch?.series[metric.key] || []
-    const lastBatchT = points.length ? Date.parse(points[points.length - 1].at) : -Infinity
-    const trailingLive = activeLivePoints.filter(
-        (point) => point.t > lastBatchT && point.t >= start && point.values[metric.key] != null,
-    )
-
-    const seriesMap = new Map<string, Record<string, number>>()
-    for (const [key, series] of Object.entries(batch?.series || {})) {
-        for (const p of series) {
-            let row = seriesMap.get(p.at)
-            if (!row) {
-                row = {}
-                seriesMap.set(p.at, row)
+    const metricKey = metric.key
+    const history = useMemo(() => {
+        const points = batch?.series[metricKey] ?? []
+        const valuesByTime = new Map<string, Record<string, number>>()
+        for (const [key, series] of Object.entries(batch?.series ?? {})) {
+            for (const point of series) {
+                let values = valuesByTime.get(point.at)
+                if (!values) {
+                    values = {}
+                    valuesByTime.set(point.at, values)
+                }
+                values[key] = point.value
             }
-            row[key] = p.value
         }
-    }
-    const data: { t: number; value: number | null; peak: number | null; values: Record<string, number> }[] = []
-    const gapMs = Math.max((batch?.resolutionSeconds || 1) * 1000, effectiveMs) * 1.8
-    for (const p of points) {
-        const t = Date.parse(p.at)
-        if (t < start) continue
-        const last = data.at(-1)
-        if (last && t - last.t > gapMs) data.push({ t: (last.t + t) / 2, value: null, peak: null, values: {} })
-        data.push({ t, value: p.value, peak: p.max, values: seriesMap.get(p.at) || {} })
-    }
-    for (const point of trailingLive) {
-        const value = point.values[metric.key]
-        const last = data.at(-1)
-        if (last && point.t - last.t > gapMs)
-            data.push({ t: (last.t + point.t) / 2, value: null, peak: null, values: {} })
-        data.push({ t: point.t, value, peak: value, values: point.values })
-    }
 
-    const peaks = [
-        ...points.map((p) => p.max),
-        ...trailingLive.map((p) => p.values[metric.key]).filter((v): v is number => v != null),
-    ]
-    const max = peaks.length ? Math.max(...peaks) : null
+        let max: number | null = null
+        const rows: ChartPoint[] = []
+        for (const point of points) {
+            max = max === null ? point.max : Math.max(max, point.max)
+            rows.push({
+                t: Date.parse(point.at),
+                value: point.value,
+                peak: point.max,
+                values: valuesByTime.get(point.at) ?? {},
+            })
+        }
+        return { rows, max, lastValue: points.at(-1)?.value, lastTime: rows.at(-1)?.t ?? -Infinity }
+    }, [batch, metricKey])
+
+    const gapMs = Math.max((batch?.resolutionSeconds || 1) * 1000, effectiveMs) * 1.8
+    const { data, max, latestValue } = useMemo(() => {
+        const data: ChartPoint[] = []
+        let max = history.max
+        let latestValue: number | undefined
+        function append(point: ChartPoint) {
+            const last = data.at(-1)
+            if (last && point.t - last.t > gapMs)
+                data.push({ t: (last.t + point.t) / 2, value: null, peak: null, values: {} })
+            data.push(point)
+        }
+
+        for (const point of history.rows) {
+            if (point.t < start) continue
+            append(point)
+        }
+        for (const point of activeLivePoints) {
+            if (!(point.t > history.lastTime && point.t >= start)) continue
+            const value = point.values[metricKey]
+            if (value == null) continue
+            append({ t: point.t, value, peak: value, values: point.values })
+            max = max === null ? value : Math.max(max, value)
+            latestValue = value
+        }
+        return { data, max, latestValue }
+    }, [activeLivePoints, gapMs, history, metricKey, start])
+
     const color = colors[metric.group]
     const networkLabel = network?.find(({ reading }) => reading?.key === metric.key)?.name
     const resolutionLabel =
@@ -255,7 +303,7 @@ export default function Timeline({
               : 'History'
 
     return (
-        <section className='plot-panel' aria-label='Metric history'>
+        <section className='plot-panel chart-card' aria-label='Metric history'>
             <div className='plot-heading flex-wrap'>
                 <div>
                     <div className='plot-kicker'>
@@ -264,31 +312,24 @@ export default function Timeline({
                     </div>
                     <h2>{networkLabel || metric.label}</h2>
                     <strong className='trace-value'>
-                        {fmt(
-                            liveEnd ? (trailingLive.at(-1)?.values[metric.key] ?? metric.value) : points.at(-1)?.value,
-                            metric.unit,
-                        )}
+                        {fmt(liveEnd ? (latestValue ?? metric.value) : history.lastValue, metric.unit)}
                     </strong>
                 </div>
                 <div className='flex max-w-full flex-wrap items-center gap-2'>
-                    <button
-                        className='outline-btn'
+                    <TimeRangePicker value={range} onChange={onRangeChange} onZoomOut={onZoomOut} />
+                    <ChartMetricsExport
+                        range={range}
                         disabled={!data.length}
-                        onClick={() =>
-                            downloadCsv(
-                                timelineCsvTraces(
-                                    nodeId,
-                                    metric,
-                                    related,
-                                    data,
-                                    Boolean(batch && batch.resolutionSeconds > 2),
-                                ),
+                        readTraces={() =>
+                            timelineCsvTraces(
+                                nodeId,
+                                metric,
+                                related,
+                                data,
+                                Boolean(batch && batch.resolutionSeconds > 2),
                             )
                         }
-                    >
-                        Export CSV
-                    </button>
-                    <TimeRangePicker value={range} onChange={onRangeChange} onZoomOut={onZoomOut} />
+                    />
                 </div>
             </div>
             {network && (
@@ -322,7 +363,17 @@ export default function Timeline({
                 </div>
             )}
             {data.length > 0 ? (
-                <div className='chart-surface'>
+                <div
+                    className='chart-surface'
+                    onContextMenu={(event) => {
+                        event.preventDefault()
+                        if (onZoomOut) onZoomOut()
+                        else {
+                            const widerRange = zoomOutTimeRange(range)
+                            if (widerRange) onRangeChange(widerRange)
+                        }
+                    }}
+                >
                     <ResponsiveContainer width='100%' height='100%' minWidth={0} minHeight={120}>
                         <AreaChart data={data} margin={{ top: 9, right: 34, bottom: 0, left: 0 }} accessibilityLayer>
                             <defs>
@@ -440,7 +491,21 @@ export default function Timeline({
                     </p>
                 </div>
             )}
-            {renderEvents?.(start, end, metricGaps(points, buffered, metric.key, start, end, gapMs, liveEnd))}
+            {renderEvents?.(
+                start,
+                end,
+                metricGaps(
+                    history.rows,
+                    buffered,
+                    metricKey,
+                    start,
+                    end,
+                    gapMs,
+                    liveEnd,
+                    liveEnd && Boolean(batch) && !error,
+                ),
+                error ? 'unavailable' : batch ? undefined : 'loading',
+            )}
             <footer className='plot-foot'>
                 <span>
                     <i className='trace-mark' style={{ background: color }} />
@@ -449,7 +514,11 @@ export default function Timeline({
                 <span>
                     Peak <b>{fmt(max, metric.unit)}</b>
                 </span>
-                {data.length > 0 && <span className='text-muted-foreground'>Click two points or drag to zoom</span>}
+                {data.length > 0 && (
+                    <span className='text-muted-foreground'>
+                        Click twice or drag to zoom in · Right-click to zoom out
+                    </span>
+                )}
                 <span className='bucket'>
                     <LuClock3 />
                     {resolutionLabel}

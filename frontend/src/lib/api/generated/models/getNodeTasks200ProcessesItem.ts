@@ -58,6 +58,21 @@ export type GetNodeTasks200ProcessesItem = {
     virtualMemory?: number
     /**
      * @minimum 0
+     * @maximum 100
+     */
+    gpuPercent?: number
+    /**
+     * @minimum 0
+     * @maximum 9007199254740991
+     */
+    networkReceivedPerSec?: number
+    /**
+     * @minimum 0
+     * @maximum 9007199254740991
+     */
+    networkSentPerSec?: number
+    /**
+     * @minimum 0
      * @maximum 9007199254740991
      */
     diskRead?: number

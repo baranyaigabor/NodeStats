@@ -11,6 +11,8 @@ import {
     type MonitorSeries,
     type MonitorTasks,
     type MonitorTaskTarget,
+    type WorkloadActions,
+    type WorkloadOperation,
 } from '@fullstack-starter/shared'
 import {
     alertDefaults,
@@ -18,6 +20,7 @@ import {
     type AlertNode,
     type AlertTransition,
 } from '@fullstack-starter/shared/workspace-panel'
+import type { PrometheusAlert, PrometheusAlertRequest } from '@fullstack-starter/shared/prometheus-alerts'
 import { isDesktop } from './platform'
 export const utilizationMetrics = ['cpu', 'gpu', 'memory'] as const
 export const extraTrayMetrics = ['network', 'power', 'temperature', 'storage', 'system'] as const
@@ -32,12 +35,22 @@ export type TrayNode = {
     sampleAt: string | null
     status: 'Live' | 'Offline' | 'Paired'
     values: Record<(typeof utilizationMetrics)[number], number | null>
-    readings?: Partial<Record<(typeof extraTrayMetrics)[number], { value: number; unit: string } | null>>
+    readings?: AlertNode['readings']
 }
 export const hudSizes = ['Compact', 'Standard', 'Large'] as const
 export const hudFontSizes = [11, 13, 16, 18] as const
 
-export const overlayMetrics = ['fps', 'cpu', 'gpu', 'memory', 'memoryUsed', 'network', 'temperature', 'power'] as const
+export const overlayMetrics = [
+    'fps',
+    'cpu',
+    'gpu',
+    'memory',
+    'memoryUsed',
+    'network',
+    'temperature',
+    'power',
+    'displayHz',
+] as const
 export const overlayPositions = ['top-left', 'top-right', 'bottom-left', 'bottom-right'] as const
 export const overlaySizes = hudSizes
 export const overlayColors = ['green', 'white', 'yellow', 'cyan', 'orange'] as const
@@ -54,7 +67,14 @@ export type OverlaySettings = {
     /** Percent, 30 to 100 in steps of 10. */
     opacity: number
 }
-export type OverlayStatus = { running: boolean; supported: boolean; collecting?: boolean; error?: string }
+export type OverlayStatus = {
+    running: boolean
+    supported: boolean
+    collecting?: boolean
+    nativeWayland?: boolean
+    applicationTargeting?: boolean
+    error?: string
+}
 const defaultOverlay: OverlaySettings = {
     metrics: ['fps', 'cpu', 'gpu', 'memory', 'temperature'],
     position: 'top-left',
@@ -132,10 +152,31 @@ export type TaskManagerWindowTarget = {
     refreshIntervalMs?: number | null
 }
 
+export type AlertChannel = 'discord' | 'telegram' | 'slack' | 'email'
+export type AlertDestinations = {
+    discord: { url: string }
+    telegram: { token: string; chatId: string }
+    slack: { url: string }
+    email: {
+        host: string
+        port: number
+        security: 'starttls' | 'tls'
+        username: string
+        password: string
+        from: string
+        to: string
+    }
+}
+export type AlertChannelState = { configured: boolean; enabled: boolean; excludedNodeIds: string[]; lastError?: string }
+export type AlertChannelStates = Record<AlertChannel, AlertChannelState>
+
 interface DesktopPlatform {
     copyWorkspaceLink?(url: string): Promise<void>
-    saveMetricsExport(name: string, text: string): Promise<void>
+    saveMetricsExport(name: string, text: string): Promise<boolean | void>
+    queryPrometheus?(url: string): Promise<{ status: number; body: string }>
+    prometheusAlerts?(request: PrometheusAlertRequest): Promise<PrometheusAlert[]>
     platform: string
+    isTaskWindow?: boolean
     updateStatus?(): Promise<DesktopUpdateStatus>
     downloadUpdate?(): Promise<void>
     installUpdate?(): Promise<void>
@@ -143,6 +184,16 @@ interface DesktopPlatform {
     updateTray(state: TrayState): Promise<void>
     setShortcut(enabled: boolean): Promise<boolean>
     notifyAlerts?(account: string | undefined, alerts: AlertTransition[]): Promise<void>
+    notificationChannels(account?: string): Promise<AlertChannelStates>
+    onNotificationChannelStatus?(
+        listener: (event: { account?: string; channel: AlertChannel; lastError?: string }) => void,
+    ): () => void
+    saveNotificationChannel<K extends AlertChannel>(
+        account: string | undefined,
+        channel: K,
+        input: { enabled: boolean; destination?: AlertDestinations[K] | null; excludedNodeIds?: string[] },
+    ): Promise<AlertChannelState>
+    testNotificationChannel(account: string | undefined, channel: AlertChannel): Promise<void>
     testNotification(): Promise<boolean>
     onNotificationFailure(listener: () => void): () => void
     syncCollector(
@@ -154,8 +205,12 @@ interface DesktopPlatform {
     setLocalCollection(enabled: boolean): Promise<void>
     setLocalRefreshInterval?(intervalMs: number | null): Promise<number>
     onLocalRefreshInterval?(listener: (intervalMs: number | null) => void): () => void
+    workspaceVisible?(): Promise<boolean>
+    onWorkspaceVisible?(listener: (visible: boolean) => void): () => void
     localSnapshot(): Promise<LocalSnapshot>
     localSeries(start: number, end: number, keys: string[], relative: boolean): Promise<MonitorSeries>
+    setLocalWorkloadManagement?(enabled: boolean): Promise<void>
+    localWorkloadActions?(target: string, operation?: WorkloadOperation): Promise<WorkloadActions>
     localTasks(): Promise<MonitorTasks>
     forceQuitLocalTask(pid: MonitorTaskTarget['pid'], started: MonitorTaskTarget['started']): Promise<void>
     openTaskManager?(target: TaskManagerWindowTarget): Promise<void>

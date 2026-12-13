@@ -29,7 +29,7 @@ import { online, type Folder, type NodeInfo, type Tree } from './data'
 import {
     MONITOR_REFRESH_DEFAULT_MS,
     MONITOR_REFRESH_LOCAL_DEFAULT_MS,
-    MonitorTaskPlatformSchema,
+    supportsTaskManager,
     type WorkloadOperation,
 } from '@fullstack-starter/shared'
 import NodeContextMenu, { FolderContextMenu } from './NodeContextMenu'
@@ -47,6 +47,7 @@ type Props = {
     local?: NodeInfo
     localNodeIds: ReadonlySet<string>
     canEdit: boolean
+    localWorkloadActionsEnabled: boolean
     onSelect: (id: string, showTasks?: boolean) => void
     onOpenTasks?: (node: NodeInfo, isLocal: boolean) => void
     workload?: WorkloadTarget
@@ -65,6 +66,33 @@ type Props = {
     onSidebarWidthReset?: () => void
     onSidebarResizingChange?: (resizing: boolean) => void
 }
+
+function RowActionsButton({ name }: { name: string }) {
+    return (
+        <button
+            type='button'
+            className='tree-more'
+            aria-label={`Actions for ${name}`}
+            aria-haspopup='menu'
+            onClick={({ currentTarget: button }) => {
+                const { right, bottom } = button.getBoundingClientRect()
+                button.focus({ preventScroll: true })
+                // Open the enclosing Radix context menu at the button for both pointer and keyboard clicks.
+                button.dispatchEvent(
+                    new MouseEvent('contextmenu', {
+                        bubbles: true,
+                        cancelable: true,
+                        clientX: right,
+                        clientY: bottom,
+                    }),
+                )
+            }}
+        >
+            <LuEllipsis aria-hidden='true' />
+        </button>
+    )
+}
+
 function Row({
     node,
     selected,
@@ -87,7 +115,7 @@ function Row({
             name={node.name}
             onOpen={() => onSelect(node.id)}
             onTasks={
-                !node.workload && MonitorTaskPlatformSchema.safeParse(node.platform).success
+                supportsTaskManager(node)
                     ? () => (onOpenTasks ? onOpenTasks(node, false) : onSelect(node.id, true))
                     : undefined
             }
@@ -133,13 +161,7 @@ function Row({
                         aria-label={isLive ? 'Online' : 'Offline'}
                     />
                 </button>
-                <button
-                    className='tree-more'
-                    aria-label={'Manage ' + node.name}
-                    onClick={() => onEdit({ kind: 'node', node })}
-                >
-                    <LuEllipsis />
-                </button>
+                <RowActionsButton name={node.name} />
             </div>
         </NodeContextMenu>
     )
@@ -174,13 +196,7 @@ function Group({ folder, nodes, props }: { folder: Folder | null; nodes: NodeInf
                     >
                         <LuGripVertical />
                     </button>
-                    <button
-                        className='tree-more'
-                        aria-label={'Manage folder ' + folder.name}
-                        onClick={() => props.onEdit({ kind: 'folder', folder })}
-                    >
-                        <LuEllipsis />
-                    </button>
+                    <RowActionsButton name={`folder ${folder.name}`} />
                 </>
             )}
         </div>
@@ -207,7 +223,11 @@ function Group({ folder, nodes, props }: { folder: Folder | null; nodes: NodeInf
                                 items={node.workloads}
                                 selected={props.selected === node.id ? props.workload?.id : undefined}
                                 onSelect={(item) => props.onWorkloadSelect(node.id, item)}
-                                onAction={(item, operation) => props.onWorkloadSelect(node.id, item, operation)}
+                                onAction={
+                                    props.canEdit
+                                        ? (item, operation) => props.onWorkloadSelect(node.id, item, operation)
+                                        : undefined
+                                }
                             />
                         </div>
                     ))}
@@ -355,7 +375,7 @@ export default function Sidebar(props: Props) {
                             name={local.name}
                             onOpen={() => props.onSelect(local.id)}
                             onTasks={
-                                !local.workload && MonitorTaskPlatformSchema.safeParse(local.platform).success
+                                supportsTaskManager(local, true)
                                     ? () =>
                                           props.onOpenTasks
                                               ? props.onOpenTasks(local, true)
@@ -396,22 +416,18 @@ export default function Sidebar(props: Props) {
                                         }
                                     />
                                 </button>
-                                {canEdit && local.id !== localNodeId && (
-                                    <button
-                                        className='tree-more'
-                                        aria-label={'Manage ' + local.name}
-                                        onClick={() => onEdit({ kind: 'node', node: local })}
-                                    >
-                                        <LuEllipsis aria-hidden='true' />
-                                    </button>
-                                )}
+                                {canEdit && local.id !== localNodeId && <RowActionsButton name={local.name} />}
                             </div>
                         </NodeContextMenu>
                         <WorkloadTree
                             items={local.workloads}
                             selected={props.selected === local.id ? props.workload?.id : undefined}
                             onSelect={(item) => props.onWorkloadSelect(local.id, item)}
-                            onAction={(item, operation) => props.onWorkloadSelect(local.id, item, operation)}
+                            onAction={
+                                props.localWorkloadActionsEnabled
+                                    ? (item, operation) => props.onWorkloadSelect(local.id, item, operation)
+                                    : undefined
+                            }
                         />
                     </section>
                 )}

@@ -4,7 +4,9 @@ export const SocialProviderSchema = z.enum(['apple', 'github', 'google', 'micros
 
 export const PublicConfigSchema = z.object({
     native: z.object({ enabled: z.boolean(), scheme: z.string().nullable() }).optional(),
-    captcha: z.object({ enabled: z.boolean(), expoReturnUrls: z.array(z.string()) }).optional(),
+    captcha: z
+        .object({ enabled: z.boolean(), expoReturnUrls: z.array(z.string()), siteKey: z.string().min(1).optional() })
+        .optional(),
     socialProviders: z.array(SocialProviderSchema),
     features: z.object({
         search: z.boolean(),

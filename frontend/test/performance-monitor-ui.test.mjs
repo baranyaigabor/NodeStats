@@ -86,7 +86,7 @@ function compileComponent(relativePath, dependencies) {
     return compileModule(relativePath, dependencies).default
 }
 
-const overlayMetrics = ['fps', 'cpu', 'gpu', 'memory', 'memoryUsed', 'network', 'temperature', 'power']
+const overlayMetrics = ['fps', 'cpu', 'gpu', 'memory', 'memoryUsed', 'network', 'temperature', 'power', 'displayHz']
 
 test('PerformanceMonitor exposes toggleable and reorderable FPS across macOS, Windows, and Linux', () => {
     for (const platformName of ['darwin', 'win32', 'linux']) {
@@ -105,6 +105,8 @@ test('PerformanceMonitor exposes toggleable and reorderable FPS across macOS, Wi
                     platform: platformName,
                     launchOverlay: async () => ({ running: true, supported: true }),
                     stopOverlay: async () => ({ running: false, supported: true }),
+                    listOverlayApplications: async () => ({}),
+                    overlayScreenAccess: async () => false,
                 }),
                 overlayColors: ['green', 'white'],
                 overlayLayouts: ['vertical', 'horizontal'],
@@ -157,7 +159,15 @@ test('PerformanceMonitor exposes toggleable and reorderable FPS across macOS, Wi
         assert.equal(/(afterburner|\bosd\b|\bhud\b)/i.test(descriptionText), false)
 
         const checkboxes = findElements(tree, (el) => el.type === 'input' && el.props?.type === 'checkbox')
-        assert.equal(checkboxes.length, overlayMetrics.length, `${platformName} should render all 8 overlay metrics`)
+        assert.equal(checkboxes.length, overlayMetrics.length, `${platformName} should render every overlay metric`)
+        assert.equal(
+            findElements(tree, (el) => el.type === 'option' && textContent(el) === 'All applications').length,
+            1,
+        )
+        assert.equal(
+            findElements(tree, (el) => el.props?.['aria-label'] === 'FPS permission').length,
+            platformName === 'darwin' ? 1 : 0,
+        )
         assert.equal(
             checkboxes.some((el) => el.props.disabled),
             false,
@@ -176,10 +186,7 @@ test('PerformanceMonitor exposes toggleable and reorderable FPS across macOS, Wi
 
         const moveFpsDown = findElements(
             tree,
-            (el) =>
-                el.type === 'button' &&
-                el.props?.['aria-label'] ===
-                    (platformName === 'darwin' ? 'Move FPS down' : 'Move Display refresh rate down'),
+            (el) => el.type === 'button' && el.props?.['aria-label'] === 'Move FPS down',
         )
         assert.equal(moveFpsDown.length, 1, `${platformName} should allow reordering FPS`)
         moveFpsDown[0].props.onClick()
@@ -198,12 +205,13 @@ test('PerformanceMonitor exposes toggleable and reorderable FPS across macOS, Wi
     }
 })
 
-test('Navbar mounts wide and compact desktop menus with a single root PerformanceMonitor and no auth back button', () => {
+test('Navbar shares responsive actions between web and desktop while keeping platform-specific controls', () => {
     function renderNavbar({
         desktopRuntime,
         overlayRunning,
         pathname = '/',
         session = { user: { id: 'u1' } },
+        isPending = false,
         logoOnly = false,
     }) {
         let states = [false, false]
@@ -226,14 +234,13 @@ test('Navbar mounts wide and compact desktop menus with a single root Performanc
                         },
                     ]
                 },
-                useRef: (current) => ({ current }),
                 useEffect(fn) {
                     effectCallback = fn
                 },
             },
             'radix-ui': { DropdownMenu: makeNamedModule('DropdownMenu') },
             'react-icons/lu': makeNamedModule('Lu'),
-            '@/lib/use-session': { useSession: () => ({ data: session, isPending: false }) },
+            '@/lib/use-session': { useSession: () => ({ data: session, isPending }) },
             '@/lib/auth-redirect': {
                 workspaceHref: (userId) => (desktopRuntime || !userId ? '/' : `/user/${encodeURIComponent(userId)}`),
             },
@@ -244,6 +251,7 @@ test('Navbar mounts wide and compact desktop menus with a single root Performanc
             '@/lib/native/platform': { isDesktop: desktopRuntime },
             '@/components/desktop/DesktopUpdateButton': () => jsx('DesktopUpdateButton', {}),
             '@/components/desktop/PerformanceMonitor': (props) => jsx('PerformanceMonitor', props),
+            '@/components/layout/NotificationInbox': (props) => jsx('NotificationInbox', props),
         })
 
         renderTree(Navbar({ logoOnly }))
@@ -259,56 +267,64 @@ test('Navbar mounts wide and compact desktop menus with a single root Performanc
         (el) => el.type === 'nav' && el.props?.['aria-label'] === 'Main navigation',
     )
     assert.equal(navs.length, 1)
-    const wideDiv = findElements(
+    const [desktopActions] = findElements(
         navs[0],
-        (el) => el.type === 'div' && el.props?.className?.includes('min-[681px]:flex'),
-    )[0]
-    const compactDiv = findElements(
-        navs[0],
-        (el) => el.type === 'div' && el.props?.className?.includes('min-[681px]:hidden'),
-    )[0]
-    assert.ok(wideDiv)
-    assert.ok(compactDiv)
-
-    const wideMonitorButton = findElements(
-        wideDiv,
-        (el) => el.type === 'button' && textContent(el).includes('Performance Monitor'),
+        (el) => el.type === 'div' && el.props.className === 'desktop-nav-actions',
     )
-    assert.equal(wideMonitorButton.length, 1)
-    assert.equal(
-        findElements(wideMonitorButton[0], (el) => el.props?.className?.includes('status-dot online')).length,
-        1,
+    const actions = findElements(desktopActions, (el) => el.props?.className?.split(' ').includes('nav-account'))
+    assert.deepEqual(
+        actions.map((el) => el.props['aria-label']),
+        ['Performance Monitor (running)', 'Settings', 'Profile'],
     )
-    assert.equal(findElements(wideDiv, (el) => el.type === 'a' && textContent(el).trim() === 'Profile').length, 1)
-    assert.equal(findElements(wideDiv, (el) => el.type === 'a' && el.props?.href === '/downloads').length, 0)
-
-    const menuTrigger = findElements(compactDiv, (el) => el.type === 'button' && el.props?.['aria-label'] === 'Menu')
-    assert.equal(menuTrigger.length, 1)
-    assert.equal(findElements(menuTrigger[0], (el) => el.props?.className?.includes('status-dot online')).length, 1)
-
-    const compactMenuItem = findElements(
-        compactDiv,
-        (el) => el.type === 'DropdownMenu.Item' && textContent(el).includes('Performance Monitor'),
-    )
-    assert.equal(compactMenuItem.length, 1)
-    compactMenuItem[0].props.onSelect()
+    for (const action of actions) {
+        assert.equal(
+            findElements(action, (el) => el.type === 'span' && el.props.className === 'desktop-nav-label').length,
+            1,
+        )
+    }
+    assert.equal(findElements(actions[0], (el) => el.props?.className?.includes('status-dot online')).length, 1)
+    actions[0].props.onClick()
     assert.equal(desktopView.getMonitorOpen(), true)
+    assert.equal(findElements(navs[0], (el) => el.props?.['aria-label'] === 'Menu').length, 0)
+    assert.equal(findElements(navs[0], (el) => el.type === 'a' && el.props?.href === '/downloads').length, 0)
+    const [desktopInbox] = findElements(navs[0], (el) => el.type === 'NotificationInbox')
+    assert.equal(desktopInbox.props.user, 'u1')
+    assert.equal(navs[0].props.children.at(-1), desktopInbox)
 
     const rootMonitors = findElements(desktopView.tree, (el) => el.type === 'PerformanceMonitor')
     assert.equal(rootMonitors.length, 1)
     assert.equal(findElements(navs[0], (el) => el.type === 'PerformanceMonitor').length, 0)
 
     const webView = renderNavbar({ desktopRuntime: false, overlayRunning: false })
-    const webWide = findElements(
+    const [webActions] = findElements(
         webView.tree,
-        (el) => el.type === 'div' && el.props?.className?.includes('min-[681px]:flex'),
-    )[0]
-    assert.equal(findElements(webWide, (el) => el.type === 'a' && el.props?.href === '/downloads').length, 1)
-    assert.equal(
-        findElements(webWide, (el) => el.type === 'button' && textContent(el).includes('Performance Monitor')).length,
-        0,
+        (el) => el.type === 'div' && el.props.className === 'desktop-nav-actions',
     )
+    const webLinks = findElements(webActions, (el) => el.type === 'a')
+    assert.deepEqual(
+        webLinks.map((el) => el.props.href),
+        ['/downloads', '/desktop', '/profile'],
+    )
+    assert.deepEqual(
+        webLinks.map((el) => el.props['aria-label']),
+        ['Download', 'Settings', 'Profile'],
+    )
+    for (const link of webLinks) {
+        assert.equal(
+            findElements(link, (el) => el.type === 'span' && el.props.className === 'desktop-nav-label').length,
+            1,
+        )
+    }
+    assert.equal(findElements(webView.tree, (el) => el.type === 'DesktopUpdateButton').length, 0)
     assert.equal(findElements(webView.tree, (el) => el.type === 'PerformanceMonitor').length, 0)
+    assert.equal(findElements(webView.tree, (el) => el.type === 'NotificationInbox').length, 1)
+    const signedOutWeb = renderNavbar({ desktopRuntime: false, overlayRunning: false, session: null })
+    assert.equal(findElements(signedOutWeb.tree, (el) => el.type === 'NotificationInbox').length, 0)
+    const signedOutDesktop = renderNavbar({ desktopRuntime: true, overlayRunning: false, session: null })
+    assert.equal(findElements(signedOutDesktop.tree, (el) => el.type === 'NotificationInbox').length, 0)
+    assert.equal(findElements(signedOutDesktop.tree, (el) => el.props?.['aria-label'] === 'Log in').length, 1)
+    const pendingDesktop = renderNavbar({ desktopRuntime: true, overlayRunning: false, isPending: true })
+    assert.equal(findElements(pendingDesktop.tree, (el) => el.type === 'NotificationInbox').length, 0)
 
     const authHeaderView = renderNavbar({ desktopRuntime: true, overlayRunning: false, logoOnly: true })
     assert.equal(findElements(authHeaderView.tree, (el) => el.props?.['aria-label'] === 'Back to workspace').length, 0)
@@ -815,6 +831,7 @@ test('NumberStepper supports manual numeric entry, +1/-1 buttons, keyboard stepp
 
 test('monitor overview and groupNames place network directly below memory and scroll helper targets 10% inset', () => {
     const { overview, groupNames, sensorGroupScrollDistance } = compileModule('../src/components/monitor/data.ts', {
+        '@/lib/api/errors': {},
         '@/lib/api/fetch': { apiFetch() {} },
         '@/lib/api/url': { apiUrl: (path) => path },
         '@/lib/native/platform': { isDesktop: false },
@@ -854,6 +871,7 @@ test('parseRefreshSecondsInput, online timeout scaling, NodeContextMenu, Sidebar
         MonitorTaskPlatformSchema: { safeParse: () => ({ success: false }) },
     }
     const dataModule = compileModule('../src/components/monitor/data.ts', {
+        '@/lib/api/errors': {},
         '@/lib/api/fetch': { apiFetch() {} },
         '@/lib/api/url': { apiUrl: (path) => path },
         '@/lib/native/platform': { isDesktop: false },

@@ -294,6 +294,10 @@ importers:
         version: 6.0.3
 
   desktop:
+    dependencies:
+      nodemailer:
+        specifier: 10.1.4
+        version: 10.1.4
     devDependencies:
       electron:
         specifier: 44.9.1

@@ -1,12 +1,19 @@
 use crate::{
     platform::probe_runtime,
     workloads::{
-        KUBE_DEPLOYMENT_INVENTORY, KUBE_POD_IDS, docker_is_local, local_kube_server, output, tool,
+        KUBE_DEPLOYMENT_INVENTORY, KUBE_POD_IDS, docker_is_local, docker_runtime_id,
+        kube_cluster_id, local_kube_server, output, restartable_pod, tool,
     },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{
+    io::Write,
+    time::{Duration, Instant},
+};
+
+mod engine;
+pub(crate) use engine::Engine;
 
 #[derive(Clone, Copy, PartialEq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -15,6 +22,17 @@ enum Operation {
     Stop,
     Restart,
     Logs,
+}
+
+impl Operation {
+    fn verb(self) -> Option<&'static str> {
+        match self {
+            Self::Start => Some("start"),
+            Self::Stop => Some("stop"),
+            Self::Restart => Some("restart"),
+            Self::Logs => None,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -43,12 +61,17 @@ impl Command {
 
     pub fn execute(self, metrics: &[Value]) -> Result {
         let present = format!("{}.present", self.target);
-        if !metrics
+        let Some(marker) = metrics
             .iter()
-            .any(|metric| metric["key"].as_str() == Some(&present))
-        {
+            .find(|metric| metric["key"].as_str() == Some(&present))
+        else {
             return self.unavailable();
-        }
+        };
+        let control_key = format!("{}.control", self.target);
+        let control = metrics.iter().any(|metric| {
+            metric["key"].as_str() == Some(&control_key) && metric["value"].as_f64() == Some(1.)
+        });
+        let scope = marker["scope"].as_str();
         let Some(target) = self.target.strip_prefix("workload.") else {
             return self.unavailable();
         };
@@ -62,9 +85,24 @@ impl Command {
         {
             return self.unavailable();
         }
-        let outcome = match runtime {
-            "docker" => docker(id, self.operation),
-            "kubernetes" => kubernetes(id, self.operation),
+        let outcome = match (runtime, scope) {
+            ("docker", Some("Docker runtime")) if control && id == docker_runtime_id() => {
+                Engine::configured(runtime).and_then(|engine| engine.execute(self.operation))
+            }
+            ("kubernetes", Some("Kubernetes cluster")) if control && id == kube_cluster_id() => {
+                Engine::configured(runtime).and_then(|engine| engine.execute(self.operation))
+            }
+            ("docker", Some("Docker Compose project" | "Docker service")) if control => {
+                docker_compose(marker, self.operation)
+            }
+            ("docker", Some("Workload inventory") | None) => docker(id, self.operation),
+            ("kubernetes", Some("Kubernetes deployment")) => kubernetes(id, self.operation, true),
+            ("kubernetes", Some("Workload inventory") | None)
+                if self.operation == Operation::Logs
+                    || (control && self.operation == Operation::Restart) =>
+            {
+                kubernetes(id, self.operation, false)
+            }
             _ => return self.unavailable(),
         };
         match outcome {
@@ -126,7 +164,77 @@ fn docker(id: &str, operation: Operation) -> Option<Vec<u8>> {
     )
 }
 
-fn kubernetes(id: &str, operation: Operation) -> Option<Vec<u8>> {
+fn docker_compose(marker: &Value, operation: Operation) -> Option<Vec<u8>> {
+    let cli = tool("docker")?;
+    if !docker_is_local(&cli) {
+        return None;
+    }
+    let label = |key: &str| {
+        marker[key].as_str().filter(|label| {
+            !label.is_empty()
+                && label.len() <= 160
+                && label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
+        })
+    };
+    let project = format!(
+        "label=com.docker.compose.project={}",
+        label("composeProject")?
+    );
+    let mut args = vec!["ps", "--all", "--quiet", "--no-trunc", "--filter", &project];
+    let service;
+    if marker["scope"] == "Docker service" {
+        service = format!(
+            "label=com.docker.compose.service={}",
+            label("composeService")?
+        );
+        args.extend(["--filter", &service]);
+    }
+    if operation == Operation::Restart {
+        args.extend(["--filter", "status=running"]);
+    }
+    let list = output(&cli, &args)?;
+    let ids: Vec<_> = list.lines().collect();
+    if ids.is_empty()
+        || ids
+            .iter()
+            .any(|id| id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return None;
+    }
+    if let Some(verb) = operation.verb() {
+        let mut args = vec![verb];
+        if operation != Operation::Start {
+            args.extend(["--time", "5"]);
+        }
+        args.extend(ids);
+        return probe_runtime(&cli, &args, Duration::from_secs(30), false);
+    }
+    let deadline = Instant::now() + Duration::from_secs(14);
+    let mut combined = Vec::new();
+    let mut found = false;
+    for id in ids.iter().take(10) {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        if let Some(logs) = probe_runtime(
+            &cli,
+            &["logs", "--tail", "100", "--timestamps", id],
+            remaining.min(Duration::from_secs(3)),
+            true,
+        ) {
+            found = true;
+            for line in log_excerpt(&logs).lines() {
+                writeln!(combined, "[{}] {line}", &id[..12]).ok()?;
+            }
+        }
+    }
+    found.then_some(combined)
+}
+
+fn kubernetes(id: &str, operation: Operation, deployment: bool) -> Option<Vec<u8>> {
     let cli = tool("kubectl")?;
     let server = local_kube_server(&cli)?;
     let base = ["--server", &server, "--request-timeout=5s"];
@@ -153,11 +261,13 @@ fn kubernetes(id: &str, operation: Operation) -> Option<Vec<u8>> {
                 .then(|| (uuid.to_string(), namespace.to_string(), name.to_string()))
         })
     };
-    let deployment = locate("deployments", KUBE_DEPLOYMENT_INVENTORY);
-    let (kind, (uid, namespace, name)) = match deployment {
-        Some(deployment) => ("deployment", deployment),
-        None if operation == Operation::Logs => ("pod", locate("pods", KUBE_POD_IDS)?),
-        None => return None,
+    let (kind, (uid, namespace, name)) = if deployment {
+        (
+            "deployment",
+            locate("deployments", KUBE_DEPLOYMENT_INVENTORY)?,
+        )
+    } else {
+        ("pod", locate("pods", KUBE_POD_IDS)?)
     };
     let resource = format!("{kind}/{name}");
     let mut args = base.to_vec();
@@ -178,6 +288,26 @@ fn kubernetes(id: &str, operation: Operation) -> Option<Vec<u8>> {
     let current: Value = serde_json::from_str(&output(&cli, &get)?).ok()?;
     if current["metadata"]["uid"].as_str() != Some(&uid) {
         return None;
+    }
+    if !deployment {
+        if operation != Operation::Restart || !restartable_pod(&current) {
+            return None;
+        }
+        let mut file = tempfile::NamedTempFile::new().ok()?;
+        serde_json::to_writer(
+            &mut file,
+            &json!({
+                "apiVersion": "policy/v1",
+                "kind": "Eviction",
+                "metadata": { "name": name, "namespace": namespace },
+                "deleteOptions": { "preconditions": { "uid": uid } },
+            }),
+        )
+        .ok()?;
+        file.flush().ok()?;
+        let path = format!("/api/v1/namespaces/{namespace}/pods/{name}/eviction");
+        args.extend(["create", "--raw", &path, "-f", file.path().to_str()?]);
+        return probe_runtime(&cli, &args, Duration::from_secs(10), false);
     }
     let patch = deployment_patch(&current, operation)?;
     let Some(patch) = patch else {

@@ -8,4 +8,6 @@
 export type GetPublicConfig200Captcha = {
     enabled: boolean
     expoReturnUrls: string[]
+    /** @minLength 1 */
+    siteKey?: string
 }

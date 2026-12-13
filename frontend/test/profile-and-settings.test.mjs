@@ -114,7 +114,7 @@ function renderProfile({ desktopRuntime }) {
             react: reactMock,
             'react-icons/lu': makeNamedModule('Lu'),
             sonner: { toast: { error() {}, success() {} } },
-            '@/components/Turnstile': Object.assign(() => jsx('Turnstile', {}), { turnstileEnabled: false }),
+            '@/components/Turnstile': Object.assign(() => jsx('Turnstile', {}), { turnstileSiteKey: () => undefined }),
             '@/components/desktop/ExternalLinks': externalLinks,
             '@/components/ui/button': { Button: uiButton },
             '@/components/ui/input': { Input: (props) => jsx('input', props) },
@@ -137,11 +137,19 @@ function renderProfile({ desktopRuntime }) {
     return renderTree(ProfileCard())
 }
 
-function renderSettings({ desktopRuntime, platformName = 'darwin', sessionUser = { id: 'u1' } }) {
+function renderSettings({
+    desktopRuntime,
+    platformName = 'darwin',
+    sessionUser = { id: 'u1' },
+    sessionPending = false,
+    inventory,
+    pairedNode,
+}) {
+    let stateIndex = 0
     const reactMock = {
         Suspense: ({ children }) => jsx(Fragment, { children }),
         useEffect() {},
-        useState: (initial) => [initial, () => {}],
+        useState: (initial) => [++stateIndex === 2 ? inventory : initial, () => {}],
     }
     const uiButton = ({ asChild, size, variant, children, ...props }) =>
         jsx(asChild ? 'ButtonAsChild' : 'button', { 'data-size': size, 'data-variant': variant, ...props, children })
@@ -175,6 +183,7 @@ function renderSettings({ desktopRuntime, platformName = 'darwin', sessionUser =
                 groupNames: { cpu: 'CPU', memory: 'Memory' },
                 monitor: async () => ({ nodes: [] }),
             },
+            '@/components/monitor/useWorkspaceVisibility': { useWorkspaceVisibility: () => true },
             '@fullstack-starter/shared': {
                 deduplicateMonitorNodes: (nodes) => nodes,
                 sameMonitorHost: () => false,
@@ -183,7 +192,7 @@ function renderSettings({ desktopRuntime, platformName = 'darwin', sessionUser =
                 desktopPlatform: () => (desktopRuntime ? { platform: platformName } : undefined),
                 hudFontSizes: [13, 14],
                 hudSizes: ['Standard'],
-                localNodeId: '__local__',
+                localNodeId: 'this-machine',
                 saveDesktopPreferences() {},
                 setLocalCollectionPaused() {},
                 useLocalCollectionPaused: () => false,
@@ -199,10 +208,12 @@ function renderSettings({ desktopRuntime, platformName = 'darwin', sessionUser =
                     taskManagement: false,
                     workloadManagement: false,
                 }),
-                useCollectorStatus: () => undefined,
+                useCollectorStatus: () => (pairedNode ? { nodeId: pairedNode } : undefined),
             },
             '@/lib/native/platform': { isDesktop: desktopRuntime },
-            '@/lib/use-session': { useSession: () => ({ data: sessionUser ? { user: sessionUser } : null }) },
+            '@/lib/use-session': {
+                useSession: () => ({ data: sessionUser ? { user: sessionUser } : null, isPending: sessionPending }),
+            },
             '@/lib/auth-redirect': { workspaceHref: (id) => (desktopRuntime ? '/' : `/user/${id}`) },
             '@/components/ui/button': { Button: uiButton },
             '@/components/ui/combobox': { Combobox: ({ label }) => jsx('Combobox', { label }) },
@@ -210,7 +221,7 @@ function renderSettings({ desktopRuntime, platformName = 'darwin', sessionUser =
             sonner: { toast: { error() {}, success() {} } },
             './ExternalLinks': externalLinks,
             './AlertSettings': { AlertSettings: () => null },
-            './web-alerts': { testWebAlert: async () => {} },
+            './NotificationChannels': { NotificationChannels: (props) => jsx('NotificationChannels', props) },
         },
         sharedEnv,
     ).default
@@ -276,15 +287,211 @@ test('DesktopSettings exposes Cmd+Shift+N shortcut, GitHub section on Web+Deskto
     assert.doesNotMatch(textContent(winDesktopTree), /signed in automatically/)
 })
 
-test('Performance Monitor uses 10ms local sensor cadence while running and respects custom refresh intervals', () => {
+test('signed-in web and desktop users can configure notifications', () => {
+    for (const desktopRuntime of [false, true]) {
+        const tree = renderSettings({ desktopRuntime })
+        const settingsText = textContent(tree)
+        assert.match(settingsText, /A node goes offline/)
+        assert.doesNotMatch(settingsText, /Log in to use this feature/)
+        assert.doesNotMatch(
+            settingsText,
+            /In-app notifications|Desktop notifications|Send test notification|Browser push is off/,
+        )
+        const [channels] = findElements(tree, (element) => element.type === 'NotificationChannels')
+        assert.equal(channels.props.user, 'u1')
+    }
+})
+
+test('notifications show a sign-in placeholder only after the desktop guest session resolves', () => {
+    const guest = renderSettings({ desktopRuntime: true, sessionUser: null })
+    const [guestSection] = findElements(guest, (element) => element.props.id === 'notifications')
+    assert.equal(textContent(guestSection), 'NotificationsLog in to use this feature')
+
+    const webGuest = renderSettings({ desktopRuntime: false, sessionUser: null })
+    assert.equal(findElements(webGuest, (element) => element.props.id === 'notifications').length, 0)
+
+    for (const sessionUser of [null, { id: 'u1' }]) {
+        const pending = renderSettings({ desktopRuntime: true, sessionUser, sessionPending: true })
+        const [pendingSection] = findElements(pending, (element) => element.props.id === 'notifications')
+        assert.equal(textContent(pendingSection), 'NotificationsChecking sign-in status…')
+        assert.equal(findElements(pendingSection, (element) => element.type === 'NotificationChannels').length, 0)
+    }
+})
+
+test('desktop notification settings represent the paired collector as the local machine', () => {
+    const local = { id: 'paired-local', name: 'Local collector' }
+    const remote = { id: 'remote', name: 'Remote collector' }
+    const inventory = { account: 'u1', nodes: [local, remote] }
+    const findChannels = (tree) => findElements(tree, (element) => element.type === 'NotificationChannels')[0]
+    const desktop = findChannels(renderSettings({ desktopRuntime: true, inventory, pairedNode: local.id }))
+    const [localDelivery, remoteDelivery] = desktop.props.nodes
+    assert.equal(localDelivery.id, 'this-machine')
+    assert.equal(localDelivery.name, 'This machine')
+    assert.ok(localDelivery.aliases.includes(local.id))
+    assert.equal(remoteDelivery.id, remote.id)
+    assert.equal(desktop.props.loadingNodes, false)
+    const web = findChannels(renderSettings({ desktopRuntime: false, inventory }))
+    assert.deepEqual(
+        Array.from(web.props.nodes, ({ id }) => id),
+        [local.id, remote.id],
+    )
+    const otherAccount = findChannels(
+        renderSettings({ desktopRuntime: false, inventory: { ...inventory, account: 'other' } }),
+    )
+    assert.equal(otherAccount.props.nodes.length, 0)
+    assert.equal(otherAccount.props.loadingNodes, true)
+})
+
+function renderChannelSettings({
+    states,
+    currentStates = { ...states },
+    platform,
+    desktopRuntime = true,
+    monitor,
+    nodes,
+}) {
+    let first = true
+    const { NotificationChannels } = compileModule('../src/components/desktop/NotificationChannels.tsx', {
+        react: {
+            useEffect(callback) {
+                callback()
+            },
+            useRef: (initial) => ({ current: initial }),
+            useState(initial) {
+                if (first) {
+                    first = false
+                    return [states, () => {}]
+                }
+                const channel = Object.keys(states).find((key) => states[key] === initial)
+                const setState = (next) => {
+                    if (channel)
+                        currentStates[channel] = typeof next === 'function' ? next(currentStates[channel]) : next
+                }
+                return [initial, setState]
+            },
+        },
+        '@/lib/native/desktop': { desktopPlatform: () => platform },
+        '@/lib/native/platform': { isDesktop: desktopRuntime },
+        '@/components/monitor/data': { monitor },
+        'react-icons/lu': makeNamedModule('Lu'),
+        'react-icons/si': makeNamedModule('Si'),
+        '@/components/ui/button': { Button: (props) => jsx('button', props) },
+        '@/components/ui/input': { Input: (props) => jsx('input', props) },
+    })
+    return renderTree(NotificationChannels({ user: 'u1', nodes }))
+}
+
+test('optional channels manage and test saved destinations independently', () => {
+    const states = {
+        discord: { configured: true, enabled: false },
+        telegram: { configured: true, enabled: true },
+        slack: { configured: true, enabled: true },
+        email: { configured: false, enabled: false },
+    }
+    const calls = []
+    const subscriptions = []
+    const currentStates = { ...states }
+    const platform = {
+        async notificationChannels() {
+            return states
+        },
+        onNotificationChannelStatus(listener) {
+            subscriptions.push(listener)
+        },
+        async saveNotificationChannel(user, channel, input) {
+            const exclusions = input.excludedNodeIds && Array.from(input.excludedNodeIds)
+            calls.push(['save', user, channel, input.enabled, input.destination, exclusions])
+            return states[channel]
+        },
+        async testNotificationChannel(user, channel) {
+            calls.push(['test', user, channel])
+        },
+    }
+    const nodes = [
+        { id: 'existing', name: 'Existing node' },
+        { id: 'new', name: 'New node' },
+        { id: 'this-machine', name: 'This machine', aliases: ['paired-local'] },
+    ]
+    states.telegram.excludedNodeIds = ['existing', 'paired-local']
+    const tree = renderChannelSettings({ states, currentStates, platform, nodes })
+    const channelRow = (id) => findElements(tree, (element) => element.props.id === 'delivery-' + id)[0]
+    const [discord, telegram, slack, email] = ['discord', 'telegram', 'slack', 'email'].map(channelRow)
+    assert.match(textContent(discord), /Discord\s*Off/)
+    assert.match(textContent(telegram), /Telegram\s*On/)
+    assert.match(textContent(slack), /Slack\s*On/)
+    assert.match(textContent(email), /Email\s*Not set up/)
+    const control = (row, label) =>
+        findElements(row, (element) => element.type === 'button' && textContent(element) === label)[0]
+    const toggle = findElements(discord, (element) => element.props.type === 'checkbox')[0]
+    assert.equal(toggle.props.checked, false)
+    assert.equal(control(discord, 'Send test to Discord').props.disabled, false)
+    assert.equal(control(email, 'Send test to Email'), undefined)
+    const [, existingNode, newNode, localNode] = findElements(telegram, (element) => element.props.type === 'checkbox')
+    assert.equal(existingNode.props.checked, false)
+    assert.equal(newNode.props.checked, true)
+    assert.equal(localNode.props.checked, false)
+    assert.equal(findElements(discord, (element) => element.props.type === 'checkbox').length, 1)
+
+    const report = (event) => subscriptions.forEach((listener) => listener(event))
+    report({ account: 'different-account', channel: 'telegram', lastError: 'Wrong account' })
+    report({ channel: 'telegram', lastError: 'Guest message' })
+    assert.equal(currentStates.telegram.lastError, undefined)
+    report({ account: 'u1', channel: 'discord', lastError: 'Delivery failed.' })
+    assert.equal(currentStates.discord.lastError, 'Delivery failed.')
+    assert.equal(currentStates.discord.configured, true)
+    assert.equal(currentStates.discord.enabled, false)
+    assert.equal(currentStates.telegram.lastError, undefined)
+    report({ account: 'u1', channel: 'discord' })
+    assert.equal(currentStates.discord.lastError, undefined)
+
+    toggle.props.onChange({ target: { checked: true } })
+    control(discord, 'Send test to Discord').props.onClick()
+    control(slack, 'Send test to Slack').props.onClick()
+    newNode.props.onChange({ target: { checked: false } })
+    localNode.props.onChange({ target: { checked: true } })
+    control(telegram, 'Remove destination').props.onClick()
+    assert.deepEqual(calls, [
+        ['save', 'u1', 'discord', true, undefined, undefined],
+        ['test', 'u1', 'discord'],
+        ['test', 'u1', 'slack'],
+        ['save', 'u1', 'telegram', true, undefined, ['existing', 'paired-local', 'new']],
+        ['save', 'u1', 'telegram', true, undefined, ['existing']],
+        ['save', 'u1', 'telegram', false, null, undefined],
+    ])
+})
+
+test('browser channel node exclusions save through the account API without native methods', () => {
+    const states = {
+        discord: { configured: true, enabled: true, excludedNodeIds: ['retired'] },
+        telegram: { configured: false, enabled: false, excludedNodeIds: [] },
+        email: { configured: false, enabled: false, excludedNodeIds: [] },
+    }
+    const calls = []
+    const tree = renderChannelSettings({
+        states,
+        desktopRuntime: false,
+        nodes: [{ id: 'existing', name: 'Existing node' }],
+        async monitor(path, method, input) {
+            calls.push([path, method, input?.enabled, input?.excludedNodeIds && Array.from(input.excludedNodeIds)])
+            return input ? states.discord : states
+        },
+    })
+    assert.match(textContent(tree), /Destinations are saved to your account/)
+    const [discord] = findElements(tree, (element) => element.props.id === 'delivery-discord')
+    const [, node] = findElements(discord, (element) => element.props.type === 'checkbox')
+    assert.equal(node.props.checked, true)
+    node.props.onChange({ target: { checked: false } })
+    assert.deepEqual(calls, [
+        ['/notification-channels', undefined, undefined, undefined],
+        ['/notification-channels/discord', 'PUT', true, ['retired', 'existing']],
+    ])
+})
+
+test('the HUD does not change collector cadence and the dashboard caps repaint frequency', () => {
     const mainCjs = readFileSync(new URL('../../desktop/src/main.cjs', import.meta.url), 'utf8')
     assert.match(mainCjs, /const normalSampleIntervalMs = 1000/)
-    assert.match(mainCjs, /const overlaySampleIntervalMs = 10/)
-    assert.match(mainCjs, /function syncLocalInterval\(\)/)
-    assert.match(
-        mainCjs,
-        /overlayRunning\s+\?\s+Math\.min\(configuredLocalIntervalMs, overlaySampleIntervalMs\)\s+:\s+configuredLocalIntervalMs/,
-    )
+    assert.doesNotMatch(mainCjs, /overlaySampleIntervalMs/)
+    assert.match(mainCjs, /localCollector\.setIntervalMs\(configuredLocalIntervalMs\)/)
     assert.match(mainCjs, /ipcMain\.handle\('desktop:local-refresh-interval'/)
 
     const dashboardTsx = readFileSync(new URL('../src/components/monitor/Dashboard.tsx', import.meta.url), 'utf8')
@@ -295,8 +502,8 @@ test('Performance Monitor uses 10ms local sensor cadence while running and respe
     })
     const exports = {}
     vm.runInNewContext(outputText, { exports, MONITOR_REFRESH_LOCAL_DEFAULT_MS: 1000 })
-    assert.equal(exports.localSnapshotIntervalMs(true, 1000), 10)
-    assert.equal(exports.localSnapshotIntervalMs(true, 50), 10)
-    assert.equal(exports.localSnapshotIntervalMs(false, 5000), 5000)
-    assert.equal(exports.localSnapshotIntervalMs(false, null), 1000)
+    assert.equal(exports.localSnapshotIntervalMs(1000), 1000)
+    assert.equal(exports.localSnapshotIntervalMs(50), 250)
+    assert.equal(exports.localSnapshotIntervalMs(5000), 5000)
+    assert.equal(exports.localSnapshotIntervalMs(null), 1000)
 })

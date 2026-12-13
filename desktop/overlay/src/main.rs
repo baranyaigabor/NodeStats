@@ -1,19 +1,39 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod app_memory;
+#[cfg(any(windows, target_os = "linux"))]
+mod desktop_target;
 mod fps;
+#[cfg(any(windows, target_os = "linux"))]
+mod frame_capture;
+#[cfg(any(windows, test))]
+#[path = "frame_capture/presentmon_csv.rs"]
+mod presentmon_csv;
 mod render;
+#[cfg(target_os = "linux")]
+mod wayland;
 
 #[cfg(target_os = "macos")]
 extern "C" {
     fn ns_list_apps();
     fn ns_screen_access(request: bool) -> bool;
-    fn ns_window_fps(application: *const std::ffi::c_char, measure: bool, display: *mut u32)
-        -> i32;
+    fn ns_overlay_observe(
+        callback: extern "C" fn(*const std::ffi::c_void),
+        context: *const std::ffi::c_void,
+    ) -> *mut std::ffi::c_void;
+    fn ns_overlay_unobserve(token: *mut std::ffi::c_void);
+    fn ns_window_fps(
+        application: *const std::ffi::c_char,
+        measure: bool,
+        refresh_window: bool,
+        preferred_pid: libc::pid_t,
+        display: *mut u32,
+        foreground_pid: *mut libc::pid_t,
+    ) -> i32;
 }
 
 use std::io::{self, BufRead};
 use std::num::NonZeroU32;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -23,7 +43,9 @@ use serde_json::Value;
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::WindowEvent;
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
+#[cfg(target_os = "macos")]
+use winit::event_loop::EventLoopProxy;
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Window, WindowId, WindowLevel};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -111,10 +133,45 @@ impl Config {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum IncomingMessage {
-    #[cfg(target_os = "macos")]
     Application(std::ffi::CString),
     Config(Config),
-    Frame(Vec<MetricLine>),
+    Frame {
+        lines: Vec<MetricLine>,
+        #[cfg(target_os = "macos")]
+        metal_fps: Option<MetalFps>,
+    },
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct MetalFps {
+    pid: libc::pid_t,
+    fps: u32,
+    at_ms: u64,
+}
+
+#[cfg(target_os = "macos")]
+impl MetalFps {
+    fn from_json(value: &Value) -> Option<Self> {
+        let pid = libc::pid_t::try_from(value.get("pid")?.as_i64()?).ok()?;
+        let fps = value.get("value")?.as_f64()?;
+        let at_ms = value.get("at")?.as_u64()?;
+        (pid > 0 && fps.is_finite() && fps > 0.0 && fps <= u32::MAX as f64).then(|| Self {
+            pid,
+            fps: (fps.round() as u32).max(1),
+            at_ms,
+        })
+    }
+
+    fn is_fresh_at(self, now_ms: u64) -> bool {
+        self.at_ms <= now_ms.saturating_add(100) && now_ms.saturating_sub(self.at_ms) <= 3_000
+    }
+
+    fn is_fresh(self) -> bool {
+        std::time::UNIX_EPOCH
+            .elapsed()
+            .is_ok_and(|now| self.is_fresh_at(now.as_millis() as u64))
+    }
 }
 
 fn value_to_text<'a>(val: &'a Value, default: &'a str) -> String {
@@ -140,7 +197,6 @@ fn parse_message(line: &str) -> Option<IncomingMessage> {
         return None;
     };
     match map.get("type").and_then(Value::as_str)? {
-        #[cfg(target_os = "macos")]
         "application" => Some(IncomingMessage::Application(
             std::ffi::CString::new(map.get("application")?.as_str()?).ok()?,
         )),
@@ -186,7 +242,11 @@ fn parse_message(line: &str) -> Option<IncomingMessage> {
                     .collect(),
                 Some(_) => return None,
             };
-            Some(IncomingMessage::Frame(lines))
+            Some(IncomingMessage::Frame {
+                lines,
+                #[cfg(target_os = "macos")]
+                metal_fps: map.get("metalFps").and_then(MetalFps::from_json),
+            })
         }
         _ => None,
     }
@@ -247,7 +307,7 @@ fn effective_opacity(config_opacity: u8, hovered: bool) -> u8 {
 }
 
 fn wants_screen_fps(lines: &[MetricLine]) -> bool {
-    lines.is_empty() || lines.iter().any(|l| l.label.eq_ignore_ascii_case("FPS"))
+    lines.iter().any(|l| l.label.eq_ignore_ascii_case("FPS"))
 }
 
 fn resolve_display_lines(
@@ -261,11 +321,7 @@ fn resolve_display_lines(
             if !demo_mode && l.label.eq_ignore_ascii_case("FPS") {
                 MetricLine {
                     metric: l.metric.clone().or_else(|| Some("fps".to_string())),
-                    label: if cfg!(target_os = "macos") {
-                        l.label.clone()
-                    } else {
-                        "Hz".to_string()
-                    },
+                    label: l.label.clone(),
                     value: screen_fps.map_or_else(|| "--".to_string(), |f| f.to_string()),
                     unit: l.unit.clone(),
                     status: Some(MetricStatus::from_fps(screen_fps)),
@@ -667,6 +723,11 @@ mod platform {
         }
     }
 
+    pub(super) fn uses_xwayland() -> bool {
+        std::env::var_os("WAYLAND_DISPLAY").is_some()
+            || std::env::var("XDG_SESSION_TYPE").is_ok_and(|session| session == "wayland")
+    }
+
     pub(super) fn apply_window_style(window: &Window, opacity: u8, mapped: bool) {
         let Some((xlib, display, xwindow)) = x11_handles(window) else {
             return;
@@ -674,6 +735,21 @@ mod platform {
 
         unsafe {
             set_opacity_prop(&xlib, display, xwindow, opacity);
+            if uses_xwayland() {
+                if mapped {
+                    (xlib.XRaiseWindow)(display, xwindow);
+                }
+                (xlib.XFlush)(display);
+                return;
+            }
+
+            // Mark the window as non-input before mapping it on a managed X11 desktop.
+            let mut hints = x11_dl::xlib::XWMHints {
+                flags: x11_dl::xlib::InputHint,
+                input: 0,
+                ..std::mem::zeroed()
+            };
+            (xlib.XSetWMHints)(display, xwindow, &mut hints);
 
             let wm_state = (xlib.XInternAtom)(display, c"_NET_WM_STATE".as_ptr(), 0);
             let state_above = (xlib.XInternAtom)(display, c"_NET_WM_STATE_ABOVE".as_ptr(), 0);
@@ -832,7 +908,16 @@ mod platform {
         }
     }
 
-    pub(super) fn keep_above_fullscreen(_window: &Window) {}
+    pub(super) fn keep_above_fullscreen(window: &Window) {
+        if uses_xwayland() {
+            if let Some((xlib, display, xwindow)) = x11_handles(window) {
+                unsafe {
+                    (xlib.XRaiseWindow)(display, xwindow);
+                    (xlib.XFlush)(display);
+                }
+            }
+        }
+    }
 }
 
 #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
@@ -851,8 +936,22 @@ mod platform {
 #[derive(Debug)]
 enum UserEvent {
     Message(IncomingMessage),
-    ScreenFps(Option<u32>),
+    #[cfg(any(windows, target_os = "linux"))]
+    CapturedFrameRate(
+        Option<desktop_target::FrameTarget>,
+        Option<frame_capture::FrameRate>,
+    ),
+    ContextChanged,
     Exit,
+}
+
+#[derive(PartialEq)]
+struct HudVisual {
+    lines: Vec<MetricLine>,
+    size: HudSize,
+    color: HudColor,
+    layout: HudLayout,
+    scale_factor: f64,
 }
 
 struct WindowState {
@@ -863,6 +962,8 @@ struct WindowState {
     last_size: Option<(u32, u32)>,
     last_outer_pos: Option<(i32, i32)>,
     last_position_cfg: Option<Position>,
+    visual: Option<HudVisual>,
+    surface_size: Option<(NonZeroU32, NonZeroU32)>,
 }
 
 struct OverlayApp {
@@ -875,17 +976,38 @@ struct OverlayApp {
     hovered: bool,
     screen_fps: Option<u32>,
     demo_mode: bool,
-    fps_wanted: Arc<AtomicBool>,
+    fps_wanted: bool,
     #[cfg(target_os = "macos")]
     target_display: u32,
+    #[cfg(any(windows, target_os = "linux"))]
+    foreground: desktop_target::ForegroundTracker,
+    #[cfg(any(windows, target_os = "linux"))]
+    target_center: Option<(i32, i32)>,
+    #[cfg(any(windows, target_os = "linux"))]
+    fps_target: Option<desktop_target::FrameTarget>,
+    #[cfg(any(windows, target_os = "linux"))]
+    frame_monitor: Option<frame_capture::FrameMonitor>,
+    #[cfg(any(windows, target_os = "linux"))]
+    next_context_check: Option<Instant>,
+    #[cfg(any(windows, target_os = "linux"))]
+    observing_focus: bool,
     show_hud: bool,
-    #[cfg(target_os = "macos")]
     application: std::ffi::CString,
+    app_memory: app_memory::AppMemory,
+    #[cfg(target_os = "macos")]
+    metal_fps: Option<MetalFps>,
+    estimated_fps: bool,
+    context_changed: bool,
+    next_maintenance: Option<Instant>,
+    present_pending: bool,
+    surface_dirty: bool,
+    position_dirty: bool,
+    #[cfg(windows)]
     last_raise_at: Instant,
 }
 
 impl OverlayApp {
-    fn new(config: Config, demo_mode: bool, fps_wanted: Arc<AtomicBool>) -> Self {
+    fn new(config: Config, demo_mode: bool) -> Self {
         Self {
             config,
             lines: Vec::new(),
@@ -896,12 +1018,33 @@ impl OverlayApp {
             hovered: false,
             screen_fps: None,
             demo_mode,
-            fps_wanted,
+            fps_wanted: false,
             #[cfg(target_os = "macos")]
             target_display: 0,
-            show_hud: demo_mode || !cfg!(target_os = "macos"),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(windows, target_os = "linux"))]
+            foreground: desktop_target::ForegroundTracker::new(),
+            #[cfg(any(windows, target_os = "linux"))]
+            target_center: None,
+            #[cfg(any(windows, target_os = "linux"))]
+            fps_target: None,
+            #[cfg(any(windows, target_os = "linux"))]
+            frame_monitor: None,
+            #[cfg(any(windows, target_os = "linux"))]
+            next_context_check: None,
+            #[cfg(any(windows, target_os = "linux"))]
+            observing_focus: false,
+            show_hud: demo_mode,
             application: std::ffi::CString::default(),
+            app_memory: app_memory::AppMemory::default(),
+            #[cfg(target_os = "macos")]
+            metal_fps: None,
+            estimated_fps: false,
+            context_changed: true,
+            next_maintenance: None,
+            present_pending: true,
+            surface_dirty: true,
+            position_dirty: true,
+            #[cfg(windows)]
             last_raise_at: Instant::now(),
         }
     }
@@ -910,10 +1053,7 @@ impl OverlayApp {
         effective_opacity(self.config.opacity, self.hovered)
     }
 
-    fn update_position(&mut self, event_loop: &ActiveEventLoop, win_size: (u32, u32), force: bool) {
-        let Some(ws) = self.state.as_mut() else {
-            return;
-        };
+    fn monitor(&self, event_loop: &ActiveEventLoop) -> Option<winit::monitor::MonitorHandle> {
         #[cfg(target_os = "macos")]
         let target_monitor = {
             use winit::platform::macos::MonitorHandleExtMacOS;
@@ -921,12 +1061,30 @@ impl OverlayApp {
                 .available_monitors()
                 .find(|monitor| monitor.native_id() == self.target_display)
         };
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(any(windows, target_os = "linux"))]
+        let target_monitor = self.target_center.and_then(|(x, y)| {
+            event_loop.available_monitors().find(|monitor| {
+                let origin = monitor.position();
+                let size = monitor.size();
+                let dx = i64::from(x) - i64::from(origin.x);
+                let dy = i64::from(y) - i64::from(origin.y);
+                (0..i64::from(size.width)).contains(&dx)
+                    && (0..i64::from(size.height)).contains(&dy)
+            })
+        });
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
         let target_monitor: Option<winit::monitor::MonitorHandle> = None;
-        let monitor = target_monitor
-            .or_else(|| ws.window.current_monitor())
+        target_monitor
+            .or_else(|| self.state.as_ref()?.window.current_monitor())
             .or_else(|| event_loop.primary_monitor())
-            .or_else(|| event_loop.available_monitors().next());
+            .or_else(|| event_loop.available_monitors().next())
+    }
+
+    fn update_position(&mut self, event_loop: &ActiveEventLoop, win_size: (u32, u32), force: bool) {
+        let monitor = self.monitor(event_loop);
+        let Some(ws) = self.state.as_mut() else {
+            return;
+        };
         let (mon_origin, mon_size, dpi) = if let Some(mon) = monitor {
             let pos = mon.position();
             let sz = mon.size();
@@ -965,28 +1123,61 @@ impl OverlayApp {
         let Some(scale_factor) = self.state.as_ref().map(|ws| ws.window.scale_factor()) else {
             return;
         };
-        let display_lines = resolve_display_lines(&self.lines, self.screen_fps, self.demo_mode);
-        let (width, height) = self.renderer.render(
-            &display_lines,
-            self.config.size,
-            self.config.color,
-            self.config.layout,
-            scale_factor,
-            &mut self.pixel_buf,
-        );
-
-        let mut size_changed = false;
-        if let Some(ws) = self.state.as_mut() {
-            if ws.last_size != Some((width, height)) {
-                let _ = ws
-                    .window
-                    .request_inner_size(PhysicalSize::new(width, height));
-                ws.last_size = Some((width, height));
-                size_changed = true;
+        let mut display_lines = resolve_display_lines(&self.lines, self.screen_fps, self.demo_mode);
+        for line in &mut display_lines {
+            match line.metric.as_deref() {
+                Some("fps") if self.estimated_fps => line.label = "FPS~".to_owned(),
+                Some("displayHz") => {
+                    if let Some(rate) = self
+                        .monitor(event_loop)
+                        .and_then(|monitor| monitor.refresh_rate_millihertz())
+                    {
+                        line.value = (f64::from(rate) / 1000.0).round().to_string();
+                        line.status = Some(MetricStatus::Good);
+                    }
+                }
+                _ => {}
             }
         }
-
-        self.update_position(event_loop, (width, height), size_changed);
+        if !self.application.as_bytes().is_empty() {
+            self.app_memory.apply(&mut display_lines);
+        }
+        let visual = HudVisual {
+            lines: display_lines,
+            size: self.config.size,
+            color: self.config.color,
+            layout: self.config.layout,
+            scale_factor,
+        };
+        let Some(ws) = self.state.as_mut() else {
+            return;
+        };
+        let previous_size = ws.last_size;
+        if ws.visual.as_ref() != Some(&visual) {
+            ws.last_size = Some(self.renderer.render(
+                &visual.lines,
+                visual.size,
+                visual.color,
+                visual.layout,
+                visual.scale_factor,
+                &mut self.pixel_buf,
+            ));
+            ws.visual = Some(visual);
+            self.surface_dirty = true;
+        }
+        let Some((width, height)) = ws.last_size else {
+            return;
+        };
+        let size_changed = previous_size != ws.last_size;
+        if size_changed {
+            let _ = ws
+                .window
+                .request_inner_size(PhysicalSize::new(width, height));
+        }
+        if self.position_dirty || size_changed {
+            self.update_position(event_loop, (width, height), true);
+            self.position_dirty = false;
+        }
 
         let opacity = self.current_opacity();
         let Some(ws) = self.state.as_mut() else {
@@ -995,14 +1186,19 @@ impl OverlayApp {
         if size_changed {
             platform::apply_corner_clipping(&ws.window, (width, height), scale_factor);
         }
-        let (Some(nz_w), Some(nz_h)) = (NonZeroU32::new(width), NonZeroU32::new(height)) else {
-            return;
-        };
-        if ws.surface.resize(nz_w, nz_h).is_ok() {
-            if let Ok(mut buffer) = ws.surface.buffer_mut() {
-                let copy_len = buffer.len().min(self.pixel_buf.len());
-                buffer[..copy_len].copy_from_slice(&self.pixel_buf[..copy_len]);
-                let _ = buffer.present();
+        if self.surface_dirty {
+            let (Some(nz_w), Some(nz_h)) = (NonZeroU32::new(width), NonZeroU32::new(height)) else {
+                return;
+            };
+            if ws.surface_size != Some((nz_w, nz_h)) && ws.surface.resize(nz_w, nz_h).is_ok() {
+                ws.surface_size = Some((nz_w, nz_h));
+            }
+            if ws.surface_size == Some((nz_w, nz_h)) {
+                if let Ok(mut buffer) = ws.surface.buffer_mut() {
+                    let copy_len = buffer.len().min(self.pixel_buf.len());
+                    buffer[..copy_len].copy_from_slice(&self.pixel_buf[..copy_len]);
+                    self.surface_dirty = buffer.present().is_err();
+                }
             }
         }
 
@@ -1012,6 +1208,140 @@ impl OverlayApp {
             platform::apply_window_style(&ws.window, opacity, true);
             platform::apply_corner_clipping(&ws.window, (width, height), scale_factor);
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn refresh_macos_context(&mut self, refresh_window: bool) {
+        let previous_display = self.target_display;
+        let mut foreground_pid = 0;
+        let application = if self.lines.is_empty() {
+            c"".as_ptr()
+        } else {
+            self.application.as_ptr()
+        };
+        let preferred_fps = self
+            .metal_fps
+            .filter(|reading| self.fps_wanted && reading.is_fresh());
+        // AppKit lookups run on the overlay event loop's main thread.
+        let reading = unsafe {
+            ns_window_fps(
+                application,
+                self.fps_wanted,
+                refresh_window,
+                preferred_fps.map_or(0, |reading| reading.pid),
+                &mut self.target_display,
+                &mut foreground_pid,
+            )
+        };
+        let visible = !self.lines.is_empty() && reading != -2;
+        let reported_fps = preferred_fps
+            .filter(|reading| reading.pid == foreground_pid)
+            .map(|reading| reading.fps);
+        let captured_fps = u32::try_from(reading).ok();
+        let fps = reported_fps.or(captured_fps);
+        let estimated_fps = reported_fps.is_none() && captured_fps.is_some();
+        let memory_pid = if visible
+            && !self.application.as_bytes().is_empty()
+            && self.lines.iter().any(app_memory::is_memory_line)
+        {
+            u32::try_from(foreground_pid).unwrap_or(0)
+        } else {
+            0
+        };
+        let memory_changed = self.app_memory.update(memory_pid);
+        let position_changed = self.target_display != previous_display;
+        let became_visible = visible && !self.show_hud;
+
+        self.position_dirty |= refresh_window || position_changed || became_visible;
+        self.present_pending |= self.screen_fps != fps
+            || self.estimated_fps != estimated_fps
+            || memory_changed
+            || self.position_dirty;
+        self.screen_fps = fps;
+        self.estimated_fps = estimated_fps;
+        self.set_hud_visible(visible);
+        if refresh_window {
+            if let Some(ws) = self.state.as_ref().filter(|ws| ws.visible) {
+                platform::keep_above_fullscreen(&ws.window);
+            }
+        }
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    fn refresh_desktop_context(&mut self, now: Instant, focus_changed: bool) {
+        let scoped = !self.application.as_bytes().is_empty();
+        let watch_app = !self.lines.is_empty() && (scoped || self.fps_wanted);
+        let foreground = watch_app.then(|| self.foreground.foreground()).flatten();
+        let selected = foreground
+            .as_ref()
+            .filter(|app| !scoped || app.id.as_bytes() == self.application.as_bytes());
+        let visible = !self.lines.is_empty() && (!scoped || selected.is_some());
+        let center = selected.filter(|_| scoped).and_then(|app| app.center);
+        if self.target_center != center {
+            self.target_center = center;
+            self.position_dirty = true;
+            self.present_pending = true;
+        }
+
+        let memory_pid = selected
+            .filter(|_| scoped && self.lines.iter().any(app_memory::is_memory_line))
+            .map_or(0, |app| app.target.pid);
+        self.present_pending |= self.app_memory.update(memory_pid);
+        self.set_hud_visible(visible);
+        if focus_changed {
+            if let Some(ws) = self.state.as_ref().filter(|ws| ws.visible) {
+                platform::keep_above_fullscreen(&ws.window);
+            }
+        }
+
+        let fps_target = selected.filter(|_| self.fps_wanted).map(|app| app.target);
+        if self.fps_target != fps_target {
+            self.fps_target = fps_target;
+            self.screen_fps = None;
+            self.estimated_fps = false;
+            self.present_pending = true;
+            if let Some(monitor) = &self.frame_monitor {
+                monitor.set_target(fps_target);
+            }
+        }
+        // Confirm placement while visible. Hidden HUDs sleep unless focus
+        // notification registration failed.
+        self.next_context_check = (watch_app && (visible || !self.observing_focus))
+            .then(|| now + Duration::from_millis(750));
+    }
+
+    fn set_hud_visible(&mut self, visible: bool) {
+        if visible && !self.show_hud {
+            self.position_dirty = true;
+            self.present_pending = true;
+        }
+        self.show_hud = visible;
+        if !visible {
+            if let Some(ws) = self.state.as_mut().filter(|ws| ws.visible) {
+                ws.visible = false;
+                ws.window.set_visible(false);
+                self.hovered = false;
+                self.surface_dirty = true;
+            }
+        }
+    }
+
+    fn refresh_visible_window(&mut self, now: Instant) {
+        let opacity = self.config.opacity;
+        if let Some(ws) = self.state.as_ref().filter(|ws| ws.visible) {
+            #[cfg(windows)]
+            if now.duration_since(self.last_raise_at) >= Duration::from_secs(1) {
+                platform::keep_above_fullscreen(&ws.window);
+                self.last_raise_at = now;
+            }
+            let hovered =
+                platform::is_cursor_over_window(&ws.window, ws.last_size.unwrap_or((1, 1)));
+            if hovered != self.hovered {
+                self.hovered = hovered;
+                platform::apply_opacity(&ws.window, effective_opacity(opacity, hovered));
+            }
+        }
+        self.next_maintenance = Some(now + Duration::from_millis(100));
     }
 }
 
@@ -1059,7 +1389,11 @@ impl ApplicationHandler<UserEvent> for OverlayApp {
         #[cfg(target_os = "linux")]
         {
             use winit::platform::x11::{WindowAttributesExtX11, WindowType};
-            attrs = attrs.with_x11_window_type(vec![WindowType::Notification, WindowType::Utility]);
+            // Some XWayland compositors activate new managed windows despite
+            // their hints. An unmanaged HUD cannot take the game's focus.
+            attrs = attrs
+                .with_override_redirect(platform::uses_xwayland())
+                .with_x11_window_type(vec![WindowType::Notification, WindowType::Utility]);
         }
 
         let Ok(window) = event_loop.create_window(attrs) else {
@@ -1089,9 +1423,11 @@ impl ApplicationHandler<UserEvent> for OverlayApp {
             last_size: None,
             last_outer_pos: None,
             last_position_cfg: None,
+            visual: None,
+            surface_size: None,
         });
 
-        self.render_and_present(event_loop);
+        self.present_pending = true;
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
@@ -1101,10 +1437,15 @@ impl ApplicationHandler<UserEvent> for OverlayApp {
                 self.state = None;
                 event_loop.exit();
             }
-            #[cfg(target_os = "macos")]
             UserEvent::Message(IncomingMessage::Application(target)) => {
-                self.application = target;
+                if self.application != target {
+                    self.application = target;
+                    self.app_memory = app_memory::AppMemory::default();
+                    self.show_hud = false;
+                    self.context_changed = true;
+                }
             }
+            UserEvent::ContextChanged => self.context_changed = true,
             UserEvent::Message(IncomingMessage::Config(next_cfg)) => {
                 let prev = self.config;
                 self.config = next_cfg;
@@ -1115,27 +1456,40 @@ impl ApplicationHandler<UserEvent> for OverlayApp {
                     }
                 }
                 if prev != self.config {
-                    self.render_and_present(event_loop);
+                    self.position_dirty |= prev.position != self.config.position;
+                    self.present_pending = true;
                 }
             }
-            UserEvent::Message(IncomingMessage::Frame(next_lines)) => {
-                self.fps_wanted
-                    .store(wants_screen_fps(&next_lines), Ordering::Relaxed);
+            UserEvent::Message(IncomingMessage::Frame {
+                lines: next_lines,
+                #[cfg(target_os = "macos")]
+                metal_fps,
+            }) => {
+                let wants_fps = wants_screen_fps(&next_lines);
+                let wanted_fps = std::mem::replace(&mut self.fps_wanted, wants_fps);
+                self.context_changed |=
+                    self.lines.is_empty() != next_lines.is_empty() || wanted_fps != wants_fps;
+                #[cfg(target_os = "macos")]
+                {
+                    self.context_changed |= self.metal_fps != metal_fps;
+                    self.metal_fps = metal_fps;
+                }
+                self.context_changed |= self.lines.iter().any(app_memory::is_memory_line)
+                    != next_lines.iter().any(app_memory::is_memory_line);
                 if self.lines != next_lines {
                     self.lines = next_lines;
-                    self.render_and_present(event_loop);
+                    self.present_pending = true;
                 }
             }
-            UserEvent::ScreenFps(next_fps) => {
-                let prev = self.screen_fps;
-                self.screen_fps = next_fps;
-                if prev != self.screen_fps
-                    && self
-                        .lines
-                        .iter()
-                        .any(|l| l.label.eq_ignore_ascii_case("FPS"))
-                {
-                    self.render_and_present(event_loop);
+            #[cfg(any(windows, target_os = "linux"))]
+            UserEvent::CapturedFrameRate(target, rate) => {
+                if self.fps_wanted && self.fps_target == target {
+                    let fps = rate.map(|rate| rate.value);
+                    let estimated = rate.is_some_and(|rate| rate.estimated);
+                    self.present_pending |=
+                        self.screen_fps != fps || self.estimated_fps != estimated;
+                    self.screen_fps = fps;
+                    self.estimated_fps = estimated;
                 }
             }
         }
@@ -1154,7 +1508,9 @@ impl ApplicationHandler<UserEvent> for OverlayApp {
                 event_loop.exit();
             }
             WindowEvent::RedrawRequested | WindowEvent::ScaleFactorChanged { .. } => {
-                self.render_and_present(event_loop);
+                self.position_dirty |= matches!(event, WindowEvent::ScaleFactorChanged { .. });
+                self.surface_dirty = true;
+                self.present_pending = true;
             }
             WindowEvent::Resized(phys) => {
                 if let Some(expected) = self.state.as_ref().and_then(|ws| ws.last_size) {
@@ -1177,115 +1533,57 @@ impl ApplicationHandler<UserEvent> for OverlayApp {
             event_loop.exit();
             return;
         }
+        let now = Instant::now();
+        let maintenance_due = self
+            .next_maintenance
+            .is_some_and(|deadline| now >= deadline);
         #[cfg(target_os = "macos")]
+        if !self.demo_mode && (self.context_changed || maintenance_due) {
+            let refresh_window = std::mem::take(&mut self.context_changed);
+            self.refresh_macos_context(refresh_window);
+        }
+        #[cfg(any(windows, target_os = "linux"))]
         if !self.demo_mode {
-            let previous_display = self.target_display;
-            let reading = unsafe {
-                ns_window_fps(
-                    self.application.as_ptr(),
-                    !self.lines.is_empty() && self.fps_wanted.load(Ordering::Relaxed),
-                    &mut self.target_display,
-                )
-            };
-            let visible = !self.lines.is_empty() && reading != -2;
-            let fps = u32::try_from(reading).ok();
-            let changed = self.screen_fps != fps
-                || self.show_hud != visible
-                || previous_display != self.target_display;
-            self.screen_fps = fps;
-            self.show_hud = visible;
-            if changed {
-                if visible {
-                    self.render_and_present(event_loop);
-                } else if let Some(ws) = self.state.as_mut() {
-                    ws.visible = false;
-                    ws.window.set_visible(false);
-                }
-            }
-            event_loop.set_control_flow(ControlFlow::WaitUntil(
-                Instant::now() + Duration::from_millis(10),
-            ));
-            if !visible {
-                return;
+            let focus_changed = std::mem::take(&mut self.context_changed);
+            if focus_changed || self.next_context_check.is_some_and(|check| now >= check) {
+                self.refresh_desktop_context(now, focus_changed);
             }
         }
-        if let Some(ws) = self.state.as_ref() {
-            if ws.visible {
-                if self.last_raise_at.elapsed() >= Duration::from_secs(1) {
-                    platform::keep_above_fullscreen(&ws.window);
-                    self.last_raise_at = Instant::now();
-                }
-                let now_hovered =
-                    platform::is_cursor_over_window(&ws.window, ws.last_size.unwrap_or((1, 1)));
-                if now_hovered != self.hovered {
-                    self.hovered = now_hovered;
-                    let opacity = effective_opacity(self.config.opacity, self.hovered);
-                    platform::apply_opacity(&ws.window, opacity);
-                }
-                event_loop.set_control_flow(ControlFlow::WaitUntil(
-                    Instant::now() + Duration::from_millis(10),
-                ));
-                return;
-            }
+        if self.show_hud && (self.present_pending || (self.surface_dirty && maintenance_due)) {
+            self.present_pending = false;
+            self.render_and_present(event_loop);
         }
-        event_loop.set_control_flow(ControlFlow::Wait);
+        if self.state.as_ref().is_some_and(|ws| ws.visible) {
+            if maintenance_due || self.next_maintenance.is_none() {
+                self.refresh_visible_window(now);
+            }
+        } else {
+            self.next_maintenance = None;
+        }
+        let deadline = self.next_maintenance;
+        #[cfg(any(windows, target_os = "linux"))]
+        let deadline = deadline.into_iter().chain(self.next_context_check).min();
+        event_loop.set_control_flow(deadline.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 }
 
-fn spawn_stdin_reader(proxy: EventLoopProxy<UserEvent>) {
+fn spawn_stdin_reader(send: impl Fn(Option<IncomingMessage>) -> bool + Send + 'static) {
     thread::spawn(move || {
         let stdin = io::stdin();
-        for line_res in stdin.lock().lines() {
-            match line_res {
-                Ok(line) => {
-                    if let Some(msg) = parse_message(&line) {
-                        if proxy.send_event(UserEvent::Message(msg)).is_err() {
-                            return;
-                        }
-                    }
+        for line in stdin.lock().lines().map_while(Result::ok) {
+            if let Some(message) = parse_message(&line) {
+                if !send(Some(message)) {
+                    return;
                 }
-                Err(_) => break,
             }
         }
-        let _ = proxy.send_event(UserEvent::Exit);
+        send(None);
     });
 }
 
 const OVERLAY_FPS_TICK_INTERVAL: Duration = Duration::from_millis(200);
 
-fn spawn_fps_ticker(
-    proxy: EventLoopProxy<UserEvent>,
-    fps_wanted: Arc<AtomicBool>,
-    stop: Arc<AtomicBool>,
-) {
-    thread::spawn(move || {
-        let mut sampler: Option<fps::ScreenFpsSampler> = None;
-        while !stop.load(Ordering::Relaxed) {
-            if !fps_wanted.load(Ordering::Relaxed) {
-                sampler = None;
-                thread::sleep(Duration::from_millis(500));
-                continue;
-            }
-
-            if sampler.is_none() {
-                sampler = Some(fps::ScreenFpsSampler::new());
-                thread::sleep(OVERLAY_FPS_TICK_INTERVAL);
-                if stop.load(Ordering::Relaxed) || !fps_wanted.load(Ordering::Relaxed) {
-                    continue;
-                }
-            }
-
-            let reading = sampler.as_mut().and_then(fps::ScreenFpsSampler::sample);
-            if proxy.send_event(UserEvent::ScreenFps(reading)).is_err() {
-                return;
-            }
-
-            thread::sleep(OVERLAY_FPS_TICK_INTERVAL);
-        }
-    });
-}
-
-fn spawn_demo_feeder(proxy: EventLoopProxy<UserEvent>) {
+fn spawn_demo_feeder(send: impl Fn(IncomingMessage) -> bool + Send + 'static) {
     thread::spawn(move || {
         let mut tick: u64 = 0;
         loop {
@@ -1333,10 +1631,11 @@ fn spawn_demo_feeder(proxy: EventLoopProxy<UserEvent>) {
                 },
             ];
 
-            if proxy
-                .send_event(UserEvent::Message(IncomingMessage::Frame(lines)))
-                .is_err()
-            {
+            if !send(IncomingMessage::Frame {
+                lines,
+                #[cfg(target_os = "macos")]
+                metal_fps: None,
+            }) {
                 return;
             }
             tick = tick.wrapping_add(1);
@@ -1360,6 +1659,21 @@ fn print_help() {
     );
 }
 
+#[cfg(target_os = "macos")]
+extern "C" fn overlay_context_changed(context: *const std::ffi::c_void) {
+    // The observer is removed on the main queue before this proxy goes away.
+    let proxy = unsafe { &*context.cast::<EventLoopProxy<UserEvent>>() };
+    let _ = proxy.send_event(UserEvent::ContextChanged);
+}
+
+#[cfg(target_os = "linux")]
+fn linux_wayland_session() -> Option<wayland::Session> {
+    wayland::session_available()
+        .then(wayland::Session::connect)
+        .and_then(Result::ok)
+        .filter(|session| session.application_targeting() || std::env::var_os("DISPLAY").is_none())
+}
+
 fn main() {
     #[cfg(target_os = "macos")]
     if let Some(action @ ("--check-screen-access" | "--request-screen-access")) =
@@ -1375,6 +1689,30 @@ fn main() {
         unsafe {
             ns_list_apps();
         }
+        return;
+    }
+    #[cfg(target_os = "linux")]
+    if std::env::args().nth(1).as_deref() == Some("--capabilities") {
+        let native = linux_wayland_session();
+        let x11 = std::env::var_os("DISPLAY").is_some();
+        let capabilities = serde_json::json!({
+            "supported": x11 || native.is_some(),
+            "nativeWayland": native.is_some(),
+            "applicationTargeting": native.as_ref().map_or(x11, wayland::Session::application_targeting),
+        });
+        let _ = serde_json::to_writer(io::stdout().lock(), &capabilities);
+        return;
+    }
+    #[cfg(any(windows, target_os = "linux"))]
+    if std::env::args().nth(1).as_deref() == Some("--list-apps") {
+        #[cfg(target_os = "linux")]
+        let apps = linux_wayland_session().map(|session| session.list_apps());
+        #[cfg(windows)]
+        let apps: Option<std::collections::BTreeMap<String, String>> = None;
+        let _ = serde_json::to_writer(
+            io::stdout().lock(),
+            &apps.unwrap_or_else(desktop_target::list_apps),
+        );
         return;
     }
     let (initial_config, demo_mode) = match parse_cli_args(std::env::args().skip(1)) {
@@ -1394,6 +1732,15 @@ fn main() {
         CliAction::Run { config, demo } => (config, demo),
     };
 
+    #[cfg(target_os = "linux")]
+    if let Some(session) = linux_wayland_session() {
+        if let Err(error) = session.run(initial_config, demo_mode) {
+            eprintln!("Performance Monitor Wayland session: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
     let mut builder = EventLoop::<UserEvent>::with_user_event();
 
     #[cfg(target_os = "macos")]
@@ -1409,22 +1756,45 @@ fn main() {
     };
     event_loop.set_control_flow(ControlFlow::Wait);
 
-    let fps_wanted = Arc::new(AtomicBool::new(!demo_mode && wants_screen_fps(&[])));
-    let stop_fps = Arc::new(AtomicBool::new(false));
     let proxy = event_loop.create_proxy();
-
+    let mut app = OverlayApp::new(initial_config, demo_mode);
+    #[cfg(target_os = "macos")]
+    let observers = (!demo_mode).then(|| unsafe {
+        ns_overlay_observe(overlay_context_changed, std::ptr::from_ref(&proxy).cast())
+    });
+    #[cfg(any(windows, target_os = "linux"))]
+    let focus_observer = (!demo_mode)
+        .then(|| desktop_target::watch_focus(proxy.clone()))
+        .flatten();
+    #[cfg(any(windows, target_os = "linux"))]
+    {
+        app.observing_focus = focus_observer.is_some();
+    }
     if demo_mode {
-        spawn_demo_feeder(proxy);
+        spawn_demo_feeder(move |message| proxy.send_event(UserEvent::Message(message)).is_ok());
     } else {
-        spawn_stdin_reader(proxy.clone());
-        if !cfg!(target_os = "macos") {
-            spawn_fps_ticker(proxy, fps_wanted.clone(), stop_fps.clone());
+        let stdin_proxy = proxy.clone();
+        spawn_stdin_reader(move |message| {
+            stdin_proxy
+                .send_event(message.map_or(UserEvent::Exit, UserEvent::Message))
+                .is_ok()
+        });
+        #[cfg(any(windows, target_os = "linux"))]
+        {
+            app.frame_monitor = Some(frame_capture::FrameMonitor::new(move |target, rate| {
+                proxy
+                    .send_event(UserEvent::CapturedFrameRate(target, rate))
+                    .is_ok()
+            }));
         }
     }
 
-    let mut app = OverlayApp::new(initial_config, demo_mode, fps_wanted);
     let _ = event_loop.run_app(&mut app);
-    stop_fps.store(true, Ordering::Relaxed);
+    #[cfg(target_os = "macos")]
+    if let Some(observers) = observers {
+        // The native notifications and their removal are serialized on this thread.
+        unsafe { ns_overlay_unobserve(observers) };
+    }
 }
 
 #[cfg(test)]
@@ -1482,29 +1852,33 @@ mod tests {
         let parsed = parse_message(raw).expect("expected valid frame");
         assert_eq!(
             parsed,
-            IncomingMessage::Frame(vec![
-                MetricLine {
-                    metric: Some("cpu".to_string()),
-                    label: "CPU".to_string(),
-                    value: "34".to_string(),
-                    unit: "%".to_string(),
-                    status: Some(MetricStatus::Good),
-                },
-                MetricLine {
-                    metric: None,
-                    label: "TEMP".to_string(),
-                    value: "62".to_string(),
-                    unit: "°C".to_string(),
-                    status: Some(MetricStatus::Tempered),
-                },
-                MetricLine {
-                    metric: None,
-                    label: "FPS".to_string(),
-                    value: "--".to_string(),
-                    unit: String::new(),
-                    status: None,
-                },
-            ])
+            IncomingMessage::Frame {
+                lines: vec![
+                    MetricLine {
+                        metric: Some("cpu".to_string()),
+                        label: "CPU".to_string(),
+                        value: "34".to_string(),
+                        unit: "%".to_string(),
+                        status: Some(MetricStatus::Good),
+                    },
+                    MetricLine {
+                        metric: None,
+                        label: "TEMP".to_string(),
+                        value: "62".to_string(),
+                        unit: "°C".to_string(),
+                        status: Some(MetricStatus::Tempered),
+                    },
+                    MetricLine {
+                        metric: None,
+                        label: "FPS".to_string(),
+                        value: "--".to_string(),
+                        unit: String::new(),
+                        status: None,
+                    },
+                ],
+                #[cfg(target_os = "macos")]
+                metal_fps: None,
+            }
         );
 
         let mut renderer = HudRenderer::new();
@@ -1521,6 +1895,35 @@ mod tests {
         assert_eq!(buf.len(), (w * h) as usize);
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn metal_fps_metadata_is_optional_validated_and_expires() {
+        let frame = parse_message(
+            r#"{"type":"frame","lines":[],"metalFps":{"pid":42,"value":143.7,"at":8000}}"#,
+        );
+        let Some(IncomingMessage::Frame {
+            metal_fps: Some(reading),
+            ..
+        }) = frame
+        else {
+            panic!("expected valid Metal FPS metadata");
+        };
+        assert_eq!((reading.pid, reading.fps), (42, 144));
+        assert!(reading.is_fresh_at(8000));
+        assert!(reading.is_fresh_at(11000));
+        assert!(!reading.is_fresh_at(11001));
+        assert!(!reading.is_fresh_at(7899));
+        assert!(matches!(
+            parse_message(
+                r#"{"type":"frame","lines":[],"metalFps":{"pid":-42,"value":144,"at":8000}}"#
+            ),
+            Some(IncomingMessage::Frame {
+                metal_fps: None,
+                ..
+            }),
+        ));
+    }
+
     #[test]
     fn effective_opacity_drops_to_ten_percent_on_hover() {
         assert_eq!(effective_opacity(80, false), 80);
@@ -1533,7 +1936,7 @@ mod tests {
 
     #[test]
     fn screen_fps_wanted_and_line_override() {
-        assert!(wants_screen_fps(&[]));
+        assert!(!wants_screen_fps(&[]));
         let cpu_only = vec![MetricLine {
             metric: Some("cpu".to_string()),
             label: "CPU".to_string(),

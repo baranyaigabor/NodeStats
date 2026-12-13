@@ -1,7 +1,8 @@
 'use client'
 
 import { SocialProviderSchema, type SocialProvider } from '@fullstack-starter/shared'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import { FaApple, FaFacebook, FaGithub, FaGoogle, FaMicrosoft } from 'react-icons/fa'
 import { LuLoaderCircle } from 'react-icons/lu'
 
@@ -9,9 +10,9 @@ import { Button } from '@/components/ui/button'
 import { apiErrorMessage } from '@/lib/api/errors'
 import { authClient } from '@/lib/auth-client'
 import { authPagePath, nativeAuthReturnPath, postAuthPath } from '@/lib/auth-redirect'
-import { beginNativeSignIn } from '@/lib/native/auth'
+import { beginDesktopOAuth } from '@/lib/native/auth'
 import { isDesktop } from '@/lib/native/platform'
-import { usePublicConfig } from '@/lib/public-config'
+import { usePublicConfigStatus } from '@/lib/public-config'
 
 const providerDetails = {
     apple: { icon: FaApple, label: 'Apple' },
@@ -30,6 +31,7 @@ export function SocialProviderButtons({
     notice = '',
     disabled,
     onContinue,
+    onCancel,
 }: {
     providers: SocialProvider[]
     pendingProvider: SocialProvider | null
@@ -37,6 +39,7 @@ export function SocialProviderButtons({
     notice?: string
     disabled: boolean
     onContinue: (provider: SocialProvider) => void
+    onCancel?: () => void
 }) {
     if (providers.length === 0 && !message && !notice) return null
 
@@ -63,9 +66,16 @@ export function SocialProviderButtons({
                 )
             })}
             {notice && (
-                <p className='text-sm text-muted-foreground' role='status'>
-                    {notice}
-                </p>
+                <div className='flex flex-wrap items-center gap-2'>
+                    <p className='text-sm text-muted-foreground' role='status'>
+                        {notice}
+                    </p>
+                    {onCancel && (
+                        <Button variant='ghost' type='button' onClick={onCancel}>
+                            Cancel
+                        </Button>
+                    )}
+                </div>
             )}
             {message && (
                 <p className='account-message' role='alert'>
@@ -84,7 +94,9 @@ export function SocialProviderButtons({
 }
 
 export default function SocialAuthButtons({ page, disabled }: { page: 'login' | 'register'; disabled: boolean }) {
-    const config = usePublicConfig()
+    const { config, failed, retry } = usePublicConfigStatus()
+    const router = useRouter()
+    const desktopSignIn = useRef<AbortController | null>(null)
     const [pendingProvider, setPendingProvider] = useState<SocialProvider | null>(null)
     const [message, setMessage] = useState('')
     const [browserOpened, setBrowserOpened] = useState(false)
@@ -103,15 +115,29 @@ export default function SocialAuthButtons({ page, disabled }: { page: 'login' | 
         }
     }, [])
 
+    useEffect(() => () => desktopSignIn.current?.abort(), [])
+
+    const cancelDesktopSignIn = useCallback(() => {
+        desktopSignIn.current?.abort()
+        setPendingProvider(null)
+        setBrowserOpened(false)
+    }, [])
+
+    useEffect(() => {
+        if (disabled && desktopSignIn.current) cancelDesktopSignIn()
+    }, [cancelDesktopSignIn, disabled])
+
     const continueWith = useCallback(
         async (provider: SocialProvider) => {
             setPendingProvider(provider)
             setMessage('')
             setBrowserOpened(false)
+            const controller = new AbortController()
+            if (isDesktop) desktopSignIn.current = controller
             try {
                 if (isDesktop) {
-                    await beginNativeSignIn(page, provider)
-                    setBrowserOpened(true)
+                    const path = await beginDesktopOAuth(provider, controller.signal, () => setBrowserOpened(true))
+                    router.replace(path)
                 } else {
                     const { data, error } = await authClient.signIn.social({
                         provider,
@@ -121,12 +147,16 @@ export default function SocialAuthButtons({ page, disabled }: { page: 'login' | 
                     if (error || !data?.url) throw new Error(signInError)
                 }
             } catch (error) {
-                setMessage(apiErrorMessage(error, signInError))
+                if (!controller.signal.aborted) setMessage(apiErrorMessage(error, signInError))
             } finally {
-                setPendingProvider(null)
+                if (desktopSignIn.current === controller) desktopSignIn.current = null
+                if (!controller.signal.aborted) {
+                    setPendingProvider(null)
+                    setBrowserOpened(false)
+                }
             }
         },
-        [page],
+        [page, router],
     )
 
     useEffect(() => {
@@ -147,13 +177,32 @@ export default function SocialAuthButtons({ page, disabled }: { page: 'login' | 
     }, [config, continueWith])
 
     return (
-        <SocialProviderButtons
-            providers={emailOnly ? [] : (config?.socialProviders ?? [])}
-            pendingProvider={pendingProvider}
-            message={message}
-            notice={browserOpened ? 'Finish signing in using your browser, then choose Open app.' : ''}
-            disabled={disabled}
-            onContinue={(provider) => void continueWith(provider)}
-        />
+        <>
+            {!config &&
+                !emailOnly &&
+                (failed ? (
+                    <p className='account-message' role='alert'>
+                        Could not load sign-in options.{' '}
+                        <button className='underline' type='button' onClick={retry}>
+                            Try again
+                        </button>
+                    </p>
+                ) : (
+                    <p role='status'>Loading sign-in options…</p>
+                ))}
+            <SocialProviderButtons
+                providers={emailOnly ? [] : (config?.socialProviders ?? [])}
+                pendingProvider={pendingProvider}
+                message={message}
+                notice={
+                    browserOpened
+                        ? 'Finish signing in with your provider. NodeStats will reopen for your email code.'
+                        : ''
+                }
+                disabled={disabled}
+                onCancel={isDesktop ? cancelDesktopSignIn : undefined}
+                onContinue={(provider) => void continueWith(provider)}
+            />
+        </>
     )
 }

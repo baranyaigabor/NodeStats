@@ -1,4 +1,4 @@
-/** Fixed telemetry grid, drifting color orbs, and scanline shared across every web and desktop screen. */
+/** Fixed telemetry grid and color orbs shared across every web and desktop screen. */
 export default function AmbientBackdrop() {
     return (
         <div className='app-ambient' aria-hidden='true'>
@@ -6,7 +6,6 @@ export default function AmbientBackdrop() {
             <div className='app-orb app-orb-ember' />
             <div className='app-orb app-orb-cyan' />
             <div className='app-orb app-orb-violet' />
-            <div className='app-scanline' />
         </div>
     )
 }

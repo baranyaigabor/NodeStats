@@ -16,6 +16,8 @@ import {
     monitorRangeSeconds,
     monitorRangeLimit,
     monitorWorkloadMarker,
+    monitorWorkloadControl,
+    monitorWorkloadStorage,
     sameMonitorHost,
     type MonitorHistoryRange,
     type MonitorIdentity,
@@ -230,6 +232,7 @@ export class MonitorService {
                             (!key.startsWith('workload.') ||
                                 (includeWorkloads &&
                                     (/[.](allocated|host)$/.test(key) ||
+                                        (key.endsWith('.used') && monitorWorkloadStorage.test(key)) ||
                                         (/[.](cpu|memory)[.]used$/.test(key) &&
                                             (scope === 'Kubernetes deployment' ||
                                                 MonitorWorkloadLevelSchema.safeParse(scope).success))))),
@@ -327,21 +330,39 @@ export class MonitorService {
                  'temperature', jsonb_path_query_first(metrics,'$[*] ? (@.group == "temperature" && @.unit == "°C" && @.value.type() == "number")') - ARRAY['key','group','label','scope','reason'],
                  'storage', jsonb_path_query_first(metrics,'$[*] ? (@.group == "storage" && @.key like_regex "[.]usage$" && @.unit == "%" && @.value.type() == "number")') - ARRAY['key','group','label','scope','reason'],
                  'network', jsonb_path_query_first(metrics,'$[*] ? (@.group == "network" && @.unit == "B/s" && @.key like_regex "[.]rx$" && @.value.type() == "number")') - ARRAY['key','group','label','scope','reason'],
+                 'upload', jsonb_path_query_first(metrics,'$[*] ? (@.key == "network.upload" && @.unit == "B/s" && @.value.type() == "number")') - ARRAY['key','group','label','scope','reason'],
+                 'download', jsonb_path_query_first(metrics,'$[*] ? (@.key == "network.download" && @.unit == "B/s" && @.value.type() == "number")') - ARRAY['key','group','label','scope','reason'],
                  'system', jsonb_path_query_first(metrics,'$[*] ? (@.key == "system.uptime" && @.unit == "s" && @.value.type() == "number")') - ARRAY['key','group','label','scope','reason']
               ) AS readings`
             : treeColumns
-        const inventory = `(SELECT coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
-            'id', regexp_replace(item->>'key', '[.]present$', ''),
+        const inventory = `(WITH storage AS (
+            SELECT coalesce(jsonb_object_agg(reading->>'key', reading->'value'), '{}'::jsonb) AS by_key
+            FROM jsonb_array_elements(metrics) reading
+            WHERE reading->>'key' ~ $4 AND reading->>'unit' = 'B'
+              AND CASE WHEN jsonb_typeof(reading->'value') = 'number'
+                       THEN (reading->>'value')::numeric >= 0 END
+        ), controls AS (
+            SELECT coalesce(jsonb_object_agg(reading->>'key', true), '{}'::jsonb) AS by_key
+            FROM jsonb_array_elements(metrics) reading
+            WHERE reading->>'key' ~ $5 AND reading->'value' = '1'::jsonb
+        )
+        SELECT coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+            'id', target.prefix,
             'kind', split_part(item->>'key', '.', 2),
             'name', item->>'label',
             'running', coalesce(item->'value' = '1'::jsonb, false),
             'stateKnown', CASE WHEN item->'value' IN ('0'::jsonb, '1'::jsonb) THEN true ELSE false END,
             'level', CASE WHEN item->>'scope' = ANY($3::text[]) THEN item->>'scope' END,
             'deployment', CASE WHEN item->>'scope' = 'Kubernetes deployment' THEN true END,
+            'control', controls.by_key->(target.prefix || '.control'),
             'composeProject', CASE WHEN split_part(item->>'key', '.', 2) = 'docker' THEN item->>'composeProject' END,
-            'composeService', CASE WHEN split_part(item->>'key', '.', 2) = 'docker' THEN item->>'composeService' END
+            'composeService', CASE WHEN split_part(item->>'key', '.', 2) = 'docker' THEN item->>'composeService' END,
+            'storageUsedBytes', storage.by_key->(target.prefix || '.storage.used'),
+            'storageCapacityBytes', NULLIF(storage.by_key->(target.prefix || '.storage.capacity'), '0'::jsonb)
         )) ORDER BY item->>'label'), '[]'::jsonb)
-        FROM jsonb_array_elements(metrics) item WHERE item->>'key' ~ $2) AS workloads`
+        FROM jsonb_array_elements(metrics) item CROSS JOIN storage CROSS JOIN controls
+        CROSS JOIN LATERAL (SELECT regexp_replace(item->>'key', '[.]present$', '') AS prefix) target
+        WHERE item->>'key' ~ $2) AS workloads`
         const {
             rows: [tree],
         } = await this.database.pool.query(
@@ -350,7 +371,13 @@ export class MonitorService {
               (SELECT ${columns},${inventory} FROM monitor_node WHERE user_id=$1) n) AS nodes,
              (SELECT COALESCE(json_agg(f ORDER BY f.position,f.id),'[]') FROM
               (SELECT id,name,position FROM monitor_folder WHERE user_id=$1) f) AS folders`,
-            [user, monitorWorkloadMarker.source, MonitorWorkloadLevelSchema.options],
+            [
+                user,
+                monitorWorkloadMarker.source,
+                MonitorWorkloadLevelSchema.options,
+                monitorWorkloadStorage.source,
+                monitorWorkloadControl.source,
+            ],
         )
         return {
             ...tree,
@@ -425,7 +452,8 @@ export class MonitorService {
             available: Boolean(
                 control &&
                 now - control.at < taskFreshnessMs(node.refresh_interval_ms) &&
-                eligibleWorkload(node.metrics, { target, operation: 'logs' }),
+                (eligibleWorkload(node.metrics, { target, operation: 'logs' }) ||
+                    eligibleWorkload(node.metrics, { target, operation: 'start' })),
             ),
             job: visible
                 ? { id: visible.id, operation: visible.operation, target, status: visible.status, logs }

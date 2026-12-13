@@ -1,13 +1,13 @@
 'use client'
 
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
-import { useEffect, useRef, useState, type SubmitEvent } from 'react'
-import { LuArrowRight, LuLoaderCircle, LuLockKeyhole } from 'react-icons/lu'
+import { useRouter, useSearchParams } from 'next/navigation'
+import { useCallback, useEffect, useRef, useState, type SubmitEvent } from 'react'
+import { LuArrowLeft, LuArrowRight, LuLoaderCircle, LuLockKeyhole, LuRefreshCw } from 'react-icons/lu'
 
 import BrowserAuthButton from '@/components/auth/BrowserAuthButton'
 import SocialAuthButtons from '@/components/auth/SocialAuthButtons'
-import Turnstile, { turnstileEnabled } from '@/components/Turnstile'
+import Turnstile, { turnstileSiteKey } from '@/components/Turnstile'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -15,19 +15,26 @@ import { apiErrorMessage } from '@/lib/api/errors'
 import { authClient } from '@/lib/auth-client'
 import { authPagePath, postAuthPath } from '@/lib/auth-redirect'
 import { isDesktop, isNative, requireNativePlatform, setSessionToken } from '@/lib/native/platform'
-import { fetchPublicConfig, usePublicConfig } from '@/lib/public-config'
+import { usePublicConfig } from '@/lib/public-config'
 import { useSession } from '@/lib/use-session'
 
 const browserOnly = isNative && !isDesktop
+const codeLength = 6
+const emptyCode = Array<string>(codeLength).fill('')
 
 export default function LoginForm() {
     const router = useRouter()
+    const oauthCode = useSearchParams().get('oauthCode') === '1'
     const publicConfig = usePublicConfig()
+    const siteKey = turnstileSiteKey(publicConfig)
     const { refetch } = useSession()
     const title = useRef<HTMLHeadingElement>(null)
+    const startedOAuthCode = useRef(false)
     const [email, setEmail] = useState('')
     const [password, setPassword] = useState('')
-    const [code, setCode] = useState('')
+    const [codeDigits, setCodeDigits] = useState(emptyCode)
+    const codeInputs = useRef<Array<HTMLInputElement | null>>([])
+    const code = codeDigits.join('')
     const [verifying, setVerifying] = useState(false)
     const [resendLocked, setResendLocked] = useState(false)
     const [message, setMessage] = useState('')
@@ -46,7 +53,7 @@ export default function LoginForm() {
         return () => window.clearTimeout(timer)
     }, [resendLocked])
 
-    async function sendCode() {
+    const sendCode = useCallback(async () => {
         if (isDesktop) {
             const platform = requireNativePlatform()
             if (!platform.emailSignIn) throw new Error('Update NodeStats to sign in with email.')
@@ -56,12 +63,30 @@ export default function LoginForm() {
             if (error) throw new Error(error.message || 'Could not request a code. Please try again.')
         }
         setResendLocked(true)
-    }
+    }, [])
+
+    useEffect(() => {
+        if (browserOnly || !oauthCode || startedOAuthCode.current) return
+        startedOAuthCode.current = true
+        setVerifying(true)
+        setPending(true)
+        void sendCode()
+            .catch((error) => setMessage(apiErrorMessage(error, 'Could not request a code. Please try again.')))
+            .finally(() => setPending(false))
+    }, [oauthCode, sendCode])
 
     async function submitPassword(event: SubmitEvent<HTMLFormElement>) {
         event.preventDefault()
         setMessage('')
-        if (turnstileEnabled && !captchaResponse) {
+        if (!publicConfig) {
+            setMessage('Sign-in settings are loading or unavailable. Please try again.')
+            return
+        }
+        if (publicConfig.captcha?.enabled && !siteKey) {
+            setMessage('The security check is unavailable. Please try again later.')
+            return
+        }
+        if (siteKey && !captchaResponse) {
             setMessage('Please complete the security check.')
             return
         }
@@ -71,15 +96,7 @@ export default function LoginForm() {
             if (isDesktop) {
                 const platform = requireNativePlatform()
                 if (!platform.emailSignIn) throw new Error('Update NodeStats to sign in with email.')
-                let captcha = captchaResponse ?? undefined
-                if (!turnstileEnabled) {
-                    const config = publicConfig ?? (await fetchPublicConfig().catch(() => null))
-                    if (config?.captcha?.enabled) {
-                        if (!platform.verifySecurityCheck) throw new Error('Update NodeStats to sign in with email.')
-                        captcha = await platform.verifySecurityCheck()
-                    }
-                }
-                await platform.emailSignIn('start', { email: address, password, captcha })
+                await platform.emailSignIn('start', { email: address, password, captcha: captchaResponse ?? undefined })
             } else {
                 const { data, error } = await authClient.signIn.email({
                     email: address,
@@ -98,12 +115,29 @@ export default function LoginForm() {
         } finally {
             setPending(false)
             setCaptchaResponse(null)
-            if (turnstileEnabled) setCaptchaResetSignal((value) => value + 1)
+            if (siteKey) setCaptchaResetSignal((value) => value + 1)
         }
+    }
+
+    function focusCodeDigit(index: number) {
+        const input = codeInputs.current[index]
+        input?.focus()
+        input?.select()
+    }
+
+    function enterCodeDigits(index: number, digits: string) {
+        const start = digits.length === codeLength ? 0 : index
+        setCodeDigits((previous) => previous.map((digit, position) => digits[position - start] ?? digit))
+        focusCodeDigit(Math.min(start + digits.length, codeLength - 1))
+    }
+
+    function clearCodeDigit(index: number) {
+        setCodeDigits((previous) => previous.map((digit, position) => (position === index ? '' : digit)))
     }
 
     async function verifyCode(event: SubmitEvent<HTMLFormElement>) {
         event.preventDefault()
+        if (pending || code.length !== codeLength) return
         setPending(true)
         setMessage('')
         setNotice('')
@@ -130,7 +164,7 @@ export default function LoginForm() {
         setNotice('')
         try {
             await sendCode()
-            setCode('')
+            setCodeDigits(emptyCode)
             setNotice('Check your inbox for the latest code.')
         } catch (error) {
             setMessage(apiErrorMessage(error, 'Could not request a code. Please try again.'))
@@ -152,14 +186,16 @@ export default function LoginForm() {
                     {verifying ? 'Check your email' : 'Welcome back'}
                 </h1>
                 <CardDescription>
-                    {verifying ? (
-                        <>
-                            Enter the 6-digit sign-in code for{' '}
-                            <strong className='break-all text-foreground'>{email.trim()}</strong>.
-                        </>
-                    ) : (
-                        'Log in to your monitoring workspace.'
-                    )}
+                    {verifying &&
+                        (oauthCode || !email.trim() ? (
+                            'Enter the 6-digit sign-in code sent to your email.'
+                        ) : (
+                            <>
+                                Enter the 6-digit sign-in code for{' '}
+                                <strong className='break-all text-foreground'>{email.trim()}</strong>.
+                            </>
+                        ))}
+                    {!verifying && 'Log in to your monitoring workspace.'}
                 </CardDescription>
             </CardHeader>
             <CardContent className='flex flex-col gap-6'>
@@ -169,28 +205,74 @@ export default function LoginForm() {
                 ) : verifying ? (
                     <>
                         <form onSubmit={verifyCode} className='flex flex-col'>
-                            <label className='flex flex-col gap-1.5'>
-                                Verification code
-                                <Input
-                                    className='account-code'
-                                    autoComplete='one-time-code'
-                                    inputMode='numeric'
-                                    pattern='[0-9]{6}'
-                                    maxLength={6}
-                                    disabled={pending}
-                                    placeholder='000000'
-                                    onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))}
-                                    required
-                                    value={code}
-                                />
-                            </label>
+                            <fieldset className='min-w-0' disabled={pending}>
+                                <legend className='sr-only'>Verification code</legend>
+                                <div className='grid grid-cols-6 gap-2'>
+                                    {codeDigits.map((digit, index) => (
+                                        <Input
+                                            key={index}
+                                            ref={(input) => {
+                                                codeInputs.current[index] = input
+                                            }}
+                                            aria-label={`Digit ${index + 1} of ${codeLength}`}
+                                            className='account-code'
+                                            autoComplete={index === 0 ? 'one-time-code' : 'off'}
+                                            inputMode='numeric'
+                                            pattern='[0-9]'
+                                            maxLength={index === 0 ? codeLength : 1}
+                                            placeholder='0'
+                                            onFocus={(event) => event.currentTarget.select()}
+                                            onClick={(event) => event.currentTarget.select()}
+                                            onChange={(event) => {
+                                                const value = event.currentTarget.value
+                                                if (!value) {
+                                                    clearCodeDigit(index)
+                                                } else if (/^(?:[0-9]|[0-9]{6})$/.test(value)) {
+                                                    enterCodeDigits(index, value)
+                                                } else {
+                                                    const typedDigit = (event.nativeEvent as InputEvent).data
+                                                    if (typedDigit && /^[0-9]$/.test(typedDigit)) {
+                                                        enterCodeDigits(index, typedDigit)
+                                                    }
+                                                }
+                                            }}
+                                            onPaste={(event) => {
+                                                event.preventDefault()
+                                                const digits = event.clipboardData.getData('text').replace(/\D/g, '')
+                                                if (digits.length > 0 && digits.length <= codeLength) {
+                                                    enterCodeDigits(index, digits)
+                                                }
+                                            }}
+                                            onKeyDown={(event) => {
+                                                if (event.key === 'Backspace' && !digit && index > 0) {
+                                                    event.preventDefault()
+                                                    clearCodeDigit(index - 1)
+                                                    focusCodeDigit(index - 1)
+                                                } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+                                                    const next = index + (event.key === 'ArrowLeft' ? -1 : 1)
+                                                    if (next >= 0 && next < codeLength) {
+                                                        event.preventDefault()
+                                                        focusCodeDigit(next)
+                                                    }
+                                                }
+                                            }}
+                                            required
+                                            value={digit}
+                                        />
+                                    ))}
+                                </div>
+                            </fieldset>
                             {error}
                             {notice && (
                                 <p className='text-sm text-muted-foreground' role='status'>
                                     {notice}
                                 </p>
                             )}
-                            <Button className='account-action' type='submit' disabled={pending || code.length !== 6}>
+                            <Button
+                                className='account-action'
+                                type='submit'
+                                disabled={pending || code.length !== codeLength}
+                            >
                                 {pending ? (
                                     <LuLoaderCircle aria-hidden className='animate-spin' />
                                 ) : (
@@ -205,13 +287,18 @@ export default function LoginForm() {
                                 className='account-secondary'
                                 disabled={pending}
                                 onClick={() => {
+                                    if (oauthCode) {
+                                        startedOAuthCode.current = false
+                                        router.replace(authPagePath('login'))
+                                    }
                                     setVerifying(false)
-                                    setCode('')
+                                    setCodeDigits(emptyCode)
                                     setMessage('')
                                     setNotice('')
                                     setResendLocked(false)
                                 }}
                             >
+                                <LuArrowLeft aria-hidden />
                                 Back to log in
                             </Button>
                             <Button
@@ -220,6 +307,7 @@ export default function LoginForm() {
                                 disabled={pending || resendLocked}
                                 onClick={resendCode}
                             >
+                                <LuRefreshCw aria-hidden />
                                 Resend code
                             </Button>
                         </div>
@@ -249,7 +337,11 @@ export default function LoginForm() {
                             />
                         </label>
                         {error}
-                        <Turnstile onTokenChange={setCaptchaResponse} resetSignal={captchaResetSignal} />
+                        <Turnstile
+                            siteKey={siteKey}
+                            onTokenChange={setCaptchaResponse}
+                            resetSignal={captchaResetSignal}
+                        />
                         <Button className='account-action' type='submit' disabled={pending}>
                             Log in
                             {pending ? (

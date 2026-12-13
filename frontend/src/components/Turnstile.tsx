@@ -3,6 +3,7 @@
 import Script from 'next/script'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { apiUrl } from '@/lib/api/url'
+import type { PublicConfig } from '@fullstack-starter/shared'
 import { isDesktop } from '@/lib/native/platform'
 
 type TurnstileWidgetOptions = {
@@ -31,7 +32,10 @@ type TurnstileProps = {
     resetSignal?: number
 }
 
-export const turnstileEnabled = Boolean(process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim())
+export function turnstileSiteKey(config: PublicConfig | null) {
+    if (config?.captcha?.enabled === false) return undefined
+    return config?.captcha?.siteKey ?? (process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim() || undefined)
+}
 
 function DesktopTurnstile({ onTokenChange, resetSignal = 0 }: TurnstileProps) {
     const iframeRef = useRef<HTMLIFrameElement>(null)
@@ -121,10 +125,16 @@ function DesktopTurnstile({ onTokenChange, resetSignal = 0 }: TurnstileProps) {
     )
 }
 
-function WebTurnstile({ onTokenChange, resetSignal = 0 }: TurnstileProps) {
+function WebTurnstile({ onTokenChange, resetSignal = 0, siteKey }: TurnstileProps & { siteKey: string }) {
     const containerRef = useRef<HTMLDivElement>(null)
     const widgetRef = useRef<{ id: string; size: TurnstileWidgetOptions['size'] } | null>(null)
-    const siteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim()
+    const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading')
+
+    useEffect(() => {
+        if (status !== 'loading') return
+        const timer = window.setTimeout(() => setStatus('failed'), 10_000)
+        return () => window.clearTimeout(timer)
+    }, [status])
 
     const renderWidget = useCallback(() => {
         const container = containerRef.current
@@ -142,11 +152,18 @@ function WebTurnstile({ onTokenChange, resetSignal = 0 }: TurnstileProps) {
             sitekey: siteKey,
             size,
             theme: 'dark',
-            callback: (token) => onTokenChange(token),
-            'error-callback': () => onTokenChange(null),
+            callback: (token) => {
+                setStatus('ready')
+                onTokenChange(token)
+            },
+            'error-callback': () => {
+                setStatus('failed')
+                onTokenChange(null)
+            },
             'expired-callback': () => onTokenChange(null),
         })
         widgetRef.current = { id, size }
+        setStatus('ready')
     }, [onTokenChange, siteKey])
 
     useEffect(() => {
@@ -172,8 +189,6 @@ function WebTurnstile({ onTokenChange, resetSignal = 0 }: TurnstileProps) {
         }
     }, [onTokenChange, resetSignal])
 
-    if (!siteKey) return null
-
     return (
         <>
             <Script
@@ -181,17 +196,27 @@ function WebTurnstile({ onTokenChange, resetSignal = 0 }: TurnstileProps) {
                 src='https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
                 strategy='afterInteractive'
                 onReady={renderWidget}
+                onError={() => setStatus('failed')}
             />
+            {status === 'loading' && <p role='status'>Loading security check…</p>}
+            {status === 'failed' && (
+                <p className='account-message' role='alert'>
+                    The security check could not load.{' '}
+                    <button className='underline' type='button' onClick={() => window.location.reload()}>
+                        Reload page
+                    </button>
+                </p>
+            )}
             <div ref={containerRef} className='min-h-[65px] w-full min-w-0 grayscale' />
         </>
     )
 }
 
-export default function Turnstile({ onTokenChange, resetSignal = 0 }: TurnstileProps) {
-    if (!turnstileEnabled) return null
+export default function Turnstile({ onTokenChange, resetSignal = 0, siteKey }: TurnstileProps & { siteKey?: string }) {
+    if (!siteKey) return null
     return isDesktop ? (
         <DesktopTurnstile onTokenChange={onTokenChange} resetSignal={resetSignal} />
     ) : (
-        <WebTurnstile onTokenChange={onTokenChange} resetSignal={resetSignal} />
+        <WebTurnstile key={siteKey} siteKey={siteKey} onTokenChange={onTokenChange} resetSignal={resetSignal} />
     )
 }

@@ -26,11 +26,12 @@ export async function checkMonitoring(pool, user, otherUser) {
         composeService: 'api-worker',
     }
     const runtime = {
-        id: 'workload.docker.1234abcd',
+        id: 'workload.docker.1234abcd5678',
         kind: 'docker',
         name: 'Docker',
         running: true,
         level: 'Docker runtime',
+        control: true,
     }
     const service = {
         id: 'workload.kubernetes.9876abcd',
@@ -39,10 +40,15 @@ export async function checkMonitoring(pool, user, otherUser) {
         running: true,
         level: 'Kubernetes service',
     }
-    const inventory = [workload, runtime, service].map((item) => ({ ...item, stateKnown: true }))
+    const inventory = [
+        { ...workload, storageUsedBytes: 0 },
+        { ...runtime, storageUsedBytes: 360, storageCapacityBytes: 1024 },
+        service,
+    ].map((item) => ({ ...item, stateKnown: true }))
     const sample = {
         at: new Date().toISOString(),
         metrics: [
+            { key: runtime.id + '.control', label: 'Workload controls', group: 'system', unit: '', value: 1 },
             ...[runtime, service].flatMap((item) => [
                 { key: item.id + '.present', label: item.name, group: 'system', unit: '', value: 1, scope: item.level },
                 {
@@ -63,6 +69,16 @@ export async function checkMonitoring(pool, user, otherUser) {
                 composeProject: workload.composeProject,
                 composeService: workload.composeService,
             },
+            { key: workload.id + '.storage.used', label: 'Storage used', group: 'storage', unit: 'B', value: 0 },
+            { key: runtime.id + '.storage.used', label: 'Storage used', group: 'storage', unit: 'B', value: 360 },
+            {
+                key: runtime.id + '.storage.capacity',
+                label: 'Storage capacity',
+                group: 'storage',
+                unit: 'B',
+                value: 1024,
+            },
+            { key: service.id + '.storage.used', label: 'Storage used', group: 'storage', unit: 'B', value: null },
             { key: workload.id + '.cpu.allocated', label: 'CPU utilization', group: 'cpu', unit: '%', value: 50 },
             { key: workload.id + '.cpu.host', label: 'CPU share of host', group: 'cpu', unit: '%', value: 6.25 },
             { key: 'cpu.usage', group: 'cpu', label: 'CPU', unit: '%', value: 30 },
@@ -76,6 +92,8 @@ export async function checkMonitoring(pool, user, otherUser) {
             { key: 'storage.root.used', group: 'storage', label: 'Root volume used', unit: 'B', value: 100 },
             { key: 'storage.root.usage', group: 'storage', label: 'Root volume usage', unit: '%', value: 64 },
             { key: 'network.eth0.tx', group: 'network', label: 'eth0 tx', unit: 'B/s', value: 512 },
+            { key: 'network.upload', group: 'network', label: 'Upload', unit: 'B/s', value: 4096 },
+            { key: 'network.download', group: 'network', label: 'Download', unit: 'B/s', value: 8192 },
             { key: 'network.eth0.rx', group: 'network', label: 'eth0 rx', unit: 'B/s', value: 2048 },
             { key: 'system.battery', group: 'system', label: 'Battery charge', unit: '%', value: 100 },
             { key: 'system.uptime', group: 'system', label: 'System uptime', unit: 's', value: 3600 },
@@ -106,9 +124,15 @@ export async function checkMonitoring(pool, user, otherUser) {
     const aggregateHistory = await monitor.series(user, nodeId, '15m', [
         runtime.id + '.cpu.used',
         service.id + '.cpu.used',
+        runtime.id + '.storage.used',
+        runtime.id + '.storage.capacity',
+        workload.id + '.storage.used',
     ])
     assert.equal(aggregateHistory.series[runtime.id + '.cpu.used'][0].value, 1.25)
     assert.equal(aggregateHistory.series[service.id + '.cpu.used'][0].value, 1.25)
+    assert.equal(aggregateHistory.series[runtime.id + '.storage.used'][0].value, 360)
+    assert.equal(aggregateHistory.series[workload.id + '.storage.used'][0].value, 0)
+    assert.deepEqual(aggregateHistory.series[runtime.id + '.storage.capacity'], [])
 
     const summary = (await monitor.tree(user, true)).nodes.find((node) => node.id === nodeId)
     assert.equal(Date.parse(summary.sampleAt), Date.parse(sample.at))
@@ -137,6 +161,8 @@ export async function checkMonitoring(pool, user, otherUser) {
         temperature: { value: 48, unit: '°C' },
         storage: { value: 64, unit: '%' },
         network: { value: 2048, unit: 'B/s' },
+        upload: { value: 4096, unit: 'B/s' },
+        download: { value: 8192, unit: 'B/s' },
         system: { value: 3600, unit: 's' },
     })
     assert.ok(!(await monitor.tree(otherUser, true)).nodes.some((node) => node.id === nodeId))
@@ -235,6 +261,31 @@ export async function checkMonitoring(pool, user, otherUser) {
     assert.equal(historical.value, 10)
     assert.equal(historical.min, 5)
     assert.equal(historical.max, 15)
+
+    const engineReport = (offset, workloadControl) => ({
+        ...report(offset),
+        workloadControl,
+        metrics: sample.metrics.map((metric) =>
+            metric.key === runtime.id + '.present' ? { ...metric, value: 0 } : metric,
+        ),
+    })
+    await monitor.ingest(credential, engineReport(70, {}))
+    assert.equal(
+        (await monitor.tree(user)).nodes.find(({ id }) => id === nodeId).workloads.find(({ id }) => id === runtime.id)
+            .running,
+        false,
+    )
+    assert.equal((await monitor.workloadActions(user, nodeId, runtime.id)).available, true)
+    await assert.rejects(
+        () => monitor.requestWorkloadAction(user, nodeId, { target: runtime.id, operation: 'logs' }),
+        /unavailable/,
+    )
+    await monitor.requestWorkloadAction(user, nodeId, { target: runtime.id, operation: 'start' })
+    const { workloadCommand } = await monitor.ingest(credential, engineReport(80, {}))
+    assert.equal(workloadCommand.operation, 'start')
+    assert.equal(workloadCommand.target, runtime.id)
+    await monitor.ingest(credential, engineReport(90, { result: { id: workloadCommand.id, status: 'done' } }))
+    assert.equal((await monitor.workloadActions(user, nodeId, runtime.id)).job.status, 'done')
 
     await monitor.remove(user, nodeId, 'monitor_node')
     await assert.rejects(() => monitor.ingest('Bearer ' + token, sample), /Invalid node credential/)

@@ -1,3 +1,18 @@
+import {
+    notificationChannel,
+    notificationChannelInput,
+    notificationChannelPublishInput,
+    NotificationChannelsController,
+} from './monitor/notification-channels.controller.js'
+import { NotificationChannelsService } from './monitor/notification-channels.service.js'
+import { PrometheusAlertsController } from './monitor/prometheus-alerts.controller.js'
+import { PrometheusAlertsService } from './monitor/prometheus-alerts.service.js'
+import {
+    PrometheusController,
+    prometheusMetadataSchema,
+    prometheusQuerySchema,
+} from './monitor/prometheus.controller.js'
+import { RateLimitService } from './rate-limit/rate-limit.service.js'
 import { MetricsExportController } from './monitor/metrics-export.controller.js'
 import { Module } from '@nestjs/common'
 import { NestFactory } from '@nestjs/core'
@@ -61,6 +76,9 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         UserController,
         MonitorController,
         MetricsExportController,
+        PrometheusController,
+        PrometheusAlertsController,
+        NotificationChannelsController,
         ProfileImageController,
         PaymentController,
         StorageController,
@@ -74,6 +92,9 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         NativeAuthService,
         UserService,
         MonitorService,
+        RateLimitService,
+        PrometheusAlertsService,
+        NotificationChannelsService,
         ProfileImageService,
         PaymentService,
         StorageService,
@@ -137,6 +158,35 @@ const historyRangeParams = [
         description: 'Supply both absolute bounds together for a window of up to 30 days.',
     })),
 ]
+const prometheusMetadataResult = z.object({ values: z.array(z.string()) })
+const prometheusAlertInput = z.object({
+    name: z.string().min(1).max(80),
+    expression: z.string().min(1).max(2048),
+    comparison: z.enum(['above', 'below']),
+    threshold: z.number(),
+    durationSeconds: z.number().int().min(0).max(86_400),
+})
+const prometheusAlert = prometheusAlertInput.extend({
+    id: z.uuid(),
+    state: z.enum(['waiting', 'normal', 'pending', 'firing', 'no-data', 'error']),
+    value: z.number().nullable(),
+    checkedAt: z.number().nullable(),
+    since: z.number().nullable(),
+    lastFiredAt: z.number().nullable(),
+})
+const prometheusAlertParam = { ...nodeParam, description: 'Prometheus alert ID' }
+const notificationChannelState = z.object({
+    configured: z.boolean(),
+    enabled: z.boolean(),
+    excludedNodeIds: z.array(z.uuid()),
+    lastError: z.string().optional(),
+})
+const notificationChannelParam = {
+    name: 'channel',
+    in: 'path',
+    required: true,
+    schema: schema(notificationChannel, 'input'),
+}
 const operations: Record<
     string,
     {
@@ -163,6 +213,99 @@ const operations: Record<
     'delete /api/monitor/nodes/{id}/metrics-token': {
         ...monitorOperation('revokeMetricsToken', 'Revoke the metrics token for this node', ok),
         parameters: [nodeParam],
+    },
+    'get /api/monitor/prometheus/source': monitorOperation(
+        'getPrometheusSource',
+        'Check for an authorized deployment-managed Prometheus source',
+        z.object({ available: z.boolean() }),
+    ),
+    'post /api/monitor/prometheus/query': {
+        ...monitorOperation(
+            'queryPrometheusSource',
+            'Run a PromQL range query against the configured source',
+            z.object({ status: z.number().int(), body: z.string(), step: z.number().int() }),
+            prometheusQuerySchema,
+        ),
+        responses: {
+            200: response(z.object({ status: z.number().int(), body: z.string(), step: z.number().int() })),
+            400: problem,
+            401: problem,
+            404: problem,
+            429: problem,
+            502: problem,
+            504: problem,
+        },
+    },
+    'post /api/monitor/prometheus/metadata': {
+        ...monitorOperation(
+            'discoverPrometheusMetadata',
+            'Discover labels for the authorized Prometheus source',
+            prometheusMetadataResult,
+            prometheusMetadataSchema,
+        ),
+        responses: {
+            200: response(prometheusMetadataResult),
+            400: problem,
+            401: problem,
+            404: problem,
+            429: problem,
+            502: problem,
+            504: problem,
+        },
+    },
+    'get /api/monitor/notification-channels': monitorOperation(
+        'listNotificationChannels',
+        'List notification channels for this account',
+        z.record(notificationChannel, notificationChannelState),
+    ),
+    'put /api/monitor/notification-channels/{channel}': {
+        ...monitorOperation(
+            'saveNotificationChannel',
+            'Save a notification channel and its node selection',
+            notificationChannelState,
+            notificationChannelInput,
+        ),
+        parameters: [notificationChannelParam],
+    },
+    'post /api/monitor/notification-channels/{channel}/test': {
+        ...monitorOperation('testNotificationChannel', 'Send a test notification', ok),
+        parameters: [notificationChannelParam],
+        responses: { 200: response(ok), 400: problem, 401: problem, 429: problem, 503: problem },
+    },
+    'post /api/monitor/notification-channels/publish': {
+        ...monitorOperation(
+            'publishNotificationAlerts',
+            'Deliver host alerts to configured notification channels',
+            ok,
+            notificationChannelPublishInput,
+        ),
+        responses: { 200: response(ok), 400: problem, 401: problem, 429: problem },
+    },
+    'get /api/monitor/prometheus/alerts': monitorOperation(
+        'listPrometheusAlerts',
+        'List Prometheus alerts for this account',
+        z.array(prometheusAlert),
+    ),
+    'post /api/monitor/prometheus/alerts': monitorOperation(
+        'createPrometheusAlert',
+        'Create a Prometheus alert',
+        prometheusAlert,
+        prometheusAlertInput,
+        undefined,
+        201,
+    ),
+    'patch /api/monitor/prometheus/alerts/{id}': {
+        ...monitorOperation(
+            'updatePrometheusAlert',
+            'Update a Prometheus alert',
+            prometheusAlert,
+            prometheusAlertInput,
+        ),
+        parameters: [prometheusAlertParam],
+    },
+    'delete /api/monitor/prometheus/alerts/{id}': {
+        ...monitorOperation('deletePrometheusAlert', 'Delete a Prometheus alert', ok),
+        parameters: [prometheusAlertParam],
     },
     'get /api/monitor/metrics': {
         operationId: 'scrapeNodeMetrics',

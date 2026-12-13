@@ -171,3 +171,21 @@ real disposable workspaces to verify pane creation and independent cleanup.
 
 Use [Copier generation and updates](docs/TEMPLATE_UPDATES.md) to create new
 products with a recorded upstream revision and reviewable future upgrades.
+
+### Prometheus in the web workspace
+
+Open **Prometheus** in your NodeStats workspace to query a browser-reachable source. The public **Prometheus showcase** on the home page replays generated checkout metrics captured from a real Prometheus server.
+
+For a private Prometheus instance reachable from the NodeStats backend, set these values in the deployment environment and restart the backend.
+
+- `NODESTATS_PROMETHEUS_URL` is the server base URL, including any proxy prefix and excluding `/api/v1/query_range`.
+- `NODESTATS_PROMETHEUS_USER_ID` is the NodeStats account ID allowed to query this server. Find it as `user.id` in the signed-in session response at `/api/auth/get-session`.
+- `NODESTATS_PROMETHEUS_TOKEN` is an optional bearer token for the source.
+
+The authorized account can select **Configured Prometheus**. The account can query the metrics available to that connection, so point it at the Prometheus source intended for that account.
+
+In **Explore**, run a query or use the metric and label picker, then choose **Save as panel**. **Dashboards** includes a checkout template with four panels and a common time range. Host and Service selections update panels whose PromQL uses the matching dashboard variables. Dashboard definitions and host links are saved in the current browser or desktop profile.
+
+Link a Prometheus `instance` to a NodeStats host in **NodeStats events**. NodeStats keeps up to 30 days of events observed on that device, with a maximum of 200 per host. The chart and event list show available observations for the selected time range.
+
+Create a threshold rule in **Alerts** with an instant PromQL expression that returns one number. For multiple series, aggregate the expression first. Managed sources evaluate on the NodeStats server and retain their status while the browser is closed. The desktop app can also evaluate rules against a direct server URL and show an OS notification when a rule fires, while the app process is running. Browser-only direct connections need a configured source for background evaluation.

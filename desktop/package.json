@@ -8,6 +8,9 @@
         "package": "electron-builder --config electron-builder.config.cjs --dir --publish never",
         "make": "electron-builder --config electron-builder.config.cjs --publish never"
     },
+    "dependencies": {
+        "nodemailer": "10.1.4"
+    },
     "devDependencies": {
         "electron": "44.9.1",
         "electron-builder": "26.15.3"

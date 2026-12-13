@@ -5,13 +5,11 @@ import { fmt, online, type NodeInfo } from './data'
 export default function Fleet({
     nodes,
     select,
-    availability,
-    inbox = [],
+    inbox,
     loading,
 }: {
     inbox?: Incident[]
     loading: boolean
-    availability: (id: string) => void
     nodes: NodeInfo[]
     select: (id: string) => void
 }) {
@@ -20,7 +18,7 @@ export default function Fleet({
     const [state, setState] = useState('')
     const [page, setPage] = useState(0)
     const activeCounts = new Map<string, number>()
-    for (const incident of inbox)
+    for (const incident of inbox ?? [])
         if (incident.status === 'firing') activeCounts.set(incident.id, (activeCounts.get(incident.id) ?? 0) + 1)
     const search = query.trim().toLowerCase()
     const matching = nodes
@@ -86,9 +84,8 @@ export default function Fleet({
                                 'Memory',
                                 'Temperature',
                                 'Workloads',
-                                'Firing alerts',
+                                ...(inbox ? ['Firing alerts'] : []),
                                 'Last sample',
-                                'Availability',
                             ].map((h) => (
                                 <th key={h} className='p-2'>
                                     {h}
@@ -112,13 +109,8 @@ export default function Fleet({
                                     {fmt(fresh ? n.readings?.temperature?.value : null, n.readings?.temperature?.unit)}
                                 </td>
                                 <td>{n.workloads?.length ?? '—'}</td>
-                                <td>{activeCounts.get(n.id) ?? 0}</td>
+                                {inbox && <td>{activeCounts.get(n.id) ?? 0}</td>}
                                 <td>{n.sampleAt ? new Date(n.sampleAt).toLocaleString() : '—'}</td>
-                                <td>
-                                    <button className='text-primary' onClick={() => availability(n.id)}>
-                                        View history
-                                    </button>
-                                </td>
                             </tr>
                         ))}
                     </tbody>

@@ -82,6 +82,9 @@ pub struct Sample {
     #[serde(with = "time::serde::rfc3339")]
     pub at: OffsetDateTime,
     pub metrics: Vec<Metric>,
+    #[cfg(target_os = "macos")]
+    #[serde(skip)]
+    pub(crate) metal_fps: Option<crate::macos::MetalFrameRate>,
 }
 
 /// A stable ASCII key for hardware paths, including Windows volume mount points.
@@ -101,6 +104,7 @@ pub struct Collector {
     last: Instant,
     last_slow_refresh: Instant,
     extended: crate::platform::Extras,
+    smart: Option<crate::smart::Smart>,
     discovery: Option<crate::workloads::Discovery>,
     interval: Duration,
     workload: bool,
@@ -134,6 +138,7 @@ impl Collector {
             last: now,
             last_slow_refresh: now.checked_sub(Duration::from_secs(1)).unwrap_or(now),
             extended: crate::platform::Extras::new(interactive, desktop, interval, !workload),
+            smart: (desktop && !workload).then(crate::smart::Smart::new),
             discovery,
             interval,
             workload,
@@ -423,6 +428,9 @@ impl Collector {
                 m.push(Metric::missing(key, label, group, unit, "host", reason));
             }
         }
+        if let Some(smart) = &self.smart {
+            m.extend(smart.readings());
+        }
         let mut keys = std::collections::HashSet::new();
         m.retain(|v| keys.insert(v.key.clone()));
         if let Some(discovery) = &self.discovery {
@@ -443,6 +451,8 @@ impl Collector {
         Sample {
             at: OffsetDateTime::now_utc(),
             metrics: m,
+            #[cfg(target_os = "macos")]
+            metal_fps: extended.metal_fps,
         }
     }
 }

@@ -27,15 +27,24 @@ function subscribe(channel, listener) {
 
 contextBridge.exposeInMainWorld('nodeStatsDesktop', {
     platform: process.platform,
+    isTaskWindow: process.argv.includes('--nodestats-task-window'),
     updateStatus: () => ipcRenderer.invoke('desktop:update-status'),
     copyWorkspaceLink: (url) => ipcRenderer.invoke('desktop:copy-workspace-link', url),
     saveMetricsExport: (name, text) => ipcRenderer.invoke('desktop:save-metrics-export', name, text),
+    queryPrometheus: (url) => ipcRenderer.invoke('desktop:query-prometheus', url),
+    prometheusAlerts: (request) => ipcRenderer.invoke('desktop:prometheus-alerts', request),
     downloadUpdate: () => ipcRenderer.invoke('desktop:download-update'),
     installUpdate: () => ipcRenderer.invoke('desktop:install-update'),
     onUpdateStatus: (listener) => subscribe('desktop:update-status', listener),
     updateTray: (state) => ipcRenderer.invoke('desktop:tray', state),
     setShortcut: (enabled) => ipcRenderer.invoke('desktop:shortcut', enabled),
     notifyAlerts: (account, alerts) => ipcRenderer.invoke('desktop:notify-alerts', account, alerts),
+    notificationChannels: (account) => ipcRenderer.invoke('desktop:notification-channels', account),
+    onNotificationChannelStatus: (listener) => subscribe('desktop:notification-channel-status', listener),
+    saveNotificationChannel: (account, channel, input) =>
+        ipcRenderer.invoke('desktop:save-notification-channel', account, channel, input),
+    testNotificationChannel: (account, channel) =>
+        ipcRenderer.invoke('desktop:test-notification-channel', account, channel),
     testNotification: () => ipcRenderer.invoke('desktop:test-notification'),
     onNotificationFailure: (listener) => subscribe('desktop:notification-failed', listener),
     syncCollector: (account, enabled, taskManagement, workloadManagement) =>
@@ -43,8 +52,13 @@ contextBridge.exposeInMainWorld('nodeStatsDesktop', {
     setLocalCollection: (enabled) => ipcRenderer.invoke('desktop:local-collection', enabled),
     setLocalRefreshInterval: (intervalMs) => ipcRenderer.invoke('desktop:local-refresh-interval', intervalMs),
     onLocalRefreshInterval: (listener) => subscribe('desktop:local-refresh-interval', listener),
+    workspaceVisible: () => ipcRenderer.invoke('desktop:workspace-visible'),
+    onWorkspaceVisible: (listener) => subscribe('desktop:workspace-visible', listener),
     localSnapshot: () => ipcRenderer.invoke('desktop:local-snapshot'),
     localSeries: (start, end, keys, relative) => ipcRenderer.invoke('desktop:local-series', start, end, keys, relative),
+    setLocalWorkloadManagement: (enabled) => ipcRenderer.invoke('desktop:local-workload-management', enabled),
+    localWorkloadActions: (target, operation) =>
+        ipcRenderer.invoke('desktop:local-workload-actions', target, operation),
     localTasks: () => ipcRenderer.invoke('desktop:local-tasks'),
     forceQuitLocalTask: (pid, started) => ipcRenderer.invoke('desktop:local-force-quit', pid, started),
     openTaskManager: (target) => ipcRenderer.invoke('desktop:open-task-manager', target),

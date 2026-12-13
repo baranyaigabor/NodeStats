@@ -43,6 +43,20 @@
       "when": 1796075451813,
       "tag": "0005_node_metrics_read_token",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797036514047,
+      "tag": "0006_prometheus_alerts",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797038089900,
+      "tag": "0007_notification_channels",
+      "breakpoints": true
     }
   ]
 }

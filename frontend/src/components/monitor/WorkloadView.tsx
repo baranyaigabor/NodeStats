@@ -8,9 +8,11 @@ import Timeline, { type Batch } from './Timeline'
 import { workloadGroups } from './WorkloadTree'
 import { dockerService } from './docker-service'
 import { isMovingRange } from './timeRange'
+import { workloadStorageUsage } from './storage-data'
 import WorkloadControls from './WorkloadControls'
 import dynamic from 'next/dynamic'
 const WorkloadCharts = dynamic(() => import('./WorkloadCharts'))
+const StorageView = dynamic(() => import('./StorageView'))
 import {
     canManageWorkload,
     collectWorkloadLeaves,
@@ -30,14 +32,50 @@ const resources = [
     { group: 'memory', label: 'Memory', unit: 'B' },
 ] as const
 
+function storageDetails(item: WorkloadTarget) {
+    switch (item.level) {
+        case 'Docker runtime':
+            return { capacity: true, description: 'Docker backing storage. Shared volumes may contain other files.' }
+        case 'Kubernetes cluster':
+            return { capacity: true, description: 'Pod ephemeral usage and allocatable storage on the node.' }
+        case 'Docker Compose project':
+        case 'Docker service':
+            return {
+                capacity: false,
+                description: 'Total container writable layers, excluding images, logs and volumes.',
+            }
+        case 'Kubernetes namespace':
+        case 'Kubernetes service':
+            return { capacity: false, description: 'Ephemeral storage used by the pods in this view.' }
+        case 'Kubernetes container':
+            return { capacity: false, description: 'Container writable layer and logs.' }
+    }
+    if (item.deployment) return { capacity: false, description: 'Ephemeral storage used by deployment pods.' }
+    if (!item.level) {
+        if (item.kind === 'docker')
+            return { capacity: false, description: 'Container writable layer, excluding images, logs and volumes.' }
+        if (item.kind === 'kubernetes')
+            return {
+                capacity: false,
+                description: 'Pod ephemeral storage, including logs and local ephemeral volumes.',
+            }
+    }
+    return { capacity: false, description: 'Storage usage reported by the collector for this workload.' }
+}
+
 export default function WorkloadView({
+    active = true,
     node,
     item,
     local,
     metrics,
     current,
     openWorkload,
+    showStorage = false,
+    openNodeStorage,
     managementHostId,
+    signedIn,
+    workloadActionsEnabled,
     refreshIntervalMs,
     liveSample,
     onObservedJob,
@@ -47,13 +85,18 @@ export default function WorkloadView({
     onZoom,
     onZoomOut,
 }: {
+    active?: boolean
     node: NodeInfo
     item: WorkloadTarget
     local: boolean
     metrics: Reading[]
     current: boolean
     openWorkload: (item: WorkloadTarget) => void
+    showStorage?: boolean
+    openNodeStorage?: () => void
     managementHostId?: string
+    signedIn: boolean
+    workloadActionsEnabled: boolean
     refreshIntervalMs?: number
     liveSample?: Sample | null
     onObservedJob?: (job: NonNullable<WorkloadActions['job']>, name: string) => void
@@ -64,7 +107,7 @@ export default function WorkloadView({
     onZoomOut?: () => void
 }) {
     const [scope, setScope] = useState<(typeof scopes)[number]['key']>('allocated')
-    const [resource, setResource] = useState<(typeof resources)[number]['group']>('cpu')
+    const [resource, setResource] = useState<(typeof resources)[number]['group'] | 'storage'>('cpu')
     const [history, setHistory] = useState<Batch | null>(null)
     const aggregate = isWorkloadSummary(item)
     const byKey = new Map(metrics.map((metric) => [metric.key, metric]))
@@ -78,13 +121,15 @@ export default function WorkloadView({
                   ? 'Available'
                   : 'Running'
               : 'Stopped'
+    const available = status === 'Available' || status === 'Running'
+    const storage = storageDetails(item)
+
     const groupName = workloadGroups.find(({ kind }) => kind === item.kind)?.name
     const service = !aggregate ? dockerService(item) : undefined
     const readings = resources.map(({ group, label, unit }) => {
         const key = item.id + '.' + group + (aggregate ? '.used' : '.' + scope)
         const reading = byKey.get(key)
         const used = byKey.get(item.id + '.' + group + '.used')?.value
-        const live = status === 'Available' || status === 'Running'
         const activeMembers = legacy?.filter(({ id }) => byKey.get(id + '.present')?.value === 1)
         const legacyTotal = activeMembers?.reduce<number | null>((total, member) => {
             const value = byKey.get(member.id + '.' + group + '.used')?.value
@@ -107,17 +152,16 @@ export default function WorkloadView({
                     : scope === 'host'
                       ? label + ' share of host'
                       : label + ' utilization',
-                value: live ? (reading?.value ?? legacyTotal ?? null) : null,
+                value: available ? (reading?.value ?? legacyTotal ?? null) : null,
                 reason: reading?.reason,
             },
-            used: live ? used : null,
+            used: available ? used : null,
             total,
             label,
             unit,
         }
     })
     const moving = isMovingRange(range)
-    const plotted = readings.find(({ reading }) => reading.group === resource)!.reading
     const hierarchy = workloadHierarchy(node.workloads ?? [])
     const branch = findWorkloadBranch(hierarchy, item.id)
     const directChildren = (branch?.children ?? []).map((child) => ({
@@ -132,6 +176,20 @@ export default function WorkloadView({
               item: leaf.item,
           }))
         : []
+    // Container writable layers can be summed for Docker. Kubernetes rollups
+    // use pod totals so pod volumes and container layers are never counted twice.
+    const storageMembers =
+        item.kind === 'docker'
+            ? leafChildren.map(({ item }) => item)
+            : directChildren.map(({ item }) => item).filter(({ level, deployment }) => !level && !deployment)
+    const usage = workloadStorageUsage(byKey, item, storageMembers)
+    const capacityReading = byKey.get(item.id + '.storage.capacity')
+    const storageCapacity = current ? (capacityReading ? capacityReading.value : item.storageCapacityBytes) : undefined
+    const storageReading: Reading = { ...usage, value: current ? usage.value : null }
+    const chartReadings: Reading[] = [...readings.map(({ reading }) => reading), storageReading]
+    const plotted = chartReadings.find(({ group }) => group === resource) ?? chartReadings[0]
+    const storageValue = moving || legacy ? storageReading.value : history?.series[storageReading.key]?.at(-1)?.value
+    const showStorageCapacity = storage.capacity && (moving || legacy) && storageCapacity != null
     return (
         <>
             <div className='crumb'>
@@ -149,112 +207,175 @@ export default function WorkloadView({
             </div>
             <div className='node-heading'>
                 <h1 className='min-w-0 break-words'>{item.name}</h1>
-                <span className={'live-state' + (status === 'Running' ? ' online' : '')}>{status}</span>
+                <span className='live-state workload-availability'>
+                    <span className={'status-dot ' + (available ? 'online' : 'offline')} aria-hidden='true' />
+                    {available ? status : 'Unavailable'}
+                </span>
             </div>
             {canManageWorkload(item) && (
                 <WorkloadControls
                     hostId={managementHostId}
+                    signedIn={signedIn}
+                    actionsEnabled={workloadActionsEnabled}
+                    local={local}
                     item={item}
-                    running={status === 'Unavailable' ? item.running : status === 'Running'}
+                    running={detected ? detected.value === 1 : item.running}
                     refreshIntervalMs={refreshIntervalMs}
                     onObservedJob={onObservedJob}
                     quickAction={quickAction}
                 />
             )}
-            <section className='mb-4 grid gap-3' aria-label='Workload resource usage'>
-                {aggregate ? (
-                    <p className='text-sm text-muted-foreground'>
-                        {item.kind === 'docker'
-                            ? 'Total usage across reported containers in this view.'
-                            : 'Total usage across reported pods in this view. Pods can belong to more than one Service.'}
-                    </p>
-                ) : (
-                    <div className='flex flex-wrap items-center gap-2.5'>
-                        <span className='text-sm text-muted-foreground'>Compare against</span>
-                        <div
-                            role='group'
-                            aria-label='Compare usage against'
-                            className='inline-flex max-w-full gap-0.5 rounded-[6px] border border-border bg-secondary p-1'
-                        >
-                            {scopes.map(({ key, label, dot }) => (
-                                <button
-                                    key={key}
-                                    type='button'
-                                    aria-pressed={scope === key}
-                                    className='inline-flex min-h-8 items-center gap-2 rounded-[4px] px-3 text-left text-sm leading-tight font-medium text-muted-foreground hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:ring-1 aria-pressed:ring-border'
-                                    onClick={() => setScope(key)}
-                                >
-                                    <span aria-hidden='true' className={`size-2 shrink-0 rounded-full ${dot}`} />
-                                    {label}
-                                </button>
-                            ))}
-                        </div>
-                    </div>
-                )}
-                <div className='grid grid-cols-2 gap-2'>
-                    {readings.map(({ reading, label, used, total, unit }) => {
-                        const stats = moving || legacy ? reading.value : history?.series[reading.key]?.at(-1)?.value
-                        return (
-                            <button
-                                key={label}
-                                type='button'
-                                aria-pressed={resource === reading.group}
-                                className='grid gap-1 rounded-lg border border-border p-3 text-left hover:bg-accent aria-pressed:border-primary'
-                                onClick={() => setResource(reading.group)}
-                            >
-                                <span className='flex items-center gap-2 text-sm'>
-                                    <MetricIcon group={reading.group} compact /> {label}
-                                </span>
-                                <strong>{fmt(stats, reading.unit)}</strong>
-                                <span className='text-xs text-muted-foreground'>
-                                    {aggregate
-                                        ? moving || legacy
-                                            ? 'Current usage'
-                                            : 'Last reading in selected range'
-                                        : !moving
-                                          ? 'Last reading in selected range'
-                                          : total == null && scope === 'allocated'
-                                            ? `${fmt(used, unit)} used · allocation unavailable`
-                                            : `${fmt(used, unit)} used / ${fmt(total, unit)} capacity`}
-                                </span>
-                            </button>
-                        )
-                    })}
-                </div>
-            </section>
-            {legacy ? (
-                <p className='text-sm text-muted-foreground'>Update the agent to record history for this view.</p>
-            ) : (
-                <Timeline
+            {showStorage ? (
+                <StorageView
+                    active={active}
                     nodeId={node.id}
                     local={local}
-                    metric={plotted}
-                    metrics={readings.map(({ reading }) => reading)}
-                    refreshIntervalMs={refreshIntervalMs}
+                    metrics={metrics}
                     liveSample={liveSample}
+                    current={available}
+                    workload={item}
+                    members={directChildren}
+                    storageMembers={storageMembers}
+                    onSelectMember={openWorkload}
+                    onSelectHost={openNodeStorage}
+                    refreshIntervalMs={refreshIntervalMs}
                     range={range}
                     onRangeChange={onRangeChange}
                     onZoom={onZoom}
                     onZoomOut={onZoomOut}
-                    onSeries={setHistory}
-                    onMetricChange={() => undefined}
                 />
-            )}
-            {directChildren.length > 0 && (
-                <WorkloadCharts
-                    openWorkload={openWorkload}
-                    key={`${node.id}:${item.id}`}
-                    nodeId={node.id}
-                    enclosingId={item.id}
-                    enclosingName={item.name}
-                    local={local}
-                    directChildren={directChildren}
-                    leafChildren={leafChildren}
-                    refreshIntervalMs={refreshIntervalMs}
-                    liveSample={liveSample}
-                    range={range}
-                    onZoom={onZoom}
-                />
+            ) : (
+                <>
+                    <section className='mb-4 grid gap-3' aria-label='Workload resource usage'>
+                        {aggregate ? (
+                            <p className='text-sm text-muted-foreground'>
+                                {item.kind === 'docker'
+                                    ? 'Total usage across reported containers in this view.'
+                                    : 'Total usage across reported pods in this view. Pods can belong to more than one Service.'}
+                            </p>
+                        ) : (
+                            <div className='flex flex-wrap items-center gap-2.5'>
+                                <span className='text-sm text-muted-foreground'>Compare against</span>
+                                <div
+                                    role='group'
+                                    aria-label='Compare usage against'
+                                    className='inline-flex max-w-full gap-0.5 rounded-[6px] border border-border bg-secondary p-1'
+                                >
+                                    {scopes.map(({ key, label, dot }) => (
+                                        <button
+                                            key={key}
+                                            type='button'
+                                            aria-pressed={scope === key}
+                                            className='inline-flex min-h-8 items-center gap-2 rounded-[4px] px-3 text-left text-sm leading-tight font-medium text-muted-foreground hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:ring-1 aria-pressed:ring-border'
+                                            onClick={() => setScope(key)}
+                                        >
+                                            <span
+                                                aria-hidden='true'
+                                                className={`size-2 shrink-0 rounded-full ${dot}`}
+                                            />
+                                            {label}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+                        <div className='grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-2'>
+                            {readings.map(({ reading, label, used, total, unit }) => {
+                                const stats =
+                                    moving || legacy ? reading.value : history?.series[reading.key]?.at(-1)?.value
+                                return (
+                                    <button
+                                        key={label}
+                                        type='button'
+                                        aria-pressed={plotted.group === reading.group}
+                                        className='grid gap-1 rounded-lg border border-border p-3 text-left hover:bg-accent aria-pressed:border-primary'
+                                        onClick={() => setResource(reading.group)}
+                                    >
+                                        <span className='flex items-center gap-2 text-sm'>
+                                            <MetricIcon group={reading.group} compact /> {label}
+                                        </span>
+                                        <strong>{fmt(stats, reading.unit)}</strong>
+                                        <span className='text-xs text-muted-foreground'>
+                                            {aggregate
+                                                ? moving || legacy
+                                                    ? 'Current usage'
+                                                    : 'Last reading in selected range'
+                                                : !moving
+                                                  ? 'Last reading in selected range'
+                                                  : total == null && scope === 'allocated'
+                                                    ? `${fmt(used, unit)} used · allocation unavailable`
+                                                    : `${fmt(used, unit)} used / ${fmt(total, unit)} capacity`}
+                                        </span>
+                                    </button>
+                                )
+                            })}
+                            <button
+                                type='button'
+                                aria-pressed={plotted.group === 'storage'}
+                                className='grid gap-1 rounded-lg border border-border p-3 text-left hover:bg-accent aria-pressed:border-primary'
+                                title={storage.description}
+                                onClick={() => setResource('storage')}
+                            >
+                                <span className='flex items-center gap-2 text-sm'>
+                                    <MetricIcon group='storage' compact /> Storage
+                                </span>
+                                <strong>
+                                    {fmt(storageValue, 'B')}
+                                    {showStorageCapacity && ` / ${fmt(storageCapacity, 'B')}`}
+                                </strong>
+                                <span className='text-xs text-muted-foreground'>
+                                    {!moving && !legacy
+                                        ? 'Last reading in selected range'
+                                        : !current
+                                          ? 'Waiting for a fresh sample'
+                                          : (storageReading.reason ??
+                                            (showStorageCapacity ? 'Current usage / capacity' : 'Current usage'))}
+                                </span>
+                            </button>
+                        </div>
+                    </section>
+                    {legacy ? (
+                        <p className='text-sm text-muted-foreground'>
+                            Update the agent to record history for this view.
+                        </p>
+                    ) : (
+                        <Timeline
+                            active={active}
+                            nodeId={node.id}
+                            local={local}
+                            metric={plotted}
+                            metrics={chartReadings}
+                            seriesReadings={chartReadings}
+                            refreshIntervalMs={refreshIntervalMs}
+                            liveSample={liveSample}
+                            range={range}
+                            onRangeChange={onRangeChange}
+                            onZoom={onZoom}
+                            onZoomOut={onZoomOut}
+                            onSeries={setHistory}
+                            onMetricChange={() => undefined}
+                        />
+                    )}
+                    {directChildren.length > 0 && (
+                        <WorkloadCharts
+                            active={active}
+                            openWorkload={openWorkload}
+                            key={`${node.id}:${item.id}`}
+                            nodeId={node.id}
+                            enclosingId={item.id}
+                            enclosingName={item.name}
+                            local={local}
+                            directChildren={directChildren}
+                            leafChildren={leafChildren}
+                            refreshIntervalMs={refreshIntervalMs}
+                            liveSample={liveSample}
+                            range={range}
+                            onRangeChange={onRangeChange}
+                            onZoom={onZoom}
+                            onZoomOut={onZoomOut}
+                        />
+                    )}
+                </>
             )}
         </>
     )

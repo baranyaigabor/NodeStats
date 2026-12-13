@@ -191,7 +191,7 @@ test('readPanelNodes deduplicates nodes, excludes all local matches, and priorit
         pinnedNode: '',
         favoriteIds: new Set(),
         groups: ['cpu', 'gpu', 'memory'],
-        overload: false,
+        alerts: {},
         signal: controller.signal,
         local: {
             pairedId: 'active-mac',
@@ -209,7 +209,7 @@ test('readPanelNodes deduplicates nodes, excludes all local matches, and priorit
         pinnedNode: 'linux-prod',
         favoriteIds: new Set(['old-mac-2']),
         groups: ['cpu', 'gpu', 'memory'],
-        overload: false,
+        alerts: {},
         signal: controller.signal,
         local: {
             pairedId: 'active-mac',
@@ -228,7 +228,7 @@ test('readPanelNodes deduplicates nodes, excludes all local matches, and priorit
         pinnedNode: '',
         favoriteIds: new Set(),
         groups: ['cpu', 'gpu', 'memory'],
-        overload: false,
+        alerts: {},
         signal: controller.signal,
     })
     assert.deepEqual(

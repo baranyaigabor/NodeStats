@@ -42,7 +42,8 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { fmt, monitor, type NodeInfo } from './data'
+import { fmt, monitor, online, type NodeInfo, type Sample } from './data'
+import TaskManagerHostMetrics from './TaskManagerHostMetrics'
 
 const jobMessages: Record<NonNullable<MonitorTasks['job']>['status'], string> = {
     queued: 'Waiting for the node',
@@ -54,7 +55,7 @@ const jobMessages: Record<NonNullable<MonitorTasks['job']>['status'], string> = 
     failed: 'The host could not force quit this process',
 }
 
-type SortKey = 'name' | 'status' | 'user' | 'pid' | 'cpu' | 'memory' | 'disk' | 'runTime'
+type SortKey = 'name' | 'status' | 'user' | 'pid' | 'cpu' | 'memory' | 'gpu' | 'network' | 'disk' | 'runTime'
 type FilterCategory = 'all' | 'active' | 'apps' | 'memory' | 'io'
 
 const badgeTones = [
@@ -105,6 +106,47 @@ function processKey(item: Pick<MonitorTaskProcess, 'pid' | 'started'>) {
     return `${item.pid}:${item.started}`
 }
 
+function addReadings(read: number | undefined, written: number | undefined) {
+    return read == null && written == null ? undefined : (read ?? 0) + (written ?? 0)
+}
+
+function compareReadings(a: number | undefined, b: number | undefined, direction: number) {
+    if (a == null) return b == null ? 0 : 1
+    if (b == null) return -1
+    return (a - b) * direction
+}
+
+function ProcessTransfer({
+    received,
+    sent,
+    unit,
+    labels,
+}: {
+    received?: number
+    sent?: number
+    unit: 'B' | 'B/s'
+    labels: readonly [string, string]
+}) {
+    if (received == null && sent == null) {
+        return (
+            <span className='text-muted-foreground' title='Unavailable' aria-label='Unavailable'>
+                —
+            </span>
+        )
+    }
+
+    return (
+        <div className='flex items-center gap-1.5'>
+            <span className='text-cyan-300' title={labels[0]}>
+                ↓{fmt(received, unit)}
+            </span>
+            <span className='text-amber-300' title={labels[1]}>
+                ↑{fmt(sent, unit)}
+            </span>
+        </div>
+    )
+}
+
 export default function NodeTasks({
     node,
     local,
@@ -114,7 +156,8 @@ export default function NodeTasks({
     local: boolean
     standalone?: boolean
 }) {
-    const endpoint = '/nodes/' + node.id + '/tasks'
+    const nodeEndpoint = '/nodes/' + encodeURIComponent(node.id)
+    const endpoint = nodeEndpoint + '/tasks'
     const platform = local ? desktopPlatform() : undefined
     const [snapshot, setSnapshot] = useState<MonitorTasks>()
     const [filter, setFilter] = useState('')
@@ -129,34 +172,29 @@ export default function NodeTasks({
     const [actionError, setActionError] = useState('')
     const [target, setTarget] = useState<(MonitorTaskTarget & { name: string }) | null>(null)
     const [sending, setSending] = useState(false)
+    const [hostSample, setHostSample] = useState<{ nodeId: string; sample: Sample }>()
     const job = snapshot?.job
     const busy = sending || job?.status === 'queued' || job?.status === 'sent'
 
     const effectiveRefreshMs = TASK_MANAGER_REFRESH_MS
+    const windows = node.platform === 'windows'
+    const ioLabel = windows ? 'Process I/O' : 'Disk I/O'
+    const ioTitle = windows ? 'Combined file, network, and device I/O' : 'Disk bytes transferred since the last sample'
+    const ioLabels = ['Read', 'Write'] as const
+    const networkLabels = ['Received per second', 'Sent per second'] as const
 
     const fetchTasks = useCallback(
         async (signal?: AbortSignal) => {
-            const next = local
-                ? await platform!.localTasks()
-                : await monitor<MonitorTasks>(endpoint, 'GET', undefined, signal)
-            if (!signal?.aborted) {
-                setSnapshot(next)
-                setError('')
-            }
-        },
-        [endpoint, local, platform],
-    )
-
-    useEffect(() => {
-        if (paused) return
-        const controller = new AbortController()
-        let timer: ReturnType<typeof setTimeout>
-        async function refresh() {
-            const started = Date.now()
             try {
-                await fetchTasks(controller.signal)
+                const next = local
+                    ? await platform!.localTasks()
+                    : await monitor<MonitorTasks>(endpoint, 'GET', undefined, signal)
+                if (!signal?.aborted) {
+                    setSnapshot(next)
+                    setError('')
+                }
             } catch (e) {
-                if (!controller.signal.aborted)
+                if (!signal?.aborted)
                     setError(
                         local
                             ? 'Could not load local processes.'
@@ -164,32 +202,60 @@ export default function NodeTasks({
                               ? e.message
                               : 'Could not load processes.',
                     )
-            } finally {
-                if (!controller.signal.aborted) {
-                    timer = setTimeout(refresh, Math.max(0, effectiveRefreshMs - (Date.now() - started)))
-                }
             }
+        },
+        [endpoint, local, platform],
+    )
+
+    const fetchHostMetrics = useCallback(
+        async (signal?: AbortSignal) => {
+            try {
+                const sample = local
+                    ? await platform!
+                          .localSnapshot()
+                          .then((snapshot) => (snapshot.status === 'collecting' ? snapshot.sample : undefined))
+                    : await monitor<Sample>(nodeEndpoint + '/live', 'GET', undefined, signal)
+                if (!signal?.aborted)
+                    setHostSample(
+                        sample && online(sample.at, sample.refreshIntervalMs ?? node.refreshIntervalMs)
+                            ? { nodeId: node.id, sample }
+                            : undefined,
+                    )
+            } catch {
+                if (!signal?.aborted) setHostSample(undefined)
+            }
+        },
+        [local, node.id, node.refreshIntervalMs, nodeEndpoint, platform],
+    )
+
+    useEffect(() => {
+        if (paused) return
+        const controller = new AbortController()
+        function poll(fetchLatest: (signal: AbortSignal) => Promise<void>) {
+            let timer: ReturnType<typeof setTimeout>
+            async function refresh() {
+                const started = Date.now()
+                await fetchLatest(controller.signal)
+                if (!controller.signal.aborted)
+                    timer = setTimeout(refresh, Math.max(0, effectiveRefreshMs - (Date.now() - started)))
+            }
+            void refresh()
+            return () => clearTimeout(timer)
         }
-        void refresh()
+        const stopTasks = poll(fetchTasks)
+        const stopHostMetrics = poll(fetchHostMetrics)
         return () => {
             controller.abort()
-            clearTimeout(timer)
+            stopTasks()
+            stopHostMetrics()
         }
-    }, [effectiveRefreshMs, fetchTasks, local, paused])
+    }, [effectiveRefreshMs, fetchTasks, fetchHostMetrics, paused])
 
     async function manualRefresh() {
         if (refreshing) return
         setRefreshing(true)
         try {
-            await fetchTasks()
-        } catch (e) {
-            setError(
-                local
-                    ? 'Could not load local processes.'
-                    : e instanceof Error
-                      ? e.message
-                      : 'Could not load processes.',
-            )
+            await Promise.all([fetchTasks(), fetchHostMetrics()])
         } finally {
             setRefreshing(false)
         }
@@ -240,8 +306,8 @@ export default function NodeTasks({
         let totalMem = 0
         let totalMemPct = 0
         let hasMemPct = false
-        let diskRead = 0
-        let diskWritten = 0
+        let diskRead: number | undefined
+        let diskWritten: number | undefined
         let running = 0
         let sleeping = 0
         let apps = 0
@@ -255,8 +321,8 @@ export default function NodeTasks({
                 totalMemPct += item.memoryPercent
                 hasMemPct = true
             }
-            diskRead += item.diskRead ?? 0
-            diskWritten += item.diskWritten ?? 0
+            if (item.diskRead != null) diskRead = (diskRead ?? 0) + item.diskRead
+            if (item.diskWritten != null) diskWritten = (diskWritten ?? 0) + item.diskWritten
             if (item.status === 'Running') running++
             else if (item.status === 'Sleeping' || item.status === 'Idle') sleeping++
             if (item.appName || item.canQuit) apps++
@@ -321,9 +387,24 @@ export default function NodeTasks({
                 case 'memory':
                     cmp = a.memory - b.memory
                     break
+                case 'gpu':
+                    return compareReadings(a.gpuPercent, b.gpuPercent, factor) || a.pid - b.pid
+                case 'network':
+                    return (
+                        compareReadings(
+                            addReadings(a.networkReceivedPerSec, a.networkSentPerSec),
+                            addReadings(b.networkReceivedPerSec, b.networkSentPerSec),
+                            factor,
+                        ) || a.pid - b.pid
+                    )
                 case 'disk':
-                    cmp = (a.diskRead ?? 0) + (a.diskWritten ?? 0) - ((b.diskRead ?? 0) + (b.diskWritten ?? 0))
-                    break
+                    return (
+                        compareReadings(
+                            addReadings(a.diskRead, a.diskWritten),
+                            addReadings(b.diskRead, b.diskWritten),
+                            factor,
+                        ) || a.pid - b.pid
+                    )
                 case 'runTime':
                     cmp = (a.runTime ?? 0) - (b.runTime ?? 0)
                     break
@@ -363,7 +444,7 @@ export default function NodeTasks({
         },
         {
             id: 'io',
-            label: 'Disk I/O',
+            label: ioLabel,
             tone: 'data-[active=true]:border-emerald-400/60 data-[active=true]:bg-emerald-500/15 data-[active=true]:text-emerald-200',
         },
     ]
@@ -445,9 +526,9 @@ export default function NodeTasks({
                 </div>
             </header>
 
-            {snapshot?.available && (
-                <>
-                    <div className='grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4'>
+            <div className='grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3'>
+                {snapshot?.available && (
+                    <>
                         <div className='rounded-xl border border-violet-500/25 bg-gradient-to-br from-violet-500/12 via-[#1a1b20] to-[#17181c] p-3'>
                             <div className='flex items-center justify-between text-xs text-violet-200/85'>
                                 <span className='inline-flex items-center gap-1.5 font-medium'>
@@ -537,7 +618,7 @@ export default function NodeTasks({
                             <div className='flex items-center justify-between text-xs text-emerald-200'>
                                 <span className='inline-flex items-center gap-1.5 font-medium'>
                                     <LuHardDrive className='size-3.5 text-emerald-400' aria-hidden='true' />
-                                    Disk I/O
+                                    {ioLabel}
                                 </span>
                                 <span className='font-mono text-[11px] text-muted-foreground'>per tick</span>
                             </div>
@@ -562,52 +643,55 @@ export default function NodeTasks({
                                 </div>
                             </div>
                         </div>
-                    </div>
+                    </>
+                )}
+                <TaskManagerHostMetrics metrics={hostSample?.nodeId === node.id ? hostSample.sample.metrics : []} />
+            </div>
 
-                    <div className='flex flex-wrap items-center justify-between gap-2.5'>
-                        <div className='relative flex min-w-[230px] flex-1 items-center rounded-lg border border-[#32343c] bg-[#111215] focus-within:border-primary/60 sm:max-w-sm'>
-                            <LuSearch
-                                className='pointer-events-none ml-3 size-3.5 shrink-0 text-muted-foreground'
-                                aria-hidden='true'
-                            />
-                            <input
-                                type='search'
-                                aria-label='Filter processes'
-                                placeholder='Filter name, app, PID, user, path…'
-                                value={filter}
-                                onChange={(event) => setFilter(event.target.value)}
-                                className='min-w-0 flex-1 bg-transparent px-2.5 py-1.5 text-xs text-foreground outline-none placeholder:text-muted-foreground/70'
-                            />
-                            {filter && (
-                                <button
-                                    type='button'
-                                    aria-label='Clear filter'
-                                    className='mr-1.5 rounded p-1 text-muted-foreground hover:text-foreground'
-                                    onClick={() => setFilter('')}
-                                >
-                                    <LuX className='size-3' aria-hidden='true' />
-                                </button>
-                            )}
-                        </div>
-                        <div className='flex flex-wrap items-center gap-1.5' role='group' aria-label='Process filters'>
-                            {filterPills.map((pill) => (
-                                <button
-                                    key={pill.id}
-                                    type='button'
-                                    data-active={category === pill.id}
-                                    aria-pressed={category === pill.id}
-                                    onClick={() => setCategory(pill.id)}
-                                    className={`inline-flex items-center gap-1.5 rounded-full border border-[#32343c] bg-[#1a1b20] px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:border-[#464954] hover:text-foreground ${pill.tone}`}
-                                >
-                                    <span>{pill.label}</span>
-                                    {pill.count != null && (
-                                        <span className='font-mono text-[10px] opacity-80'>{pill.count}</span>
-                                    )}
-                                </button>
-                            ))}
-                        </div>
+            {snapshot?.available && (
+                <div className='flex flex-wrap items-center justify-between gap-2.5'>
+                    <div className='relative flex min-w-[230px] flex-1 items-center rounded-lg border border-[#32343c] bg-[#111215] focus-within:border-primary/60 sm:max-w-sm'>
+                        <LuSearch
+                            className='pointer-events-none ml-3 size-3.5 shrink-0 text-muted-foreground'
+                            aria-hidden='true'
+                        />
+                        <input
+                            type='search'
+                            aria-label='Filter processes'
+                            placeholder='Filter name, app, PID, user, path…'
+                            value={filter}
+                            onChange={(event) => setFilter(event.target.value)}
+                            className='min-w-0 flex-1 bg-transparent px-2.5 py-1.5 text-xs text-foreground outline-none placeholder:text-muted-foreground/70'
+                        />
+                        {filter && (
+                            <button
+                                type='button'
+                                aria-label='Clear filter'
+                                className='mr-1.5 rounded p-1 text-muted-foreground hover:text-foreground'
+                                onClick={() => setFilter('')}
+                            >
+                                <LuX className='size-3' aria-hidden='true' />
+                            </button>
+                        )}
                     </div>
-                </>
+                    <div className='flex flex-wrap items-center gap-1.5' role='group' aria-label='Process filters'>
+                        {filterPills.map((pill) => (
+                            <button
+                                key={pill.id}
+                                type='button'
+                                data-active={category === pill.id}
+                                aria-pressed={category === pill.id}
+                                onClick={() => setCategory(pill.id)}
+                                className={`inline-flex items-center gap-1.5 rounded-full border border-[#32343c] bg-[#1a1b20] px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:border-[#464954] hover:text-foreground ${pill.tone}`}
+                            >
+                                <span>{pill.label}</span>
+                                {pill.count != null && (
+                                    <span className='font-mono text-[10px] opacity-80'>{pill.count}</span>
+                                )}
+                            </button>
+                        ))}
+                    </div>
+                </div>
             )}
 
             {error && (
@@ -662,7 +746,7 @@ export default function NodeTasks({
                     role='region'
                     aria-label='Process list'
                 >
-                    <table className='w-full min-w-[880px] table-fixed border-collapse text-left text-xs'>
+                    <table className='w-full min-w-[1240px] table-fixed border-collapse text-left text-xs'>
                         <caption className='sr-only'>Up to 200 processes, ordered by resource usage</caption>
                         <colgroup>
                             <col />
@@ -671,6 +755,8 @@ export default function NodeTasks({
                             <col className='w-[74px]' />
                             <col className='w-[116px]' />
                             <col className='w-[144px]' />
+                            <col className='w-[78px]' />
+                            <col className='w-[170px]' />
                             <col className='w-[132px]' />
                             <col className='w-[92px]' />
                             <col className='w-[98px]' />
@@ -685,14 +771,32 @@ export default function NodeTasks({
                                         ['pid', 'PID'],
                                         ['cpu', 'CPU'],
                                         ['memory', 'Memory'],
-                                        ['disk', 'Disk I/O'],
+                                        ['gpu', 'GPU', 'Process GPU utilization where reported by the graphics driver'],
+                                        [
+                                            'network',
+                                            node.platform === 'linux' ? 'Network (TCP)' : 'Network',
+                                            'Per-process receive and send rates',
+                                        ],
+                                        ['disk', ioLabel, ioTitle],
                                         ['runTime', 'Uptime'],
                                     ] as const
-                                ).map(([key, label]) => (
-                                    <th key={key} scope='col' className='whitespace-nowrap px-3 py-2.5'>
+                                ).map(([key, label, title]) => (
+                                    <th
+                                        key={key}
+                                        scope='col'
+                                        className='whitespace-nowrap px-3 py-2.5'
+                                        aria-sort={
+                                            sortBy === key
+                                                ? sortDir === 'asc'
+                                                    ? 'ascending'
+                                                    : 'descending'
+                                                : undefined
+                                        }
+                                    >
                                         <button
                                             type='button'
                                             className='inline-flex items-center gap-1 transition-colors hover:text-foreground'
+                                            title={title}
                                             onClick={() => toggleSort(key)}
                                         >
                                             <span>{label}</span>
@@ -721,7 +825,6 @@ export default function NodeTasks({
                                 const memShare =
                                     item.memoryPercent ??
                                     (summary.maxProcessMem > 0 ? (item.memory / summary.maxProcessMem) * 100 : 0)
-                                const diskActivity = (item.diskRead ?? 0) + (item.diskWritten ?? 0)
                                 const tone = hashTone(displayName)
                                 const Icon = item.appName || item.canQuit ? LuAppWindow : LuCpu
 
@@ -822,18 +925,25 @@ export default function NodeTasks({
                                             </div>
                                         </td>
                                         <td className='whitespace-nowrap px-3 py-2 font-mono text-[11px] tabular-nums'>
-                                            {diskActivity > 0 ? (
-                                                <div className='flex items-center gap-1.5'>
-                                                    <span className='text-cyan-300' title='Disk read this tick'>
-                                                        ↓{fmt(item.diskRead ?? 0, 'B')}
-                                                    </span>
-                                                    <span className='text-amber-300' title='Disk write this tick'>
-                                                        ↑{fmt(item.diskWritten ?? 0, 'B')}
-                                                    </span>
-                                                </div>
-                                            ) : (
-                                                <span className='text-muted-foreground/60'>Idle</span>
-                                            )}
+                                            <span title={item.gpuPercent == null ? 'Unavailable' : undefined}>
+                                                {fmt(item.gpuPercent, '%')}
+                                            </span>
+                                        </td>
+                                        <td className='whitespace-nowrap px-3 py-2 font-mono text-[11px] tabular-nums'>
+                                            <ProcessTransfer
+                                                received={item.networkReceivedPerSec}
+                                                sent={item.networkSentPerSec}
+                                                labels={networkLabels}
+                                                unit='B/s'
+                                            />
+                                        </td>
+                                        <td className='whitespace-nowrap px-3 py-2 font-mono text-[11px] tabular-nums'>
+                                            <ProcessTransfer
+                                                received={item.diskRead}
+                                                sent={item.diskWritten}
+                                                labels={ioLabels}
+                                                unit='B'
+                                            />
                                         </td>
                                         <td className='whitespace-nowrap px-3 py-2 font-mono text-[11px] tabular-nums text-muted-foreground'>
                                             <span className='inline-flex items-center gap-1'>
@@ -873,7 +983,7 @@ export default function NodeTasks({
                             })}
                             {!filteredProcesses.length && (
                                 <tr>
-                                    <td colSpan={9} className='px-4 py-8 text-center text-muted-foreground'>
+                                    <td colSpan={11} className='px-4 py-8 text-center text-muted-foreground'>
                                         No matching processes.
                                     </td>
                                 </tr>
@@ -958,10 +1068,14 @@ export default function NodeTasks({
                             </div>
                         </div>
                         <div className='rounded-lg border border-[#272932] bg-[#121317] p-2.5'>
-                            <div className='text-[11px] text-muted-foreground'>Total Disk I/O</div>
+                            <div className='text-[11px] text-muted-foreground'>Total {ioLabel}</div>
                             <div className='mt-1 font-mono text-foreground'>
-                                <span className='text-cyan-300'>↓{fmt(selectedItem.totalDiskRead ?? 0, 'B')}</span>{' '}
-                                <span className='text-amber-300'>↑{fmt(selectedItem.totalDiskWritten ?? 0, 'B')}</span>
+                                <ProcessTransfer
+                                    received={selectedItem.totalDiskRead}
+                                    sent={selectedItem.totalDiskWritten}
+                                    labels={ioLabels}
+                                    unit='B'
+                                />
                             </div>
                         </div>
                     </div>

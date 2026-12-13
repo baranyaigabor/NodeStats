@@ -134,7 +134,10 @@ function createCollector({ app, config, root, publish, onConfig }) {
         },
         forward(sample) {
             const input = processHandle?.stdin
-            if (input?.writable && !input.writableLength) input.write(JSON.stringify(sample) + '\n')
+            if (input?.writable && !input.writableLength) {
+                const metrics = sample.metrics.filter(({ key }) => !key.startsWith('storage.smart.'))
+                input.write(JSON.stringify({ ...sample, metrics, desktopApp: true }) + '\n')
+            }
         },
         stop,
         status: () => status,

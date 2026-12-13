@@ -1,32 +1,14 @@
 import { MonitorRangeSchema, monitorRangeLimit, type MonitorHistoryRange } from '@fullstack-starter/shared'
 import { parseTime } from './timeRange'
 
-const fields = [
-    'node',
-    'view',
-    'family',
-    'workload',
-    'sensor',
-    'range',
-    'from',
-    'to',
-    'folder',
-    'peer',
-    'prior',
-    'baseline',
-    'first',
-    'second',
-    'share',
-    'page',
-    'channels',
-] as const
+const fields = ['node', 'view', 'workload', 'sensor', 'range', 'from', 'to', 'folder'] as const
 export function viewQuery(params: URLSearchParams) {
     const query = new URLSearchParams()
     const fleet = params.get('view') === 'fleet'
     for (const key of fields) {
         if (fleet && !['view', 'folder', 'range', 'from', 'to'].includes(key)) continue
         const value = params.get(key)
-        if (value && value.length <= (key === 'channels' ? 4096 : 256)) query.set(key, value)
+        if (value && value.length <= 256) query.set(key, key === 'view' && value === 'investigate' ? 'overview' : value)
     }
     return query.toString()
 }
@@ -67,44 +49,6 @@ export function readSavedViews(raw: string | null): SavedView[] {
     }
 }
 
-// A peer mapping applies only to the same primary/peer host pair. Each sensor
-// is still checked against the peer's current comparable channels before use.
-const metricKey = /^[a-zA-Z0-9_.:-]{1,220}$/
-export function readChannelMap(raw: string | null, node: string, peer: string) {
-    const result = new Map<string, string>()
-    if (!raw || raw.length > 4096 || !node || !peer || node === peer) return result
-    try {
-        const value = JSON.parse(raw)
-        if (value.node !== node || value.peer !== peer || !Array.isArray(value.channels)) return result
-        for (const entry of value.channels.slice(0, 32)) {
-            if (
-                Array.isArray(entry) &&
-                entry.length === 2 &&
-                typeof entry[0] === 'string' &&
-                metricKey.test(entry[0]) &&
-                typeof entry[1] === 'string' &&
-                (!entry[1] || metricKey.test(entry[1]))
-            )
-                result.set(entry[0], entry[1])
-        }
-    } catch {
-        return result
-    }
-    return result
-}
-export function writeChannelMap(node: string, peer: string, channels: Map<string, string>, key: string, value: string) {
-    const next = new Map(channels)
-    next.delete(key)
-    next.set(key, value)
-    const entries = [...next].slice(-32)
-    let encoded = JSON.stringify({ node, peer, channels: entries })
-    while (encoded.length > 4096 && entries.length) {
-        entries.shift()
-        encoded = JSON.stringify({ node, peer, channels: entries })
-    }
-    return encoded
-}
-
 export function desktopWorkspacePath(value: string, scheme: string | undefined) {
     if (!scheme || value.length > 8192) return null
     try {
@@ -134,7 +78,7 @@ export function workspaceLink(
     scheme: string | undefined,
 ) {
     const view = new URLSearchParams(viewQuery(params))
-    const local = desktop && (!user || [view.get('node'), view.get('peer')].includes('this-machine'))
+    const local = desktop && (!user || view.get('node') === 'this-machine')
     const url = local
         ? new URL(scheme + '://workspace')
         : desktop && user

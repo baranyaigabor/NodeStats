@@ -17,7 +17,7 @@ const sample = (metrics, at = new Date(now - 2000).toISOString()) => ({ at, metr
 const settings = (metrics) => ({ ...defaultOverlaySettings, metrics })
 const lines = (input, metrics, time = now) => overlayFrame(input, settings(metrics), time).lines
 
-function fakeSpawn() {
+function fakeSpawn(holdWrite = () => false) {
     const calls = []
     const spawnProcess = (executable, args, options) => {
         const child = new EventEmitter()
@@ -27,9 +27,18 @@ function fakeSpawn() {
         child.killed = false
         child.stdin = new Writable({
             write(chunk, _encoding, callback) {
-                child.writes.push(JSON.parse(chunk.toString()))
-                callback()
+                const message = JSON.parse(chunk.toString())
+                child.writes.push(message)
+                if (holdWrite(message)) child.releaseWrite = callback
+                else callback()
             },
+        })
+        child.stdin.on('finish', () => {
+            setImmediate(() => {
+                if (child.killed) return
+                child.exitCode = 0
+                child.emit('close', 0, null)
+            })
         })
         child.kill = (signal = 'SIGTERM') => {
             child.killed = true
@@ -189,7 +198,21 @@ test('overlay frames show missing and stale readings as --', () => {
 })
 
 test('overlayMetrics places network directly below memory metrics', () => {
-    assert.deepEqual(overlayMetrics, ['fps', 'cpu', 'gpu', 'memory', 'memoryUsed', 'network', 'temperature', 'power'])
+    assert.deepEqual(overlayMetrics, [
+        'fps',
+        'cpu',
+        'gpu',
+        'memory',
+        'memoryUsed',
+        'network',
+        'temperature',
+        'power',
+        'displayHz',
+    ])
+    assert.deepEqual(lines(sample([]), ['fps', 'displayHz']), [
+        { metric: 'fps', label: 'FPS', value: '--', unit: '', status: 'unknown' },
+        { metric: 'displayHz', label: 'DISPLAY', value: '--', unit: 'Hz', status: 'unknown' },
+    ])
 })
 
 test('pushing samples while the overlay is stopped never starts a process', () => {
@@ -240,6 +263,7 @@ test('launch writes config then the latest frame, and stop or a crash is publish
     manager.push(sample([metric('cpu.usage', 'cpu', '%', 42)], new Date().toISOString()))
     assert.equal(child.writes[4].lines[0].value, '42')
     assert.deepEqual(await manager.stop(), { running: false, supported: true })
+    assert.equal(child.killed, false, 'native frame capture can shut down cleanly on stdin EOF')
     assert.deepEqual(published.at(-1), { running: false, supported: true })
 
     manager.launch(defaultOverlaySettings)
@@ -252,4 +276,102 @@ test('launch writes config then the latest frame, and stop or a crash is publish
     assert.deepEqual(published.at(-1), manager.status())
     manager.push(sample([], new Date().toISOString()))
     assert.equal(calls.length, 2)
+})
+
+test('unchanged visible readings and settings do not send new overlay messages', async () => {
+    const { calls, spawnProcess } = fakeSpawn()
+    const manager = createOverlayManager({ executable: '/overlay', spawnProcess, exists: () => true })
+    const read = (value) => sample([metric('cpu.usage', 'cpu', '%', value)], new Date().toISOString())
+    manager.push(read(59.8))
+    manager.launch(settings(['cpu']))
+    const { child } = calls[0]
+    manager.push(read(59.9))
+    manager.configure(settings(['cpu']))
+    assert.equal(child.writes.length, 2)
+
+    manager.configure({ ...settings(['cpu']), opacity: 60 })
+    assert.equal(child.writes.at(-1).type, 'config')
+    assert.equal(child.writes.length, 3)
+
+    manager.push(read(60.1))
+    assert.deepEqual(child.writes.at(-1).lines, [
+        { metric: 'cpu', label: 'CPU', value: '60', unit: '%', status: 'tempered' },
+    ])
+    await manager.stop()
+})
+
+test('backpressure keeps only the newest frame and retries it as soon as the pipe drains', async () => {
+    const { calls, spawnProcess } = fakeSpawn((message) => message.type === 'frame' && message.lines[0].value === '10')
+    const manager = createOverlayManager({ executable: '/overlay', spawnProcess, exists: () => true })
+    const read = (value) => sample([metric('cpu.usage', 'cpu', '%', value)], new Date().toISOString())
+    manager.push(read(10))
+    manager.launch(settings(['cpu']))
+    const { child } = calls[0]
+    manager.push(read(20))
+    manager.push(read(30))
+    assert.equal(child.writes.length, 2)
+
+    child.releaseWrite()
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.deepEqual(
+        child.writes.filter((message) => message.type === 'frame').map((message) => message.lines[0].value),
+        ['10', '30'],
+    )
+    await manager.stop()
+})
+
+test('slow collector intervals keep valid HUD readings visible until the sample expires', (t) => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now })
+    const { calls, spawnProcess } = fakeSpawn()
+    const manager = createOverlayManager({
+        executable: '/overlay',
+        spawnProcess,
+        exists: () => true,
+        getSampleIntervalMs: () => 30_000,
+    })
+    const read = (value) => sample([metric('cpu.usage', 'cpu', '%', value)], new Date().toISOString())
+    manager.push(read(41))
+    manager.launch(settings(['cpu']))
+    const { child } = calls[0]
+    t.mock.timers.tick(30_000)
+    assert.equal(child.writes.at(-1).lines[0].value, '41')
+    t.mock.timers.tick(30_001)
+    assert.equal(child.writes.at(-1).lines[0].value, '--')
+
+    manager.push(read(42))
+    assert.equal(child.writes.at(-1).lines[0].value, '42')
+    manager.push(undefined)
+    assert.equal(child.writes.at(-1).lines[0].value, '--')
+    manager.close()
+})
+
+test('only fresh PID-attributed Metal timing reaches a macOS HUD with FPS selected', (t) => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now })
+    const { calls, spawnProcess } = fakeSpawn()
+    const manager = createOverlayManager({ executable: '/overlay', spawnProcess, exists: () => true })
+    const read = () => sample([metric('cpu.usage', 'cpu', '%', 27)], new Date().toISOString())
+    const timing = { pid: 123, at: now - 100, value: 119.5 }
+    manager.push(read(), timing)
+    manager.launch(settings(['cpu', 'fps']))
+    const { child } = calls[0]
+    assert.deepEqual(child.writes.at(-1).metalFps, process.platform === 'darwin' ? timing : undefined)
+
+    manager.push(read(), timing)
+    assert.equal(child.writes.length, 2)
+
+    manager.configure(settings(['cpu']))
+    assert.equal(child.writes.at(-1).metalFps, undefined)
+    manager.configure(settings(['cpu', 'fps']))
+    assert.deepEqual(child.writes.at(-1).metalFps, process.platform === 'darwin' ? timing : undefined)
+
+    manager.push(read(), { ...timing, pid: -1 })
+    assert.equal(child.writes.at(-1).metalFps, undefined)
+    manager.push(read(), { ...timing, at: now + 1 })
+    assert.equal(child.writes.at(-1).metalFps, undefined)
+
+    manager.push(read(), timing)
+    t.mock.timers.tick(3000)
+    manager.push(read(), timing)
+    assert.equal(child.writes.at(-1).metalFps, undefined)
+    manager.close()
 })

@@ -15,17 +15,19 @@ export function Combobox<T extends string | number>({
     options,
     onChange,
     disabled,
+    hideLabel,
 }: {
     label: string
     value: T
     options: readonly Option<T>[]
     onChange: (value: T) => void
     disabled?: boolean
+    hideLabel?: boolean
 }) {
     const id = useId()
     return (
         <div className='grid min-w-0 gap-2 text-sm'>
-            <label htmlFor={id}>{label}</label>
+            <label htmlFor={id} className={hideLabel ? 'sr-only' : undefined}>{label}</label>
             <Select.Root
                 disabled={disabled}
                 value={optionKey(value)}

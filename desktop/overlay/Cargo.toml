@@ -24,15 +24,31 @@ libc = "0.2"
 objc2 = "0.5"
 
 [target.'cfg(windows)'.dependencies]
+csv = "1.4"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_UI_WindowsAndMessaging",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_ProcessStatus",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Accessibility",
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+calloop = "0.14"
+calloop-wayland-source = "0.4"
+smithay-client-toolkit = { version = "0.20", default-features = false }
+wayland-client = "0.31"
+wayland-protocols-plasma = { version = "0.3", features = ["client"] }
 x11-dl = "2"
+x11rb = { version = "0.13", features = ["damage", "dri3", "present"] }
+
+[dev-dependencies]
+csv = "1.4"
 
 [profile.release]
 opt-level = "s"

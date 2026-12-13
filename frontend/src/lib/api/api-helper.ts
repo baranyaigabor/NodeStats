@@ -1,6 +1,6 @@
 import { apiFetch } from '@/lib/api/fetch'
 import type { z } from 'zod'
-import { ApiError, type ApiErrorKind } from './errors'
+import { ApiError, parseRetryAfterMs, type ApiErrorKind } from './errors'
 
 type ErrorPayload = {
     code?: unknown
@@ -47,6 +47,7 @@ function responseError(response: Response, body: unknown): ApiError {
         requestId,
         details,
         message,
+        retryAfterMs: response.status === 429 ? parseRetryAfterMs(response.headers.get('retry-after')) : undefined,
         retryable: response.status === 408 || response.status === 429 || response.status >= 500,
     })
 }

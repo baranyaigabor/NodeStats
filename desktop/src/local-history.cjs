@@ -6,9 +6,14 @@ const day = 1440 * minute
 const resolutions = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600]
 const presets = { 900: 1, 3600: 10, 86400: 120, 604800: 600, 2592000: 1800 }
 
-function workloadHistoryMetric(key, scope) {
+function workloadHistoryMetric({ key, scope, group, unit, value }) {
     return (
         /[.](allocated|host)$/.test(key) ||
+        (group === 'storage' &&
+            unit === 'B/s' &&
+            value >= 0 &&
+            /^workload[.](docker|kubernetes|vm)[.][a-f0-9]{1,132}[.]storage[.](read|write)$/.test(key)) ||
+        /^workload[.](docker|kubernetes)[.][a-f0-9]{1,132}[.]storage[.]used$/.test(key) ||
         (/[.](cpu|memory)[.]used$/.test(key) &&
             /^(Docker (runtime|service|Compose project)|Kubernetes (cluster|namespace|service|deployment))$/.test(
                 scope ?? '',
@@ -16,31 +21,7 @@ function workloadHistoryMetric(key, scope) {
     )
 }
 
-function openLocalHistory(path) {
-    const db = new DatabaseSync(path)
-    db.exec(`
-        PRAGMA journal_mode = WAL;
-        PRAGMA synchronous = NORMAL;
-        CREATE TABLE IF NOT EXISTS samples (at INTEGER PRIMARY KEY, readings TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS minutes (at INTEGER PRIMARY KEY, readings TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS latest (id INTEGER PRIMARY KEY, sample TEXT NOT NULL);
-    `)
-    const insert = db.prepare('INSERT OR REPLACE INTO samples VALUES (?, ?)')
-    const saveLatest = db.prepare('INSERT OR REPLACE INTO latest VALUES (1, ?)')
-    const rollup = db.prepare(`
-        INSERT OR REPLACE INTO minutes
-        SELECT at, json_group_object(key, json_array(total, n, low, high))
-        FROM (
-            SELECT samples.at / 60000 * 60000 AS at, reading.key,
-                   sum(reading.value) AS total, count(*) AS n, min(reading.value) AS low, max(reading.value) AS high
-            FROM samples, json_each(samples.readings) AS reading
-            WHERE samples.at >= ? AND samples.at < ?
-            GROUP BY 1, 2
-        )
-        GROUP BY at
-    `)
-    const trimSamples = db.prepare('DELETE FROM samples WHERE at < ?')
-    const trimMinutes = db.prepare('DELETE FROM minutes WHERE at < ?')
+function prepareSeriesReader(db) {
     const seriesQuery = db.prepare(`
         WITH data AS (
             SELECT at, reading.key AS key, reading.value AS total, 1 AS n, reading.value AS low, reading.value AS high
@@ -57,70 +38,113 @@ function openLocalHistory(path) {
         GROUP BY 1, 2
         ORDER BY 1
     `)
+    return (start, end, keys, relative) => {
+        const now = Date.now()
+        const rawBoundary = Math.floor((now - day) / minute) * minute
+        const seconds = (end - start) / 1000
+        const minimum = start < rawBoundary ? 60 : 1
+        const automatic = resolutions.find((step) => step >= Math.max(minimum, seconds / 1500)) ?? 3600
+        const cadence = keys.every((key) => key.startsWith('workload.')) ? 10 : 1
+        const resolutionSeconds = Math.max(cadence, (relative && presets[Math.round(seconds)]) || automatic)
+        const bucket = resolutionSeconds * 1000
+        const series = Object.fromEntries(keys.map((key) => [key, []]))
+        const filter = JSON.stringify(keys)
+        for (const { at, key, ...reading } of seriesQuery.iterate(
+            start,
+            rawBoundary,
+            end,
+            filter,
+            Math.max(start, now - 30 * day),
+            end,
+            rawBoundary,
+            filter,
+            bucket,
+            bucket,
+            start,
+        )) {
+            series[key].push({ at: new Date(at).toISOString(), ...reading })
+        }
+        return {
+            from: new Date(start).toISOString(),
+            to: new Date(end).toISOString(),
+            resolutionSeconds,
+            series,
+        }
+    }
+}
+
+function openLocalHistoryReader(path) {
+    const db = new DatabaseSync(path, { readOnly: true })
+    return { series: prepareSeriesReader(db), close: () => db.close() }
+}
+
+function openLocalHistory(path) {
+    const db = new DatabaseSync(path)
+    db.exec(`
+        PRAGMA journal_mode = WAL;
+        PRAGMA synchronous = NORMAL;
+        CREATE TABLE IF NOT EXISTS samples (at INTEGER PRIMARY KEY, readings TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS minutes (at INTEGER PRIMARY KEY, readings TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS latest (id INTEGER PRIMARY KEY, sample TEXT NOT NULL);
+    `)
+    const insert = db.prepare('INSERT OR REPLACE INTO samples VALUES (?, ?)')
+    const readLatest = db.prepare('SELECT sample FROM latest WHERE id = 1')
+    const saveLatest = db.prepare('INSERT OR REPLACE INTO latest VALUES (1, ?)')
+    const rollup = db.prepare(`
+        INSERT OR REPLACE INTO minutes
+        SELECT at, json_group_object(key, json_array(total, n, low, high))
+        FROM (
+            SELECT samples.at / 60000 * 60000 AS at, reading.key,
+                   sum(reading.value) AS total, count(*) AS n, min(reading.value) AS low, max(reading.value) AS high
+            FROM samples, json_each(samples.readings) AS reading
+            WHERE samples.at >= ? AND samples.at < ?
+            GROUP BY 1, 2
+        )
+        GROUP BY at
+    `)
+    const trimSamples = db.prepare('DELETE FROM samples WHERE at < ?')
+    const trimMinutes = db.prepare('DELETE FROM minutes WHERE at < ?')
+    const series = prepareSeriesReader(db)
     let rolledThrough = (db.prepare('SELECT max(at) AS at FROM minutes').get().at ?? -minute) + minute
     let workloadSlot = Math.floor((db.prepare('SELECT max(at) AS at FROM samples').get().at ?? -10_000) / 10_000)
 
     return {
-        latest: () => JSON.parse(db.prepare('SELECT sample FROM latest WHERE id = 1').get()?.sample ?? 'null'),
+        latest: () => JSON.parse(readLatest.get()?.sample ?? 'null'),
         append(sample) {
             const at = Date.parse(sample.at)
             if (!Number.isFinite(at)) return
             const slot = Math.floor(at / 10_000)
-            const readings = Object.fromEntries(
-                sample.metrics
-                    .filter(
-                        ({ key, value, scope }) =>
-                            Number.isFinite(value) &&
-                            (!key.startsWith('workload.') ||
-                                (slot > workloadSlot && workloadHistoryMetric(key, scope))),
-                    )
-                    .map(({ key, value }) => [key, value]),
-            )
-            workloadSlot = Math.max(workloadSlot, slot)
-            insert.run(at, JSON.stringify(readings))
-            saveLatest.run(JSON.stringify(sample))
+            const readings = Object.create(null)
+            for (const metric of sample.metrics) {
+                const { key, value } = metric
+                if (!Number.isFinite(value)) continue
+                if (key.startsWith('workload.') && (slot <= workloadSlot || !workloadHistoryMetric(metric))) continue
+                readings[key] = value
+            }
+            const encodedReadings = JSON.stringify(readings)
+            const encodedSample = JSON.stringify(sample)
             const current = Math.floor(at / minute) * minute
-            if (current <= rolledThrough) return
-            rollup.run(rolledThrough, current)
-            rolledThrough = current
-            trimSamples.run(current - day)
-            trimMinutes.run(current - 30 * day)
-        },
-        series(start, end, keys, relative) {
-            const now = Date.now()
-            const rawBoundary = Math.floor((now - day) / minute) * minute
-            const seconds = (end - start) / 1000
-            const minimum = start < rawBoundary ? 60 : 1
-            const automatic = resolutions.find((step) => step >= Math.max(minimum, seconds / 1500)) ?? 3600
-            const cadence = keys.every((key) => key.startsWith('workload.')) ? 10 : 1
-            const resolutionSeconds = Math.max(cadence, (relative && presets[Math.round(seconds)]) || automatic)
-            const bucket = resolutionSeconds * 1000
-            const series = Object.fromEntries(keys.map((key) => [key, []]))
-            const filter = JSON.stringify(keys)
-            for (const { at, key, ...reading } of seriesQuery.iterate(
-                start,
-                rawBoundary,
-                end,
-                filter,
-                Math.max(start, now - 30 * day),
-                end,
-                rawBoundary,
-                filter,
-                bucket,
-                bucket,
-                start,
-            )) {
-                series[key].push({ at: new Date(at).toISOString(), ...reading })
+            const shouldRollUp = current > rolledThrough
+            db.exec('BEGIN')
+            try {
+                insert.run(at, encodedReadings)
+                saveLatest.run(encodedSample)
+                if (shouldRollUp) {
+                    rollup.run(rolledThrough, current)
+                    trimSamples.run(current - day)
+                    trimMinutes.run(current - 30 * day)
+                }
+                db.exec('COMMIT')
+            } catch (error) {
+                if (db.isTransaction) db.exec('ROLLBACK')
+                throw error
             }
-            return {
-                from: new Date(start).toISOString(),
-                to: new Date(end).toISOString(),
-                resolutionSeconds,
-                series,
-            }
+            workloadSlot = Math.max(workloadSlot, slot)
+            if (shouldRollUp) rolledThrough = current
         },
+        series,
         close: () => db.close(),
     }
 }
 
-module.exports = { openLocalHistory }
+module.exports = { openLocalHistory, openLocalHistoryReader }

@@ -1,0 +1,202 @@
+/* eslint-disable @typescript-eslint/no-require-imports -- Electron main process module. */
+const { randomUUID } = require('node:crypto')
+const { mkdir, readFile, rename, unlink, writeFile } = require('node:fs/promises')
+const { dirname } = require('node:path')
+const { sendNotification, validateDestination } = require('./notification-providers.cjs')
+
+const channels = ['discord', 'telegram', 'slack', 'email']
+const alertNodeId = /^[a-z0-9_-]{1,128}$/i
+const testMessage = { title: 'NodeStats test notification', body: 'This channel can receive NodeStats alerts.' }
+
+function summarize(alerts) {
+    if (alerts.length === 1) return alerts[0]
+    return {
+        title: alerts.length + ' NodeStats alerts',
+        body: [
+            ...alerts.slice(0, 6).map(({ title, body }) => title + ' · ' + body.slice(0, 170)),
+            ...(alerts.length > 6 ? ['Open NodeStats for the full list.'] : []),
+        ].join('\n'),
+    }
+}
+
+function createNotificationChannels({ fileFor, encrypt, decrypt, send = sendNotification, onStatus = () => {} }) {
+    const saves = new Map()
+    const deliveries = new Map()
+    const errors = new Map()
+    const testTimes = new Map()
+
+    async function read(scope) {
+        try {
+            const file = await readFile(fileFor(scope))
+            const config = JSON.parse(await decrypt(file))
+            if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error()
+            return config
+        } catch (error) {
+            if (error.code === 'ENOENT') return {}
+            // eslint-disable-next-line preserve-caught-error -- Decryption errors must stay out of renderer IPC.
+            throw new Error('Could not read notification channels. Check your system keychain.')
+        }
+    }
+
+    async function write(scope, configuration) {
+        const file = fileFor(scope)
+        const temporary = file + '.' + randomUUID()
+        try {
+            const encrypted = await encrypt(JSON.stringify(configuration))
+            await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+            await writeFile(temporary, encrypted, { mode: 0o600 })
+            await rename(temporary, file)
+        } catch {
+            throw new Error('Could not save notification channels. Check your system keychain.')
+        } finally {
+            await unlink(temporary).catch(() => undefined)
+        }
+    }
+
+    function key(scope, channel) {
+        return JSON.stringify([scope, channel])
+    }
+
+    function setError(scope, channel, lastError) {
+        const id = key(scope, channel)
+        if (errors.get(id) === lastError) return
+        if (lastError) errors.set(id, lastError)
+        else errors.delete(id)
+        onStatus({ account: scope, channel, lastError })
+    }
+
+    function status(scope, channel, config) {
+        const lastError = errors.get(key(scope, channel))
+        return {
+            configured: Boolean(config),
+            enabled: config?.enabled === true,
+            excludedNodeIds: config?.excludedNodeIds ?? [],
+            ...(lastError && { lastError }),
+        }
+    }
+
+    function checkChannel(channel) {
+        if (!channels.includes(channel)) throw new Error('Unknown notification channel.')
+    }
+
+    async function get(scope) {
+        const config = await read(scope)
+        return Object.fromEntries(channels.map((channel) => [channel, status(scope, channel, config[channel])]))
+    }
+
+    async function save(scope, channel, input) {
+        checkChannel(channel)
+        if (typeof input?.enabled !== 'boolean') throw new Error('Invalid notification channel settings.')
+        const exclusions = input.excludedNodeIds
+        if (
+            exclusions !== undefined &&
+            (!Array.isArray(exclusions) ||
+                exclusions.length > 10_000 ||
+                !exclusions.every((id) => typeof id === 'string' && alertNodeId.test(id)))
+        ) {
+            throw new Error('Invalid notification node selection.')
+        }
+        const operation = (saves.get(scope) ?? Promise.resolve())
+            .catch(() => undefined)
+            .then(async () => {
+                const config = await read(scope)
+                const previous = config[channel]
+                const destination =
+                    input.destination === undefined
+                        ? previous?.destination
+                        : input.destination !== null
+                          ? validateDestination(channel, input.destination)
+                          : undefined
+                if (input.enabled && !destination) throw new Error('Save a destination before enabling this channel.')
+                if (destination) {
+                    config[channel] = {
+                        enabled: input.enabled,
+                        destination,
+                        excludedNodeIds:
+                            exclusions === undefined ? (previous?.excludedNodeIds ?? []) : [...new Set(exclusions)],
+                        revision:
+                            input.destination === undefined && input.enabled === previous?.enabled
+                                ? previous.revision
+                                : randomUUID(),
+                    }
+                } else {
+                    delete config[channel]
+                }
+                await write(scope, config)
+                const queue = deliveries.get(key(scope, channel))
+                if (queue && previous?.revision !== config[channel]?.revision) queue.updated = true
+                setError(scope, channel, undefined)
+                return status(scope, channel, config[channel])
+            })
+        saves.set(scope, operation)
+        try {
+            return await operation
+        } finally {
+            if (saves.get(scope) === operation) saves.delete(scope)
+        }
+    }
+
+    async function enqueue(scope, channel, revision, alerts, test = false) {
+        const id = key(scope, channel)
+        const queue = deliveries.get(id) ?? { pending: 0, tail: Promise.resolve(), updated: false }
+        if (queue.pending >= 8) {
+            setError(scope, channel, 'The notification channel is busy.')
+            throw new Error('The notification channel is busy.')
+        }
+
+        queue.pending++
+        deliveries.set(id, queue)
+        const operation = queue.tail.then(async () => {
+            const config = (await read(scope))[channel]
+            if (!config || config.revision !== revision || (!test && !config.enabled)) {
+                if (test) throw new Error('The saved destination changed. Try the test again.')
+                return
+            }
+            const exclusions = new Set(config.excludedNodeIds)
+            const selected = test
+                ? alerts
+                : alerts.filter(
+                      ({ id, aliasIds }) => !exclusions.has(id) && !aliasIds?.some((alias) => exclusions.has(alias)),
+                  )
+            if (!selected.length) return
+            queue.updated = false
+            let lastError
+            try {
+                await send(channel, config.destination, summarize(selected))
+            } catch {
+                lastError = 'Delivery failed. Check this channel’s settings and try again.'
+            }
+            if (!test && !queue.updated) setError(scope, channel, lastError)
+            if (lastError) throw new Error(lastError)
+        })
+        queue.tail = operation.catch(() => undefined)
+        try {
+            await operation
+        } finally {
+            if (--queue.pending === 0) deliveries.delete(id)
+        }
+    }
+
+    async function test(scope, channel) {
+        checkChannel(channel)
+        const id = key(scope, channel)
+        const now = Date.now()
+        if (now - (testTimes.get(id) ?? -Infinity) < 4000) throw new Error('Wait a few seconds before testing again.')
+        testTimes.set(id, now)
+        const config = (await read(scope))[channel]
+        if (!config) throw new Error('Save a destination before sending a test.')
+        await enqueue(scope, channel, config.revision, [testMessage], true)
+    }
+
+    async function publish(scope, alerts) {
+        if (!alerts.length) return
+        const config = await read(scope)
+        const enabled = channels.filter((channel) => config[channel]?.enabled)
+        if (!enabled.length) return
+        await Promise.allSettled(enabled.map((channel) => enqueue(scope, channel, config[channel].revision, alerts)))
+    }
+
+    return { get, save, test, publish }
+}
+
+module.exports = { createNotificationChannels }

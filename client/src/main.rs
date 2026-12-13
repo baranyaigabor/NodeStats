@@ -1,3 +1,5 @@
+mod disk_activity;
+mod smart;
 mod io_metrics;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -746,7 +748,7 @@ fn run(options: RunOptions) -> Result<()> {
     });
     let host = matches!(platform_name(), "linux" | "macos" | "windows")
         && workload_name(workload_for_tasks).is_none();
-    let mut tasks = (allow_task_management && host).then(tasks::Tasks::new);
+    let mut tasks = (allow_task_management && host).then(tasks::Tasks::for_remote);
     let allow_workload_management = allow_workload_management && host;
     let mut workload_result: Option<workload_control::Result> = None;
     let mut task_result: Option<tasks::TaskResult> = None;
@@ -772,6 +774,7 @@ fn run(options: RunOptions) -> Result<()> {
             if let Some(ping) = &ping {
                 sample.metrics.push(ping.reading());
             }
+            sample.metrics.retain(|metric| !metric.key.starts_with("storage.smart."));
             ReportingSample::Native(sample)
         } else {
             let Some((lock, ready)) = desktop_input.as_deref() else {
@@ -909,10 +912,33 @@ enum LocalCommand {
         id: String,
     },
     ForceQuit(tasks::TaskCommand),
+    WorkloadAction(workload_control::Command),
     #[serde(rename_all = "camelCase")]
     SetInterval {
         interval_ms: u64,
     },
+}
+
+#[derive(Serialize)]
+struct LocalSample<'a> {
+    sample: &'a metrics::Sample,
+    #[cfg(target_os = "macos")]
+    #[serde(rename = "metalFps", skip_serializing_if = "Option::is_none")]
+    metal_fps: Option<macos::MetalFrameRate>,
+}
+
+#[derive(Serialize)]
+struct LocalProcesses<'a> {
+    id: &'a str,
+    processes: &'a [tasks::TaskProcess],
+}
+
+fn write_json_line(buffer: &mut Vec<u8>, value: &impl Serialize) -> Result<()> {
+    buffer.clear();
+    serde_json::to_writer(&mut *buffer, value)?;
+    buffer.push(b'\n');
+    io::stdout().lock().write_all(buffer)?;
+    Ok(())
 }
 
 fn desktop_local(server: Option<String>, interval_ms: Option<u64>) -> Result<()> {
@@ -954,18 +980,35 @@ fn desktop_local(server: Option<String>, interval_ms: Option<u64>) -> Result<()>
 
     let mut tasks = tasks::Tasks::new();
     let mut processes = Vec::new();
+    let mut workload_inventory = Vec::new();
+    let mut workload_action: Option<thread::JoinHandle<()>> = None;
     let mut next_sample = Instant::now() + interval;
+    let mut output = Vec::new();
     loop {
         match requests.recv_timeout(next_sample.saturating_duration_since(Instant::now())) {
             Ok(LocalCommand::Processes { id }) => {
                 processes = tasks.snapshot();
-                println!("{}", json!({"id": id, "processes": &processes}));
+                write_json_line(
+                    &mut output,
+                    &LocalProcesses {
+                        id: &id,
+                        processes: &processes,
+                    },
+                )?;
             }
             Ok(LocalCommand::ForceQuit(command)) => {
-                println!(
-                    "{}",
-                    serde_json::to_string(&tasks.force_quit(command, &processes))?
-                );
+                write_json_line(&mut output, &tasks.force_quit(command, &processes))?;
+            }
+            Ok(LocalCommand::WorkloadAction(command)) => {
+                if workload_action.as_ref().is_some_and(|job| !job.is_finished()) {
+                    write_json_line(&mut output, &command.unavailable())?;
+                } else {
+                    let inventory = workload_inventory.clone();
+                    workload_action = Some(thread::spawn(move || {
+                        let outcome = command.execute(&inventory);
+                        let _ = write_json_line(&mut Vec::new(), &outcome);
+                    }));
+                }
             }
             Ok(LocalCommand::SetInterval { interval_ms }) => {
                 let next = clamp_sample_interval(interval_ms);
@@ -983,7 +1026,19 @@ fn desktop_local(server: Option<String>, interval_ms: Option<u64>) -> Result<()>
             let started = Instant::now();
             let mut sample = collector.sample();
             sample.metrics.push(ping.reading());
-            println!("{}", json!({"sample": sample}));
+            workload_inventory = sample.metrics.iter()
+                .filter(|metric| metric.key.starts_with("workload.")
+                    && (metric.key.ends_with(".present") || metric.key.ends_with(".control")))
+                .filter_map(|metric| serde_json::to_value(metric).ok())
+                .collect();
+            write_json_line(
+                &mut output,
+                &LocalSample {
+                    sample: &sample,
+                    #[cfg(target_os = "macos")]
+                    metal_fps: sample.metal_fps,
+                },
+            )?;
             next_sample = started + interval;
         }
         io::stdout().flush()?;
@@ -1024,6 +1079,32 @@ fn main() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn metal_fps_provenance_is_only_in_the_desktop_local_envelope() {
+        let source = super::macos::MetalFrameRate {
+            pid: 42,
+            value: 59.5,
+            at: 1_795_456_801_000,
+        };
+        let sample = super::metrics::Sample {
+            at: time::OffsetDateTime::UNIX_EPOCH,
+            metrics: vec![],
+            metal_fps: Some(source),
+        };
+        let wire = serde_json::to_value(super::LocalSample {
+            sample: &sample,
+            metal_fps: sample.metal_fps,
+        })
+        .unwrap();
+        assert_eq!(
+            wire["metalFps"],
+            serde_json::json!({"pid": 42, "value": 59.5, "at": 1_795_456_801_000_i64}),
+        );
+        assert_eq!(wire["sample"], serde_json::to_value(&sample).unwrap());
+        assert!(wire["sample"].get("metalFps").is_none());
+    }
+
     #[test]
     fn printable_pairing_code_matches_protocol() {
         assert!(super::valid_pair_code("AB9X7J2L"));

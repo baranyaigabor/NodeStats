@@ -13,7 +13,14 @@ export type Incident = AlertTransition & {
     acknowledged?: number
     notified?: number
     resolution?: string
+    recoveryTitle?: string
+    recoveryNotified?: number
+    recoveryAcknowledged?: number
 }
+
+type InboxNotification = AlertTransition & { opened: number }
+type InboxTarget = Pick<InboxNotification, 'id' | 'rule' | 'opened' | 'status'>
+const incidentKey = ({ id, rule, opened }: Omit<InboxTarget, 'status'>) => JSON.stringify([id, rule, opened])
 const keyFor = (user?: string) => 'nodestats:alerts:v1:' + JSON.stringify(user ?? null)
 const changed = 'nodestats:alert-inbox'
 const memory = new Map<string, string>()
@@ -39,6 +46,20 @@ function incidents(raw: string): Incident[] {
                           (r.status === 'firing' || r.status === 'resolved'),
                   )
                   .slice(-250)
+                  .map((record: Incident) => {
+                      if (
+                          record.recoveryTitle &&
+                          record.recoveryNotified === undefined &&
+                          record.resolved !== undefined
+                      )
+                          return {
+                              ...record,
+                              recoveryNotified: record.resolved,
+                              recoveryAcknowledged: record.acknowledged,
+                              acknowledged: record.acknowledged ?? record.resolved,
+                          }
+                      return record
+                  })
             : []
     } catch {
         return []
@@ -68,13 +89,34 @@ function subscribe(change: () => void) {
         window.removeEventListener('storage', change)
     }
 }
-export function useAlertInbox(user?: string) {
+const noSubscription = () => () => {}
+const emptyInbox = () => ''
+
+export function useAlertInbox(user?: string, enabled = true) {
     const raw = useSyncExternalStore(
-        subscribe,
-        () => read(keyFor(user)),
-        () => '',
+        enabled ? subscribe : noSubscription,
+        enabled ? () => read(keyFor(user)) : emptyInbox,
+        emptyInbox,
     )
     return useMemo(() => incidents(raw), [raw])
+}
+export function visibleNotifications(records: Incident[]): InboxNotification[] {
+    const notifications: InboxNotification[] = []
+    for (const record of records) {
+        const { id, name, rule, opened, title, body } = record
+        const source = { id, name, rule, opened }
+        if (typeof record.notified === 'number' && record.acknowledged === undefined)
+            notifications.push({ ...source, title, body, at: record.notified, status: 'firing' })
+        if (typeof record.recoveryNotified === 'number' && record.recoveryAcknowledged === undefined)
+            notifications.push({
+                ...source,
+                title: record.recoveryTitle ?? title,
+                body: record.resolution ?? body,
+                at: record.recoveryNotified,
+                status: 'resolved',
+            })
+    }
+    return notifications.sort((a, b) => b.at - a.at)
 }
 export function firingRules(user: string | undefined, host: string) {
     return new Set(
@@ -88,14 +130,27 @@ async function edit<T>(user: string | undefined, mutate: (key: string, records: 
     const apply = () => mutate(key, incidents(read(key)))
     return navigator.locks ? navigator.locks.request(key, apply) : apply()
 }
-export function acknowledge(user: string | undefined, target: Incident) {
+export function acknowledgeAll(user: string | undefined, targets: readonly InboxTarget[]) {
     return edit(user, (key, records) => {
-        const record = records.find((r) => r.id === target.id && r.rule === target.rule && r.opened === target.opened)
-        if (record && !record.acknowledged) {
-            record.acknowledged = Date.now()
-            save(key, records)
+        const byIncident = new Map(records.map((record) => [incidentKey(record), record]))
+        const at = Date.now()
+        let updated = false
+        for (const target of targets) {
+            const record = byIncident.get(incidentKey(target))
+            const recovery = target.status === 'resolved'
+            const notified = recovery ? 'recoveryNotified' : 'notified'
+            const field = recovery ? 'recoveryAcknowledged' : 'acknowledged'
+            if (record?.[notified] !== undefined && record[field] === undefined) {
+                record[field] = at
+                updated = true
+            }
         }
+        if (updated) save(key, records)
     })
+}
+
+export function acknowledge(user: string | undefined, target: InboxTarget) {
+    return acknowledgeAll(user, [target])
 }
 export function applyTransitions(records: Incident[], events: AlertTransition[], rules: AlertPreferences) {
     const notifications: AlertTransition[] = []
@@ -106,16 +161,20 @@ export function applyTransitions(records: Incident[], events: AlertTransition[],
         if (event.status === 'resolved' && !last) continue
         const lastNotification = [...records]
             .reverse()
-            .find((r) => r.id === event.id && r.rule === event.rule && r.notified)?.notified
+            .find((r) => r.id === event.id && r.rule === event.rule && r.notified !== undefined)?.notified
         const send =
             !alertMuted(rules, event.at) &&
             (event.status === 'resolved'
-                ? rules.recovery && !!last?.notified && event.title !== 'Alert rule disabled'
-                : !lastNotification || event.at - lastNotification >= rules.cooldownMinutes * 60_000)
+                ? rules.recovery && last?.notified !== undefined && event.title !== 'Alert rule disabled'
+                : lastNotification === undefined || event.at - lastNotification >= rules.cooldownMinutes * 60_000)
         if (event.status === 'resolved' && last) {
             last.status = 'resolved'
             last.resolved = event.at
             last.resolution = event.body
+            if (send) {
+                last.recoveryTitle = event.title
+                last.recoveryNotified = event.at
+            }
         } else {
             records.push({ ...event, opened: event.at, notified: send ? event.at : undefined })
         }
@@ -159,7 +218,7 @@ export function observeForPreview(user: string | undefined, nodes: AlertNode[], 
                       values: node.values,
                       sampleAt: node.sampleAt,
                       refreshIntervalMs: node.refreshIntervalMs,
-                      readings: { storage: node.readings?.storage },
+                      readings: node.readings,
                   },
         })
         if (list.length > 300) list.shift()
@@ -194,6 +253,13 @@ export function previewRules(user: string | undefined, rules: AlertPreferences, 
                 if (Number.isFinite(node.values[key])) available.add(label)
             if (node.readings?.storage?.unit === '%' && Number.isFinite(node.readings.storage.value))
                 available.add('Disk')
+            for (const [direction, label] of [
+                ['upload', 'Upload'],
+                ['download', 'Download'],
+            ] as const) {
+                const reading = node.readings?.[direction]
+                if (reading?.unit === 'B/s' && Number.isFinite(reading.value)) available.add(label)
+            }
         }
     return {
         available: [...available],

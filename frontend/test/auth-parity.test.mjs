@@ -83,7 +83,10 @@ function makeLuIcons() {
     )
 }
 
-function renderAuthForm(relativePath, { isDesktop, isNative, publicConfig = null }) {
+function renderAuthForm(
+    relativePath,
+    { isDesktop, isNative, publicConfig = null, nativePlatform = {}, legacySiteKey = 'legacy-site-key', search = '' },
+) {
     const reactStub = {
         useState: (initial) => [typeof initial === 'function' ? initial() : initial, () => {}],
         useRef: (current) => ({ current }),
@@ -92,7 +95,10 @@ function renderAuthForm(relativePath, { isDesktop, isNative, publicConfig = null
     }
     const Form = compileModule(relativePath, {
         'next/link': ({ href, children, ...props }) => jsx('a', { href, ...props, children }),
-        'next/navigation': { useRouter: () => ({ replace() {}, push() {} }) },
+        'next/navigation': {
+            useRouter: () => ({ replace() {}, push() {} }),
+            useSearchParams: () => new URLSearchParams(search),
+        },
         react: reactStub,
         'react-icons/lu': makeLuIcons(),
         '@/components/auth/BrowserAuthButton': (props) => jsx('BrowserAuthButton', props),
@@ -100,7 +106,7 @@ function renderAuthForm(relativePath, { isDesktop, isNative, publicConfig = null
         '@/components/Turnstile': {
             __esModule: true,
             default: (props) => jsx('Turnstile', props),
-            turnstileEnabled: true,
+            turnstileSiteKey: (config) => config?.captcha?.siteKey ?? legacySiteKey,
         },
         '@/components/ui/button': { Button: (props) => jsx('button', props) },
         '@/components/ui/card': {
@@ -127,7 +133,7 @@ function renderAuthForm(relativePath, { isDesktop, isNative, publicConfig = null
         '@/lib/native/platform': {
             isDesktop,
             isNative,
-            requireNativePlatform: () => ({}),
+            requireNativePlatform: () => nativePlatform,
             setSessionToken: async () => {},
         },
         '@/lib/public-config': {
@@ -150,6 +156,76 @@ test('Desktop LoginForm matches Web layout with SocialAuthButtons, inline Turnst
     assert.equal(findElements(tree, (el) => el.type === 'BrowserAuthButton').length, 0)
     assert.equal(findElements(tree, (el) => el.type === 'input' && el.props?.type === 'email').length, 1)
     assert.equal(findElements(tree, (el) => el.type === 'input' && el.props?.type === 'password').length, 1)
+})
+
+test('Desktop password sign-in stays in the app when the captcha site key is unavailable', async () => {
+    const calls = []
+    const tree = renderAuthForm('../src/components/auth/LoginForm.tsx', {
+        isDesktop: true,
+        isNative: true,
+        publicConfig: { captcha: { enabled: true } },
+        legacySiteKey: '',
+        nativePlatform: {
+            emailSignIn: async (action) => calls.push(action),
+            verifySecurityCheck: async () => calls.push('hosted-captcha'),
+        },
+    })
+    const [passwordForm] = findElements(tree, (el) => el.type === 'form')
+    await passwordForm.props.onSubmit({ preventDefault() {} })
+    assert.deepEqual(calls, [])
+})
+
+test('Desktop OAuth opens only the native API and returns to the local email-code prompt', async () => {
+    const flow = 'a'.repeat(64)
+    const opened = []
+    const requests = []
+    const polls = []
+    let browserUrl = 'https://nodestats.hu/login'
+    const { beginDesktopOAuth } = compileModule(
+        '../src/lib/native/auth.ts',
+        {
+            '../auth-redirect': { connectNodePath: '/?connect=1', postAuthPath: () => '/?connect=1' },
+            '../api/api-helper': { parseApiResponse: (value) => value },
+            '../api/url': { apiUrl: (path) => `https://api.nodestats.hu/api${path}` },
+            '../api/generated/client': {
+                startNativeAuth: async (request) => {
+                    requests.push(request)
+                    return { flow, browserUrl, expiresIn: 300 }
+                },
+            },
+            '../constants': { siteUrl: 'https://nodestats.hu' },
+            '@fullstack-starter/shared': {},
+            './platform': {
+                requireNativePlatform: () => ({
+                    openExternal: async (url) => opened.push(url),
+                    emailSignIn: async (...args) => {
+                        polls.push(args)
+                        return { status: 'ready' }
+                    },
+                }),
+            },
+        },
+        {
+            process: { env: { NEXT_PUBLIC_APP_URL: 'https://nodestats.hu' } },
+            crypto,
+            btoa,
+            TextEncoder,
+        },
+    )
+
+    const signal = new AbortController().signal
+    await assert.rejects(async () => beginDesktopOAuth('google', signal, () => {}), /Invalid browser sign-in address/)
+    assert.equal(opened.length, 0)
+    browserUrl = `https://api.nodestats.hu/api/native-auth/oauth/${flow}`
+    const path = await beginDesktopOAuth('google', signal, () => {})
+    assert.equal(path, '/login?oauthCode=1&redirectTo=%2F%3Fconnect%3D1')
+    assert.deepEqual(opened, [browserUrl])
+    assert.equal(requests[1].provider, 'google')
+    const [[action, proof]] = polls
+    assert.equal(action, 'oauth')
+    assert.equal(proof.flow, flow)
+    assert.equal(proof.state, requests[1].state)
+    assert.match(proof.verifier, /^[A-Za-z0-9_-]{43}$/)
 })
 
 test('Desktop RegisterForm uses inline Web form while non-desktop native keeps BrowserAuthButton', () => {
@@ -232,4 +308,21 @@ test('fetchPublicConfig dedupes concurrent calls, recovers after failure, and ca
     const third = await publicConfigModule.fetchPublicConfig()
     assert.deepEqual(third, expected)
     assert.equal(calls, 2)
+})
+
+test('Turnstile uses the runtime public key and respects a server that disables the challenge', () => {
+    const { turnstileSiteKey } = compileModule(
+        '../src/components/Turnstile.tsx',
+        {
+            'next/script': () => null,
+            react: {},
+            '@/lib/api/url': {},
+            '@/lib/native/platform': { isDesktop: false },
+        },
+        { process: { env: { NEXT_PUBLIC_TURNSTILE_SITE_KEY: 'older-build-key' } } },
+    )
+
+    assert.equal(turnstileSiteKey({ captcha: { enabled: true, siteKey: 'runtime-key' } }), 'runtime-key')
+    assert.equal(turnstileSiteKey({ captcha: { enabled: true } }), 'older-build-key')
+    assert.equal(turnstileSiteKey({ captcha: { enabled: false } }), undefined)
 })

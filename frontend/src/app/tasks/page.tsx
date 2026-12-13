@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
-import { MONITOR_REFRESH_LOCAL_DEFAULT_MS } from '@fullstack-starter/shared'
+import { MONITOR_REFRESH_LOCAL_DEFAULT_MS, supportsTaskManager } from '@fullstack-starter/shared'
 import NodeTasks from '@/components/monitor/NodeTasks'
 import { monitor, type NodeInfo, type Tree } from '@/components/monitor/data'
 import {
@@ -30,7 +30,11 @@ function TaskManagerWindowContent() {
     const initialArch = search.get('arch')?.trim() || undefined
     const initialRefreshMs = normalizeLocalRefreshIntervalMs(Number(search.get('refreshMs')))
 
-    const [resolvedNode, setResolvedNode] = useState<NodeInfo | null>(null)
+    const [remoteLookup, setRemoteLookup] = useState<{
+        id: string
+        user: string
+        node: NodeInfo | null
+    } | null>(null)
     const [localSnap, setLocalSnap] = useState<LocalSnapshot>()
     const [localOverrideMs, setLocalOverrideMs] = useState<number | null | undefined>(undefined)
     const preferences = useDesktopPreferences(user)
@@ -63,10 +67,12 @@ function TaskManagerWindowContent() {
         void monitor<Tree>('/tree')
             .then((tree) => {
                 if (!active) return
-                const match = tree.nodes.find((item) => item.id === nodeParam)
-                if (match) setResolvedNode(match)
+                const node = tree.nodes.find((item) => item.id === nodeParam) ?? null
+                setRemoteLookup({ id: nodeParam, user, node })
             })
-            .catch(() => undefined)
+            .catch(() => {
+                if (active) setRemoteLookup({ id: nodeParam, user, node: null })
+            })
         return () => {
             active = false
         }
@@ -91,26 +97,15 @@ function TaskManagerWindowContent() {
               refreshIntervalMs: effectiveLocalRefreshMs,
               lastSeen: localSnap?.sample.at ?? null,
           }
-        : nodeParam
-          ? (resolvedNode ?? {
-                id: nodeParam,
-                name: initialName,
-                platform: initialPlatform,
-                arch: initialArch,
-                osVersion: initialOsVersion,
-                refreshIntervalMs: initialRefreshMs,
-                workload: null,
-                folderId: null,
-                position: 0,
-                lastSeen: null,
-            })
+        : remoteLookup && remoteLookup.id === nodeParam && remoteLookup.user === user
+          ? remoteLookup.node
           : null
 
     useEffect(() => {
         document.title = node ? `${node.name} — Task Manager | NodeStats` : 'Task Manager | NodeStats'
     }, [node])
 
-    if (!node) {
+    if (!local && !nodeParam) {
         return (
             <main className='min-h-dvh p-6 text-foreground'>
                 <div className='mx-auto max-w-xl rounded-xl border border-[#2d2f36] bg-[#17181c] p-6 text-center'>
@@ -130,6 +125,27 @@ function TaskManagerWindowContent() {
                     <h1 className='text-base font-semibold'>Sign in required</h1>
                     <p className='mt-2 text-sm text-muted-foreground'>
                         Sign in to NodeStats to inspect remote node processes.
+                    </p>
+                </div>
+            </main>
+        )
+    }
+
+    if (!local && (isPending || remoteLookup?.id !== nodeParam || remoteLookup.user !== user)) {
+        return (
+            <main className='min-h-dvh p-6 text-sm text-muted-foreground' role='status'>
+                Opening Task Manager…
+            </main>
+        )
+    }
+
+    if (!node || !supportsTaskManager(node, local)) {
+        return (
+            <main className='min-h-dvh p-6 text-foreground'>
+                <div className='mx-auto max-w-xl rounded-xl border border-[#2d2f36] bg-[#17181c] p-6 text-center'>
+                    <h1 className='text-base font-semibold'>Task Manager is unavailable for this node</h1>
+                    <p className='mt-2 text-sm text-muted-foreground'>
+                        Task Manager requires the NodeStats desktop app on the target node.
                     </p>
                 </div>
             </main>

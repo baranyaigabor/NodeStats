@@ -16,8 +16,13 @@ import type {
     CreateNativeWebHandoff201,
     CreateNodeFolder201,
     CreateNodeFolderBody,
+    CreatePrometheusAlert201,
+    CreatePrometheusAlertBody,
     DeleteNode200,
     DeleteNodeFolder200,
+    DeletePrometheusAlert200,
+    DiscoverPrometheusMetadata200,
+    DiscoverPrometheusMetadataBody,
     ExchangeNativeAuth201,
     ExchangeNativeAuthBody,
     ForceQuitNodeTask201,
@@ -33,6 +38,7 @@ import type {
     GetNodeTasks200,
     GetNodeTree200,
     GetNodeTreeParams,
+    GetPrometheusSource200,
     GetPublicConfig200,
     GetWorkloadActions200,
     GetWorkloadActionsParams,
@@ -41,23 +47,34 @@ import type {
     IngestNodeSample201,
     IngestNodeSampleBody,
     IssueMetricsToken201,
+    ListNotificationChannels200,
+    ListPrometheusAlerts200Item,
     PollNodePairing201,
     PollNodePairingBody,
+    PublishNotificationAlerts200,
+    PublishNotificationAlertsBody,
+    QueryPrometheusSource200,
+    QueryPrometheusSourceBody,
     RequestWorkloadAction201,
     RequestWorkloadActionBody,
     ResetNativeAuth201,
     ResetNativeAuthBody,
     RevokeMetricsToken200,
+    SaveNotificationChannel200,
+    SaveNotificationChannelBody,
     StartNativeAuth201,
     StartNativeAuthBody,
     StartNodePairing201,
     StartNodePairingBody,
+    TestNotificationChannel200,
     UpdateCurrentUserProfile200,
     UpdateCurrentUserProfileBody,
     UpdateNode200,
     UpdateNodeBody,
     UpdateNodeFolder200,
     UpdateNodeFolderBody,
+    UpdatePrometheusAlert200,
+    UpdatePrometheusAlertBody,
     UploadProfileImage201,
     UploadProfileImageBody,
 } from './models'
@@ -868,6 +885,288 @@ export const scrapeNodeMetrics = async (options?: Parameters<typeof generatedApi
     return generatedApiRequest<string>(getScrapeNodeMetricsUrl(), {
         ...options,
         method: 'GET',
+    })
+}
+
+export const getGetPrometheusSourceUrl = () => {
+    return `/api/monitor/prometheus/source`
+}
+
+/**
+ * @summary Check for an authorized deployment-managed Prometheus source
+ */
+export const getPrometheusSource = async (
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetPrometheusSource200> => {
+    return generatedApiRequest<GetPrometheusSource200>(getGetPrometheusSourceUrl(), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getDiscoverPrometheusMetadataUrl = () => {
+    return `/api/monitor/prometheus/metadata`
+}
+
+/**
+ * @summary Discover labels for the authorized Prometheus source
+ */
+export const discoverPrometheusMetadata = async (
+    discoverPrometheusMetadataBody: DiscoverPrometheusMetadataBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<DiscoverPrometheusMetadata200> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<DiscoverPrometheusMetadata200>(getDiscoverPrometheusMetadataUrl(), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(discoverPrometheusMetadataBody),
+    })
+}
+
+export const getQueryPrometheusSourceUrl = () => {
+    return `/api/monitor/prometheus/query`
+}
+
+/**
+ * @summary Run a PromQL range query against the configured source
+ */
+export const queryPrometheusSource = async (
+    queryPrometheusSourceBody: QueryPrometheusSourceBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<QueryPrometheusSource200> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<QueryPrometheusSource200>(getQueryPrometheusSourceUrl(), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(queryPrometheusSourceBody),
+    })
+}
+
+export const getListPrometheusAlertsUrl = () => {
+    return `/api/monitor/prometheus/alerts`
+}
+
+/**
+ * @summary List Prometheus alerts for this account
+ */
+export const listPrometheusAlerts = async (
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<ListPrometheusAlerts200Item[]> => {
+    return generatedApiRequest<ListPrometheusAlerts200Item[]>(getListPrometheusAlertsUrl(), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getCreatePrometheusAlertUrl = () => {
+    return `/api/monitor/prometheus/alerts`
+}
+
+/**
+ * @summary Create a Prometheus alert
+ */
+export const createPrometheusAlert = async (
+    createPrometheusAlertBody: CreatePrometheusAlertBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<CreatePrometheusAlert201> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<CreatePrometheusAlert201>(getCreatePrometheusAlertUrl(), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(createPrometheusAlertBody),
+    })
+}
+
+export const getUpdatePrometheusAlertUrl = (id: string) => {
+    return `/api/monitor/prometheus/alerts/${id}`
+}
+
+/**
+ * @summary Update a Prometheus alert
+ */
+export const updatePrometheusAlert = async (
+    id: string,
+    updatePrometheusAlertBody: UpdatePrometheusAlertBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<UpdatePrometheusAlert200> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<UpdatePrometheusAlert200>(getUpdatePrometheusAlertUrl(id), {
+        ...options,
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(updatePrometheusAlertBody),
+    })
+}
+
+export const getDeletePrometheusAlertUrl = (id: string) => {
+    return `/api/monitor/prometheus/alerts/${id}`
+}
+
+/**
+ * @summary Delete a Prometheus alert
+ */
+export const deletePrometheusAlert = async (
+    id: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<DeletePrometheusAlert200> => {
+    return generatedApiRequest<DeletePrometheusAlert200>(getDeletePrometheusAlertUrl(id), {
+        ...options,
+        method: 'DELETE',
+    })
+}
+
+export const getListNotificationChannelsUrl = () => {
+    return `/api/monitor/notification-channels`
+}
+
+/**
+ * @summary List notification channels for this account
+ */
+export const listNotificationChannels = async (
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<ListNotificationChannels200> => {
+    return generatedApiRequest<ListNotificationChannels200>(getListNotificationChannelsUrl(), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getSaveNotificationChannelUrl = (channel: 'discord' | 'telegram' | 'slack' | 'email') => {
+    return `/api/monitor/notification-channels/${channel}`
+}
+
+/**
+ * @summary Save a notification channel and its node selection
+ */
+export const saveNotificationChannel = async (
+    channel: 'discord' | 'telegram' | 'slack' | 'email',
+    saveNotificationChannelBody: SaveNotificationChannelBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<SaveNotificationChannel200> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<SaveNotificationChannel200>(getSaveNotificationChannelUrl(channel), {
+        ...options,
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(saveNotificationChannelBody),
+    })
+}
+
+export const getTestNotificationChannelUrl = (channel: 'discord' | 'telegram' | 'slack' | 'email') => {
+    return `/api/monitor/notification-channels/${channel}/test`
+}
+
+/**
+ * @summary Send a test notification
+ */
+export const testNotificationChannel = async (
+    channel: 'discord' | 'telegram' | 'slack' | 'email',
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<TestNotificationChannel200> => {
+    return generatedApiRequest<TestNotificationChannel200>(getTestNotificationChannelUrl(channel), {
+        ...options,
+        method: 'POST',
+    })
+}
+
+export const getPublishNotificationAlertsUrl = () => {
+    return `/api/monitor/notification-channels/publish`
+}
+
+/**
+ * @summary Deliver host alerts to configured notification channels
+ */
+export const publishNotificationAlerts = async (
+    publishNotificationAlertsBody: PublishNotificationAlertsBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<PublishNotificationAlerts200> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<PublishNotificationAlerts200>(getPublishNotificationAlertsUrl(), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(publishNotificationAlertsBody),
     })
 }
 

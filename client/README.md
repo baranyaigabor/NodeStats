@@ -59,14 +59,34 @@ Run `nodestats run --allow-workload-management` on the paired host to enable
 the workload actions. In the desktop app the same option is under
 **Desktop Settings → This machine → Enable remote workload controls**.
 
-- Docker containers support Start, Stop, Restart, and Get logs.
+- Docker containers, Compose projects, and Compose services support Start, Stop,
+  Restart, and Get logs. Compose actions apply to existing containers in the
+  selected project or service. Restart applies to running containers. Logs
+  sample up to ten member containers.
 - Kubernetes Deployments support Start, Stop, Restart, and Get logs. Stop scales
   the Deployment to zero and saves the previous replica count in an annotation.
   Start restores it, or starts one replica for a Deployment already at zero.
   Restart triggers a rolling rollout. Pods provide logs and resource charts.
+  ReplicaSet, StatefulSet, and DaemonSet Pods also support Restart through the
+  Kubernetes eviction API. Their controller replaces the Pod when eviction is
+  allowed. The collector needs permission to create `pods/eviction`.
 - Get logs returns at most 100 recent lines, capped to 6 KB. Log excerpts stay
   available for up to one minute and are encrypted in the server cache.
   Workload output can contain sensitive information.
+
+Docker Desktop engine controls are available on macOS or Windows when the
+collector uses the local Docker Desktop context. To select a runtime explicitly,
+set these variables in the paired collector's environment and restart it.
+
+- Set `NODESTATS_DOCKER_ENGINE=desktop` for Docker Desktop, or
+  `NODESTATS_DOCKER_ENGINE=systemd` for the system `docker.service` on Linux.
+- Set `NODESTATS_KUBERNETES_ENGINE=k3s` for the local `k3s.service` on Linux.
+  Point the collector's kubeconfig at that local cluster for Pod and Deployment
+  controls.
+
+Engine actions use the collector account's existing permissions to control
+the selected service. The collector must run independently of that service so
+it can receive Start after a Stop.
 
 The operations use the host collector's existing runtime permissions. Lifecycle
 changes require confirmation in the workspace.

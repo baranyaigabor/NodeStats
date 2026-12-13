@@ -3,13 +3,13 @@
 import Link from 'next/link'
 import { isDesktop, isNative } from '@/lib/native/platform'
 import { openAccount, prepareNativePasswordReset } from '@/lib/native/auth'
-import { fetchPublicConfig, usePublicConfig } from '@/lib/public-config'
+import { usePublicConfig } from '@/lib/public-config'
 import type { SubmitEvent } from 'react'
 import { useState } from 'react'
 import { LuExternalLink, LuLoaderCircle as LoaderCircleIcon } from 'react-icons/lu'
 
 import { Button } from '@/components/ui/button'
-import Turnstile, { turnstileEnabled } from '@/components/Turnstile'
+import Turnstile, { turnstileSiteKey } from '@/components/Turnstile'
 import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { requestPasswordReset } from '@/lib/api/auth'
@@ -19,6 +19,7 @@ const browserOnly = isNative && !isDesktop
 
 export default function ForgotPasswordForm() {
     const publicConfig = usePublicConfig()
+    const siteKey = turnstileSiteKey(publicConfig)
     const [email, setEmail] = useState('')
     const [message, setMessage] = useState<string | null>(null)
     const [sent, setSent] = useState(false)
@@ -34,7 +35,15 @@ export default function ForgotPasswordForm() {
         setMessage(null)
         setSent(false)
 
-        if (turnstileEnabled && !captchaResponse) {
+        if (!publicConfig) {
+            setMessage('Sign-in settings are loading or unavailable. Please try again.')
+            return
+        }
+        if (publicConfig.captcha?.enabled && !siteKey) {
+            setMessage('The security check is unavailable. Please try again later.')
+            return
+        }
+        if (siteKey && !captchaResponse) {
             setMessage('Please complete the security check.')
             return
         }
@@ -42,8 +51,7 @@ export default function ForgotPasswordForm() {
         setPending(true)
 
         try {
-            const config = publicConfig ?? (await fetchPublicConfig().catch(() => null))
-            if (config && !config.features.passwordReset) {
+            if (!publicConfig.features.passwordReset) {
                 throw new Error('Password reset is unavailable. Contact support.')
             }
             const flow = new URLSearchParams(window.location.search).get('flow')
@@ -64,7 +72,7 @@ export default function ForgotPasswordForm() {
             setMessage(apiErrorMessage(error, 'Could not send reset instructions. Please try again.'))
         } finally {
             setPending(false)
-            if (turnstileEnabled) {
+            if (siteKey) {
                 setCaptchaResponse(null)
                 setCaptchaResetSignal((value) => value + 1)
             }
@@ -145,7 +153,7 @@ export default function ForgotPasswordForm() {
                     {publicConfig && !publicConfig.features.passwordReset && (
                         <p>Password reset is unavailable. Contact support.</p>
                     )}
-                    <Turnstile onTokenChange={setCaptchaResponse} resetSignal={captchaResetSignal} />
+                    <Turnstile siteKey={siteKey} onTokenChange={setCaptchaResponse} resetSignal={captchaResetSignal} />
 
                     <Button
                         className='account-action'
