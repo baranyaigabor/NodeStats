@@ -1,4 +1,16 @@
-import { BadRequestException, Body, Controller, ForbiddenException, Header, Headers, Post, Res } from '@nestjs/common'
+import {
+    BadRequestException,
+    Body,
+    Controller,
+    ForbiddenException,
+    Get,
+    Header,
+    Headers,
+    Param,
+    Post,
+    Query,
+    Res,
+} from '@nestjs/common'
 import { AllowAnonymous, Session, type UserSession } from '@thallesp/nestjs-better-auth'
 import { applicationOrigin, nativeOrigins } from '@fullstack-starter/shared'
 import type { Response } from 'express'
@@ -18,6 +30,43 @@ export class NativeAuthController {
         this.checkOrigin(origin)
         return this.nativeAuth.start(body)
     }
+    @Get('oauth/:flow')
+    @AllowAnonymous()
+    @Header('Cache-Control', 'no-store')
+    @Header('Referrer-Policy', 'no-referrer')
+    async oauth(@Param('flow') flow: string, @Res() res: Response) {
+        const opened = await this.nativeAuth.openDesktopOAuth(flow)
+        if (!opened) {
+            res.status(204).end()
+            return
+        }
+        if (opened.cookies.length) res.append('Set-Cookie', opened.cookies)
+        res.redirect(opened.location)
+    }
+
+    @Get('oauth/:flow/error')
+    @AllowAnonymous()
+    @Header('Cache-Control', 'no-store')
+    @Header('Referrer-Policy', 'no-referrer')
+    async oauthError(@Param('flow') flow: string, @Query('error') error: string | undefined, @Res() res: Response) {
+        await this.nativeAuth.failDesktopOAuth(flow, error)
+        res.status(204).end()
+    }
+
+    @Post('oauth/poll')
+    @AllowAnonymous()
+    @Header('Cache-Control', 'no-store')
+    async oauthPoll(
+        @Body() body: unknown,
+        @Res({ passthrough: true }) res: Response,
+        @Headers('origin') origin?: string,
+    ) {
+        this.checkOrigin(origin)
+        const { status, setCookie } = await this.nativeAuth.pollDesktopOAuth(body)
+        if (setCookie) res.append('Set-Cookie', setCookie)
+        return { status }
+    }
+
     @Post('authorize')
     @Header('Cache-Control', 'no-store')
     authorize(@Body() body: { flow?: string }, @Session() session: UserSession, @Headers('origin') origin?: string) {

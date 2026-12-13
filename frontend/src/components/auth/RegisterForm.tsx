@@ -10,15 +10,18 @@ import { LuLoaderCircle as LoaderCircleIcon } from 'react-icons/lu'
 
 import BrowserAuthButton from '@/components/auth/BrowserAuthButton'
 import SocialAuthButtons from '@/components/auth/SocialAuthButtons'
-import Turnstile, { turnstileEnabled } from '@/components/Turnstile'
+import Turnstile, { turnstileSiteKey } from '@/components/Turnstile'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { authClient } from '@/lib/auth-client'
+import { usePublicConfig } from '@/lib/public-config'
 import { apiErrorMessage } from '@/lib/api/errors'
 
 export default function RegisterForm() {
     const router = useRouter()
+    const publicConfig = usePublicConfig()
+    const siteKey = turnstileSiteKey(publicConfig)
     const [email, setEmail] = useState('')
     const [username, setUsername] = useState('')
     const [password, setPassword] = useState('')
@@ -46,7 +49,15 @@ export default function RegisterForm() {
             return
         }
 
-        if (turnstileEnabled && !captchaResponse) {
+        if (!publicConfig) {
+            setMessage('Sign-in settings are loading or unavailable. Please try again.')
+            return
+        }
+        if (publicConfig.captcha?.enabled && !siteKey) {
+            setMessage('The security check is unavailable. Please try again later.')
+            return
+        }
+        if (siteKey && !captchaResponse) {
             setMessage('Please complete the security check.')
             return
         }
@@ -71,7 +82,7 @@ export default function RegisterForm() {
             setMessage(apiErrorMessage(error, 'Could not create account. Please try again.'))
         } finally {
             setPending(false)
-            if (turnstileEnabled) {
+            if (siteKey) {
                 setCaptchaResponse(null)
                 setCaptchaResetSignal((value) => value + 1)
             }
@@ -149,7 +160,11 @@ export default function RegisterForm() {
                             </p>
                         )}
 
-                        <Turnstile onTokenChange={setCaptchaResponse} resetSignal={captchaResetSignal} />
+                        <Turnstile
+                            siteKey={siteKey}
+                            onTokenChange={setCaptchaResponse}
+                            resetSignal={captchaResetSignal}
+                        />
 
                         <Button className='account-action' type='submit' disabled={pending}>
                             {pending && <LoaderCircleIcon data-icon='inline-start' className='animate-spin' />}

@@ -2,8 +2,13 @@ import { applicationOrigin, trustedOrigins } from '@fullstack-starter/shared'
 import { betterAuth } from 'better-auth'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
 import { bearer, captcha, twoFactor } from 'better-auth/plugins'
-import { APIError, createAuthMiddleware } from 'better-auth/api'
+import { APIError, addOAuthServerContext, createAuthMiddleware, getOAuthState } from 'better-auth/api'
+import { deleteSessionCookie } from 'better-auth/cookies'
+import { generateRandomString } from 'better-auth/crypto'
 import { expo } from '@better-auth/expo'
+import { github as githubProvider } from 'better-auth/social-providers'
+import type { CacheService } from '../cache/cache.service.js'
+import { completeDesktopOAuth, desktopOAuthOrigin, nativeOAuthInitiation } from './native-oauth.js'
 import type { DatabaseService } from '../database/database.service.js'
 import type { MailService } from '../mail/mail.service.js'
 import { accountLogo } from '../mail/templates/account-email.js'
@@ -35,16 +40,29 @@ export function turnstileAllowedHostnames(env: Record<string, string | undefined
     ]
 }
 
-export const createAuth = (databaseService: DatabaseService, mailService: MailService) => {
+export const createAuth = (databaseService: DatabaseService, mailService: MailService, cache?: CacheService) => {
     const appName = process.env.APP_NAME?.trim() || 'Fullstack Starter'
     const authBaseUrl = `${applicationOrigin(process.env)}/api/auth`
     const apple = providerCredentials('APPLE')
     const github = providerCredentials('GITHUB')
     const google = providerCredentials('GOOGLE')
     const microsoft = providerCredentials('MICROSOFT')
-    const allowedOrigins = [...trustedOrigins(process.env), ...(apple ? ['https://appleid.apple.com'] : [])]
+    const desktopOrigin = process.env.NATIVE_AUTH_ENABLED === 'true' ? desktopOAuthOrigin() : undefined
+    const desktopGitHubCredentials = providerCredentials('GITHUB_DESKTOP')
+    const desktopGitHub =
+        github && desktopGitHubCredentials && desktopOrigin && desktopOrigin !== new URL(authBaseUrl).origin
+            ? githubProvider(desktopGitHubCredentials)
+            : undefined
+    const allowedOrigins = [
+        ...new Set([
+            ...trustedOrigins(process.env),
+            ...(desktopOrigin ? [desktopOrigin] : []),
+            ...(apple ? ['https://appleid.apple.com'] : []),
+        ]),
+    ]
     const turnstileSecret = process.env.TURNSTILE_SECRET_KEY?.trim()
     const allowedTurnstileHosts = turnstileAllowedHostnames(process.env)
+    const appleStateCookie = apple && authBaseUrl.startsWith('https://')
     return betterAuth({
         disabledPaths: [
             '/two-factor/enable',
@@ -56,11 +74,45 @@ export const createAuth = (databaseService: DatabaseService, mailService: MailSe
         ],
         hooks: {
             before: createAuthMiddleware(async (ctx) => {
+                if (ctx.path === '/sign-in/social') {
+                    if (ctx.body?.idToken) {
+                        throw new APIError('BAD_REQUEST', { message: 'Continue through the provider sign-in page.' })
+                    }
+                    const desktopFlow = nativeOAuthInitiation.getStore()
+                    if (desktopFlow && desktopOrigin) {
+                        await addOAuthServerContext({ desktopFlow })
+                        const socialProviders =
+                            desktopGitHub && ctx.body?.provider === 'github'
+                                ? [desktopGitHub, ...ctx.context.socialProviders]
+                                : ctx.context.socialProviders
+                        return { context: { context: { baseURL: `${desktopOrigin}/api/auth`, socialProviders } } }
+                    }
+                }
                 if (
-                    ctx.path === '/two-factor/send-otp' &&
-                    !['smtp', 'ses', 'resend'].includes(process.env.MAIL_PROVIDER || '')
+                    ctx.path === '/callback/:id' &&
+                    desktopOrigin &&
+                    ctx.request &&
+                    new URL(ctx.request.url).origin === desktopOrigin
                 ) {
-                    throw new APIError('SERVICE_UNAVAILABLE', { message: 'Sign-in email is temporarily unavailable.' })
+                    const socialProviders =
+                        desktopGitHub && ctx.params?.id === 'github'
+                            ? [desktopGitHub, ...ctx.context.socialProviders]
+                            : ctx.context.socialProviders
+                    return { context: { context: { baseURL: `${desktopOrigin}/api/auth`, socialProviders } } }
+                }
+                if (ctx.path === '/two-factor/send-otp') {
+                    const challenge = ctx.context.createAuthCookie('two_factor')
+                    if (!(await ctx.getSignedCookie(challenge.name, ctx.context.secret))) {
+                        throw new APIError('UNAUTHORIZED', {
+                            code: 'INVALID_TWO_FACTOR_COOKIE',
+                            message: 'Sign-in expired. Start again to request a code.',
+                        })
+                    }
+                    if (!['smtp', 'ses', 'resend'].includes(process.env.MAIL_PROVIDER || '')) {
+                        throw new APIError('SERVICE_UNAVAILABLE', {
+                            message: 'Sign-in email is temporarily unavailable.',
+                        })
+                    }
                 }
                 if (ctx.path === '/two-factor/verify-otp' && ctx.body?.trustDevice) {
                     throw new APIError('BAD_REQUEST', { message: 'Email verification is required at each sign-in.' })
@@ -68,6 +120,66 @@ export const createAuth = (databaseService: DatabaseService, mailService: MailSe
             }),
         },
         databaseHooks: {
+            account: {
+                create: {
+                    before: async (account, ctx) => {
+                        if (account.providerId === 'credential' && ctx?.path === '/reset-password') {
+                            throw new APIError('BAD_REQUEST', { message: 'Use your OAuth provider to sign in.' })
+                        }
+                    },
+                },
+            },
+            session: {
+                create: {
+                    before: async (session, ctx) => {
+                        if (ctx?.path === '/sign-in/social') return false
+                        if (ctx?.path !== '/callback/:id') return
+
+                        const state = await getOAuthState()
+                        if (!state || state.link) return false
+                        // Start the existing email-code challenge before OAuth can create a session.
+                        const maxAge = 600
+                        const cookie = ctx.context.createAuthCookie('two_factor', { maxAge })
+                        const identifier = `2fa-${generateRandomString(20)}`
+                        const expiresAt = new Date(Date.now() + maxAge * 1000)
+                        const adapter = ctx.context.internalAdapter
+                        await adapter.createVerificationValue({ identifier, value: session.userId, expiresAt })
+                        await adapter.createVerificationValue({
+                            identifier: `2fa-attempts-${identifier}`,
+                            value: '0',
+                            expiresAt,
+                        })
+
+                        const desktopFlow = state.serverContext?.desktopFlow
+                        if (typeof desktopFlow === 'string') {
+                            const provider = ctx.params?.id
+                            const completed =
+                                cache && typeof provider === 'string'
+                                    ? await completeDesktopOAuth(cache, desktopFlow, provider, identifier)
+                                    : undefined
+                            if (!completed) {
+                                throw new APIError('BAD_REQUEST', {
+                                    code: 'NATIVE_OAUTH_EXPIRED',
+                                    message: 'Desktop sign-in expired. Start again in the app.',
+                                })
+                            }
+                            throw new APIError('NO_CONTENT')
+                        }
+
+                        const origin = applicationOrigin(process.env)
+                        const next = new URL(state.callbackURL, origin)
+                        const login = new URL('/login', origin)
+                        login.searchParams.set('oauthCode', '1')
+                        if (next.origin === login.origin) {
+                            login.searchParams.set('redirectTo', next.pathname + next.search)
+                        }
+
+                        deleteSessionCookie(ctx)
+                        await ctx.setSignedCookie(cookie.name, identifier, ctx.context.secret, cookie.attributes)
+                        throw ctx.redirect(login.href)
+                    },
+                },
+            },
             user: {
                 create: {
                     before: async (user) => ({ data: { ...user, twoFactorEnabled: true } }),
@@ -88,10 +200,18 @@ export const createAuth = (databaseService: DatabaseService, mailService: MailSe
         },
         account: {
             encryptOAuthTokens: true,
-            accountLinking: { disableImplicitLinking: true },
+            accountLinking: {
+                // Older password accounts may have completed an email-code challenge without setting this flag.
+                // Better Auth still requires the incoming provider to verify the matching address.
+                requireLocalEmailVerified: false,
+            },
         },
         secret: process.env.BETTER_AUTH_SECRET,
-        advanced: { cookiePrefix: process.env.APP_ID || 'fullstack-starter' },
+        advanced: {
+            cookiePrefix: process.env.APP_ID || 'fullstack-starter',
+            // Apple returns by cross-site form POST. Keep the signed OAuth state cookie available.
+            cookies: appleStateCookie ? { state: { attributes: { sameSite: 'none', secure: true } } } : undefined,
+        },
         database: drizzleAdapter(databaseService.db, {
             provider: 'pg',
         }),
@@ -112,6 +232,17 @@ export const createAuth = (databaseService: DatabaseService, mailService: MailSe
             revokeSessionsOnPasswordReset: true,
             resetPasswordTokenExpiresIn: resetExpiryMinutes * 60,
             sendResetPassword: async ({ user, url }) => {
+                if (
+                    !(await databaseService.db.query.account.findFirst({
+                        where: (account, { and, eq, isNotNull }) =>
+                            and(
+                                eq(account.userId, user.id),
+                                eq(account.providerId, 'credential'),
+                                isNotNull(account.password),
+                            ),
+                    }))
+                )
+                    return
                 const email = await renderResetPasswordEmail({
                     appName,
                     resetUrl: url,

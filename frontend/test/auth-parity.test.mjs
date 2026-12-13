@@ -92,7 +92,10 @@ function renderAuthForm(relativePath, { isDesktop, isNative, publicConfig = null
     }
     const Form = compileModule(relativePath, {
         'next/link': ({ href, children, ...props }) => jsx('a', { href, ...props, children }),
-        'next/navigation': { useRouter: () => ({ replace() {}, push() {} }) },
+        'next/navigation': {
+            useRouter: () => ({ replace() {}, push() {} }),
+            useSearchParams: () => new URLSearchParams(),
+        },
         react: reactStub,
         'react-icons/lu': makeLuIcons(),
         '@/components/auth/BrowserAuthButton': (props) => jsx('BrowserAuthButton', props),
@@ -100,7 +103,7 @@ function renderAuthForm(relativePath, { isDesktop, isNative, publicConfig = null
         '@/components/Turnstile': {
             __esModule: true,
             default: (props) => jsx('Turnstile', props),
-            turnstileEnabled: true,
+            turnstileSiteKey: (config) => config?.captcha?.siteKey ?? 'legacy-site-key',
         },
         '@/components/ui/button': { Button: (props) => jsx('button', props) },
         '@/components/ui/card': {
@@ -232,4 +235,21 @@ test('fetchPublicConfig dedupes concurrent calls, recovers after failure, and ca
     const third = await publicConfigModule.fetchPublicConfig()
     assert.deepEqual(third, expected)
     assert.equal(calls, 2)
+})
+
+test('Turnstile uses the runtime public key and respects a server that disables the challenge', () => {
+    const { turnstileSiteKey } = compileModule(
+        '../src/components/Turnstile.tsx',
+        {
+            'next/script': () => null,
+            react: {},
+            '@/lib/api/url': {},
+            '@/lib/native/platform': { isDesktop: false },
+        },
+        { process: { env: { NEXT_PUBLIC_TURNSTILE_SITE_KEY: 'older-build-key' } } },
+    )
+
+    assert.equal(turnstileSiteKey({ captcha: { enabled: true, siteKey: 'runtime-key' } }), 'runtime-key')
+    assert.equal(turnstileSiteKey({ captcha: { enabled: true } }), 'older-build-key')
+    assert.equal(turnstileSiteKey({ captcha: { enabled: false } }), undefined)
 })

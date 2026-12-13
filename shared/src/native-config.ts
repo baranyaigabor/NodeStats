@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { SocialProviderSchema } from './public-config.js'
 
 export const NativeSchemeSchema = z
     .string()
@@ -29,6 +30,7 @@ export const NativeStartSchema = z
     .object({
         intent: z.enum(['sign-in', 'password-reset']).default('sign-in'),
         challenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+        provider: SocialProviderSchema.optional(),
         state: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
     })
     .strict()
@@ -40,6 +42,11 @@ export const NativeExchangeSchema = z
         state: NativeStartSchema.shape.state,
     })
     .strict()
+
+export const NativeOAuthPollSchema = NativeExchangeSchema.omit({ code: true })
+export const NativeOAuthPollResponseSchema = z.object({
+    status: z.enum(['pending', 'ready', 'cancelled', 'failed']),
+})
 
 export const NativeStartResponseSchema = z.object({
     flow: z.string().regex(/^[a-f0-9]{64}$/),

@@ -3,13 +3,14 @@
 import { useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { challengeReturnUrl } from '@fullstack-starter/shared'
-import Turnstile, { turnstileEnabled } from '@/components/Turnstile'
+import Turnstile, { turnstileSiteKey } from '@/components/Turnstile'
 import { usePublicConfig } from '@/lib/public-config'
 import { Button } from '@/components/ui/button'
 
 export default function ExpoChallenge() {
     const params = useSearchParams()
     const config = usePublicConfig()
+    const siteKey = turnstileSiteKey(config)
     const [token, setToken] = useState<string | null>(null)
     if (!config) return <p>Loading security check…</p>
     let destination: URL
@@ -25,12 +26,12 @@ export default function ExpoChallenge() {
     } catch {
         return <p role='alert'>This security check request is invalid. Return to the app and try again.</p>
     }
-    if (!turnstileEnabled || !config.captcha?.enabled)
+    if (!siteKey || !config.captcha?.enabled)
         return <p role='alert'>Security checks are unavailable. Return to the app and try again.</p>
     return (
         <section className='flex flex-col gap-6'>
             <h1 className='text-2xl font-semibold'>Verify to continue</h1>
-            <Turnstile onTokenChange={setToken} />
+            <Turnstile siteKey={siteKey} onTokenChange={setToken} />
             <Button
                 disabled={!token}
                 onClick={() => {

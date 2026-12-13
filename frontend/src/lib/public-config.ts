@@ -38,22 +38,27 @@ function awaitWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<
 export async function fetchPublicConfig(options?: { force?: boolean; signal?: AbortSignal }): Promise<PublicConfig> {
     if (cachedConfig && !options?.force) return cachedConfig
     if (!inFlightConfig || options?.force) {
-        inFlightConfig = Promise.resolve(getPublicConfig())
+        const request = Promise.resolve(getPublicConfig({ cache: 'no-store' }))
             .then((value) => {
                 const parsed = parseApiResponse(value, PublicConfigSchema)
-                cachedConfig = parsed
-                for (const listener of listeners) listener(parsed)
+                if (inFlightConfig === request) {
+                    cachedConfig = parsed
+                    for (const listener of listeners) listener(parsed)
+                }
                 return parsed
             })
             .finally(() => {
-                inFlightConfig = null
+                if (inFlightConfig === request) inFlightConfig = null
             })
+        inFlightConfig = request
     }
     return awaitWithSignal(inFlightConfig, options?.signal)
 }
 
-export function usePublicConfig() {
+export function usePublicConfigStatus() {
     const [config, setConfig] = useState<PublicConfig | null>(() => cachedConfig)
+    const [failed, setFailed] = useState(false)
+    const [retryCount, setRetryCount] = useState(0)
     useEffect(() => {
         const onUpdate = (next: PublicConfig) => setConfig(next)
         listeners.add(onUpdate)
@@ -76,16 +81,13 @@ export function usePublicConfig() {
 
         const attemptFetch = () => {
             clearRetry()
-            void fetchPublicConfig()
-                .then((value) => {
-                    if (!cancelled) setConfig(value)
-                })
-                .catch(() => {
-                    if (cancelled) return
-                    const delay = Math.min(1000 * 2 ** attempt, 15_000)
-                    attempt += 1
-                    retryTimer = window.setTimeout(attemptFetch, delay)
-                })
+            void fetchPublicConfig().catch(() => {
+                if (cancelled || cachedConfig) return
+                setFailed(true)
+                const delay = Math.min(1000 * 2 ** attempt, 15_000)
+                attempt += 1
+                retryTimer = window.setTimeout(attemptFetch, delay)
+            })
         }
 
         const retryNow = () => {
@@ -111,6 +113,17 @@ export function usePublicConfig() {
             window.removeEventListener('focus', retryNow)
             document.removeEventListener('visibilitychange', onVisibilityChange)
         }
-    }, [])
-    return config
+    }, [retryCount])
+    return {
+        config,
+        failed: !config && failed,
+        retry: () => {
+            setFailed(false)
+            setRetryCount((count) => count + 1)
+        },
+    }
+}
+
+export function usePublicConfig() {
+    return usePublicConfigStatus().config
 }

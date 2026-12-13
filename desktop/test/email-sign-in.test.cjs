@@ -7,7 +7,6 @@ test('email sign-in forwards captcha, uses credentials omit, and parses fallback
     const requests = []
     const emailSignIn = createEmailSignIn({
         apiUrl: 'https://api.nodestats.test/api',
-        appId: 'nodestats-test',
         origin: 'app://localhost',
         request: async (url, options) => {
             requests.push({ url, options })
@@ -60,7 +59,6 @@ test('email sign-in forwards captcha, uses credentials omit, and parses fallback
 test('email sign-in rejects expired or invalid verification attempts', async () => {
     const emailSignIn = createEmailSignIn({
         apiUrl: 'https://api.nodestats.test/api',
-        appId: 'nodestats-test',
         origin: 'app://localhost',
         request: async () => ({
             ok: true,
@@ -72,4 +70,38 @@ test('email sign-in rejects expired or invalid verification attempts', async () 
     await assert.rejects(() => emailSignIn('send'), /Sign-in expired/)
     await emailSignIn('start', { email: 'user@example.com', password: 'password-123' })
     await assert.rejects(() => emailSignIn('verify', { code: '12' }), /six-digit/)
+})
+
+test('desktop OAuth claims a challenge in the main process before sending an email code', async () => {
+    const exchange = {
+        flow: 'a'.repeat(64),
+        state: 's'.repeat(43),
+        verifier: 'v'.repeat(43),
+    }
+    const cookie = '__Secure-production-api.two_factor=desktop-challenge'
+    const requests = []
+    const emailSignIn = createEmailSignIn({
+        apiUrl: 'https://api.nodestats.test/api',
+        origin: 'app://localhost',
+        request: async (url, options) => {
+            requests.push(new URL(url).pathname)
+            if (url.endsWith('/native-auth/oauth/poll')) {
+                assert.deepEqual(JSON.parse(options.body), exchange)
+                assert.equal(options.headers.Cookie, undefined)
+                return Response.json({ status: 'ready' }, { headers: { 'set-cookie': cookie + '; HttpOnly; Path=/' } })
+            }
+            assert.equal(options.headers.Cookie, cookie)
+            if (url.endsWith('/two-factor/send-otp')) return Response.json({ status: true })
+            return Response.json({}, { headers: { 'set-auth-token': 'signed.session-token' } })
+        },
+    })
+    await assert.rejects(() => emailSignIn('oauth', { ...exchange, verifier: 'short' }), /Invalid desktop sign-in/)
+    assert.deepEqual(await emailSignIn('oauth', exchange), { ok: true, status: 'ready' })
+    await emailSignIn('send')
+    assert.deepEqual(await emailSignIn('verify', { code: '123456' }), { ok: true, token: 'signed.session-token' })
+    assert.deepEqual(requests, [
+        '/api/native-auth/oauth/poll',
+        '/api/auth/two-factor/send-otp',
+        '/api/auth/two-factor/verify-otp',
+    ])
 })

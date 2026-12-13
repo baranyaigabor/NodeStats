@@ -1,13 +1,13 @@
 'use client'
 
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
-import { useEffect, useRef, useState, type SubmitEvent } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
+import { useCallback, useEffect, useRef, useState, type SubmitEvent } from 'react'
 import { LuArrowRight, LuLoaderCircle, LuLockKeyhole } from 'react-icons/lu'
 
 import BrowserAuthButton from '@/components/auth/BrowserAuthButton'
 import SocialAuthButtons from '@/components/auth/SocialAuthButtons'
-import Turnstile, { turnstileEnabled } from '@/components/Turnstile'
+import Turnstile, { turnstileSiteKey } from '@/components/Turnstile'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -15,16 +15,19 @@ import { apiErrorMessage } from '@/lib/api/errors'
 import { authClient } from '@/lib/auth-client'
 import { authPagePath, postAuthPath } from '@/lib/auth-redirect'
 import { isDesktop, isNative, requireNativePlatform, setSessionToken } from '@/lib/native/platform'
-import { fetchPublicConfig, usePublicConfig } from '@/lib/public-config'
+import { usePublicConfig } from '@/lib/public-config'
 import { useSession } from '@/lib/use-session'
 
 const browserOnly = isNative && !isDesktop
 
 export default function LoginForm() {
     const router = useRouter()
+    const oauthCode = useSearchParams().get('oauthCode') === '1'
     const publicConfig = usePublicConfig()
+    const siteKey = turnstileSiteKey(publicConfig)
     const { refetch } = useSession()
     const title = useRef<HTMLHeadingElement>(null)
+    const startedOAuthCode = useRef(false)
     const [email, setEmail] = useState('')
     const [password, setPassword] = useState('')
     const [code, setCode] = useState('')
@@ -46,7 +49,7 @@ export default function LoginForm() {
         return () => window.clearTimeout(timer)
     }, [resendLocked])
 
-    async function sendCode() {
+    const sendCode = useCallback(async () => {
         if (isDesktop) {
             const platform = requireNativePlatform()
             if (!platform.emailSignIn) throw new Error('Update NodeStats to sign in with email.')
@@ -56,12 +59,30 @@ export default function LoginForm() {
             if (error) throw new Error(error.message || 'Could not request a code. Please try again.')
         }
         setResendLocked(true)
-    }
+    }, [])
+
+    useEffect(() => {
+        if (browserOnly || !oauthCode || startedOAuthCode.current) return
+        startedOAuthCode.current = true
+        setVerifying(true)
+        setPending(true)
+        void sendCode()
+            .catch((error) => setMessage(apiErrorMessage(error, 'Could not request a code. Please try again.')))
+            .finally(() => setPending(false))
+    }, [oauthCode, sendCode])
 
     async function submitPassword(event: SubmitEvent<HTMLFormElement>) {
         event.preventDefault()
         setMessage('')
-        if (turnstileEnabled && !captchaResponse) {
+        if (!publicConfig) {
+            setMessage('Sign-in settings are loading or unavailable. Please try again.')
+            return
+        }
+        if (publicConfig.captcha?.enabled && !siteKey && !isDesktop) {
+            setMessage('The security check is unavailable. Please try again later.')
+            return
+        }
+        if (siteKey && !captchaResponse) {
             setMessage('Please complete the security check.')
             return
         }
@@ -72,9 +93,8 @@ export default function LoginForm() {
                 const platform = requireNativePlatform()
                 if (!platform.emailSignIn) throw new Error('Update NodeStats to sign in with email.')
                 let captcha = captchaResponse ?? undefined
-                if (!turnstileEnabled) {
-                    const config = publicConfig ?? (await fetchPublicConfig().catch(() => null))
-                    if (config?.captcha?.enabled) {
+                if (!siteKey) {
+                    if (publicConfig.captcha?.enabled) {
                         if (!platform.verifySecurityCheck) throw new Error('Update NodeStats to sign in with email.')
                         captcha = await platform.verifySecurityCheck()
                     }
@@ -98,7 +118,7 @@ export default function LoginForm() {
         } finally {
             setPending(false)
             setCaptchaResponse(null)
-            if (turnstileEnabled) setCaptchaResetSignal((value) => value + 1)
+            if (siteKey) setCaptchaResetSignal((value) => value + 1)
         }
     }
 
@@ -152,14 +172,16 @@ export default function LoginForm() {
                     {verifying ? 'Check your email' : 'Welcome back'}
                 </h1>
                 <CardDescription>
-                    {verifying ? (
-                        <>
-                            Enter the 6-digit sign-in code for{' '}
-                            <strong className='break-all text-foreground'>{email.trim()}</strong>.
-                        </>
-                    ) : (
-                        'Log in to your monitoring workspace.'
-                    )}
+                    {verifying &&
+                        (email.trim() ? (
+                            <>
+                                Enter the 6-digit sign-in code for{' '}
+                                <strong className='break-all text-foreground'>{email.trim()}</strong>.
+                            </>
+                        ) : (
+                            'Enter the 6-digit sign-in code sent to your email.'
+                        ))}
+                    {!verifying && 'Log in to your monitoring workspace.'}
                 </CardDescription>
             </CardHeader>
             <CardContent className='flex flex-col gap-6'>
@@ -205,6 +227,10 @@ export default function LoginForm() {
                                 className='account-secondary'
                                 disabled={pending}
                                 onClick={() => {
+                                    if (oauthCode) {
+                                        startedOAuthCode.current = false
+                                        router.replace(authPagePath('login'))
+                                    }
                                     setVerifying(false)
                                     setCode('')
                                     setMessage('')
@@ -249,7 +275,11 @@ export default function LoginForm() {
                             />
                         </label>
                         {error}
-                        <Turnstile onTokenChange={setCaptchaResponse} resetSignal={captchaResetSignal} />
+                        <Turnstile
+                            siteKey={siteKey}
+                            onTokenChange={setCaptchaResponse}
+                            resetSignal={captchaResetSignal}
+                        />
                         <Button className='account-action' type='submit' disabled={pending}>
                             Log in
                             {pending ? (
