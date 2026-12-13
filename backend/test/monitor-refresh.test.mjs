@@ -32,6 +32,7 @@ test('shared refresh interval schemas and helpers enforce 0.01s to 60s bounds', 
 test('MonitorService persists per-node refresh intervals, returns them on ingest, and throttles <1s history writes', async () => {
     let storedRefresh = null
     let storedSampleAt = null
+    let taskState = null
     const historyInserts = []
     const updates = []
     const quotaIntervals = new Map()
@@ -49,7 +50,7 @@ test('MonitorService persists per-node refresh intervals, returns them on ingest
                         {
                             platform: 'linux',
                             workload: null,
-                            task_state: null,
+                            task_state: taskState,
                             refresh_interval_ms: storedRefresh,
                         },
                     ],
@@ -73,7 +74,7 @@ test('MonitorService persists per-node refresh intervals, returns them on ingest
                             id: 'node-1',
                             platform: 'linux',
                             workload: null,
-                            task_state: null,
+                            task_state: taskState,
                             sample_at: storedSampleAt,
                             refresh_interval_ms: storedRefresh,
                         },
@@ -86,6 +87,7 @@ test('MonitorService persists per-node refresh intervals, returns them on ingest
             }
             if (q.startsWith('UPDATE monitor_node SET last_seen=now(), sample_at=$2')) {
                 storedSampleAt = params[1].toISOString()
+                taskState = params[3]
                 return { rowCount: 1, rows: [] }
             }
             if (q.startsWith('SELECT sample_at AS at,metrics,refresh_interval_ms AS "refreshIntervalMs"')) {
@@ -116,6 +118,7 @@ test('MonitorService persists per-node refresh intervals, returns them on ingest
     const makeSample = (offsetMs) =>
         MonitorSampleSchema.parse({
             at: new Date(now + offsetMs).toISOString(),
+            desktopApp: true,
             metrics: [{ key: 'cpu.usage', label: 'CPU', unit: '%', value: 42, group: 'cpu' }],
         })
 

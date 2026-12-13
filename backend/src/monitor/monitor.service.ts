@@ -13,6 +13,7 @@ import {
     MonitorTaskPlatformSchema,
     MonitorWorkloadLevelSchema,
     deduplicateMonitorNodes,
+    supportsTaskManager,
     monitorRangeSeconds,
     monitorRangeLimit,
     monitorWorkloadMarker,
@@ -40,13 +41,18 @@ const presetResolution: Record<number, number> = { 900: 2, 3600: 10, 86400: 120,
 const historyResolutions = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600]
 
 const tokenFor = (secret: string) => 'ns_' + hashSecret('node credential:' + secret)
-const treeColumns =
-    'id,name,platform,workload,hostname,arch,os_version AS "osVersion",folder_id AS "folderId",position,refresh_interval_ms AS "refreshIntervalMs",last_seen AS "lastSeen"'
+const treeColumns = `id,name,platform,workload,hostname,arch,os_version AS "osVersion",folder_id AS "folderId",position,refresh_interval_ms AS "refreshIntervalMs",last_seen AS "lastSeen",COALESCE(task_state->'desktopApp' = 'true'::jsonb,false) AS "desktopApp"`
 
 type TaskJob = NonNullable<MonitorTasks['job']> & { started: string; deadline: number }
-type TaskState = { at: number; processes: MonitorTasks['processes']; job?: TaskJob; control?: WorkloadControl }
+type TaskState = {
+    at: number
+    processes: MonitorTasks['processes']
+    desktopApp?: boolean
+    job?: TaskJob
+    control?: WorkloadControl
+}
 
-const tasksSupported = (node: { platform: string; workload: string | null }) =>
+const supportsHostControls = (node: { platform: string; workload: string | null }) =>
     !node.workload && MonitorTaskPlatformSchema.safeParse(node.platform).success
 const taskFreshnessMs = (refreshIntervalMs?: number | null) =>
     Math.max(12_000, (refreshIntervalMs ?? 2_000) * 2 + 6_000)
@@ -219,46 +225,40 @@ export class MonitorService {
             if (node.sample_at && sampleTime === new Date(node.sample_at).getTime()) {
                 return { ok: true, ...refreshMeta }
             }
-            const includeWorkloads =
-                !node.sample_at ||
-                Math.floor(sampleTime / 10_000) > Math.floor(new Date(node.sample_at).getTime() / 10_000)
-            const readings = Object.fromEntries(
-                sample.metrics
-                    .filter(
-                        ({ key, value, scope }) =>
-                            value !== null &&
-                            (!key.startsWith('workload.') ||
-                                (includeWorkloads &&
-                                    (/[.](allocated|host)$/.test(key) ||
-                                        (/[.](cpu|memory)[.]used$/.test(key) &&
-                                            (scope === 'Kubernetes deployment' ||
-                                                MonitorWorkloadLevelSchema.safeParse(scope).success))))),
-                    )
-                    .map(({ key, value }) => [key, value]),
-            )
-            if (node.refresh_interval_ms != null && node.refresh_interval_ms < 1000) {
-                const prevWrite = this.lastHistoryWrite.get(node.id) ?? 0
-                if (prevWrite === 0 || sampleTime - prevWrite >= 1000) {
-                    const inserted = await client.query(
-                        'INSERT INTO monitor_sample(node_id,at,readings) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
-                        [node.id, timestamp, readings],
-                    )
-                    if (!inserted.rowCount) return { ok: true, ...refreshMeta }
-                    this.lastHistoryWrite.set(node.id, sampleTime)
-                }
-            } else {
+            const fastHistory = node.refresh_interval_ms != null && node.refresh_interval_ms < 1000
+            const prevWrite = fastHistory ? (this.lastHistoryWrite.get(node.id) ?? 0) : 0
+            if (!fastHistory || prevWrite === 0 || sampleTime - prevWrite >= 1000) {
+                const includeWorkloads =
+                    !node.sample_at ||
+                    Math.floor(sampleTime / 10_000) > Math.floor(new Date(node.sample_at).getTime() / 10_000)
+                const readings = Object.fromEntries(
+                    sample.metrics
+                        .filter(
+                            ({ key, value, scope }) =>
+                                value !== null &&
+                                (!key.startsWith('workload.') ||
+                                    (includeWorkloads &&
+                                        (/[.](allocated|host)$/.test(key) ||
+                                            (/[.](cpu|memory)[.]used$/.test(key) &&
+                                                (scope === 'Kubernetes deployment' ||
+                                                    MonitorWorkloadLevelSchema.safeParse(scope).success))))),
+                        )
+                        .map(({ key, value }) => [key, value]),
+                )
                 const inserted = await client.query(
                     'INSERT INTO monitor_sample(node_id,at,readings) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
                     [node.id, timestamp, readings],
                 )
                 if (!inserted.rowCount) return { ok: true, ...refreshMeta }
+                if (fastHistory) this.lastHistoryWrite.set(node.id, sampleTime)
             }
 
             const now = Date.now()
             const ingestAgeWindow = Math.max(15_000, (node.refresh_interval_ms ?? 2_000) * 2 + 6_000)
-            const report = Math.abs(age) < ingestAgeWindow && tasksSupported(node) ? sample.tasks : undefined
+            const desktopApp = supportsTaskManager({ ...node, desktopApp: sample.desktopApp })
+            const report = Math.abs(age) < ingestAgeWindow && desktopApp ? sample.tasks : undefined
             const prior = node.task_state as TaskState | null
-            let job = currentJob(prior?.job, now)
+            let job = desktopApp ? currentJob(prior?.job, now) : undefined
             let task
             if (report) {
                 if (job && report.result?.id === job.id && (job.status === 'sent' || job.status === 'unknown')) {
@@ -282,13 +282,19 @@ export class MonitorService {
 
             const exchange = exchangeWorkloadAction(
                 prior?.control,
-                Math.abs(age) < ingestAgeWindow && tasksSupported(node) ? sample.workloadControl : undefined,
+                Math.abs(age) < ingestAgeWindow && supportsHostControls(node) ? sample.workloadControl : undefined,
                 sample.metrics,
                 now,
             )
             const state: TaskState | null =
-                report || job || exchange.state
-                    ? { at: report ? now : 0, processes: report?.processes ?? [], job, control: exchange.state }
+                desktopApp || exchange.state
+                    ? {
+                          at: report ? now : 0,
+                          processes: report?.processes ?? [],
+                          desktopApp,
+                          job,
+                          control: exchange.state,
+                      }
                     : null
             const saved = await client.query(
                 `UPDATE monitor_node SET last_seen=now(), sample_at=$2, metrics=$3, task_state=$4
@@ -364,7 +370,8 @@ export class MonitorService {
             'SELECT platform,workload,task_state,refresh_interval_ms FROM monitor_node WHERE id=$1 AND user_id=$2',
             [id, user],
         )
-        if (!node || !tasksSupported(node)) throw new NotFoundException('Task Manager is unavailable for this node')
+        if (!node || !supportsTaskManager({ ...node, desktopApp: node.task_state?.desktopApp }))
+            throw new NotFoundException('Task Manager is unavailable for this node')
         const now = Date.now()
         const state = node.task_state as TaskState | null
         const available = Boolean(state && now - state.at < taskFreshnessMs(node.refresh_interval_ms))
@@ -385,7 +392,8 @@ export class MonitorService {
                 'SELECT platform,workload,task_state,refresh_interval_ms FROM monitor_node WHERE id=$1 AND user_id=$2 FOR UPDATE',
                 [id, user],
             )
-            if (!node || !tasksSupported(node)) throw new NotFoundException('Task Manager is unavailable for this node')
+            if (!node || !supportsTaskManager({ ...node, desktopApp: node.task_state?.desktopApp }))
+                throw new NotFoundException('Task Manager is unavailable for this node')
             const now = Date.now()
             const state = node.task_state as TaskState | null
             if (!state || now - state.at >= taskFreshnessMs(node.refresh_interval_ms))
@@ -411,7 +419,7 @@ export class MonitorService {
             'SELECT platform,workload,task_state,metrics,refresh_interval_ms FROM monitor_node WHERE id=$1 AND user_id=$2',
             [id, user],
         )
-        if (!node || !tasksSupported(node)) throw new NotFoundException('Workload host not found')
+        if (!node || !supportsHostControls(node)) throw new NotFoundException('Workload host not found')
         const control = (node.task_state as TaskState | null)?.control
         const now = Date.now()
         const job = workloadJobStatus(control?.job, now)
@@ -440,7 +448,7 @@ export class MonitorService {
                 'SELECT platform,workload,task_state,metrics,refresh_interval_ms FROM monitor_node WHERE id=$1 AND user_id=$2 FOR UPDATE',
                 [id, user],
             )
-            if (!node || !tasksSupported(node)) throw new NotFoundException('Workload host not found')
+            if (!node || !supportsHostControls(node)) throw new NotFoundException('Workload host not found')
             const state = node.task_state as TaskState | null
             const now = Date.now()
             if (!state?.control || now - state.control.at >= taskFreshnessMs(node.refresh_interval_ms))
@@ -619,7 +627,8 @@ export class MonitorService {
         const fastCadence = node.refresh_interval_ms != null && node.refresh_interval_ms <= 1000
         const minResolution = start < now - 86_400_000 ? 60 : fastCadence ? 1 : 2
         const automatic = historyResolutions.find((step) => step >= Math.max(minResolution, seconds / 1500)) ?? 3600
-        const cadence = keys.every((key) => key.startsWith('workload.')) ? 10 : fastCadence ? 1 : 2
+        const workloadOnly = keys.every((key) => key.startsWith('workload.'))
+        const cadence = workloadOnly ? 10 : fastCadence ? 1 : 2
         const preset = relative ? presetResolution[seconds] : undefined
         const effectivePreset = preset === 2 && fastCadence ? 1 : preset
         const resolution = Math.max(cadence, effectivePreset ?? automatic)
@@ -629,12 +638,15 @@ export class MonitorService {
         const series: Record<string, Point[]> = Object.fromEntries(keys.map((key) => [key, []]))
         const result = { from, to, resolutionSeconds: resolution, series }
         if (end < now - monitorRangeLimit * 1000) return result
+        // Raw workload readings are sparse. Check their keys before expanding a multi-series request.
+        const prefilterRaw = workloadOnly && keys.length > 1
         const { rows } = await this.database.pool.query(
             `WITH readings AS (
                 SELECT at, key, v AS total, 1 AS samples, v AS low, v AS high FROM monitor_sample
                 CROSS JOIN unnest($2::text[]) AS keys(key)
                 CROSS JOIN LATERAL (SELECT (readings->>key)::float8 AS v OFFSET 0) r
                 WHERE node_id=$1 AND at >= $3 AND at <= $4 AND r.v IS NOT NULL
+                    AND (NOT $6::boolean OR readings ?| $2::text[])
                 UNION ALL
                 SELECT at, key,(s->>0)::float8,(s->>1)::int,(s->>2)::float8,(s->>3)::float8 FROM monitor_minute
                 CROSS JOIN unnest($2::text[]) AS keys(key)
@@ -644,7 +656,7 @@ export class MonitorService {
              SELECT GREATEST(date_bin(make_interval(secs=>$5),at,timestamptz '2000-01-01'), $3::timestamptz) AS at, key,
                 SUM(total)/SUM(samples) AS value, MIN(low) AS min, MAX(high) AS max
              FROM readings GROUP BY 1,2 ORDER BY 1`,
-            [id, keys, from, to, resolution],
+            [id, keys, from, to, resolution, prefilterRaw],
         )
         for (const { key, at, value, min, max } of rows) series[key].push({ at, value, min, max })
         return result

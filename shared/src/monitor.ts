@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { MonitorTaskReportSchema } from './monitor-tasks.js'
+import { MonitorTaskPlatformSchema, MonitorTaskReportSchema } from './monitor-tasks.js'
 import { WorkloadReportSchema } from './monitor-workload-actions.js'
 
 const name = z.string().trim().min(1).max(160)
@@ -30,6 +30,7 @@ export const MonitorSampleSchema = z
     .object({
         at: z.iso.datetime({ offset: true }),
         metrics: z.array(MonitorMetricSchema).min(1).max(4096),
+        desktopApp: z.boolean().optional(),
         tasks: MonitorTaskReportSchema.optional(),
         workloadControl: WorkloadReportSchema.optional(),
     })
@@ -82,28 +83,23 @@ export const MonitorWorkloadSchema = z.object({
 })
 export type MonitorWorkload = z.infer<typeof MonitorWorkloadSchema>
 export function monitorWorkloads(metrics: readonly MonitorMetric[]): MonitorWorkload[] {
-    return metrics.flatMap((metric) => {
+    const workloads: MonitorWorkload[] = []
+    for (const metric of metrics) {
         const match = monitorWorkloadMarker.exec(metric.key)
+        if (!match) continue
         const level = MonitorWorkloadLevelSchema.safeParse(metric.scope).data
-        return match
-            ? [
-                  {
-                      id: match[1],
-                      kind: match[2] as MonitorWorkload['kind'],
-                      name: metric.label,
-                      running: metric.value === 1,
-                      ...(level ? { level } : {}),
-                      ...(metric.scope === 'Kubernetes deployment' ? { deployment: true } : {}),
-                      ...(match[2] === 'docker' && metric.composeProject
-                          ? { composeProject: metric.composeProject }
-                          : {}),
-                      ...(match[2] === 'docker' && metric.composeService
-                          ? { composeService: metric.composeService }
-                          : {}),
-                  },
-              ]
-            : []
-    })
+        workloads.push({
+            id: match[1],
+            kind: match[2] as MonitorWorkload['kind'],
+            name: metric.label,
+            running: metric.value === 1,
+            ...(level ? { level } : {}),
+            ...(metric.scope === 'Kubernetes deployment' ? { deployment: true } : {}),
+            ...(match[2] === 'docker' && metric.composeProject ? { composeProject: metric.composeProject } : {}),
+            ...(match[2] === 'docker' && metric.composeService ? { composeService: metric.composeService } : {}),
+        })
+    }
+    return workloads
 }
 export const MonitorNodeSchema = MonitorIdentitySchema.extend({
     id: z.uuid(),
@@ -112,6 +108,7 @@ export const MonitorNodeSchema = MonitorIdentitySchema.extend({
     refreshIntervalMs: MonitorRefreshIntervalSchema.nullable().optional(),
     lastSeen: timestamp.nullable(),
     sampleAt: timestamp.nullable().optional(),
+    desktopApp: z.boolean().optional(),
     workloads: z.array(MonitorWorkloadSchema).optional(),
     utilization: z
         .object({
@@ -130,6 +127,16 @@ export const MonitorNodeSchema = MonitorIdentitySchema.extend({
         })
         .optional(),
 })
+export function supportsTaskManager(
+    node: Pick<z.infer<typeof MonitorNodeSchema>, 'platform' | 'workload' | 'desktopApp'>,
+    local = false,
+): boolean {
+    return (
+        (local || node.desktopApp === true) &&
+        !node.workload &&
+        MonitorTaskPlatformSchema.safeParse(node.platform).success
+    )
+}
 export const MonitorTreeSchema = z.object({ nodes: z.array(MonitorNodeSchema), folders: z.array(MonitorFolderSchema) })
 export const MonitorLiveSchema = z.object({
     at: timestamp.nullable(),

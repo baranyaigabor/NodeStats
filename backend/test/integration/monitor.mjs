@@ -162,11 +162,22 @@ export async function checkMonitoring(pool, user, otherUser) {
     assert.equal(MonitorHistoryQuerySchema.safeParse({ range: '45m', ...bounds }).success, false)
     assert.equal(MonitorHistoryQuerySchema.safeParse({ range: '31d' }).success, false)
 
-    assert.deepEqual(await monitor.tasks(user, nodeId), { available: false, processes: [], job: null })
     const target = { pid: 42, started: '12345' }
     const process = { ...target, name: 'Test app', cpu: 10, memory: 1024, canQuit: true }
-    const report = (offset, tasks) => ({ ...sample, at: new Date(Date.parse(sample.at) + offset).toISOString(), tasks })
+    const report = (offset, tasks) => ({
+        ...sample,
+        at: new Date(Date.parse(sample.at) + offset).toISOString(),
+        desktopApp: true,
+        tasks,
+    })
     const credential = 'Bearer ' + token
+    await monitor.ingest(credential, { ...report(5, { processes: [process] }), desktopApp: undefined })
+    await assert.rejects(() => monitor.tasks(user, nodeId), /unavailable/)
+    await assert.rejects(() => monitor.forceQuit(user, nodeId, target), /unavailable/)
+    assert.equal((await monitor.tree(user)).nodes.find((node) => node.id === nodeId).desktopApp, false)
+    await monitor.ingest(credential, report(8))
+    assert.deepEqual(await monitor.tasks(user, nodeId), { available: false, processes: [], job: null })
+    assert.equal((await monitor.tree(user)).nodes.find((node) => node.id === nodeId).desktopApp, true)
     await monitor.ingest(credential, report(10, { processes: [process] }))
     await assert.rejects(() => monitor.forceQuit(otherUser, nodeId, target), /unavailable/)
     await assert.rejects(() => monitor.forceQuit(user, nodeId, { ...target, started: '12346' }), /no longer/)

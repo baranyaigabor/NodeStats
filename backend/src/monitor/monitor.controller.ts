@@ -11,8 +11,10 @@ import {
     Patch,
     Post,
     Query,
+    UnauthorizedException,
+    UseGuards,
 } from '@nestjs/common'
-import { AllowAnonymous, Session, type UserSession } from '@thallesp/nestjs-better-auth'
+import { AllowAnonymous, OptionalAuth, Session, type UserSession } from '@thallesp/nestjs-better-auth'
 import {
     MonitorIdentitySchema,
     MonitorMetricSchema,
@@ -25,6 +27,7 @@ import {
     WorkloadTargetSchema,
 } from '@fullstack-starter/shared'
 import { z } from 'zod'
+import { MonitorTreeRateLimitGuard } from '../rate-limit/rate-limit.guard.js'
 import { MonitorService } from './monitor.service.js'
 
 function parse<T>(schema: z.ZodType<T>, input: unknown): T {
@@ -72,8 +75,12 @@ export class MonitorController {
         return this.monitor.ingest(authorization, parse(MonitorSampleSchema, body))
     }
 
+    // Let the quota guard count anonymous requests before this handler returns 401.
+    @OptionalAuth()
+    @UseGuards(MonitorTreeRateLimitGuard)
     @Get('tree')
-    tree(@Session() session: UserSession, @Query('summary') summary: unknown) {
+    tree(@Session() session: UserSession | null, @Query('summary') summary: unknown) {
+        if (!session) throw new UnauthorizedException()
         return this.monitor.tree(session.user.id, parse(z.enum(['1']).optional(), summary) === '1')
     }
 

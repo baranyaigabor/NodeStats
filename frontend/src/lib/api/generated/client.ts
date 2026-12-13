@@ -9,6 +9,7 @@ import type {
     ApproveNodePairingBody,
     AuthorizeNativeAuth201,
     AuthorizeNativeAuthBody,
+    CancelDesktopOAuthParams,
     ConsumeNativeWebHandoff201,
     ConsumeNativeWebHandoffBody,
     CreateCheckoutSession201,
@@ -40,6 +41,8 @@ import type {
     HandleStripeWebhookBody,
     IngestNodeSample201,
     IngestNodeSampleBody,
+    PollDesktopOAuth201,
+    PollDesktopOAuthBody,
     PollNodePairing201,
     PollNodePairingBody,
     RequestWorkloadAction201,
@@ -135,6 +138,86 @@ export const startNativeAuth = async (
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
         body: JSON.stringify(startNativeAuthBody),
+    })
+}
+
+export const getOpenDesktopOAuthUrl = (flow: string) => {
+    return `/api/native-auth/oauth/${flow}`
+}
+
+/**
+ * @summary Open the desktop sign-in provider
+ */
+export const openDesktopOAuth = async (
+    flow: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<void> => {
+    return generatedApiRequest<void>(getOpenDesktopOAuthUrl(flow), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getCancelDesktopOAuthUrl = (flow: string, params?: CancelDesktopOAuthParams) => {
+    const normalizedParams = new URLSearchParams()
+
+    Object.entries(params || {}).forEach(([key, value]) => {
+        if (value !== undefined) {
+            normalizedParams.append(key, value === null ? 'null' : String(value))
+        }
+    })
+
+    const stringifiedParams = normalizedParams.toString()
+
+    return stringifiedParams.length > 0
+        ? `/api/native-auth/oauth/${flow}/error?${stringifiedParams}`
+        : `/api/native-auth/oauth/${flow}/error`
+}
+
+/**
+ * @summary Return provider sign-in failure to the desktop app
+ */
+export const cancelDesktopOAuth = async (
+    flow: string,
+    params?: CancelDesktopOAuthParams,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<void> => {
+    return generatedApiRequest<void>(getCancelDesktopOAuthUrl(flow, params), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getPollDesktopOAuthUrl = () => {
+    return `/api/native-auth/oauth/poll`
+}
+
+/**
+ * @summary Check the desktop OAuth result and claim the email-code challenge
+ */
+export const pollDesktopOAuth = async (
+    pollDesktopOAuthBody: PollDesktopOAuthBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<PollDesktopOAuth201> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<PollDesktopOAuth201>(getPollDesktopOAuthUrl(), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(pollDesktopOAuthBody),
     })
 }
 
