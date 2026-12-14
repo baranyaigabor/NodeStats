@@ -19,19 +19,24 @@ import AuditTimeline from './AuditTimeline'
 import { readAuditHistory } from './audit-client'
 import {
     AUDIT_RANGES,
+    AUDIT_SERVICE_OPTIONS,
     DEFAULT_AUDIT_RANGE,
+    EVERY_SERVICE,
     buildTimeline,
     countersUnconfirmed,
     coverageView,
     deliversCounters,
     eventsReasonView,
+    filterByService,
     kindView,
+    parseServiceFilter,
     remoteSessionCount,
     topSources,
     totalsByKind,
     windowOf,
     type AuditCounter,
     type AuditRange,
+    type AuditServiceFilter,
     type CounterSource,
 } from './audit-model'
 import {
@@ -52,12 +57,16 @@ interface CounterSet {
     readonly truncated: boolean
 }
 
-function chooseCounters(history: NodeResource<NodeAuditEvents>, reading: AuthEventsReading): CounterSet {
+function chooseCounters(
+    history: NodeResource<NodeAuditEvents>,
+    reading: AuthEventsReading,
+    service: AuditServiceFilter,
+): CounterSet {
     const stored = history.value
     if (stored !== undefined && stored.state !== null) {
         return { origin: 'server', counters: stored.buckets, truncated: stored.truncated }
     }
-    return { origin: 'agent', counters: reading.events, truncated: false }
+    return { origin: 'agent', counters: filterByService(reading.events, service), truncated: false }
 }
 
 function agentSource(reading: AuthEventsReading): CounterSource {
@@ -119,6 +128,31 @@ function RangePicker({ range, onChange }: { range: AuditRange; onChange: (range:
                 </button>
             ))}
         </div>
+    )
+}
+
+function ServicePicker({
+    service,
+    onChange,
+}: {
+    service: AuditServiceFilter
+    onChange: (service: AuditServiceFilter) => void
+}) {
+    return (
+        <label className='audit-service-filter'>
+            Service
+            <select
+                className='insight-select'
+                value={service}
+                onChange={(event) => onChange(parseServiceFilter(event.target.value))}
+            >
+                {AUDIT_SERVICE_OPTIONS.map(({ value, label }) => (
+                    <option key={value} value={value}>
+                        {label}
+                    </option>
+                ))}
+            </select>
+        </label>
     )
 }
 
@@ -295,14 +329,16 @@ function Events({
     reading,
     history,
     range,
+    service,
     nowMs,
 }: {
     reading: AuthEventsReading
     history: NodeResource<NodeAuditEvents>
     range: AuditRange
+    service: AuditServiceFilter
     nowMs: number
 }) {
-    const set = chooseCounters(history, reading)
+    const set = chooseCounters(history, reading, service)
     const unconfirmed = isUnconfirmed(reading, history)
     const minute = Math.floor(nowMs / MS_PER_MINUTE)
     const timeline = useMemo(
@@ -318,8 +354,16 @@ function Events({
                 </p>
             )}
             {set.counters.length === 0 && history.status !== 'loading' && (
-                <InsightNotice tone='info' title='No authentication events in this window'>
-                    The source is readable and counted nothing. This is a real zero.
+                <InsightNotice
+                    tone='info'
+                    title={
+                        service === EVERY_SERVICE
+                            ? 'No authentication events in this window'
+                            : `No authentication events of ${service} in this window`
+                    }
+                >
+                    The source is readable and counted nothing
+                    {service === EVERY_SERVICE ? '' : ' for this service'}. This is a real zero.
                 </InsightNotice>
             )}
             {set.counters.length > 0 && (
@@ -355,9 +399,10 @@ function AuditContent({
     active: boolean
 }) {
     const [range, setRange] = useState<AuditRange>(DEFAULT_AUDIT_RANGE)
+    const [service, setService] = useState<AuditServiceFilter>(EVERY_SERVICE)
     const history = useNodeResource(
-        ['audit-events', nodeId, range.id],
-        (signal) => readAuditHistory(nodeId, range, Date.now(), signal),
+        ['audit-events', nodeId, range.id, service],
+        (signal) => readAuditHistory(nodeId, range, Date.now(), service, signal),
         { enabled: active },
     )
     const delivers = deliversCounters(agentSource(reading))
@@ -381,8 +426,11 @@ function AuditContent({
             />
             {delivers && reading.coverage !== 'none' && (
                 <>
-                    <RangePicker range={range} onChange={setRange} />
-                    <Events reading={reading} history={history} range={range} nowMs={nowMs} />
+                    <div className='insight-toolbar'>
+                        <RangePicker range={range} onChange={setRange} />
+                        <ServicePicker service={service} onChange={setService} />
+                    </div>
+                    <Events reading={reading} history={history} range={range} service={service} nowMs={nowMs} />
                 </>
             )}
             {reading.sessions && <SessionsBlock sessions={reading.sessions} nowMs={nowMs} />}
@@ -404,10 +452,11 @@ function AuditContent({
 
 /**
  * Login and audit events of a node on Linux, macOS or Windows: where the events come from, the aggregated counters
- * over time from the history the server keeps, and the active sessions. A source the agent may not read is shown as
- * not readable and never as an empty result, and a cleared event log stands out. The failed login rules that cover the
- * node can be added, changed, switched off and deleted. User names and addresses appear only when the host opted in to
- * share them. The inventory is opt-in, so a host that has it switched off gets the setting to change.
+ * over time from the history the server keeps, for every service or for one such as `rdp`, and the active sessions. A
+ * source the agent may not read is shown as not readable and never as an empty result, and a cleared event log stands
+ * out. The failed login rules that cover the node can be added, changed, switched off and deleted. User names and
+ * addresses appear only when the host opted in to share them. The inventory is opt-in, so a host that has it switched
+ * off gets the setting to change.
  * @param props.sections The `authEvents` and `capabilities` sections of the node.
  * @param props.nodeId Node the panel belongs to.
  * @param props.nowMs Time of this render, for the ages and the window.

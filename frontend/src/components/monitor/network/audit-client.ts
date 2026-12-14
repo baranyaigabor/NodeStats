@@ -10,7 +10,7 @@ import {
 } from '@fullstack-starter/shared'
 import { parseApiResponse } from '@/lib/api/api-helper'
 import { monitor } from '../data'
-import { auditQuery, type AuditRange } from './audit-model'
+import { auditQuery, type AuditRange, type AuditServiceFilter } from './audit-model'
 
 const RULES_PATH = '/audit/rules'
 const DeletedSchema = z.object({ ok: z.literal(true) })
@@ -24,15 +24,17 @@ function rulePath(ruleId: string): string {
  * @param nodeId Node to read.
  * @param range Window and resolution.
  * @param nowMs End of the window in epoch milliseconds.
+ * @param service Service to keep, asked of the server as an exact filter.
  * @param signal Cancels the request.
  */
 export async function readAuditHistory(
     nodeId: string,
     range: AuditRange,
     nowMs: number,
+    service: AuditServiceFilter,
     signal?: AbortSignal,
 ): Promise<NodeAuditEvents> {
-    const path = `/nodes/${encodeURIComponent(nodeId)}/audit-events?${auditQuery(range, nowMs)}`
+    const path = `/nodes/${encodeURIComponent(nodeId)}/audit-events?${auditQuery(range, nowMs, service)}`
     return parseApiResponse(await monitor<unknown>(path, 'GET', undefined, signal), NodeAuditEventsSchema)
 }
 

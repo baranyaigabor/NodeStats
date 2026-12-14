@@ -221,6 +221,16 @@ test('a confirmed report shows no unconfirmed mark and a denied one shows no zer
     assert.match(stale, /Unconfirmed counts/)
 })
 
+test('the audit panel offers a service filter with every service of the contract', () => {
+    const html = render(AuditEvents, {
+        authEvents: section('authEvents', example('authEvents')),
+        capabilities: policy({}),
+    })
+    const output = text(html)
+    assert.match(output, /Service Every service sshd sudo su login console rdp network system other/)
+    assert.match(html, /<select class="insight-select"[^>]*>\s*<option value="every" selected="">Every service/)
+})
+
 test('the audit panel offers the failed login rules and says it is reading them', () => {
     const output = rendered(AuditEvents, {
         authEvents: section('authEvents', example('authEvents')),
