@@ -179,4 +179,5 @@ Everything is bound to the authenticated account. A node of another account answ
   history, not from the rollup tiers, because per-container byte readings are not part of the rollups.
 - A restart resolves an open incident: the instance that leaked is gone, and the new instance has to show a full window of growth
   before it fires again.
-- Processes are watched explicitly through the API; the interface offers no process picker yet.
+- Processes are watched explicitly through the API. The `watched-processes` panel of the host detail is the picker: it lists the busiest
+  processes of the `processSample` section by name and adds or removes a watch (see [`cleanup.md`](cleanup.md#process-selector)).

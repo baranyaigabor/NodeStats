@@ -35,6 +35,14 @@ The agent reports aggregated counters in the `authEvents` section, whose wire co
 Fields that identify people or hosts are not read. An agent whose administrator opted in to sources adds `users` and
 `addresses` to a counter and `user` and `remoteHost` to a session. The server never reads them, so it never stores them.
 
+## Agent privileges
+
+The agent reads the audit sources with the rights of the account it runs as, and reports a source it may not read as `denied`.
+On Windows the managed background agent runs as `NT AUTHORITY\LOCAL SERVICE`, which cannot read the Security log. The opt-in
+`nodestats setup --audit-log-access` adds that account to the `Event Log Readers` group, and the agent never changes a group on
+its own. `eventsReason: stateNotWritable` accompanies an `unknown` `eventsStatus` when the agent cannot save its reading position.
+See `docs/spec/sections/network.md` for the per platform details.
+
 ## Semantics
 
 - **Absolute counts.** A bucket is unique per node, bucket start, kind and service. Its count only ever grows

@@ -134,6 +134,7 @@ export const AUTH_EVENT_SERVICES = [
 ] as const
 export const AUTH_COVERAGES = ['journal', 'authlog', 'eventlog', 'unifiedlog', 'none'] as const
 export const AUTH_SESSION_SOURCES = ['loginctl', 'utmp', 'who', 'wts'] as const
+export const AUTH_EVENTS_REASONS = ['stateNotWritable'] as const
 
 export const authNamedCountSchema = z.object({
     name: z.string().max(128),
@@ -170,6 +171,7 @@ export const authEventsSectionSchema = z.object({
     version: z.number().int().min(1).optional(),
     coverage: z.enum(AUTH_COVERAGES).optional(),
     eventsStatus: statusSchema.optional(),
+    eventsReason: z.enum(AUTH_EVENTS_REASONS).optional(),
     sourceStatus: z
         .object({
             journal: statusSchema.optional(),

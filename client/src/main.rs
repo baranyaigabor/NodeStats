@@ -88,6 +88,10 @@ enum Cmd {
         name: Option<String>,
         #[arg(long, env = "NODESTATS_STATE_DIR")]
         state_dir: Option<PathBuf>,
+        /// Windows only: also add the service account to the Event Log Readers group, so the
+        /// authEvents section can read the Security log.
+        #[arg(long)]
+        audit_log_access: bool,
     },
     /// Show the background agent's status.
     Status {
@@ -637,7 +641,12 @@ fn load_identity(
     }
 }
 
-fn setup(server: Option<String>, name: Option<String>, state: Option<PathBuf>) -> Result<()> {
+fn setup(
+    server: Option<String>,
+    name: Option<String>,
+    state: Option<PathBuf>,
+    audit_log_access: bool,
+) -> Result<()> {
     let manager = service::Manager::detect()?;
     manager.check_setup()?;
     let dir = resolve_state_dir(state)?;
@@ -668,7 +677,7 @@ fn setup(server: Option<String>, name: Option<String>, state: Option<PathBuf>) -
     anstream::println!(
         "Setting up automatic startup. Your operating system may ask for administrator approval."
     );
-    manager.install(&dir)?;
+    manager.install(&dir, audit_log_access)?;
     anstream::println!("\x1b[32mReady\x1b[0m  Background agent started and enabled at boot.");
     #[cfg(target_os = "windows")]
     println!("You can close this window. Use the NodeStats startup task to check the agent.");
@@ -1363,7 +1372,8 @@ fn main() -> Result<()> {
             server,
             name,
             state_dir,
-        } => setup(server, name, state_dir),
+            audit_log_access,
+        } => setup(server, name, state_dir, audit_log_access),
         Cmd::Status {
             json: true,
             state_dir,

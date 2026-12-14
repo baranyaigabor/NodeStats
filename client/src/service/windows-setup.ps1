@@ -56,6 +56,15 @@ try {
         if (Test-Path -LiteralPath $protected) { Set-Access $protected @("${admins}:F", "${system}:F", "${service}:R") }
     }
 
+    if ($auditLogAccess) {
+        $eventLogReaders = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-573')
+        try {
+            Add-LocalGroupMember -SID $eventLogReaders -Member 'S-1-5-19' -ErrorAction Stop
+        } catch {
+            if ($_.FullyQualifiedErrorId -notlike 'MemberExists*') { throw }
+        }
+    }
+
     $account = [Security.Principal.SecurityIdentifier]::new('S-1-5-19').Translate([Security.Principal.NTAccount]).Value
     $action = New-ScheduledTaskAction -Execute $agent -Argument ('run --managed --state-dir "' + $state + '"')
     $startup = New-ScheduledTaskTrigger -AtStartup

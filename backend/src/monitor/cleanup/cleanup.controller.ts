@@ -1,0 +1,74 @@
+import { Body, Controller, Get, Header, HttpCode, Param, ParseUUIDPipe, Post } from '@nestjs/common'
+import {
+    CleanupApprovalInputSchema,
+    CleanupDryRunInputSchema,
+    CleanupRetryInputSchema,
+    type CleanupInventoryView,
+    type CleanupJob,
+    type CleanupJobList,
+} from '@fullstack-starter/shared'
+import { Session, type UserSession } from '@thallesp/nestjs-better-auth'
+import { parse } from '../monitor.controller.js'
+import { CleanupService } from './cleanup.service.js'
+
+/** Account API of the cleanup wizard: read the inventory, dry run a selection, approve it and retry failures. */
+@Controller('monitor/nodes/:id/cleanup')
+export class CleanupController {
+    constructor(private readonly cleanup: CleanupService) {}
+
+    @Get('inventory')
+    @Header('Cache-Control', 'no-store')
+    inventory(@Session() session: UserSession, @Param('id', ParseUUIDPipe) id: string): Promise<CleanupInventoryView> {
+        return this.cleanup.inventory(session.user.id, id)
+    }
+
+    @Get('jobs')
+    @Header('Cache-Control', 'no-store')
+    jobs(@Session() session: UserSession, @Param('id', ParseUUIDPipe) id: string): Promise<CleanupJobList> {
+        return this.cleanup.jobs(session.user.id, id)
+    }
+
+    @Get('jobs/:jobId')
+    @Header('Cache-Control', 'no-store')
+    job(
+        @Session() session: UserSession,
+        @Param('id', ParseUUIDPipe) id: string,
+        @Param('jobId', ParseUUIDPipe) jobId: string,
+    ): Promise<CleanupJob> {
+        return this.cleanup.job(session.user.id, id, jobId)
+    }
+
+    @Post('dry-runs')
+    @HttpCode(202)
+    @Header('Cache-Control', 'no-store')
+    dryRun(
+        @Session() session: UserSession,
+        @Param('id', ParseUUIDPipe) id: string,
+        @Body() body: unknown,
+    ): Promise<CleanupJob> {
+        return this.cleanup.dryRun(session.user.id, id, parse(CleanupDryRunInputSchema, body))
+    }
+
+    @Post('approvals')
+    @HttpCode(202)
+    @Header('Cache-Control', 'no-store')
+    approve(
+        @Session() session: UserSession,
+        @Param('id', ParseUUIDPipe) id: string,
+        @Body() body: unknown,
+    ): Promise<CleanupJob> {
+        return this.cleanup.approve(session.user.id, id, parse(CleanupApprovalInputSchema, body))
+    }
+
+    @Post('jobs/:jobId/retry')
+    @HttpCode(202)
+    @Header('Cache-Control', 'no-store')
+    retry(
+        @Session() session: UserSession,
+        @Param('id', ParseUUIDPipe) id: string,
+        @Param('jobId', ParseUUIDPipe) jobId: string,
+        @Body() body: unknown,
+    ): Promise<CleanupJob> {
+        return this.cleanup.retry(session.user.id, id, jobId, parse(CleanupRetryInputSchema, body ?? {}))
+    }
+}

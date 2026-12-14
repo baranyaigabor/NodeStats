@@ -1,0 +1,85 @@
+import {
+    CleanupApprovalInputSchema,
+    CleanupDryRunInputSchema,
+    CleanupInventoryViewSchema,
+    CleanupJobListSchema,
+    CleanupJobSchema,
+    CleanupRetryInputSchema,
+} from '@fullstack-starter/shared'
+import type { OperationDocument, OperationFactory } from '../energy/energy-openapi.js'
+
+const REFUSALS = ['403', '409', '422'] as const
+
+function withRefusals(operation: OperationDocument): OperationDocument {
+    const problem = operation.responses['404']!
+    return {
+        ...operation,
+        responses: { ...operation.responses, ...Object.fromEntries(REFUSALS.map((status) => [status, problem])) },
+    }
+}
+
+/**
+ * Documents the cleanup routes of the monitoring API.
+ * @param operation Factory that documents a monitoring route.
+ * @param idParameter Path parameter that carries the node UUID.
+ */
+export function cleanupOperations(operation: OperationFactory, idParameter: object): Record<string, OperationDocument> {
+    const jobParameter = { name: 'jobId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }
+    return {
+        'get /api/monitor/nodes/{id}/cleanup/inventory': {
+            ...operation(
+                'getCleanupInventory',
+                'Read the objects the agent offers for cleanup, each with the reason it cannot be selected',
+                CleanupInventoryViewSchema,
+            ),
+            parameters: [idParameter],
+        },
+        'get /api/monitor/nodes/{id}/cleanup/jobs': {
+            ...operation('listCleanupJobs', 'List the cleanup jobs of a node, newest first', CleanupJobListSchema),
+            parameters: [idParameter],
+        },
+        'get /api/monitor/nodes/{id}/cleanup/jobs/{jobId}': {
+            ...operation('getCleanupJob', 'Read one cleanup job with the result of every item', CleanupJobSchema),
+            parameters: [idParameter, jobParameter],
+        },
+        'post /api/monitor/nodes/{id}/cleanup/dry-runs': {
+            ...withRefusals(
+                operation(
+                    'startCleanupDryRun',
+                    'Start a dry run of objects selected one by one. Nothing is removed',
+                    CleanupJobSchema,
+                    CleanupDryRunInputSchema,
+                    undefined,
+                    202,
+                ),
+            ),
+            parameters: [idParameter],
+        },
+        'post /api/monitor/nodes/{id}/cleanup/approvals': {
+            ...withRefusals(
+                operation(
+                    'approveCleanup',
+                    'Approve a fresh dry run and create the one job that removes what it would remove',
+                    CleanupJobSchema,
+                    CleanupApprovalInputSchema,
+                    undefined,
+                    202,
+                ),
+            ),
+            parameters: [idParameter],
+        },
+        'post /api/monitor/nodes/{id}/cleanup/jobs/{jobId}/retry': {
+            ...withRefusals(
+                operation(
+                    'retryCleanup',
+                    'Retry only the failed items of a partial or failed cleanup job',
+                    CleanupJobSchema,
+                    CleanupRetryInputSchema,
+                    undefined,
+                    202,
+                ),
+            ),
+            parameters: [idParameter, jobParameter],
+        },
+    }
+}

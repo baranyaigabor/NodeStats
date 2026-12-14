@@ -52,15 +52,25 @@ fn elevate(script: &str, operation: &str) -> Result<()> {
     )
 }
 
-pub fn install(executable: &Path, state: &Path) -> Result<()> {
-    let script = format!(
-        "$sourceBinary = {}\n$sourceIdentity = {}\n$sourceAccess = {}\n{}",
+/// The setup script with the paths and the switches it needs written in front of it.
+///
+/// `audit_log_access` makes the script add the service account to the Event Log Readers group.
+fn setup_script(executable: &Path, state: &Path, audit_log_access: bool) -> Result<String> {
+    Ok(format!(
+        "$sourceBinary = {}\n$sourceIdentity = {}\n$sourceAccess = {}\n$auditLogAccess = ${}\n{}",
         path_literal(executable)?,
         path_literal(&state.join("identity.json"))?,
         path_literal(&state.join("cloudflare-access.json"))?,
+        audit_log_access,
         include_str!("windows-setup.ps1"),
-    );
-    elevate(&script, "Registering the NodeStats startup task")
+    ))
+}
+
+pub fn install(executable: &Path, state: &Path, audit_log_access: bool) -> Result<()> {
+    elevate(
+        &setup_script(executable, state, audit_log_access)?,
+        "Registering the NodeStats startup task",
+    )
 }
 
 /// The script that stops the agent. The task is disabled first, so its repeating trigger cannot
@@ -148,6 +158,31 @@ mod tests {
         assert!(removal.contains("'NodeStats Agent'"));
         assert!(removal.contains("GetFolderPath('CommonApplicationData')"));
         assert!(removal.contains("rmdir /s /q"));
+    }
+
+    #[test]
+    fn the_audit_log_switch_is_written_in_front_of_the_setup_script() {
+        let executable = Path::new(r"C:\Temp\nodestats.exe");
+        let state = Path::new(r"C:\Temp\state");
+        let off = setup_script(executable, state, false).unwrap();
+        let on = setup_script(executable, state, true).unwrap();
+        assert!(off.contains("$auditLogAccess = $false\n"));
+        assert!(on.contains("$auditLogAccess = $true\n"));
+        assert!(
+            on.find("$auditLogAccess = $true").unwrap() < on.find("if ($auditLogAccess)").unwrap()
+        );
+    }
+
+    #[test]
+    fn the_event_log_readers_group_is_changed_by_sid_before_the_task_is_registered() {
+        let setup = include_str!("windows-setup.ps1");
+        let change = setup
+            .find("Add-LocalGroupMember -SID $eventLogReaders")
+            .unwrap();
+        let register = setup.find("Register-ScheduledTask").unwrap();
+        assert!(change < register);
+        assert!(setup.contains("'S-1-5-32-573'"));
+        assert!(setup.contains("MemberExists*"));
     }
 
     #[test]
