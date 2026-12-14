@@ -37,7 +37,8 @@ function readResults(section: UptimeChecksSection, receivedAt: Date): Normalized
     const results: NormalizedResult[] = []
     for (const entry of section.checks ?? []) {
         const parsed = UptimeCheckResultSchema.safeParse(entry)
-        if (parsed.success) results.push(normalizeResult(parsed.data, receivedAt, section.intervalMs))
+        const result = parsed.success ? normalizeResult(parsed.data, receivedAt, section) : null
+        if (result !== null) results.push(result)
     }
     return results
 }

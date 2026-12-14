@@ -1,0 +1,322 @@
+{
+  "apiVersion": "v1",
+  "kind": "List",
+  "items": [
+    {
+      "kind": "Deployment",
+      "apiVersion": "x",
+      "metadata": {
+        "name": "web",
+        "namespace": "shop",
+        "uid": "uid-web"
+      },
+      "spec": {
+        "template": {
+          "spec": {
+            "containers": [
+              {
+                "name": "app",
+                "image": "ghcr.io/acme/web:2.4"
+              },
+              {
+                "name": "sidecar",
+                "image": "envoyproxy/envoy:v1.30"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "kind": "Deployment",
+      "apiVersion": "x",
+      "metadata": {
+        "name": "api",
+        "namespace": "shop",
+        "uid": "uid-api"
+      },
+      "spec": {
+        "template": {
+          "spec": {
+            "containers": [
+              {
+                "name": "api",
+                "image": "acme/api@sha256:3333333333333333333333333333333333333333333333333333333333333333"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "kind": "StatefulSet",
+      "apiVersion": "x",
+      "metadata": {
+        "name": "db",
+        "namespace": "shop",
+        "uid": "uid-db"
+      },
+      "spec": {
+        "template": {
+          "spec": {
+            "containers": [
+              {
+                "name": "postgres",
+                "image": "postgres:16-alpine"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "kind": "DaemonSet",
+      "apiVersion": "x",
+      "metadata": {
+        "name": "agent",
+        "namespace": "kube-system",
+        "uid": "uid-agent"
+      },
+      "spec": {
+        "template": {
+          "spec": {
+            "containers": [
+              {
+                "name": "agent",
+                "image": "registry.example.com:5000/ops/agent"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "kind": "Deployment",
+      "apiVersion": "x",
+      "metadata": {
+        "name": "idle",
+        "namespace": "shop",
+        "uid": "uid-idle"
+      },
+      "spec": {
+        "template": {
+          "spec": {
+            "containers": [
+              {
+                "name": "idle",
+                "image": "busybox"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "kind": "ReplicaSet",
+      "apiVersion": "x",
+      "metadata": {
+        "name": "web-7d9",
+        "namespace": "shop",
+        "uid": "uid-web-7d9",
+        "ownerReferences": [
+          {
+            "kind": "Deployment",
+            "name": "web",
+            "controller": true
+          }
+        ]
+      }
+    },
+    {
+      "kind": "ReplicaSet",
+      "apiVersion": "x",
+      "metadata": {
+        "name": "web-old",
+        "namespace": "shop",
+        "uid": "uid-web-old",
+        "ownerReferences": [
+          {
+            "kind": "Deployment",
+            "name": "web",
+            "controller": true
+          }
+        ]
+      }
+    },
+    {
+      "kind": "ReplicaSet",
+      "apiVersion": "x",
+      "metadata": {
+        "name": "api-5c",
+        "namespace": "shop",
+        "uid": "uid-api-5c",
+        "ownerReferences": [
+          {
+            "kind": "Deployment",
+            "name": "api",
+            "controller": true
+          }
+        ]
+      }
+    },
+    {
+      "kind": "Pod",
+      "apiVersion": "x",
+      "metadata": {
+        "name": "web-7d9-a",
+        "namespace": "shop",
+        "uid": "uid-web-7d9-a",
+        "ownerReferences": [
+          {
+            "kind": "ReplicaSet",
+            "name": "web-7d9",
+            "controller": true
+          }
+        ]
+      },
+      "status": {
+        "phase": "Running",
+        "containerStatuses": [
+          {
+            "name": "app",
+            "image": "ghcr.io/acme/web:2.4",
+            "imageID": "ghcr.io/acme/web@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          {
+            "name": "sidecar",
+            "image": "envoyproxy/envoy:v1.30",
+            "imageID": "docker.io/envoyproxy/envoy@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "Pod",
+      "apiVersion": "x",
+      "metadata": {
+        "name": "web-old-b",
+        "namespace": "shop",
+        "uid": "uid-web-old-b",
+        "ownerReferences": [
+          {
+            "kind": "ReplicaSet",
+            "name": "web-old",
+            "controller": true
+          }
+        ]
+      },
+      "status": {
+        "phase": "Running",
+        "containerStatuses": [
+          {
+            "name": "app",
+            "image": "ghcr.io/acme/web:2.4",
+            "imageID": "ghcr.io/acme/web@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+          },
+          {
+            "name": "sidecar",
+            "image": "envoyproxy/envoy:v1.30",
+            "imageID": "docker.io/envoyproxy/envoy@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "Pod",
+      "apiVersion": "x",
+      "metadata": {
+        "name": "api-5c-x",
+        "namespace": "shop",
+        "uid": "uid-api-5c-x",
+        "ownerReferences": [
+          {
+            "kind": "ReplicaSet",
+            "name": "api-5c",
+            "controller": true
+          }
+        ]
+      },
+      "status": {
+        "phase": "Running",
+        "containerStatuses": [
+          {
+            "name": "api",
+            "image": "acme/api@sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "imageID": "docker-pullable://acme/api@sha256:3333333333333333333333333333333333333333333333333333333333333333"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "Pod",
+      "apiVersion": "x",
+      "metadata": {
+        "name": "db-0",
+        "namespace": "shop",
+        "uid": "uid-db-0",
+        "ownerReferences": [
+          {
+            "kind": "StatefulSet",
+            "name": "db",
+            "controller": true
+          }
+        ]
+      },
+      "status": {
+        "phase": "Running",
+        "containerStatuses": [
+          {
+            "name": "postgres",
+            "image": "postgres:16-alpine",
+            "imageID": "docker.io/library/postgres@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "Pod",
+      "apiVersion": "x",
+      "metadata": {
+        "name": "agent-1",
+        "namespace": "kube-system",
+        "uid": "uid-agent-1",
+        "ownerReferences": [
+          {
+            "kind": "DaemonSet",
+            "name": "agent",
+            "controller": true
+          }
+        ]
+      },
+      "status": {
+        "phase": "Running",
+        "containerStatuses": [
+          {
+            "name": "agent",
+            "image": "registry.example.com:5000/ops/agent",
+            "imageID": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "Pod",
+      "apiVersion": "x",
+      "metadata": {
+        "name": "stray",
+        "namespace": "shop",
+        "uid": "uid-stray"
+      },
+      "status": {
+        "phase": "Running",
+        "containerStatuses": [
+          {
+            "name": "x",
+            "image": "x",
+            "imageID": "x@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+          }
+        ]
+      }
+    }
+  ]
+}

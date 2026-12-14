@@ -1,0 +1,150 @@
+{
+  "Images": [
+    {
+      "Containers": "2",
+      "CreatedAt": "2026-12-14 02:11:50 +0100 CET",
+      "CreatedSince": "2 seconds ago",
+      "Digest": "",
+      "ID": "sha256:a0890221e97398d5c5938350e314e0f08177272ab73c598a72684877a63249ae",
+      "Repository": "ns-wp14-clean",
+      "SharedSize": "163.9MB",
+      "Size": "164MB",
+      "Tag": "1",
+      "UniqueSize": "25B"
+    },
+    {
+      "Containers": "0",
+      "CreatedAt": "2026-12-14 02:11:49 +0100 CET",
+      "CreatedSince": "3 seconds ago",
+      "Digest": "",
+      "ID": "sha256:5b90bc14609fb540187707408544d5b162b6ae8476058d69ee767968803e45c0",
+      "Repository": "<none>",
+      "SharedSize": "163.9MB",
+      "Size": "164MB",
+      "Tag": "<none>",
+      "UniqueSize": "25B"
+    }
+  ],
+  "Containers": [
+    {
+      "Command": "\"docker-entrypoint.sh sleep 300\"",
+      "CreatedAt": "2026-12-14 02:11:50 +0100 CET",
+      "HealthStatus": "none",
+      "ID": "5b6c7161297ea08d1409795c228d0a59be41eea98b44f3e74b8488a850d36666",
+      "Image": "ns-wp14-clean:1",
+      "Labels": "desktop.docker.io/ports.scheme=v2,nodestats.wp14=cleanup",
+      "LocalVolumes": "0",
+      "Mounts": "",
+      "Names": "ns-wp14-clean-running",
+      "Networks": "bridge",
+      "Platform": null,
+      "Ports": "",
+      "RunningFor": "2 seconds ago",
+      "Size": "0B",
+      "State": "running",
+      "Status": "Up 1 second"
+    },
+    {
+      "Command": "\"docker-entrypoint.sh sh -c 'head -c 1048576 /dev/zero > /data/blob'\"",
+      "CreatedAt": "2026-12-14 02:11:50 +0100 CET",
+      "HealthStatus": "none",
+      "ID": "f83e48fc4350cb554e0461f7514e2758e49f27e2effa419889ea0f50c63ac09a",
+      "Image": "ns-wp14-clean:1",
+      "Labels": "com.docker.compose.project=ns-wp14-shop,desktop.docker.io/ports.scheme=v2,nodestats.wp14=cleanup",
+      "LocalVolumes": "1",
+      "Mounts": "ns-wp14-clean-vol-used",
+      "Names": "ns-wp14-clean-stopped",
+      "Networks": "bridge",
+      "Platform": null,
+      "Ports": "",
+      "RunningFor": "2 seconds ago",
+      "Size": "0B",
+      "State": "exited",
+      "Status": "Exited (0) 1 second ago"
+    }
+  ],
+  "Volumes": [
+    {
+      "Availability": "N/A",
+      "Driver": "local",
+      "Group": "N/A",
+      "Labels": "nodestats.wp14=cleanup",
+      "Links": "0",
+      "Mountpoint": "/var/lib/docker/volumes/ns-wp14-clean-vol-unused/_data",
+      "Name": "ns-wp14-clean-vol-unused",
+      "Scope": "local",
+      "Size": "0B",
+      "Status": "N/A"
+    },
+    {
+      "Availability": "N/A",
+      "Driver": "local",
+      "Group": "N/A",
+      "Labels": "nodestats.wp14=cleanup",
+      "Links": "1",
+      "Mountpoint": "/var/lib/docker/volumes/ns-wp14-clean-vol-used/_data",
+      "Name": "ns-wp14-clean-vol-used",
+      "Scope": "local",
+      "Size": "1.049MB",
+      "Status": "N/A"
+    }
+  ],
+  "BuildCache": [
+    {
+      "CacheType": "regular",
+      "CreatedAt": "2026-12-14 01:11:49.990310256 +0000 UTC",
+      "CreatedSince": "2 seconds ago",
+      "Description": "mount / from exec /bin/sh -c echo wp14-cleanup-fixture-old > /marker",
+      "ID": "r7it7752hrv3q5iewu6cw7sx9",
+      "InUse": "false",
+      "LastUsedAt": "2026-12-14 01:11:50.052390715 +0000 UTC",
+      "LastUsedSince": "2 seconds ago",
+      "Parent": "krmnnubch9k9i9za5thnozltq",
+      "Shared": "true",
+      "Size": "25B",
+      "UsageCount": "1"
+    },
+    {
+      "CacheType": "source.local",
+      "CreatedAt": "2026-12-14 01:11:49.826418423 +0000 UTC",
+      "CreatedSince": "2 seconds ago",
+      "Description": "local source for context",
+      "ID": "0pzabsv77z1lcwy9kebanfpb1",
+      "InUse": "false",
+      "LastUsedAt": "2026-12-14 01:11:50.335226923 +0000 UTC",
+      "LastUsedSince": "2 seconds ago",
+      "Parent": "",
+      "Shared": "false",
+      "Size": "0B",
+      "UsageCount": "2"
+    },
+    {
+      "CacheType": "regular",
+      "CreatedAt": "2026-12-14 01:11:50.291818673 +0000 UTC",
+      "CreatedSince": "2 seconds ago",
+      "Description": "mount / from exec /bin/sh -c echo wp14-cleanup-fixture-new > /marker",
+      "ID": "7xtm1heja0nphoykor5e4u1vl",
+      "InUse": "false",
+      "LastUsedAt": "2026-12-14 01:11:50.335922798 +0000 UTC",
+      "LastUsedSince": "2 seconds ago",
+      "Parent": "krmnnubch9k9i9za5thnozltq",
+      "Shared": "true",
+      "Size": "25B",
+      "UsageCount": "1"
+    },
+    {
+      "CacheType": "source.local",
+      "CreatedAt": "2026-12-14 01:11:49.797207048 +0000 UTC",
+      "CreatedSince": "2 seconds ago",
+      "Description": "local source for dockerfile",
+      "ID": "r8l4hsyiobo4b5dfcv2o8hede",
+      "InUse": "false",
+      "LastUsedAt": "2026-12-14 01:11:50.343380423 +0000 UTC",
+      "LastUsedSince": "2 seconds ago",
+      "Parent": "",
+      "Shared": "false",
+      "Size": "69B",
+      "UsageCount": "2"
+    }
+  ]
+}

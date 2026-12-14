@@ -5,17 +5,18 @@ backend in `backend/src/monitor/audit-events/` and the tables are part of migrat
 
 ## What is stored
 
-The agent reports aggregated counters in the `authEvents` section. The section shape is an interim shape defined by
-`AuthEventsSectionSchema`:
+The agent reports aggregated counters in the `authEvents` section, whose wire contract is `docs/spec/sections/network.md`
+(`authEventsSectionSchema`). The server reads it through the tolerant `AuthEventsSectionSchema`:
 
-- `events[]`: `{ kind, service?, bucketStart, count }`. `kind` is a token such as `loginFailure`, `loginSuccess`, `sudo` or
-  `denied`. The counters are validated one by one, so a malformed counter never hides the others.
+- `events[]`: `{ kind, service?, bucketStart, count }`. `kind` is a token, the agent sends `loginSuccess`, `loginFailure`,
+  `invalidUser` and `privilegeUse`, and `service` is `sshd`, `sudo`, `su` or `login`. The counters are validated one by one, so
+  a malformed counter never hides the others.
 - `coverage` (`journal`, `authlog`, `none`), `eventsStatus`, `sourceStatus.journal`, `sourceStatus.authlog`, `lastOkAt`,
   `bucketSeconds` (60 to 3600), `eventsDropped` and `sessions` (`status`, `source`, `total` and a list of which only the number
   of remote sessions is read).
 
-Fields that identify people or hosts (user names, addresses, the remote host of a session) are not declared in the schema. They
-are dropped when the section is parsed, so the server never stores them.
+Fields that identify people or hosts are not read. An agent whose administrator opted in to sources adds `users` and
+`addresses` to a counter and `user` and `remoteHost` to a session. The server never reads them, so it never stores them.
 
 ## Semantics
 

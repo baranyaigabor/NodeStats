@@ -1,14 +1,19 @@
 #[cfg(any(target_os = "linux", test))]
 mod auth_events;
+mod benchmark;
 mod capabilities;
+mod cleanup;
 mod config;
 mod control;
 mod devices;
 mod disk_activity;
+mod engine_access;
 mod engines;
 mod enroll;
 mod hardware;
 mod host;
+mod image_freshness;
+mod image_reference;
 mod io_metrics;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -28,6 +33,7 @@ mod section_command;
 mod section_wire;
 mod sections;
 mod service;
+mod service_map;
 mod smart;
 mod status;
 mod system_inventory;
@@ -37,6 +43,9 @@ mod uptime_checks;
 #[cfg(target_os = "windows")]
 mod windows;
 mod workload_control;
+mod workload_deep;
+mod workload_inventory;
+mod workload_sections;
 mod workloads;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -109,6 +118,8 @@ enum Cmd {
     Run(RunOptions),
     /// Collect and print one local sample without pairing or uploading.
     Snapshot,
+    /// Run the fixed processor, memory and disk benchmark, or compare stored results.
+    Benchmark(benchmark::cli::BenchmarkArgs),
     /// Stream local samples and respond to process requests over standard I/O.
     #[command(hide = true)]
     DesktopLocal {
@@ -1367,6 +1378,7 @@ fn main() -> Result<()> {
             state_dir,
             read_only,
         } => desktop_local(server, interval_ms, state_dir, read_only),
+        Cmd::Benchmark(args) => benchmark::cli::execute(args),
         Cmd::Snapshot => {
             let interval = sample_interval(platform_name(), false, desktop_app_installed());
             let mut c = Collector::new(

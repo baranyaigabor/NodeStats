@@ -634,6 +634,23 @@ fn the_standard_sections_depend_on_the_entry_point() {
 }
 
 #[test]
+fn the_workload_sections_are_part_of_the_standard_sections() {
+    let scheduler = Scheduler::new(FAST, &Sampling::default());
+    let (_dir, handle) = policy::testing::handle(EntryPoint::Host, Flags::default());
+    let names = standard(&scheduler, &handle, false).names();
+    for section in [
+        "workloadDeep",
+        "imageFreshness",
+        "serviceMap",
+        "cleanupInventory",
+        "workloadInventory",
+        "benchmark",
+    ] {
+        assert!(names.contains(&section), "{section}");
+    }
+}
+
+#[test]
 fn capabilities_go_out_with_the_first_sample_and_again_after_a_policy_change() {
     let scheduler = Scheduler::new(Duration::from_millis(200), &Sampling::default());
     let (dir, handle) = policy::testing::handle(
