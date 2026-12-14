@@ -1,0 +1,43 @@
+{
+  "node": {
+    "nodeName": "node-1"
+  },
+  "pods": [
+    {
+      "podRef": {
+        "name": "db-0",
+        "namespace": "shop",
+        "uid": "33333333-3333-3333-3333-333333333333"
+      },
+      "volume": [
+        {
+          "name": "v0",
+          "usedBytes": 6871947674,
+          "capacityBytes": 8589934592,
+          "availableBytes": 1717986918,
+          "pvcRef": {
+            "name": "data-db-0",
+            "namespace": "shop"
+          }
+        },
+        {
+          "name": "kube-api-access",
+          "usedBytes": 12288,
+          "capacityBytes": 1073741824
+        }
+      ]
+    },
+    {
+      "podRef": {
+        "name": "cache-0",
+        "namespace": "shop",
+        "uid": "44444444-4444-4444-4444-444444444444"
+      },
+      "volume": [
+        {
+          "name": "v0"
+        }
+      ]
+    }
+  ]
+}

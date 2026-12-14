@@ -2,7 +2,9 @@ mod capabilities;
 mod config;
 mod devices;
 mod disk_activity;
+mod engine_access;
 mod engines;
+mod image_reference;
 mod io_metrics;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -23,6 +25,7 @@ mod update;
 #[cfg(target_os = "windows")]
 mod windows;
 mod workload_control;
+mod workload_deep;
 mod workloads;
 
 use anyhow::{Context, Result, anyhow, bail};

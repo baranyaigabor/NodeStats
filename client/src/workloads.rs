@@ -734,7 +734,7 @@ fn cores(raw: &str) -> Option<f64> {
     raw.parse().ok()
 }
 
-fn local_kube_target(cli: &str) -> Option<(String, String)> {
+pub(crate) fn local_kube_target(cli: &str) -> Option<(String, String)> {
     let server = output(
         cli,
         &[
