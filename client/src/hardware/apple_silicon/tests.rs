@@ -1,4 +1,5 @@
 use super::*;
+use crate::hardware::golden;
 use energy::{Channel, ENERGY_GROUP};
 use pressure::{Failure, RawSwap};
 use std::time::Duration;
@@ -234,4 +235,29 @@ fn collecting_on_this_mac_yields_chip_pressure_and_a_state_per_source() {
         assert!(payload["energy"]["windowMs"].as_u64().unwrap() >= 200);
     }
     assert!(serde_json::to_vec(&payload).unwrap().len() < 256 * 1024);
+}
+
+#[test]
+fn the_golden_payload_of_a_privileged_m5_pro_is_stable() {
+    let payload = payload_of(m5_pro(), FakeSources::new(Ok(privileged_window())));
+
+    golden::assert_matches("apple-silicon-privileged", &payload);
+}
+
+#[test]
+fn the_golden_payload_of_a_normal_account_is_stable() {
+    let payload = payload_of(m5_pro(), FakeSources::new(Ok(unprivileged_window())));
+
+    golden::assert_matches("apple-silicon-unprivileged", &payload);
+}
+
+#[test]
+fn the_golden_payload_of_an_intel_mac_is_stable() {
+    let intel = Chip::identify(Some("Intel(R) Core(TM) i9-9980HK CPU @ 2.40GHz"), false);
+    let payload = payload_of(
+        intel,
+        FakeSources::new(Err(SourceState::unknown("must not be called"))),
+    );
+
+    golden::assert_matches("apple-silicon-intel", &payload);
 }

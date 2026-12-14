@@ -1,6 +1,6 @@
 use super::*;
-use crate::hardware::SourceStatus;
-use model::{GpuVendor, Reading};
+use crate::hardware::{SourceStatus, golden};
+use model::{Clocks, GpuVendor, Memory, Pcie, ProcessKind, Reading};
 use nvml::{NvmlApi, NvmlFailure, NvmlSnapshot};
 use sources::NvmlSource;
 use std::{
@@ -207,4 +207,139 @@ fn a_machine_without_the_nvidia_library_reports_the_nvml_source_as_unsupported()
 
     assert_eq!(payload["sources"]["nvml"]["status"], "unsupported");
     assert!(payload["adapters"].as_array().unwrap().is_empty());
+}
+
+const GIB: u64 = 1024 * 1024 * 1024;
+const GONE_PID: u32 = 4_200_000_001;
+
+fn rtx_from_nvml() -> GpuAdapter {
+    let mut adapter = GpuAdapter::new("pci:0000:01:00.0", GpuVendor::Nvidia, "nvml");
+    adapter.pci_address = Some("0000:01:00.0".into());
+    adapter.vendor_device = Some((0x10de, 0x2684));
+    adapter.name = Some("NVIDIA GeForce RTX 4090".into());
+    adapter.driver = Some("nvidia".into());
+    adapter.driver_version = Some("550.54.14".into());
+    adapter.memory = Some(Memory {
+        dedicated_total_bytes: Some(24 * GIB),
+        dedicated_used_bytes: Some(2 * GIB),
+        ..Memory::default()
+    });
+    adapter.utilization_percent = Some(37.0);
+    adapter.memory_controller_percent = Some(12.0);
+    adapter.encoder_percent = Some(0.0);
+    adapter.decoder_percent = Some(8.0);
+    adapter.temperature_c = Some(54.0);
+    adapter.power_w = Some(285.54);
+    adapter.power_limit_w = Some(450.0);
+    adapter.fan_percent = Some(41.0);
+    adapter.clocks = Some(Clocks {
+        graphics_mhz: Some(2520),
+        memory_mhz: Some(10_501),
+    });
+    adapter.pcie = Some(Pcie {
+        generation: Some(4),
+        width: Some(16),
+        max_generation: Some(4),
+        max_width: Some(16),
+    });
+    adapter
+}
+
+fn rtx_from_sysfs() -> GpuAdapter {
+    let mut adapter = GpuAdapter::new("pci:0000:01:00.0", GpuVendor::Nvidia, "sysfs");
+    adapter.pci_address = Some("0000:01:00.0".into());
+    adapter.vendor_device = Some((0x10de, 0x2684));
+    adapter.driver = Some("nvidia".into());
+    adapter
+}
+
+fn integrated_amd() -> GpuAdapter {
+    let mut adapter = GpuAdapter::new("pci:0000:06:00.0", GpuVendor::Amd, "sysfs");
+    adapter.pci_address = Some("0000:06:00.0".into());
+    adapter.vendor_device = Some((0x1002, 0x164e));
+    adapter.driver = Some("amdgpu".into());
+    adapter.memory = Some(Memory {
+        dedicated_total_bytes: Some(GIB / 2),
+        dedicated_used_bytes: Some(GIB / 4),
+        shared_total_bytes: Some(15 * GIB),
+        shared_used_bytes: Some(GIB),
+    });
+    adapter.utilization_percent = Some(3.0);
+    adapter.temperature_c = Some(47.0);
+    adapter.reason = Some("may not read: fan".into());
+    adapter
+}
+
+fn compute_process() -> GpuProcess {
+    let mut process = GpuProcess::new(4242, "pci:0000:01:00.0", "nvml");
+    process.kind = ProcessKind::Compute;
+    process.memory_status = SourceStatus::Ok;
+    process.name = Some("python3".into());
+    process.dedicated_bytes = Some(GIB);
+    process
+}
+
+fn graphics_process_without_memory() -> GpuProcess {
+    let mut process = GpuProcess::new(99, "pci:0000:01:00.0", "nvml");
+    process.kind = ProcessKind::Graphics;
+    process.memory_status = SourceStatus::Unsupported;
+    process.name = Some("Xorg".into());
+    process
+}
+
+fn desktop_process() -> GpuProcess {
+    let mut process = GpuProcess::new(GONE_PID, "pci:0000:06:00.0", "fdinfo");
+    process.memory_status = SourceStatus::Ok;
+    process.dedicated_bytes = Some(64 * 1024 * 1024);
+    process.shared_bytes = Some(256 * 1024 * 1024);
+    process
+}
+
+#[test]
+fn the_golden_payload_of_two_adapters_from_three_sources_is_stable() {
+    let payload = payload_of(vec![
+        FakeSource::boxed(
+            "nvml",
+            found(
+                vec![rtx_from_nvml()],
+                vec![compute_process(), graphics_process_without_memory()],
+            ),
+        ),
+        FakeSource::boxed(
+            "sysfs",
+            found(vec![rtx_from_sysfs(), integrated_amd()], vec![]),
+        ),
+        FakeSource::boxed(
+            "fdinfo",
+            Reading {
+                adapters: Vec::new(),
+                processes: vec![desktop_process()],
+                state: SourceState::because(
+                    SourceStatus::Ok,
+                    "may not read the processes of other users",
+                ),
+            },
+        ),
+    ]);
+
+    golden::assert_matches("gpu-details-two-adapters", &payload);
+}
+
+#[test]
+fn the_golden_payload_without_the_vendor_library_is_stable() {
+    let payload = payload_of(vec![
+        FakeSource::boxed(
+            "nvml",
+            Reading::nothing(SourceState::unsupported(
+                "the NVIDIA library is not installed",
+            )),
+        ),
+        FakeSource::boxed("sysfs", found(vec![integrated_amd()], vec![])),
+        FakeSource::boxed(
+            "fdinfo",
+            Reading::nothing(SourceState::denied("the process directory is not readable")),
+        ),
+    ]);
+
+    golden::assert_matches("gpu-details-no-vendor-library", &payload);
 }

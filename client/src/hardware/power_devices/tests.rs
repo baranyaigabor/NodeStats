@@ -1,9 +1,10 @@
 use super::*;
+use crate::hardware::golden;
 use crate::{
     policy::{self, EntryPoint, Flags},
     scheduler::Context,
 };
-use model::{ChargeState, DeviceKind, DeviceSource};
+use model::{CapacityBasis, ChargeState, DeviceKind, DeviceSource, UpsDetails};
 use serde_json::json;
 use std::{fs, time::Duration};
 
@@ -152,4 +153,87 @@ fn removing_the_nut_table_from_the_config_stops_the_polling() {
     handle.fresh();
     let removed = section.collect(&context).unwrap();
     assert_eq!(removed["sources"]["ups"]["status"], "unsupported");
+}
+
+fn laptop_battery() -> PowerDevice {
+    let mut device = PowerDevice::new("sysfs:BAT0", DeviceKind::Battery, DeviceSource::Sysfs);
+    device.name = Some("BAT0".into());
+    device.manufacturer = Some("SMP".into());
+    device.model = Some("L19M4PF1".into());
+    device.technology = Some("Li-poly".into());
+    device.state = Some(ChargeState::Discharging);
+    device.ac_online = Some(false);
+    device.percent = Some(64.0);
+    device.cycle_count = Some(212);
+    device.design_wh = Some(57.0);
+    device.full_charge_wh = Some(52.3);
+    device.current_wh = Some(33.5);
+    device.health_percent = Some(91.8);
+    device.capacity_basis = Some(CapacityBasis::Reported);
+    device.charge_rate_w = Some(-11.4);
+    device.voltage_v = Some(11.8);
+    device.time_to_empty_minutes = Some(176);
+    device
+}
+
+fn rack_ups(status: SourceState, missed_polls: u32) -> PowerDevice {
+    let mut device = ups("nut:rack").with_state(status);
+    device.name = Some("rack".into());
+    device.manufacturer = Some("APC".into());
+    device.model = Some("Smart-UPS 1500".into());
+    device.state = Some(ChargeState::Full);
+    device.percent = Some(100.0);
+    device.collected_at = Some(now());
+    device.ups = Some(UpsDetails {
+        runtime_seconds: Some(1860),
+        load_percent: Some(23.0),
+        input_voltage_v: Some(229.5),
+        output_voltage_v: Some(230.0),
+        status_flags: vec!["OL".into()],
+        missed_polls: Some(missed_polls),
+    });
+    device
+}
+
+#[test]
+fn the_golden_payload_of_a_laptop_on_battery_with_a_ups_is_stable() {
+    let batteries = BatteryReading {
+        devices: vec![laptop_battery()],
+        mains_online: Some(false),
+        state: SourceState::ok(),
+    };
+    let ups = NutReading {
+        devices: vec![rack_ups(SourceState::ok(), 0)],
+        state: SourceState::ok(),
+    };
+
+    let payload = PowerPayload::assemble(batteries, ups, now());
+
+    golden::assert_matches(
+        "power-laptop-and-ups",
+        &serde_json::to_value(payload).unwrap(),
+    );
+}
+
+#[test]
+fn the_golden_payload_of_a_ups_that_stopped_answering_is_stable() {
+    let stale = SourceState::because(
+        crate::hardware::SourceStatus::Stale,
+        "the UPS did not answer for 3 polls",
+    );
+    let ups = NutReading {
+        devices: vec![rack_ups(stale, 3)],
+        state: SourceState::ok(),
+    };
+
+    let payload = PowerPayload::assemble(BatteryReading::none("no battery"), ups, now());
+
+    golden::assert_matches("power-stale-ups", &serde_json::to_value(payload).unwrap());
+}
+
+#[test]
+fn the_golden_payload_of_a_machine_without_power_hardware_is_stable() {
+    let payload = PowerPayload::assemble(BatteryReading::none("no battery"), no_ups(), now());
+
+    golden::assert_matches("power-none", &serde_json::to_value(payload).unwrap());
 }

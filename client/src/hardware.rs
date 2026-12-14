@@ -17,6 +17,9 @@ pub(crate) mod attributes;
 pub(crate) mod gpu_details;
 pub(crate) mod power_devices;
 
+#[cfg(test)]
+pub(crate) mod golden;
+
 #[cfg(windows)]
 pub(crate) mod powershell;
 
