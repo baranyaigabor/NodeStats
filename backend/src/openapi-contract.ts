@@ -77,6 +77,10 @@ import { ProfileImageService } from './profile-image/profile-image.service.js'
 import { SearchService } from './search/search.service.js'
 import { StorageController } from './storage/storage.controller.js'
 import { StorageService } from './storage/storage.service.js'
+import { EnergyController } from './monitor/energy/energy.controller.js'
+import { EnergyService } from './monitor/energy/energy.service.js'
+import { energyOperations } from './monitor/energy/energy-openapi.js'
+import { TariffService } from './monitor/energy/tariff.service.js'
 import { CommandService } from './monitor/control/command-service.js'
 import { ControlController } from './monitor/control/control.controller.js'
 import { MonitorController } from './monitor/monitor.controller.js'
@@ -98,6 +102,7 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         PrometheusAlertsController,
         NotificationChannelsController,
         AlertsController,
+        EnergyController,
         ProfileImageController,
         PaymentController,
         StorageController,
@@ -118,6 +123,8 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         AlertMutesService,
         AlertOverviewService,
         AlertSettingsService,
+        EnergyService,
+        TariffService,
         ProfileImageService,
         PaymentService,
         StorageService,
@@ -543,6 +550,7 @@ const operations: Record<
             },
         ],
     },
+    ...energyOperations(monitorOperation, nodeParam, schema),
     'get /api/health': {
         operationId: 'getHealth',
         tags: ['health'],

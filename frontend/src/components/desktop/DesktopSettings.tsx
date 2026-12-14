@@ -33,6 +33,7 @@ import { AlertDeliverySource } from './AlertDeliverySource'
 import { AlertSettings } from './AlertSettings'
 import { AlertSnooze } from './AlertSnooze'
 import { NotificationChannels } from './NotificationChannels'
+import { EnergyTariffs } from './EnergyTariffs'
 import { TrayControls } from './TrayControls'
 import { withPins } from './panel-pins'
 
@@ -434,6 +435,14 @@ export default function DesktopSettings() {
                                     <AlertDeliverySource user={user} rules={preferences.alerts} />
                                 </section>
                             </>
+                        ) : (
+                            <p className='text-sm text-muted-foreground'>Log in to use this feature</p>
+                        )}
+                    </fieldset>
+                    <fieldset id='energy' className='grid scroll-mt-20 gap-4 rounded-xl border border-border p-5'>
+                        <legend className='px-2 font-semibold'>Energy cost</legend>
+                        {user ? (
+                            <EnergyTariffs />
                         ) : (
                             <p className='text-sm text-muted-foreground'>Log in to use this feature</p>
                         )}

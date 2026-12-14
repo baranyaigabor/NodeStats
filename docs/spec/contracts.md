@@ -189,6 +189,31 @@ History responses (`GET /api/monitor/nodes/{id}/history` and `/history/batch`):
 - Bins are UTC aligned. `at` is the start of the bin, except that the first point of a window is reported at `from`. Rollup buckets are used only when they end inside the window; raw samples inside the window are always included.
 - All fields are optional on the wire. A client that ignores them keeps working, and a server that omits them is treated as before.
 
+## Energy and cost
+
+Owned by the energy cost work package. Types are in `shared/src/monitor-energy.ts`; storage and the worker are described in `docs/DATABASE.md`. All routes require a session and are scoped to the account; a node of another account answers `404`. Responses are `Cache-Control: no-store`. Every field is new, so older clients are unaffected.
+
+| Method and path                             | Purpose                                                                                 |
+| ------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `GET /api/monitor/energy/tariffs`           | `{ tariffs }`, ascending by `effectiveFrom`.                                            |
+| `POST /api/monitor/energy/tariffs`          | Adds a period, `201`. Body `{ effectiveFrom, currency, pricePerKwh, billingTimeZone }`. |
+| `PUT /api/monitor/energy/tariffs/{id}`      | Replaces the fields of a period.                                                        |
+| `DELETE /api/monitor/energy/tariffs/{id}`   | Removes a period, `{ ok: true }`.                                                       |
+| `GET /api/monitor/nodes/{id}/energy`        | `NodeEnergy`: `source`, `periods`, `total`, `currency`, `tariffSet`, `timeZone`.        |
+| `GET /api/monitor/energy`                   | `AccountEnergy`: the same fields summed over the account, plus `trackedNodes`.          |
+| `PUT /api/monitor/nodes/{id}/energy/source` | Body `{ key }` or `{ key: null }`; response `{ source }` with the source now in effect. |
+
+Query of both report routes: `granularity=day|month` (default `day`) and optionally `from` and `to` (ISO-8601 with offset, both or neither). Without bounds the window is the last 30 days or 12 months ending now. A day window may span at most 400 days, a month window 1,100 days, and a response holds at most 410 periods; larger windows answer `400`.
+
+Each period and the `total` carry:
+
+- `energyWh`, `coveredSeconds`, `expectedSeconds`, `coverage` (`null` before the first reading) and `partial`. `partial` is true when coverage is below 0.98 or unknown, so an incomplete figure is never presented as complete;
+- `cost` (`null` when nothing in the period could be priced), `unpricedEnergyWh` (energy before the first tariff period) and `estimatedFullCost`, a labelled extrapolation `cost / coverage` that is only present for a partial period with coverage of at least 0.1.
+
+Tariff validation: `currency` is an ISO 4217 code known to the runtime, `billingTimeZone` an IANA zone, `pricePerKwh` between 0.000001 and 1,000,000, and `(account, effectiveFrom)` is unique (`409`). Periods of one account must share currency and time zone (`409`). At most 50 periods exist per account (`409`).
+
+Power source: see `docs/DATABASE.md`. `source` is `{ key, label, unit, completeness, selection }`; `selection` is `automatic` or `manual` and `completeness` is `host` or `partial`. It is `null` for a node without a usable power reading, which then reports `coverage: null`. Setting a key the node does not report as a `W` or `Wh` power reading answers `400`.
+
 ## Alerts
 
 Owned by the alert engine work package; the full specification is `docs/spec/alerts.md`.
