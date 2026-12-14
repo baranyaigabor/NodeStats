@@ -355,7 +355,7 @@ try {
         assert.equal(await count(pool, 'SELECT count(*) FROM monitor_alert_delivery WHERE user_id=$1', [user]), 1)
         assert.equal(await count(pool, 'SELECT count(*) FROM monitor_alert_delivery WHERE user_id=$1', [stranger]), 0)
         const { service, posts } = createChannelService(pool)
-        await new AlertDispatcher({ pool }, service).dispatchDue(new Date())
+        await new AlertDispatcher({ pool }, service).dispatchDue(new Date(Date.now() + 1))
         assert.equal(posts.length, 1)
         const payload = JSON.parse(posts[0].body)
         assert.equal(payload.type, 'alert.firing')

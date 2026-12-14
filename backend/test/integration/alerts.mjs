@@ -60,6 +60,15 @@ async function createAccount(pool, id, preferences = {}) {
 }
 
 /**
+ * The clock of a dispatcher pass. The database stamps `next_attempt_at` with microseconds, while a JavaScript `Date`
+ * is truncated to milliseconds, so `new Date()` read right after a delivery was queued can still lie before it.
+ * One extra millisecond is never earlier than a row that was written before the call.
+ *
+ * @returns {Date} A clock value that is not earlier than any delivery queued before the call.
+ */
+const dispatchTime = () => new Date(Date.now() + 1)
+
+/**
  * The first millisecond at which the evaluation of an account is due. The database stores `next_evaluation_at`
  * with microseconds, while `Date.now()` is truncated to milliseconds, so a pass that starts in the same
  * millisecond as the settings update would otherwise find the account not yet due.
@@ -342,7 +351,7 @@ try {
             assert.equal(await deliveries(pool, user), 12)
 
             const dispatchers = [0, 1, 2].map(() => new AlertDispatcher({ pool: openPool() }, service))
-            const now = new Date()
+            const now = dispatchTime()
             await Promise.all(dispatchers.map((dispatcher) => dispatcher.dispatchDue(now)))
             assert.equal(await deliveries(pool, user, 'delivered'), 12)
             assert.equal(await count(pool, "SELECT count(*) FROM monitor_alert_delivery WHERE status='pending'"), 0)
@@ -358,7 +367,7 @@ try {
             let failures = 1
             respondWith(() => (failures-- > 0 ? { status: 503, body: '' } : { status: 200, body: '' }))
             const dispatcher = dispatchers[0]
-            assert.equal(await dispatcher.dispatchDue(new Date()), 1)
+            assert.equal(await dispatcher.dispatchDue(dispatchTime()), 1)
             const retry = (
                 await pool.query(
                     "SELECT status, attempts, next_attempt_at, lease_until, last_error FROM monitor_alert_delivery WHERE status='pending' AND user_id=$1",
@@ -369,7 +378,7 @@ try {
             assert.equal(retry.lease_until, null)
             assert.ok(retry.next_attempt_at.getTime() > Date.now())
             assert.doesNotMatch(retry.last_error, /hooks\.example/)
-            assert.equal(await dispatcher.dispatchDue(new Date()), 0)
+            assert.equal(await dispatcher.dispatchDue(dispatchTime()), 0)
             assert.equal(await dispatcher.dispatchDue(new Date(retry.next_attempt_at.getTime() + SECOND)), 1)
             assert.equal(await deliveries(pool, user, 'delivered'), 13)
 
@@ -378,7 +387,7 @@ try {
             await engine.apply(user, [breaching(revokedNode, 'Revoked')], start + 75 * SECOND)
             const before = posts.length
             await saveChannel(pool, user, 'webhook', { url: 'https://hooks.example.com/replacement' })
-            await dispatcher.dispatchDue(new Date())
+            await dispatcher.dispatchDue(dispatchTime())
             assert.equal(posts.length, before)
             const skipped = (
                 await pool.query(
@@ -392,7 +401,7 @@ try {
             const doomed = await createNode(pool, user, 'Doomed')
             await engine.apply(user, [breaching(doomed, 'Doomed')], start + 90 * SECOND)
             await engine.apply(user, [breaching(doomed, 'Doomed')], start + 105 * SECOND)
-            await dispatcher.dispatchDue(new Date())
+            await dispatcher.dispatchDue(dispatchTime())
             assert.equal(await deliveries(pool, user, 'failed'), 1)
             assert.ok(MAX_DELIVERY_ATTEMPTS > 1)
         },
