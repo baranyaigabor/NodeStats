@@ -94,6 +94,24 @@ pub(super) fn self_signed(
     }
 }
 
+pub(super) fn trusted_ca_as_server(
+    not_before: (i32, u8, u8),
+    not_after: (i32, u8, u8),
+    address: IpAddr,
+) -> (Identity, RootCertStore) {
+    let key = KeyPair::generate().unwrap();
+    let mut params = leaf_params(not_before, not_after, address);
+    params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    let cert = params.self_signed(&key).unwrap();
+    let mut roots = RootCertStore::empty();
+    roots.add(cert.der().clone()).unwrap();
+    let identity = Identity {
+        chain: vec![cert.der().clone()],
+        key: PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
+    };
+    (identity, roots)
+}
+
 pub(super) const LOOPBACK: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 
 pub(super) struct Reply {

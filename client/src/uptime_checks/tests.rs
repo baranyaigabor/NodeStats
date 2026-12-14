@@ -22,7 +22,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use support::{LOOPBACK, Reply, authority, closed_port, self_signed, serve};
+use support::{LOOPBACK, Reply, authority, closed_port, self_signed, serve, trusted_ca_as_server};
 use url::Url;
 
 fn at(seconds: i64) -> OffsetDateTime {
@@ -219,6 +219,18 @@ fn a_self_signed_certificate_is_down_with_an_unknown_issuer() {
         Some("certificate is self-signed or issued by an unknown authority")
     );
     assert!(tls.not_after.is_some());
+}
+
+#[test]
+fn a_ca_certificate_presented_as_the_server_certificate_gets_a_readable_error() {
+    let (identity, roots) = trusted_ca_as_server(NOT_BEFORE, (2099, 1, 1), LOOPBACK);
+    let server = serve(Some(identity), router());
+    let prober = Prober::with_roots(roots).unwrap();
+    let outcome = prober.probe(&http_check(&format!("https://{}/ok", server.address)));
+    assert!(!outcome.ok);
+    let error = outcome.tls.unwrap().error.unwrap();
+    assert!(error.starts_with("certificate rejected: "), "{error}");
+    assert!(!error.contains("OtherError"), "{error}");
 }
 
 #[test]

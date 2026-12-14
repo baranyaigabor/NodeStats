@@ -153,6 +153,9 @@ pub(crate) fn describe(error: &Error) -> String {
         Error::InvalidCertificate(CertificateError::BadSignature) => {
             "certificate signature is invalid".to_owned()
         }
+        Error::InvalidCertificate(CertificateError::Other(reason)) => {
+            format!("certificate rejected: {reason}")
+        }
         Error::InvalidCertificate(other) => format!("certificate rejected: {other:?}"),
         other => format!("TLS error: {other}"),
     };

@@ -207,11 +207,12 @@ unsafe fn call(layout: Layout, buffer: *mut c_void, size: &mut u32) -> u32 {
 
 #[cfg(windows)]
 fn process_names(rows: &[Row]) -> HashMap<u32, String> {
-    let pids: Vec<Pid> = rows.iter().map(|row| Pid::from_u32(row.pid)).collect();
+    let unique: std::collections::BTreeSet<u32> = rows.iter().map(|row| row.pid).collect();
+    let pids: Vec<Pid> = unique.into_iter().map(Pid::from_u32).collect();
     let mut system = System::new();
     system.refresh_processes_specifics(
         ProcessesToUpdate::Some(&pids),
-        true,
+        false,
         ProcessRefreshKind::nothing(),
     );
     system
