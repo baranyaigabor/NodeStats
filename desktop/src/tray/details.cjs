@@ -109,6 +109,17 @@ function normalizeWorkloadSection(section) {
 }
 
 /**
+ * Validates a notice shown in the panel after an action.
+ *
+ * @param {any} raw Untrusted notice.
+ * @returns {{ tone: string, text: string } | undefined} The sanitized notice, or `undefined` when it is empty or invalid.
+ */
+function normalizeNotice(raw) {
+    const text = cleanText(raw?.text, maxTextLength)
+    return tones.includes(raw?.tone) && text ? { tone: raw.tone, text } : undefined
+}
+
+/**
  * Validates the details of an opened card published by the workspace renderer.
  *
  * @param {any} raw Untrusted details.
@@ -118,10 +129,6 @@ function normalizeDetails(raw) {
     if (typeof raw?.nodeId !== 'string' || !nodeIdPattern.test(raw.nodeId) || !statuses.includes(raw.status)) {
         return null
     }
-    const notice =
-        tones.includes(raw.notice?.tone) && cleanText(raw.notice.text, maxTextLength)
-            ? { tone: raw.notice.tone, text: cleanText(raw.notice.text, maxTextLength) }
-            : undefined
     return {
         nodeId: raw.nodeId,
         status: raw.status,
@@ -132,8 +139,8 @@ function normalizeDetails(raw) {
         download: finiteOrNull(raw.download),
         upload: finiteOrNull(raw.upload),
         busy: raw.busy === true,
-        notice,
+        notice: normalizeNotice(raw.notice),
     }
 }
 
-module.exports = { normalizeDetails }
+module.exports = { normalizeDetails, normalizeNotice }
