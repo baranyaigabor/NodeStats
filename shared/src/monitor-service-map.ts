@@ -76,10 +76,12 @@ export type ServiceMapTrafficWindow = z.infer<typeof ServiceMapTrafficWindowSche
 
 /**
  * The `serviceMap` section: a timestamped graph. Nodes and edges are validated one by one with their own schemas, and an
- * entry that fails marks the graph partial instead of dropping the section.
+ * entry that fails marks the graph partial instead of dropping the section. The agent sets `complete` to `false` when an
+ * engine could not be read or a list was cut, and such a graph is partial as well.
  */
 export const ServiceMapSectionSchema = withSectionMeta(
     z.object({
+        complete: lenient(z.boolean()),
         engines: lenient(z.array(ServiceMapEngineSchema).max(16)),
         nodes: z.array(z.unknown()).max(SERVICE_MAP_MAX_NODES).optional(),
         edges: z.array(z.unknown()).max(SERVICE_MAP_MAX_EDGES).optional(),

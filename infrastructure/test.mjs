@@ -288,9 +288,11 @@ try {
                     'update-job',
                     'drift',
                     'audit',
+                    'audit-rules',
                     'uptime',
                     'service-map',
                     'events-http',
+                    'section-examples',
                     'summary-feed',
                     ...(native ? ['native'] : []),
                 ])

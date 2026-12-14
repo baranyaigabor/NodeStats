@@ -5,9 +5,12 @@ the backend in `backend/src/monitor/service-map/` and the tables are part of mig
 
 ## Section
 
-The agent reports the graph in the `serviceMap` section (interim shape of `ServiceMapSectionSchema`): `nodes[]`, `edges[]`,
-optional `engines[]` (`engine`, `cluster`, `status`) and an optional `trafficWindow`. Nodes and edges are validated one by one.
-A section holds at most 1500 nodes and 4000 edges.
+The agent reports the graph in the `serviceMap` section (`docs/spec/sections/workloads.md`, `shared/src/sections/workloads.ts` reuses
+`ServiceMapSectionSchema`): `nodes[]`, `edges[]`, `engines[]` (`engine`, `cluster`, `status`), `complete` and, once a measured
+source exists, a `trafficWindow`. The extras of the agent (`state`, `driver`, `subnets`, `relation`, `ready`, `trafficAccess`) are not
+read. Nodes and edges are validated one by one. A section holds at most 1500 nodes and 4000 edges. A graph is partial when an
+entry is invalid, an engine could not be read, the registry marks the section `partial` or the agent reports `complete: false`
+(an engine that could not be read or a list that was cut).
 
 - **Stable ids.** A node id is `engine/cluster/namespace/object`, never a container id. A restarted pod keeps its logical node
   and only its `instances` change.
@@ -65,3 +68,7 @@ All routes are bound to the signed-in account and answer `404` for a node of ano
 `backend/test/service-map.test.mjs` (canonical graph, hash, engine carry over, delivery planning, comparison),
 `backend/test/integration/service-map.mjs` (Postgres: restarted pod, overlapping addresses, empty traffic, denied delivery,
 snapshots and retention, comparison, isolation) and `backend/test/integration/events-http.mjs`.
+
+The real agent payload `docs/spec/sections/examples/serviceMap.json` (serde output of the agent code on its Docker and
+Kubernetes fixtures) is delivered whole by `backend/test/section-examples.test.mjs` and, through the registry into Postgres,
+by `backend/test/integration/section-examples.mjs`.

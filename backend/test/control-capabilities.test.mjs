@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { capabilityGate } from '@fullstack-starter/shared'
+import {
+    AgentCapabilitiesSchema,
+    GATED_CAPABILITIES,
+    SECTION_CAPABILITIES,
+    computeEffectiveCapabilities,
+    capabilityGate,
+} from '@fullstack-starter/shared'
 import { capabilityReport } from './support/control-client.mjs'
 import { admitCommand } from '../dist/monitor/control/command-gate.js'
 import { deliveryDenial } from '../dist/monitor/control/delivery-policy.js'
@@ -114,7 +120,11 @@ test('a report that is older than three report intervals turns stale and blocks 
     assert.equal(fresh.state, 'current')
     const stale = statusOf(reported(capabilityReport(), 181))
     assert.equal(stale.state, 'stale')
-    assert.deepEqual(Object.values(stale.effective), Array(7).fill(false))
+    assert.deepEqual(Object.keys(stale.effective).sort(), [...GATED_CAPABILITIES].sort())
+    assert.equal(
+        Object.values(stale.effective).every((allowed) => allowed === false),
+        true,
+    )
     assert.equal(stale.reasons.processKill, 'stale')
 })
 
@@ -234,4 +244,49 @@ test('the UI gate hides what a host never offers and explains what is only unusa
     assert.deepEqual([unavailable.visible, unavailable.enabled], [true, false])
     const stale = capabilityGate(view(capabilityReport(), 300), 'processKill')
     assert.deepEqual([stale.visible, stale.enabled], [true, false])
+})
+
+test('the section capabilities stay unknown for an old agent, follow the policy and ignore read-only mode', () => {
+    const view = (report, seenMinutesAgo) => statusOf(reported(report, seenMinutesAgo))
+    const old = view(capabilityReport())
+    for (const name of SECTION_CAPABILITIES) {
+        assert.equal(old.effective[name], false)
+        assert.equal(old.reasons[name], 'notSupported')
+        assert.equal(capabilityGate(old, name).visible, false)
+    }
+    const policy = { networkInventory: true, vpnInventory: false, auditEvents: true }
+    const current = view(capabilityReport({ readOnly: true, policy }))
+    assert.deepEqual(
+        [current.effective.networkInventory, current.effective.vpnInventory, current.effective.auditEvents],
+        [true, false, true],
+    )
+    assert.deepEqual(
+        [current.reasons.networkInventory, current.reasons.vpnInventory, current.reasons.auditEvents],
+        [undefined, 'capabilityMissing', undefined],
+    )
+    assert.equal(current.effective.processKill, false)
+    assert.deepEqual(capabilityGate(current, 'networkInventory'), { visible: true, enabled: true })
+    assert.equal(capabilityGate(current, 'vpnInventory').visible, false)
+    const stale = view(capabilityReport({ policy }), 300)
+    assert.equal(stale.reasons.networkInventory, 'stale')
+    assert.equal(capabilityGate(stale, 'networkInventory').visible, true)
+    assert.equal(capabilityGate(stale, 'networkInventory').enabled, false)
+    const never = statusOf({})
+    assert.equal(never.reasons.networkInventory, 'unknown')
+})
+
+test('the policy keeps an absent section capability absent and the agent effective flags cannot clear it', () => {
+    const parsed = AgentCapabilitiesSchema.parse(capabilityReport())
+    for (const name of SECTION_CAPABILITIES) assert.equal(name in parsed.policy, false)
+    assert.equal(computeEffectiveCapabilities(parsed).networkInventory, false)
+    const reportedByAgent = AgentCapabilitiesSchema.parse(
+        capabilityReport({ policy: { vpnInventory: true }, effective: { processKill: true } }),
+    )
+    assert.equal(reportedByAgent.policy.vpnInventory, true)
+    assert.equal(computeEffectiveCapabilities(reportedByAgent).vpnInventory, true)
+    assert.equal(computeEffectiveCapabilities(reportedByAgent).auditEvents, false)
+    const denied = AgentCapabilitiesSchema.parse(
+        capabilityReport({ policy: { vpnInventory: true }, effective: { vpnInventory: false } }),
+    )
+    assert.equal(computeEffectiveCapabilities(denied).vpnInventory, false)
 })

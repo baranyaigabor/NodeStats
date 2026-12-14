@@ -4,13 +4,16 @@
  * Fullstack application API
  * OpenAPI spec version: 1.0.0
  */
+import type { GetNodeControl200CapabilitiesReasonsAuditEvents } from './getNodeControl200CapabilitiesReasonsAuditEvents'
 import type { GetNodeControl200CapabilitiesReasonsBenchmark } from './getNodeControl200CapabilitiesReasonsBenchmark'
 import type { GetNodeControl200CapabilitiesReasonsCleanup } from './getNodeControl200CapabilitiesReasonsCleanup'
 import type { GetNodeControl200CapabilitiesReasonsDockerControl } from './getNodeControl200CapabilitiesReasonsDockerControl'
 import type { GetNodeControl200CapabilitiesReasonsKubernetesControl } from './getNodeControl200CapabilitiesReasonsKubernetesControl'
 import type { GetNodeControl200CapabilitiesReasonsLogRead } from './getNodeControl200CapabilitiesReasonsLogRead'
+import type { GetNodeControl200CapabilitiesReasonsNetworkInventory } from './getNodeControl200CapabilitiesReasonsNetworkInventory'
 import type { GetNodeControl200CapabilitiesReasonsProcessKill } from './getNodeControl200CapabilitiesReasonsProcessKill'
 import type { GetNodeControl200CapabilitiesReasonsUpdater } from './getNodeControl200CapabilitiesReasonsUpdater'
+import type { GetNodeControl200CapabilitiesReasonsVpnInventory } from './getNodeControl200CapabilitiesReasonsVpnInventory'
 
 export type GetNodeControl200CapabilitiesReasons = {
     processKill?: GetNodeControl200CapabilitiesReasonsProcessKill
@@ -20,4 +23,7 @@ export type GetNodeControl200CapabilitiesReasons = {
     benchmark?: GetNodeControl200CapabilitiesReasonsBenchmark
     updater?: GetNodeControl200CapabilitiesReasonsUpdater
     cleanup?: GetNodeControl200CapabilitiesReasonsCleanup
+    networkInventory?: GetNodeControl200CapabilitiesReasonsNetworkInventory
+    vpnInventory?: GetNodeControl200CapabilitiesReasonsVpnInventory
+    auditEvents?: GetNodeControl200CapabilitiesReasonsAuditEvents
 }

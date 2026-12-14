@@ -163,6 +163,8 @@ export type LocalSnapshot = {
     node: Pick<MonitorNode, 'name' | 'platform' | 'hostname' | 'arch' | 'osVersion'>
     sample: MonitorLive
     status: 'stopped' | 'starting' | 'collecting' | 'error'
+    /** Sections the local collector gathered next to the sample, by name. Absent in shells that predate them. */
+    sections?: Record<string, unknown>
 }
 
 export function matchesDesktopHost(

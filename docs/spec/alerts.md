@@ -72,7 +72,7 @@ A snooze has a scope and a UTC end `mutedUntil`.
 | ----------------- | ----------------------------------------------------------------------------------------------------------- |
 | `account`         | Every incident of the account.                                                                              |
 | `node` (`nodeId`) | Every rule of one node.                                                                                     |
-| `rule` (`rule`)   | A rule key. `restarts` covers every `restart:*` incident, `memory_growth` every `memory_growth:*` incident. |
+| `rule` (`rule`)   | A rule key. `restarts` covers every `restart:*` incident, `memory_growth` every `memory_growth:*` incident, `uptime:<rule id>` every check of one uptime rule and `auth:<rule id>` every node of one authentication rule. |
 
 - `PUT /monitor/alerts/mutes` sets the exact end and may shorten it. An end in the past clears the snooze.
 - `POST /monitor/alerts/mutes/quick` snoozes for 60 minutes (or `minutes`) and never shortens a snooze that lasts longer.

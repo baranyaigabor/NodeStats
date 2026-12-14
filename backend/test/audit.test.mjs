@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { AuthEventsSectionSchema } from '@fullstack-starter/shared'
+import { AuditRuleInputSchema, AuthEventsSectionSchema } from '@fullstack-starter/shared'
 import { mergeState, readBuckets, readState } from '../dist/monitor/audit-events/audit-buckets.js'
+import {
+    auditRuleCovers,
+    auditRuleKey,
+    auditSourceIsReadable,
+    auditTarget,
+    auditTargets,
+    auditWindowStart,
+    observeFailedAuthBurst,
+} from '../dist/monitor/audit-events/audit-rule-targets.js'
 
 const NOW = new Date('2026-03-10T12:07:30Z')
 const section = (value) => AuthEventsSectionSchema.parse({ status: 'ok', ...value })
@@ -111,4 +120,110 @@ test('a delivery that is not current changes only the statuses it names', () => 
     assert.equal(merged.lastOkAt?.toISOString(), '2026-03-10T12:00:00.000Z')
     assert.deepEqual(mergeState(stored, denied, true), denied)
     assert.deepEqual(mergeState(null, denied, false), denied)
+})
+
+const RULE_ID = '7b1f8a5e-3c4d-4e6f-8a9b-0c1d2e3f4a5b'
+const NODE_A = 'ae4cbd81-6f70-4192-9dce-3f4a5b6c7d8e'
+const NODE_B = 'bf5dce92-7081-4203-8edf-4a5b6c7d8e9f'
+const rule = (overrides = {}) => ({
+    id: RULE_ID,
+    threshold: 20,
+    windowMinutes: 10,
+    kinds: ['loginFailure'],
+    nodeId: null,
+    noData: 'keep',
+    ...overrides,
+})
+const node = (overrides = {}) => ({
+    nodeId: NODE_A,
+    nodeName: 'alpha',
+    coverage: 'journal',
+    eventsStatus: 'ok',
+    updatedAt: new Date(NOW.getTime() - 60_000),
+    ...overrides,
+})
+
+test('a burst rule fires at the threshold and is healthy below it', () => {
+    const at = NOW.getTime()
+    const breached = observeFailedAuthBurst(node(), rule(), 20, at)
+    assert.equal(breached.kind, 'breached')
+    assert.equal(breached.value, 20)
+    assert.match(breached.detail, /20 failed authentication events in the last 10 minutes \(threshold 20\)/)
+    assert.equal(observeFailedAuthBurst(node(), rule(), 19, at).kind, 'healthy')
+    assert.equal(
+        observeFailedAuthBurst(node(), rule({ threshold: 1 }), 1, at).detail.includes('1 failed authentication event '),
+        true,
+    )
+    assert.equal(observeFailedAuthBurst(node(), rule(), 0, at).kind, 'healthy')
+})
+
+test('a source that cannot be read never fires or resolves a burst rule', () => {
+    const at = NOW.getTime()
+    for (const facts of [
+        node({ eventsStatus: 'denied' }),
+        node({ eventsStatus: 'stale' }),
+        node({ eventsStatus: 'unsupported' }),
+        node({ coverage: 'none' }),
+        node({ coverage: null }),
+        node({ updatedAt: new Date(at - 1_801_000) }),
+    ]) {
+        assert.equal(auditSourceIsReadable(facts, at), false)
+        assert.equal(observeFailedAuthBurst(facts, rule(), 1000, at).kind, 'unknown')
+    }
+    assert.equal(auditSourceIsReadable(node({ updatedAt: new Date(at - 1_800_000) }), at), true)
+})
+
+test('a burst rule is one engine target per covered node with the rule key and the no data policy', () => {
+    const nodes = [node(), node({ nodeId: NODE_B, nodeName: 'beta' })]
+    const counts = new Map([[auditRuleKey(RULE_ID, NODE_B), 25]])
+    const targets = auditTargets([rule({ noData: 'resolve' })], nodes, counts)
+    assert.deepEqual(
+        targets.map((target) => target.rule),
+        [`auth:${RULE_ID}:${NODE_A}`, `auth:${RULE_ID}:${NODE_B}`],
+    )
+    assert.deepEqual(targets[0].params, { forDurationMs: 0, maxGapMs: 300_000, noData: 'resolve' })
+    assert.equal(targets[0].observe(undefined, NOW.getTime()).kind, 'healthy')
+    assert.equal(targets[1].observe(undefined, NOW.getTime()).kind, 'breached')
+    assert.equal(targets[1].nodeName, 'beta')
+    assert.equal(targets[1].ruleName, 'Failed authentication burst')
+})
+
+test('a rule scoped to one node covers only that node', () => {
+    const scoped = rule({ nodeId: NODE_B })
+    assert.equal(auditRuleCovers(scoped, node()), false)
+    assert.equal(auditRuleCovers(scoped, node({ nodeId: NODE_B })), true)
+    assert.deepEqual(
+        auditTargets([scoped], [node(), node({ nodeId: NODE_B })], new Map()).map((target) => target.nodeId),
+        [NODE_B],
+    )
+    assert.equal(auditTarget(rule(), node(), 0).nodeId, NODE_A)
+})
+
+test('the window of a burst rule slides back from now in minutes', () => {
+    assert.equal(auditWindowStart(rule({ windowMinutes: 10 }), NOW.getTime()), NOW.getTime() - 600_000)
+})
+
+test('a burst rule input has safe defaults and rejects values out of range', () => {
+    assert.deepEqual(AuditRuleInputSchema.parse({}), {
+        threshold: 20,
+        windowMinutes: 10,
+        kinds: ['loginFailure'],
+        nodeId: null,
+        noData: 'keep',
+        enabled: true,
+    })
+    assert.equal(AuditRuleInputSchema.parse({ kinds: ['loginFailure', 'invalidUser'] }).kinds.length, 2)
+    for (const bad of [
+        { threshold: 0 },
+        { threshold: 100_001 },
+        { threshold: 1.5 },
+        { windowMinutes: 4 },
+        { windowMinutes: 1441 },
+        { kinds: [] },
+        { kinds: ['loginSuccess'] },
+        { kinds: ['loginFailure', 'loginFailure'] },
+        { nodeId: 'not-a-uuid' },
+        { noData: 'ignore' },
+    ])
+        assert.equal(AuditRuleInputSchema.safeParse(bad).success, false, JSON.stringify(bad))
 })

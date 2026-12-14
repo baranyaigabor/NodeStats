@@ -3,6 +3,9 @@
 //! - [`process::ProcessForceQuit`] stops one process, like the Task Manager does.
 //! - [`workload::WorkloadAction`] starts, stops or restarts a container, deployment or pod.
 //! - [`workload::WorkloadLogs`] reads a bounded log excerpt of a workload.
+//! - [`update::SelfUpdate`] stages a signed release and restarts the agent through its supervisor.
+//! - [`benchmark::RunBenchmark`] runs the fixed processor, memory and disk tests once.
+//! - [`cleanup::Cleanup`] removes the Docker objects a user selected from the cleanup inventory.
 //!
 //! Every executor authorizes its command again through [`Gate`] right before it acts, so a policy
 //! change, read-only mode, an engine that went away or a stale target wins over the server.
@@ -16,7 +19,10 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::{sync::Arc, time::Duration};
 
+pub(crate) mod benchmark;
+pub(crate) mod cleanup;
 pub(crate) mod process;
+pub(crate) mod update;
 pub(crate) mod workload;
 
 /// The error code of arguments that do not match the schema of the command kind.

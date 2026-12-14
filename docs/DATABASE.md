@@ -185,6 +185,7 @@ double counts.
 | `monitor_drift_event`          | Recorded configuration changes (old and new value).                                  | 400 days and 5000 rows per node.          |
 | `monitor_audit_state`          | Coverage and source status of the authentication events of a node.                   | Kept as long as the node.                 |
 | `monitor_audit_bucket`         | Aggregated authentication counters per bucket, kind and service (`GREATEST` upsert). | 30 days.                                  |
+| `monitor_audit_rule`           | Failed authentication burst alert rule templates of an account.                      | 50 rules per account.                     |
 | `monitor_uptime_check`         | Latest state, certificate expiry and sanitized target of every check.                | Kept until the check disappears.          |
 | `monitor_uptime_result`        | Recent results of a check.                                                           | 14 days and 2000 rows per check.          |
 | `monitor_uptime_event`         | Down, recovered and certificate events of a check.                                   | 90 days and 500 rows per check.           |

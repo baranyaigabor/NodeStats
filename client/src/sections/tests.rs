@@ -629,7 +629,24 @@ fn the_standard_sections_depend_on_the_entry_point() {
     );
     for name in hardware::section_names() {
         assert!(with.contains(&name), "{name}");
-        assert!(!without.contains(&name), "{name}");
+        assert!(without.contains(&name), "{name}");
+    }
+}
+
+#[test]
+fn the_workload_sections_are_part_of_the_standard_sections() {
+    let scheduler = Scheduler::new(FAST, &Sampling::default());
+    let (_dir, handle) = policy::testing::handle(EntryPoint::Host, Flags::default());
+    let names = standard(&scheduler, &handle, false).names();
+    for section in [
+        "workloadDeep",
+        "imageFreshness",
+        "serviceMap",
+        "cleanupInventory",
+        "workloadInventory",
+        "benchmark",
+    ] {
+        assert!(names.contains(&section), "{section}");
     }
 }
 

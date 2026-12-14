@@ -91,6 +91,9 @@ test('the sample schema composes the registered sections and keeps their metadat
         'power',
         'listeners',
         'meshVpn',
+        'authEvents',
+        'uptimeChecks',
+        'inventory',
     ])
     const sample = sampleOf({
         capabilities: { ...capabilityReport(), tier: 'fast', status: 'ok', partial: true, intervalMs: 2000 },
@@ -148,7 +151,7 @@ test('the hardware sections are typed: a bad field is dropped alone and unsuppor
     assert.deepEqual(roundTrip(sample.appleSilicon), { tier: 'fast', status: 'unsupported' })
 })
 
-test('the network sections without a sink are typed and the ones with a sink pass through untouched', () => {
+test('the network sections are typed, strip unknown keys and drop a malformed section alone', () => {
     const listeners = {
         tier: 'slow',
         status: 'ok',
@@ -157,12 +160,24 @@ test('the network sections without a sink are typed and the ones with a sink pas
         partialReasons: ['permission'],
         listeners: [{ protocol: 'tcp', family: 'ipv4', address: '0.0.0.0', port: 22, surplus: true }],
     }
-    const inventory = { tier: 'slow', status: 'ok', collectedAt: at, engines: [{ name: 'docker' }], kernel: '6.1' }
-    const sample = sampleOf({ listeners, meshVpn: { tier: 'medium', status: 'denied' }, inventory })
+    const sample = sampleOf({
+        listeners,
+        meshVpn: { tier: 'medium', status: 'denied' },
+        inventory: { tier: 'slow', status: 'ok', collectedAt: at, host: { hostname: 'h' }, surplus: 1 },
+        authEvents: { tier: 'medium', status: 'ok', events: 'nonsense' },
+        uptimeChecks: { tier: 'medium', status: 'unsupported' },
+    })
     assert.equal(roundTrip(sample.listeners).coverage, 'partial')
     assert.equal(Object.hasOwn(roundTrip(sample.listeners).listeners[0], 'surplus'), false)
     assert.deepEqual(roundTrip(sample.meshVpn), { tier: 'medium', status: 'denied' })
-    assert.deepEqual(roundTrip(sample.inventory), inventory)
+    assert.deepEqual(roundTrip(sample.inventory), {
+        tier: 'slow',
+        status: 'ok',
+        collectedAt: at,
+        host: { hostname: 'h' },
+    })
+    assert.equal(sample.authEvents, undefined)
+    assert.deepEqual(roundTrip(sample.uptimeChecks), { tier: 'medium', status: 'unsupported' })
 })
 
 test('the sample schema tolerates unknown sections, unknown keys and malformed typed sections', () => {

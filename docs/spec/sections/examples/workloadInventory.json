@@ -1,0 +1,134 @@
+{
+    "collectedAt": "2026-12-14T01:44:16.541766777Z",
+    "complete": true,
+    "containers": [
+        {
+            "digest": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+            "engine": "docker",
+            "id": "docker/local/_/container/ns-wp14-badcmd2",
+            "image": "docker.io/library/node",
+            "name": "ns-wp14-badcmd2",
+            "tag": "22.23.2-alpine"
+        },
+        {
+            "digest": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+            "engine": "docker",
+            "id": "docker/local/_/container/ns-wp14-exit3",
+            "image": "docker.io/library/node",
+            "name": "ns-wp14-exit3",
+            "tag": "22.23.2-alpine"
+        },
+        {
+            "digest": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+            "engine": "docker",
+            "id": "docker/local/_/container/ns-wp14-oom",
+            "image": "docker.io/library/node",
+            "name": "ns-wp14-oom",
+            "tag": "22.23.2-alpine"
+        },
+        {
+            "digest": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+            "engine": "docker",
+            "id": "docker/local/_/container/ns-wp14-retry",
+            "image": "docker.io/library/node",
+            "name": "ns-wp14-retry",
+            "tag": "22.23.2-alpine"
+        },
+        {
+            "digest": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+            "engine": "docker",
+            "id": "docker/local/_/container/ns-wp14-sleep",
+            "image": "docker.io/library/node",
+            "name": "ns-wp14-sleep",
+            "tag": "22.23.2-alpine"
+        }
+    ],
+    "deployments": [
+        {
+            "cluster": "local",
+            "containers": [
+                {
+                    "image": "registry.example.com:5000/ops/agent",
+                    "name": "agent",
+                    "tag": "latest"
+                }
+            ],
+            "id": "kubernetes/local/kube-system/daemonSet/agent",
+            "kind": "daemonSet",
+            "name": "agent",
+            "namespace": "kube-system"
+        },
+        {
+            "cluster": "local",
+            "containers": [
+                {
+                    "digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+                    "image": "docker.io/acme/api",
+                    "name": "api"
+                }
+            ],
+            "id": "kubernetes/local/shop/deployment/api",
+            "kind": "deployment",
+            "name": "api",
+            "namespace": "shop"
+        },
+        {
+            "cluster": "local",
+            "containers": [
+                {
+                    "image": "docker.io/library/busybox",
+                    "name": "idle",
+                    "tag": "latest"
+                }
+            ],
+            "id": "kubernetes/local/shop/deployment/idle",
+            "kind": "deployment",
+            "name": "idle",
+            "namespace": "shop"
+        },
+        {
+            "cluster": "local",
+            "containers": [
+                {
+                    "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                    "image": "ghcr.io/acme/web",
+                    "name": "app",
+                    "tag": "2.4"
+                },
+                {
+                    "digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+                    "image": "docker.io/envoyproxy/envoy",
+                    "name": "sidecar",
+                    "tag": "v1.30"
+                }
+            ],
+            "id": "kubernetes/local/shop/deployment/web",
+            "kind": "deployment",
+            "name": "web",
+            "namespace": "shop"
+        },
+        {
+            "cluster": "local",
+            "containers": [
+                {
+                    "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                    "image": "docker.io/library/postgres",
+                    "name": "postgres",
+                    "tag": "16-alpine"
+                }
+            ],
+            "id": "kubernetes/local/shop/statefulSet/db",
+            "kind": "statefulSet",
+            "name": "db",
+            "namespace": "shop"
+        }
+    ],
+    "engines": {
+        "docker": "available",
+        "kubernetes": "available"
+    },
+    "intervalMs": 300000,
+    "status": "ok",
+    "tier": "slow",
+    "version": 1
+}
