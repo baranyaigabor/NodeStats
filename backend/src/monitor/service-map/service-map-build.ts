@@ -13,7 +13,6 @@ import {
 } from '@fullstack-starter/shared'
 import { isNodeReadable } from './service-map-engines.js'
 
-const COUNT_FIELDS = ['requests', 'errors', 'bytes'] as const
 const NODE_ATTRIBUTES = ['kind', 'name', 'engine', 'cluster', 'namespace'] as const
 const MAX_INSTANCES = 256
 const MAX_ADDRESSES = 64
@@ -78,7 +77,7 @@ export function edgeKey(edge: Pick<ServiceMapEdge, 'from' | 'to' | 'type' | 'pro
     return JSON.stringify([edge.from, edge.to, edge.type, edge.protocol ?? null, edge.port ?? null])
 }
 
-function largestCount(entries: readonly ServiceMapEdge[], field: (typeof COUNT_FIELDS)[number]): number | undefined {
+function largestCount(entries: readonly ServiceMapEdge[], field: 'requests' | 'errors' | 'bytes'): number | undefined {
     const values = entries.map((entry) => entry[field]).filter((value): value is number => value !== undefined)
     return values.length > 0 ? Math.max(...values) : undefined
 }

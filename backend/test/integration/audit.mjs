@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { NotFoundException } from '@nestjs/common'
-import { Pool } from 'pg'
 import { AUDIT_LIST_MAX, NodeAuditEventsSchema, NodeAuditSummarySchema } from '@fullstack-starter/shared'
 import { AuditReadService } from '../../dist/monitor/audit-events/audit-read.service.js'
 import { AuthEventsSink } from '../../dist/monitor/audit-events/audit-sink.js'
