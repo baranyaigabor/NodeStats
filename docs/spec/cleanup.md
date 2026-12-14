@@ -97,10 +97,12 @@ The status of a finished job is derived from the totals of its items (`cleanupSt
 Item statuses: `pending`, `removed` (shown as "done"), `wouldRemove` (dry run), `skippedInUse` ("skipped: in use"),
 `skippedMissing` ("skipped: no longer present"), `unsupported` ("skipped: not supported"), `failed` ("failed: reason") and `cancelled`. An item the agent leaves out
 of its outcome is `failed` with the reason "The agent reported no result for this item" and is retryable. `reclaimedBytes` is what
-the agent measured, `estimatedBytes` what the inventory promised; they are never mixed.
+the agent measured (for the whole job: the per item figure is its share and the UI shows it with a `~`), `estimatedBytes` what the inventory promised; they are never mixed.
 
 An unknown outcome (`timeout`, `agentRestarted`) fails the job with that code. The control channel accepts one late result for a
-timed out command, and the late outcome corrects the job. Any other failure is final.
+timed out command, and the late outcome corrects the job. Any other failure is final. The attempts of an item are counted by the
+server (the agent does not know them), and an item that failed for a reason a retry cannot change (`notSupported`,
+`invalidArguments`, an outcome that did not parse) is not retryable.
 
 ### Flow
 
@@ -148,14 +150,15 @@ The agent side is specified in `docs/spec/sections/workloads.md` (`cleanupInvent
 `CleanupInventorySectionSchema` of `shared/src/sections/workloads.ts`; the server reads it through the stricter
 `CleanupInventoryPayloadSchema`, which drops a resource that does not parse.
 
-The command `cleanup` carries `{ jobId, dryRun, items: [{ id, kind, name, instance, attempts }] }` and is only queued by the
-endpoints above. The agent:
+The command `cleanup` carries `{ dryRun, items: [{ id, kind, name, instance }] }` and nothing else (the agent refuses unknown
+keys) and is only queued by the endpoints above. The job is found again by the request key of the command, which is the job id.
+The agent:
 
 - authorizes the `cleanup` capability **and**, when the job contains Docker objects, the `dockerControl` capability and the
   reachability of the Docker daemon at the moment of execution, and refuses the whole job otherwise (result `denied`). The dry run
   needs the same grants. The server checks both capabilities before it queues anything, so a missing grant is a `403` with the
   reason of the capability gate ("Removing Docker objects also needs container engine control: …") and no job is stored;
-- accepts at most 200 items (the server sends at most 64), refuses a duplicate id and checks a cancel flag between items;
+- accepts at most 200 items (the server sends at most 64) and refuses a duplicate id;
 - probes every item again right before acting: the object exists, its runtime identity equals `instance`, it is not in use;
   otherwise the item is `skippedMissing` or `skippedInUse` and is never removed;
 - with `dryRun: true` removes nothing and reports `wouldRemove` with `estimatedBytes` for items that pass the checks;
@@ -163,43 +166,45 @@ endpoints above. The agent:
   `docker builder prune --force --filter id=<one id>`); a failure of one item never stops the others;
 - lists Kubernetes claims and finished pods and the system log read-only (`executable: false`) and reports them `unsupported` if a
   job names them anyway; it never touches system logs, never accepts a path and never runs a shell;
-- reports one result per item with the number of attempts and whether a retry is worth it (`retryable`: a transient failure such as
-  a busy engine, not a permission error), and stops after 3 attempts per item;
+- reports one result per item as text (below); the server counts the attempts and stops after 3 per item;
 - delivers the `cleanupInventory` section on change and at the latest every 15 minutes, sorted so the reclaimable objects come first.
-  `estimatedBytes` is an estimate (Docker reports decimal human sizes); `reclaimedBytes` of a result is what the engine reported.
+  `estimatedBytes` is an estimate (Docker reports decimal human sizes); the freed bytes are reported once per job.
 
-The result carries `output.cleanup`:
+The result carries the report as text in `output.logs` (the agent keeps the last 12 000 characters), in three shapes the server
+reads with `cleanup-report.ts`:
 
-```json
-{
-    "dryRun": false,
-    "results": [
-        {
-            "id": "docker/local/_/image/registry.example.com_app_web:1.4",
-            "status": "removed",
-            "attempts": 1,
-            "reclaimedBytes": 1073741824
-        },
-        {
-            "id": "docker/local/_/volume/build_cache",
-            "status": "skippedInUse",
-            "attempts": 1,
-            "message": "Mounted by a container"
-        },
-        {
-            "id": "docker/local/_/image/registry.example.com_app_worker:1.4",
-            "status": "failed",
-            "attempts": 1,
-            "retryable": true,
-            "message": "The engine is busy"
-        }
-    ]
-}
-```
+- **`succeeded`**: one line per item, `<label>: <id>` with an optional `(<message>)`, and a last line of counts under the heading
+  `Dry run` or `Cleanup`:
 
-A result for an id that is not in the job is ignored. An outcome whose `dryRun` does not match the job is ignored, and a command
-that succeeds without an applicable outcome fails the job with `invalidOutcome`. The reasons shown for whole-job failures are `commandExpired`, `dispatchLost`, `policyDenied`,
-`targetUnavailable`, `agentError`, `invalidOutcome`, `capabilityRevoked`, `cancelledByUser`, `timeout` and `agentRestarted`.
+    ```text
+    removed: docker/local/_/image/registry.example.com_app_web:1.4
+    skipped, in use: docker/local/_/volume/build_cache (Mounted by a container)
+    Cleanup: 1 removed (1073741824 bytes reclaimed), 0 would be removed, 1 skipped in use, 0 skipped missing, 0 unsupported, 0 failed, 0 cancelled
+    ```
+
+    The labels are `removed`, `would remove`, `skipped, in use`, `skipped, missing`, `unsupported`, `failed` and `cancelled`.
+
+- **`failed` / `cleanupFailed`** (some item failed): the message is the counts line, `. ` and the first three failed items
+  (`failed: <id> (<message>)`) joined by `; `. The listed items get their reason. The other items are placed only when the counts
+  leave exactly one possible status for all of them (for example `1 removed, 1 failed` with one failed item listed), otherwise
+  they are not reported and settle as "The agent reported no result for this item", which a retry runs again harmlessly (an
+  object that is already gone is `skipped, missing`).
+- **`unavailable` / `notSupported`** (items the machine cannot clean up): the same, listing `unsupported` items. A message without
+  counts fails the whole job with the reason of the agent.
+
+The text is only matched against the ids of the job: a line for an object the job did not name is ignored, a report of the other
+kind (`Cleanup` for a dry run) or without the counts line is not a report and fails the job with `invalidOutcome`. The agent states
+the reclaimed bytes for the whole job, so the server splits them over the removed items in proportion to their estimated sizes
+(the sum is exact, a single removed item gets all of it).
+
+An agent may instead send the typed `output.cleanup` (`CleanupOutcomeSchema`: `{ dryRun, results: [{ id, status, attempts?,
+retryable?, estimatedBytes?, reclaimedBytes?, message? }] }`), which wins over the text when it parses; a result for an id that is
+not in the job is ignored and an outcome whose `dryRun` does not match the job is ignored.
+
+A command that succeeds without an applicable report fails the job with `invalidOutcome`. The reasons shown for whole-job failures
+are `commandExpired`, `dispatchLost`, `policyDenied`, `targetUnavailable`, `agentError`, `invalidOutcome`, `capabilityRevoked`,
+`cancelledByUser`, `timeout` and `agentRestarted`. The engine codes of the agent (`engineUnavailable`, `engineUnknown`,
+`engineDenied`) arrive as `targetUnavailable` or `policyDenied` with the message of the agent.
 
 ## Database
 

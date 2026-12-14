@@ -335,9 +335,12 @@ export function itemText(item: Pick<CleanupJobItem, 'status' | 'message' | 'atte
     return item.status === 'failed' && item.attempts > 1 ? `${text} (attempt ${item.attempts})` : text
 }
 
-/** The bytes of an item: what was freed once removed, otherwise the estimate. */
+/**
+ * The bytes of an item: about what was freed once removed, otherwise the estimate. The agent states the freed bytes
+ * of a whole job, so the figure of one item is its share and the total of the job is the exact number.
+ */
 export function itemBytesText(item: Pick<CleanupJobItem, 'status' | 'estimatedBytes' | 'reclaimedBytes'>): string {
-    if (item.status === 'removed' && item.reclaimedBytes !== null) return formatBytes(item.reclaimedBytes)
+    if (item.status === 'removed' && item.reclaimedBytes !== null) return `~${formatBytes(item.reclaimedBytes)}`
     if (item.estimatedBytes !== null) return `~${formatBytes(item.estimatedBytes)}`
     return '—'
 }

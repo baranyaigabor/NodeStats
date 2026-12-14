@@ -133,7 +133,8 @@ The newest `reportedAt` wins; older reports are ignored. Queued commands are re-
 which replaces the timeout.
 
 `output` may also carry `benchmark` (the report of a `runBenchmark` command) or `cleanup` (the outcome of a `cleanup`
-command). The server does not interpret them here: the domain of the command kind validates and stores its part inside the
+command); the agent of this repository sends neither and reports a cleanup as text in `output.logs` instead. The server does
+not interpret them here: the domain of the command kind validates and stores its part inside the
 transaction that stores the result, and a malformed part never loses the command result. The whole frame still has to fit
 65 536 bytes.
 
@@ -216,7 +217,7 @@ stream it, or reading failed. The server does not answer.
 | `selfUpdate`       | `{ channel?, version? }`, never a URL                   | `updater`                                              | 900 000     |
 | `runBenchmark`     | `{ runId, cases?, threads?, … }`, flat                  | `benchmark`                                            | 180 000     |
 | `cancelBenchmark`  | `{ runId }`                                             | `benchmark`                                            | 15 000      |
-| `cleanup`          | `{ jobId, dryRun, items[] }`                            | `cleanup`                                              | 300 000     |
+| `cleanup`          | `{ dryRun, items[] }`                                   | `cleanup`                                              | 300 000     |
 
 `runBenchmark` and `cancelBenchmark` are queued only by the benchmark endpoints (`docs/spec/benchmark.md`) and `cleanup`
 only by the cleanup endpoints (`docs/spec/cleanup.md`), which apply their own limits; the generic command endpoint refuses

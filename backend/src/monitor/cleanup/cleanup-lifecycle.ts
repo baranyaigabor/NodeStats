@@ -55,6 +55,7 @@ export type CleanupJobPatch = Partial<Pick<CleanupJobRecord, 'status' | 'failure
 export type CleanupCommand = {
     state: ControlJobState
     failureCode: string | null
+    errorCode: string | null
     errorMessage: string | null
     startedAt: Date | null
     ackedAt: Date | null
@@ -68,6 +69,8 @@ const ACTIVE: readonly CleanupJobStatus[] = ['queued', 'running']
 const CONTROL_CHARACTERS = /\p{Cc}/gu
 
 const UNKNOWN_OUTCOME_CODES: readonly string[] = ['timeout', 'agentRestarted']
+
+const UNRETRYABLE_CODES: readonly string[] = ['invalidOutcome', 'notSupported', 'invalidArguments']
 
 const FAILURE_MESSAGES: Record<string, string> = {
     agentRestarted: 'The agent restarted while the job ran, so what happened to the items is unknown.',
@@ -168,10 +171,11 @@ function endedWith(
     code: string,
     now: Date,
     message?: string | null,
+    agentCode?: string | null,
 ): JobSettlement {
     const reason = failure(code, message)
     const itemStatus = status === 'failed' ? 'failed' : 'cancelled'
-    const retryable = status === 'failed' && code !== 'invalidOutcome'
+    const retryable = status === 'failed' && !UNRETRYABLE_CODES.includes(agentCode ?? code)
     return {
         patch: { status, failure: reason, startedAt: job.startedAt, finishedAt: now },
         items: pendingTo(items, itemStatus, retryable, reason.message),
@@ -211,7 +215,15 @@ function settledByCommand(
         case 'failed':
             return command.failureCode === 'commandExpired'
                 ? endedWith(job, items, 'expired', 'commandExpired', now)
-                : endedWith(job, items, 'failed', command.failureCode ?? 'agentError', now, command.errorMessage)
+                : endedWith(
+                      job,
+                      items,
+                      'failed',
+                      command.failureCode ?? 'agentError',
+                      now,
+                      command.errorMessage,
+                      command.errorCode,
+                  )
         default: {
             const unreachable: never = command.state
             return unreachable

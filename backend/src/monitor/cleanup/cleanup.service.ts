@@ -52,9 +52,8 @@ function inventoryChanged(changes: CleanupInventoryChange[]): ConflictException 
 
 function commandArgs(job: CleanupJobRecord, items: readonly CleanupItemRecord[]): CleanupArgs {
     return {
-        jobId: job.id,
         dryRun: job.mode === 'dryRun',
-        items: items.map(({ id, kind, name, instance, attempts }) => ({ id, kind, name, instance, attempts })),
+        items: items.map(({ id, kind, name, instance }) => ({ id, kind, name, instance })),
     }
 }
 

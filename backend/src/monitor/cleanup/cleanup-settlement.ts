@@ -1,5 +1,6 @@
 import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common'
-import { CleanupOutcomeSchema, type SupportedCommandKind } from '@fullstack-starter/shared'
+import { z } from 'zod'
+import type { SupportedCommandKind } from '@fullstack-starter/shared'
 import type { PoolClient } from 'pg'
 import { CommandOutputRegistry, type CommandOutputHandler, type FinishedCommand } from '../control/command-output.js'
 import {
@@ -11,7 +12,10 @@ import {
     type CleanupCommand,
     type JobSettlement,
 } from './cleanup-lifecycle.js'
+import { outcomeOf } from './cleanup-report.js'
 import { CleanupStore, type StoredJob } from './cleanup-store.js'
+
+const JobIdSchema = z.uuid()
 
 /** Cadence at which active jobs are compared with the state of their commands. */
 export const CLEANUP_SETTLEMENT_INTERVAL_MS = 2_000
@@ -20,8 +24,9 @@ export const CLEANUP_SETTLEMENT_INTERVAL_MS = 2_000
 export const CLEANUP_SETTLEMENT_BATCH = 200
 
 /**
- * Brings the stored jobs in line with what the control channel and the agent reported. The outcome that
- * arrives with the command result gives every item its result, the state of the command (timeout, expiry,
+ * Brings the stored jobs in line with what the control channel and the agent reported. The report that
+ * arrives with the command result gives every item its result (as text the server parses, or as the structured
+ * outcome an agent may send), the state of the command (timeout, expiry,
  * restart) settles a job whose outcome never came, and the lifecycle does both under a row lock, so any
  * instance may settle any job with the same result.
  *
@@ -51,17 +56,32 @@ export class CleanupSettlement implements CommandOutputHandler, OnModuleInit, On
         if (this.timer) clearInterval(this.timer)
     }
 
-    async handle(client: PoolClient, { record, output }: FinishedCommand): Promise<void> {
-        if (record.kind !== 'cleanup') return
-        const stored = await this.store.load(client, record.nodeId, record.args.jobId, true)
+    async handle(client: PoolClient, { record, output, logs }: FinishedCommand): Promise<void> {
+        const jobId = JobIdSchema.safeParse(record.requestKey)
+        if (record.kind !== 'cleanup' || !jobId.success) return
+        const stored = await this.store.load(client, record.nodeId, jobId.data, true)
         if (!stored) return
         const now = new Date()
-        const outcome = CleanupOutcomeSchema.safeParse(output?.cleanup)
-        const fromOutcome = outcome.success ? settleFromOutcome(stored.job, stored.items, outcome.data, now) : null
+        const errorCode = record.result?.error?.code ?? null
+        const errorMessage = record.result?.error?.message ?? null
+        const outcome = outcomeOf(
+            {
+                state: record.state,
+                failureCode: record.failureCode,
+                errorCode,
+                errorMessage,
+                logs,
+                structured: output?.cleanup,
+            },
+            stored.items,
+            stored.job.mode === 'dryRun',
+        )
+        const fromOutcome = outcome ? settleFromOutcome(stored.job, stored.items, outcome, now) : null
         const command: CleanupCommand = {
             state: record.state,
             failureCode: record.failureCode,
-            errorMessage: record.result?.error?.message ?? null,
+            errorCode,
+            errorMessage,
             startedAt: record.startedAt,
             ackedAt: record.ackedAt,
         }

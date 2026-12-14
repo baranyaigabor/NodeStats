@@ -6,8 +6,8 @@ import type { CommandRecord } from './command-types.js'
 /** Structured output a finished command may carry besides its log text. Each kind validates its own part. */
 export type CommandOutput = { benchmark?: unknown; cleanup?: unknown }
 
-/** A command whose final result was just stored, together with the output the agent attached to it. */
-export type FinishedCommand = { record: CommandRecord; output: CommandOutput | undefined }
+/** A command whose final result was just stored, together with the output and the log text the agent attached to it. */
+export type FinishedCommand = { record: CommandRecord; output: CommandOutput | undefined; logs: string | undefined }
 
 /** Takes the output of finished commands of the kinds it names, inside the transaction that stored the result. */
 export interface CommandOutputHandler {

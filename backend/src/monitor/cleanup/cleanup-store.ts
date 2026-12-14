@@ -70,7 +70,7 @@ type InventoryRow = {
 type CommandColumns = {
     command_state: ControlJobState | null
     command_failure_code: string | null
-    command_result: { error?: { message?: string } } | null
+    command_result: { error?: { code?: string; message?: string } } | null
     command_started_at: Date | null
     command_acked_at: Date | null
 }
@@ -128,6 +128,7 @@ function toCommand(row: CommandColumns): CleanupCommand | null {
     return {
         state: row.command_state,
         failureCode: row.command_failure_code,
+        errorCode: row.command_result?.error?.code ?? null,
         errorMessage: row.command_result?.error?.message ?? null,
         startedAt: row.command_started_at,
         ackedAt: row.command_acked_at,

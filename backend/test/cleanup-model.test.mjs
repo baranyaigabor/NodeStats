@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
     CleanupApprovalInputSchema,
+    CleanupArgsSchema,
     CleanupDryRunInputSchema,
     CleanupInventoryPayloadSchema,
     CleanupItemIdSchema,
@@ -153,6 +154,16 @@ test('item results read as the words of the wizard', () => {
     assert.equal(cleanupItemLabel('failed', 'volume is busy'), 'failed: volume is busy')
     assert.equal(cleanupItemLabel('failed', null), 'failed: no reason reported')
     assert.equal(cleanupItemLabel('wouldRemove', null), 'would remove')
+})
+
+test('the command arguments are exactly what the agent reads and nothing else', () => {
+    const entry = { id: IMAGE, kind: 'image', name: 'nginx:1.27', instance: 'sha256:abc' }
+    assert.equal(CleanupArgsSchema.safeParse({ dryRun: true, items: [entry] }).success, true)
+    assert.equal(CleanupArgsSchema.safeParse({ dryRun: true, items: [] }).success, false)
+    assert.equal(CleanupArgsSchema.safeParse({ dryRun: true, jobId: JOB, items: [entry] }).success, false)
+    assert.equal(CleanupArgsSchema.safeParse({ dryRun: false, items: [{ ...entry, attempts: 0 }] }).success, false)
+    assert.equal(CleanupArgsSchema.safeParse({ dryRun: false, items: [{ ...entry, path: '/var' }] }).success, false)
+    assert.equal(CleanupArgsSchema.safeParse({ items: [entry] }).success, false)
 })
 
 test('the outcome fills missing counters with safe defaults', () => {

@@ -101,9 +101,50 @@ try {
     const nextCleanup = (agent) => agent.next((message) => message.type === 'command' && message.kind === 'cleanup')
     const settle = (at = new Date()) => settlement.settleActive(at)
     const outcome = (dryRun, results) => ({ cleanup: { dryRun, results } })
+    const labels = {
+        removed: 'removed',
+        wouldRemove: 'would remove',
+        skippedInUse: 'skipped, in use',
+        skippedMissing: 'skipped, missing',
+        unsupported: 'unsupported',
+        failed: 'failed',
+        cancelled: 'cancelled',
+    }
+    const countOf = (results, status) => results.filter((entry) => entry.status === status).length
+    const reclaimedOf = (results) =>
+        results
+            .filter((entry) => entry.status === 'removed')
+            .reduce((sum, entry) => sum + (entry.reclaimedBytes ?? 0), 0)
+    const counts = (results) =>
+        `${countOf(results, 'removed')} removed (${reclaimedOf(results)} bytes reclaimed), ` +
+        `${countOf(results, 'wouldRemove')} would be removed, ${countOf(results, 'skippedInUse')} skipped in use, ` +
+        `${countOf(results, 'skippedMissing')} skipped missing, ${countOf(results, 'unsupported')} unsupported, ` +
+        `${countOf(results, 'failed')} failed, ${countOf(results, 'cancelled')} cancelled`
+    const lineOf = (entry) => `${labels[entry.status]}: ${entry.id}${entry.message ? ` (${entry.message})` : ''}`
+    const agentReport = (dryRun, results) =>
+        [...results.map(lineOf), `${dryRun ? 'Dry run' : 'Cleanup'}: ${counts(results)}`].join('\n')
+    const problems = (results, status) =>
+        `${counts(results)}. ${results
+            .filter((entry) => entry.status === status)
+            .slice(0, 3)
+            .map(lineOf)
+            .join('; ')}`
+    const reply = (agent, command, dryRun, results) => {
+        if (results.some((entry) => entry.status === 'failed')) {
+            agent.result(command.id, 'failed', {
+                error: { code: 'cleanupFailed', message: problems(results, 'failed') },
+            })
+        } else if (results.some((entry) => entry.status === 'unsupported')) {
+            agent.result(command.id, 'unavailable', {
+                error: { code: 'notSupported', message: problems(results, 'unsupported') },
+            })
+        } else {
+            agent.result(command.id, 'succeeded', { output: { logs: agentReport(dryRun, results) } })
+        }
+    }
     const answer = (agent, command, dryRun, results) => {
         agent.ack(command.id, 'running')
-        agent.result(command.id, 'succeeded', { output: outcome(dryRun, results) })
+        reply(agent, command, dryRun, results)
     }
 
     try {
@@ -209,7 +250,7 @@ try {
         let dry
 
         await pass(
-            'a dry run is delivered with its job id, removes nothing and lists what it would remove',
+            'a dry run is delivered with the arguments of the agent, removes nothing and lists what it would remove',
             async () => {
                 dry = await service.dryRun(user, node.nodeId, { items: select(IMAGE, VOLUME, LAYER) })
                 assert.equal(dry.mode, 'dryRun')
@@ -219,21 +260,24 @@ try {
                     [IMAGE, VOLUME, LAYER].map((id) => [id, 'pending']),
                 )
                 const command = await nextCleanup(agent)
-                assert.equal(command.args.jobId, dry.id)
+                assert.deepEqual(Object.keys(command.args).sort(), ['dryRun', 'items'])
                 assert.equal(command.args.dryRun, true)
                 assert.deepEqual(
-                    command.args.items.map((entry) => [entry.id, entry.kind, entry.attempts]),
+                    command.args.items.map((entry) => [entry.id, entry.kind]),
                     [
-                        [IMAGE, 'image', 0],
-                        [VOLUME, 'volume', 0],
-                        [LAYER, 'danglingLayer', 0],
+                        [IMAGE, 'image'],
+                        [VOLUME, 'volume'],
+                        [LAYER, 'danglingLayer'],
                     ],
                 )
+                for (const entry of command.args.items) {
+                    assert.deepEqual(Object.keys(entry).sort(), ['id', 'instance', 'kind', 'name'])
+                }
                 assert.equal((await commandsOf(node.nodeId))[0].request_key, dry.id)
                 answer(agent, command, true, [
-                    { id: IMAGE, status: 'wouldRemove', attempts: 0, estimatedBytes: 5000 },
-                    { id: VOLUME, status: 'skippedInUse', attempts: 0, message: 'attached to web-1' },
-                    { id: LAYER, status: 'wouldRemove', attempts: 0 },
+                    { id: IMAGE, status: 'wouldRemove' },
+                    { id: VOLUME, status: 'skippedInUse', message: 'attached to web-1' },
+                    { id: LAYER, status: 'wouldRemove' },
                 ])
                 await harness.untilState(command.id, 'succeeded')
                 dry = await service.job(user, node.nodeId, dry.id)
@@ -245,7 +289,8 @@ try {
                     dry.items.map((entry) => entry.label),
                     ['would remove', 'skipped: in use', 'would remove'],
                 )
-                assert.equal(dry.items[0].estimatedBytes, 5000)
+                assert.equal(dry.items[0].estimatedBytes, 4096)
+                assert.equal(dry.items[1].message, 'attached to web-1')
                 assert.equal(dry.canApprove, true)
                 assert.ok(new Date(dry.approvableUntil) > new Date())
                 assert.equal(dry.approvedJobId, null)
@@ -291,11 +336,11 @@ try {
             const early = await refusal(service.approve(user, node.nodeId, { dryRunId: pending.id }))
             assert.deepEqual([early.status, early.code], [409, 'DRY_RUN_NOT_READY'])
             const command = await nextCleanup(agent)
-            answer(agent, command, true, [{ id: CACHE, status: 'wouldRemove', attempts: 0 }])
+            answer(agent, command, true, [{ id: CACHE, status: 'wouldRemove' }])
             await harness.untilState(command.id, 'succeeded')
             const stale = await service.dryRun(user, node.nodeId, { items: select(CACHE) })
             const second = await nextCleanup(agent)
-            answer(agent, second, true, [{ id: CACHE, status: 'wouldRemove', attempts: 0 }])
+            answer(agent, second, true, [{ id: CACHE, status: 'wouldRemove' }])
             await harness.untilState(second.id, 'succeeded')
             await pool.query(
                 `UPDATE monitor_cleanup_job SET finished_at = now() - interval '20 minutes' WHERE node_id=$1 AND id=$2`,
@@ -308,7 +353,7 @@ try {
             assert.equal(unknown.status, 404)
             const empty = await service.dryRun(user, node.nodeId, { items: select(VOLUME) })
             const third = await nextCleanup(agent)
-            answer(agent, third, true, [{ id: VOLUME, status: 'skippedInUse', attempts: 0 }])
+            answer(agent, third, true, [{ id: VOLUME, status: 'skippedInUse' }])
             await harness.untilState(third.id, 'succeeded')
             const nothing = await refusal(service.approve(user, node.nodeId, { dryRunId: empty.id }))
             assert.deepEqual([nothing.status, nothing.code], [409, 'NOTHING_TO_REMOVE'])
@@ -326,7 +371,7 @@ try {
             )
             const command = await nextCleanup(agent)
             assert.equal(command.args.dryRun, false)
-            assert.equal(command.args.jobId, job.id)
+            assert.equal((await commandsOf(node.nodeId)).at(-1).request_key, job.id)
             assert.deepEqual(
                 command.args.items.map((entry) => entry.id),
                 [IMAGE, LAYER],
@@ -352,10 +397,10 @@ try {
 
         await pass('a partial failure is reported per item and the job becomes partial', async () => {
             answer(agent, executed.command, false, [
-                { id: IMAGE, status: 'removed', attempts: 1, reclaimedBytes: 5000 },
-                { id: LAYER, status: 'failed', attempts: 1, retryable: true, message: 'layer is busy' },
+                { id: IMAGE, status: 'removed', reclaimedBytes: 5000 },
+                { id: LAYER, status: 'failed', message: 'layer is busy' },
             ])
-            await harness.untilState(executed.command.id, 'succeeded')
+            await harness.untilState(executed.command.id, 'failed')
             partial = await service.job(user, node.nodeId, executed.job.id)
             assert.equal(partial.status, 'partial')
             assert.deepEqual(
@@ -377,14 +422,14 @@ try {
             const command = await nextCleanup(agent)
             assert.equal(command.args.dryRun, false)
             assert.deepEqual(
-                command.args.items.map((entry) => [entry.id, entry.attempts]),
-                [[LAYER, 1]],
+                command.args.items.map((entry) => entry.id),
+                [LAYER],
             )
             const sameAgain = await service.retry(user, node.nodeId, partial.id, { jobId: retry.id })
             assert.equal(sameAgain.id, retry.id)
             const busy = await refusal(service.retry(user, node.nodeId, partial.id, {}))
             assert.deepEqual([busy.status, busy.code], [409, 'CLEANUP_IN_PROGRESS'])
-            answer(agent, command, false, [{ id: LAYER, status: 'removed', attempts: 2, reclaimedBytes: 300 }])
+            answer(agent, command, false, [{ id: LAYER, status: 'removed', reclaimedBytes: 300 }])
             await harness.untilState(command.id, 'succeeded')
             const finished = await service.job(user, node.nodeId, retry.id)
             assert.equal(finished.status, 'succeeded')
@@ -406,20 +451,53 @@ try {
             assert.deepEqual([notExecuted.status, notExecuted.code], [409, 'NOT_RETRYABLE'])
         })
 
-        await pass('a failure that is not retryable is never queued again', async () => {
+        await pass('a structured outcome with a failure that is not retryable is never queued again', async () => {
             const fresh = await service.dryRun(user, node.nodeId, { items: select(CACHE) })
             const probe = await nextCleanup(agent)
-            answer(agent, probe, true, [{ id: CACHE, status: 'wouldRemove', attempts: 0 }])
+            answer(agent, probe, true, [{ id: CACHE, status: 'wouldRemove' }])
             await harness.untilState(probe.id, 'succeeded')
             const approved = await service.approve(user, node.nodeId, { dryRunId: fresh.id })
             const command = await nextCleanup(agent)
-            answer(agent, command, false, [
-                { id: CACHE, status: 'failed', attempts: 1, retryable: false, message: 'permission denied' },
-            ])
+            agent.ack(command.id, 'running')
+            agent.result(command.id, 'succeeded', {
+                output: outcome(false, [
+                    { id: CACHE, status: 'failed', attempts: 1, retryable: false, message: 'permission denied' },
+                ]),
+            })
             await harness.untilState(command.id, 'succeeded')
             const failed = await service.job(user, node.nodeId, approved.id)
             assert.equal(failed.status, 'failed')
             assert.equal(failed.canRetry, false)
+            const refused = await refusal(service.retry(user, node.nodeId, approved.id, {}))
+            assert.deepEqual([refused.status, refused.code], [409, 'NOTHING_TO_RETRY'])
+        })
+
+        await pass('an item the agent keeps failing is retried until its attempts run out', async () => {
+            const fresh = await service.dryRun(user, node.nodeId, { items: select(CACHE) })
+            const probe = await nextCleanup(agent)
+            answer(agent, probe, true, [{ id: CACHE, status: 'wouldRemove' }])
+            await harness.untilState(probe.id, 'succeeded')
+            const approved = await service.approve(user, node.nodeId, { dryRunId: fresh.id })
+            const refusedByDocker = [{ id: CACHE, status: 'failed', message: 'docker refused' }]
+            const first = await nextCleanup(agent)
+            answer(agent, first, false, refusedByDocker)
+            await harness.untilState(first.id, 'failed')
+            for (const attempt of [2, 3]) {
+                const job = await service.job(user, node.nodeId, approved.id)
+                assert.equal(job.canRetry, true, `attempt ${attempt}`)
+                assert.equal(job.items[0].message, 'docker refused')
+                await service.retry(user, node.nodeId, approved.id, {})
+                const again = await nextCleanup(agent)
+                assert.deepEqual(
+                    again.args.items.map((entry) => entry.id),
+                    [CACHE],
+                )
+                answer(agent, again, false, refusedByDocker)
+                await harness.untilState(again.id, 'failed')
+            }
+            const exhausted = await service.job(user, node.nodeId, approved.id)
+            assert.equal(exhausted.items[0].attempts, 3)
+            assert.equal(exhausted.canRetry, false)
             const refused = await refusal(service.retry(user, node.nodeId, approved.id, {}))
             assert.deepEqual([refused.status, refused.code], [409, 'NOTHING_TO_RETRY'])
         })
@@ -429,7 +507,7 @@ try {
             const lostAgent = await connectAgent(lost)
             const first = await service.dryRun(user, lost.nodeId, { items: select(IMAGE) })
             const probe = await nextCleanup(lostAgent)
-            answer(lostAgent, probe, true, [{ id: IMAGE, status: 'wouldRemove', attempts: 0 }])
+            answer(lostAgent, probe, true, [{ id: IMAGE, status: 'wouldRemove' }])
             await harness.untilState(probe.id, 'succeeded')
             const job = await service.approve(user, lost.nodeId, { dryRunId: first.id })
             const command = await nextCleanup(lostAgent)
@@ -453,7 +531,7 @@ try {
             const quietAgent = await connectAgent(quiet)
             const first = await service.dryRun(user, quiet.nodeId, { items: select(IMAGE) })
             const probe = await nextCleanup(quietAgent)
-            answer(quietAgent, probe, true, [{ id: IMAGE, status: 'wouldRemove', attempts: 0 }])
+            answer(quietAgent, probe, true, [{ id: IMAGE, status: 'wouldRemove' }])
             await harness.untilState(probe.id, 'succeeded')
             const job = await service.approve(user, quiet.nodeId, { dryRunId: first.id })
             const command = await nextCleanup(quietAgent)
@@ -468,7 +546,7 @@ try {
             assert.equal(timedOut.status, 'failed')
             assert.equal(timedOut.failure.code, 'timeout')
             quietAgent.result(command.id, 'succeeded', {
-                output: outcome(false, [{ id: IMAGE, status: 'removed', attempts: 1, reclaimedBytes: 11 }]),
+                output: { logs: agentReport(false, [{ id: IMAGE, status: 'removed', reclaimedBytes: 11 }]) },
             })
             await until(async () => (await service.job(user, quiet.nodeId, job.id)).status === 'succeeded')
             const corrected = await service.job(user, quiet.nodeId, job.id)
@@ -522,8 +600,8 @@ try {
             const job = await service.dryRun(user, careful.nodeId, { items: select(IMAGE) })
             const command = await nextCleanup(carefulAgent)
             answer(carefulAgent, command, true, [
-                { id: IMAGE, status: 'wouldRemove', attempts: 0 },
-                { id: VOLUME, status: 'removed', attempts: 1, reclaimedBytes: 999 },
+                { id: IMAGE, status: 'wouldRemove' },
+                { id: VOLUME, status: 'removed', reclaimedBytes: 999 },
             ])
             await harness.untilState(command.id, 'succeeded')
             const stored = await service.job(user, careful.nodeId, job.id)
@@ -533,6 +611,37 @@ try {
             )
             assert.equal(stored.totals.reclaimedBytes, 0)
         })
+
+        await pass(
+            'a report of the other kind and a machine that cannot clean up are not mistaken for results',
+            async () => {
+                const odd = await harness.pair(user)
+                const oddAgent = await connectAgent(odd)
+                const wrongKind = await service.dryRun(user, odd.nodeId, { items: select(IMAGE) })
+                const first = await nextCleanup(oddAgent)
+                oddAgent.ack(first.id, 'running')
+                oddAgent.result(first.id, 'succeeded', {
+                    output: { logs: agentReport(false, [{ id: IMAGE, status: 'removed', reclaimedBytes: 1 }]) },
+                })
+                await harness.untilState(first.id, 'succeeded')
+                const refusedKind = await service.job(user, odd.nodeId, wrongKind.id)
+                assert.equal(refusedKind.status, 'failed')
+                assert.equal(refusedKind.failure.code, 'invalidOutcome')
+                assert.equal(refusedKind.items[0].retryable, false)
+                const unsupported = await service.dryRun(user, odd.nodeId, { items: select(IMAGE) })
+                const second = await nextCleanup(oddAgent)
+                oddAgent.ack(second.id, 'running')
+                oddAgent.result(second.id, 'unavailable', {
+                    error: { code: 'notSupported', message: 'This machine cannot clean up Docker' },
+                })
+                await harness.untilState(second.id, 'failed')
+                const noEngine = await service.job(user, odd.nodeId, unsupported.id)
+                assert.equal(noEngine.status, 'failed')
+                assert.equal(noEngine.failure.code, 'targetUnavailable')
+                assert.equal(noEngine.failure.message, 'This machine cannot clean up Docker')
+                assert.equal(noEngine.items[0].retryable, false)
+            },
+        )
 
         await pass('jobs and inventories stay isolated between accounts', async () => {
             const foreign = await refusal(service.job(otherUser, node.nodeId, dry.id))
@@ -558,7 +667,7 @@ try {
             const retained = await connectAgent(crowded)
             const fresh = await service.dryRun(user, crowded.nodeId, { items: select(IMAGE) })
             const command = await nextCleanup(retained)
-            answer(retained, command, true, [{ id: IMAGE, status: 'wouldRemove', attempts: 0 }])
+            answer(retained, command, true, [{ id: IMAGE, status: 'wouldRemove' }])
             await harness.untilState(command.id, 'succeeded')
             assert.equal(
                 Number(

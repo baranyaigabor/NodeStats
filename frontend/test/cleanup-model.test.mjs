@@ -276,7 +276,7 @@ test('item results read done, skipped: in use and failed: reason', () => {
     assert.equal(model.itemTone('removed'), 'good')
     assert.equal(model.itemTone('failed'), 'bad')
     assert.equal(model.itemTone('skippedInUse'), 'neutral')
-    assert.equal(model.itemBytesText(item('image', 'a', 'removed', { reclaimedBytes: 80 * MIB })), '80 MiB')
+    assert.equal(model.itemBytesText(item('image', 'a', 'removed', { reclaimedBytes: 80 * MIB })), '~80 MiB')
     assert.equal(model.itemBytesText(item('image', 'a', 'wouldRemove')), '~100 MiB')
     assert.equal(model.itemBytesText(item('image', 'a', 'failed', { estimatedBytes: null })), '—')
 })

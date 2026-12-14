@@ -67,7 +67,11 @@ export class AgentReports {
         const outcome = await this.store.transaction(async (client) => {
             const applied = await this.store.apply(client, nodeId, result.commandId, event)
             if (applied.outcome === 'applied') {
-                await this.outputs?.deliver(client, { record: applied.record, output: result.output })
+                await this.outputs?.deliver(client, {
+                    record: applied.record,
+                    output: result.output,
+                    logs: result.logs,
+                })
             }
             return applied
         })

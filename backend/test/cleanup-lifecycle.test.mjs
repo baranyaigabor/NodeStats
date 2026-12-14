@@ -84,6 +84,7 @@ const job = (overrides = {}) => ({
 const command = (state, overrides = {}) => ({
     state,
     failureCode: null,
+    errorCode: null,
     errorMessage: null,
     startedAt: null,
     ackedAt: null,
@@ -253,6 +254,29 @@ test('the state of the command settles a job whose outcome never came', () => {
     const invalid = settleFromCommand(job({ status: 'running' }), items, command('succeeded'), after(9000))
     assert.equal(invalid.patch.failure.code, 'invalidOutcome')
     assert.equal(invalid.items[0].retryable, false)
+    const engineDown = settleFromCommand(
+        job({ status: 'running' }),
+        items,
+        command('failed', {
+            failureCode: 'targetUnavailable',
+            errorCode: 'engineUnavailable',
+            errorMessage: 'Docker is down',
+        }),
+        after(9000),
+    )
+    assert.equal(engineDown.items[0].retryable, true)
+    assert.equal(engineDown.patch.failure.message, 'Docker is down')
+    const unsupported = settleFromCommand(
+        job({ status: 'running' }),
+        items,
+        command('failed', {
+            failureCode: 'targetUnavailable',
+            errorCode: 'notSupported',
+            errorMessage: 'No Docker here',
+        }),
+        after(9000),
+    )
+    assert.equal(unsupported.items[0].retryable, false)
     const revoked = settleFromCommand(job(), items, command('cancelled'), after(9000))
     assert.equal(revoked.patch.status, 'cancelled')
     assert.equal(revoked.patch.failure.code, 'capabilityRevoked')

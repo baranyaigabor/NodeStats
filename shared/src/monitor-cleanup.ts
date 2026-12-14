@@ -160,21 +160,22 @@ export type CleanupApprovalInput = z.infer<typeof CleanupApprovalInputSchema>
 export const CleanupRetryInputSchema = z.object({ jobId: z.uuid().optional() }).strict()
 export type CleanupRetryInput = z.infer<typeof CleanupRetryInputSchema>
 
-/** One item of the `cleanup` command. `attempts` carries the attempts that were already made. */
+/** One item of the `cleanup` command, exactly the four fields the agent reads. */
 export const CleanupCommandItemSchema = z
     .object({
         id: CleanupItemIdSchema,
         kind: CleanupResourceKindSchema,
         name: shortText(300),
         instance: shortText(300),
-        attempts: z.number().int().min(0).max(CLEANUP_MAX_ATTEMPTS),
     })
     .strict()
 
-/** Arguments of the `cleanup` command. The agent validates every item again right before it acts. */
+/**
+ * Arguments of the `cleanup` command. The agent validates every item again right before it acts and refuses any
+ * other key. The job is found again by the request key of the command, so the arguments carry no job id.
+ */
 export const CleanupArgsSchema = z
     .object({
-        jobId: z.uuid(),
         dryRun: z.boolean(),
         items: z.array(CleanupCommandItemSchema).min(1).max(CLEANUP_MAX_ITEMS_PER_JOB),
     })
@@ -206,7 +207,10 @@ export const CleanupItemResultSchema = z.object({
 })
 export type CleanupItemResult = z.infer<typeof CleanupItemResultSchema>
 
-/** The `output.cleanup` payload of a finished cleanup command. */
+/**
+ * The outcome of a finished cleanup command. The agent of this repository reports it as text, which the server
+ * turns into this shape; an agent may also send it as `output.cleanup`.
+ */
 export const CleanupOutcomeSchema = z.object({
     dryRun: z.boolean(),
     results: z.array(CleanupItemResultSchema).max(CLEANUP_MAX_ITEMS_PER_JOB),
