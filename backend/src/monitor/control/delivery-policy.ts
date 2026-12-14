@@ -15,5 +15,6 @@ export function deliveryDenial(
 ): CapabilityDenialReason | undefined {
     if (status.state === 'legacy' || status.state === 'unknown') return undefined
     const capability = capabilityForCommand(command)
+    if (capability === null) return undefined
     return status.effective[capability] ? undefined : (status.reasons[capability] ?? 'unknown')
 }

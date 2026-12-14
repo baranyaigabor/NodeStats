@@ -354,8 +354,13 @@ export const NodeControlStatusSchema = z.object({
 })
 export type NodeControlStatus = z.infer<typeof NodeControlStatusSchema>
 
-/** Maps a command kind to the capability that must be effective on the node. */
-export function capabilityForCommand(command: ControlCommandRequest): ControlCapability {
+/**
+ * Maps a command kind to the capability that must be effective on the node before the server sends it.
+ *
+ * @returns The capability, or `null` for a command that needs none: `cancelBenchmark` only ends work the local
+ * policy already allowed to start, so it is sent whenever the control channel is alive, read-only mode included.
+ */
+export function capabilityForCommand(command: ControlCommandRequest): ControlCapability | null {
     switch (command.kind) {
         case 'processForceQuit':
             return 'processKill'
@@ -366,8 +371,9 @@ export function capabilityForCommand(command: ControlCommandRequest): ControlCap
         case 'selfUpdate':
             return 'updater'
         case 'runBenchmark':
-        case 'cancelBenchmark':
             return 'benchmark'
+        case 'cancelBenchmark':
+            return null
         case 'cleanup':
             return 'cleanup'
         default: {
