@@ -124,7 +124,7 @@ fn the_memory_test_is_deterministic_and_reports_three_bandwidths() {
     for name in ["write", "read", "copy"] {
         assert!(metric_value(&result, name) > 0.0, "{name}");
     }
-    assert_eq!(result.checksum.as_deref(), Some("0000000002000000"));
+    assert_eq!(result.checksum.as_deref(), Some("4040404040400000"));
     assert_eq!(result.metrics[0].unit, "MiB/s");
 }
 

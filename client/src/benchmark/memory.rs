@@ -1,7 +1,8 @@
 //! The deterministic memory bandwidth test.
 //!
-//! One buffer of the configured size is filled, summed and copied a fixed number of passes. The
-//! buffer is processed in chunks so a cancel request is noticed within a few milliseconds.
+//! One buffer of the configured size is filled, summed as little-endian 64 bit words and copied a
+//! fixed number of passes. A tail shorter than a word is not summed. The buffer is processed in
+//! chunks so a cancel request is noticed within a few milliseconds.
 
 use super::{
     control::Control,
@@ -12,6 +13,7 @@ use std::{hint::black_box, time::Instant};
 
 const CHUNK_BYTES: usize = 8 << 20;
 const PASSES: u64 = 4;
+const WORD_BYTES: usize = size_of::<u64>();
 const UNIT: &str = "MiB/s";
 
 /// Measures write, read and copy bandwidth.
@@ -23,10 +25,10 @@ pub(super) fn run(settings: &Settings, control: &Control) -> CaseResult {
 fn measure(settings: &Settings, control: &Control) -> Result<Measured, Abort> {
     let mut buffer = allocate(settings.memory_bytes)?;
     let length = buffer.len() as u64;
-    let write = timed(|| write_passes(&mut buffer, control))?;
-    let (sum, read) = timed_with(|| read_passes(&buffer, control))?;
+    let ((), write) = timed(|| write_passes(&mut buffer, control))?;
+    let (sum, read) = timed(|| read_passes(&buffer, control))?;
     let half = buffer.len() / 2;
-    let copy = timed(|| copy_passes(&mut buffer, half, control))?;
+    let ((), copy) = timed(|| copy_passes(&mut buffer, half, control))?;
     Ok(Measured {
         metrics: vec![
             Metric::new("write", mib_per_second(length * PASSES, write), UNIT),
@@ -49,13 +51,7 @@ fn allocate(bytes: u64) -> Result<Vec<u8>, Abort> {
     Ok(buffer)
 }
 
-fn timed(work: impl FnOnce() -> Result<(), Abort>) -> Result<f64, Abort> {
-    let started = Instant::now();
-    work()?;
-    Ok(started.elapsed().as_secs_f64())
-}
-
-fn timed_with<T>(work: impl FnOnce() -> Result<T, Abort>) -> Result<(T, f64), Abort> {
+fn timed<T>(work: impl FnOnce() -> Result<T, Abort>) -> Result<(T, f64), Abort> {
     let started = Instant::now();
     let value = work()?;
     Ok((value, started.elapsed().as_secs_f64()))
@@ -78,11 +74,19 @@ fn read_passes(buffer: &[u8], control: &Control) -> Result<u64, Abort> {
     for _ in 0..PASSES {
         for chunk in buffer.chunks(CHUNK_BYTES) {
             control.check()?;
-            let part: u64 = chunk.iter().map(|&byte| u64::from(byte)).sum();
-            sum = sum.wrapping_add(black_box(part));
+            sum = sum.wrapping_add(black_box(sum_words(chunk)));
         }
     }
     Ok(sum)
+}
+
+fn sum_words(chunk: &[u8]) -> u64 {
+    chunk
+        .as_chunks::<WORD_BYTES>()
+        .0
+        .iter()
+        .map(|word| u64::from_le_bytes(*word))
+        .fold(0, u64::wrapping_add)
 }
 
 fn copy_passes(buffer: &mut [u8], half: usize, control: &Control) -> Result<(), Abort> {

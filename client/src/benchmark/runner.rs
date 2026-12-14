@@ -57,7 +57,14 @@ pub(crate) struct Run {
 pub(crate) fn host_limits() -> Limits {
     let mut system = System::new();
     system.refresh_memory();
-    Limits::for_host(logical_cores(), system.available_memory())
+    let headroom = memory_headroom(system.available_memory(), system.free_memory());
+    Limits::for_host(logical_cores(), headroom)
+}
+
+/// The memory a run may plan with. Some platforms report no available memory, and then the
+/// smaller free memory is the conservative figure.
+pub(super) fn memory_headroom(available: u64, free: u64) -> u64 {
+    if available == 0 { free } else { available }
 }
 
 fn logical_cores() -> u32 {

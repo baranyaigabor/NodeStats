@@ -2,7 +2,7 @@ use super::{FixedSpace, limits, plenty_of_space, tiny_settings};
 use crate::benchmark::{
     control::Cancel,
     model::{CaseKind, CaseResult, CaseStatus, Report, RunStatus, Settings, SettingsError},
-    runner::{Run, RunError, Runner, run_status},
+    runner::{Run, RunError, Runner, memory_headroom, run_status},
     scratch::SpaceProbe,
     store::Store,
 };
@@ -359,4 +359,11 @@ fn run_errors_explain_themselves() {
             .to_string()
             .contains("no test")
     );
+}
+
+#[test]
+fn a_platform_without_available_memory_falls_back_to_the_free_memory() {
+    assert_eq!(memory_headroom(0, 1_800), 1_800);
+    assert_eq!(memory_headroom(4_000, 1_800), 4_000);
+    assert_eq!(memory_headroom(0, 0), 0);
 }
