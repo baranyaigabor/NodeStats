@@ -39,8 +39,9 @@ Fields that identify people or hosts are not read. An agent whose administrator 
 
 The agent reads the audit sources with the rights of the account it runs as, and reports a source it may not read as `denied`.
 On Windows the managed background agent runs as `NT AUTHORITY\LOCAL SERVICE`, which cannot read the Security log. The opt-in
-`nodestats setup --audit-log-access` adds that account to the `Event Log Readers` group, and the agent never changes a group on
-its own. `eventsReason: stateNotWritable` accompanies an `unknown` `eventsStatus` when the agent cannot save its reading position
+`nodestats setup --audit-log-access` adds that account to the `Event Log Readers` group and records that in an `audit-log-access`
+marker in the state directory; `nodestats unregister-startup` revokes the membership only when the marker exists. The agent never
+changes a group on its own. `eventsReason: stateNotWritable` accompanies an `unknown` `eventsStatus` when the agent cannot save its reading position
 (for example a state directory that the account of the Windows service cannot write), and a `stale` one once the agent has read the
 source successfully before. See `docs/spec/sections/network.md` for the per platform details.
 
