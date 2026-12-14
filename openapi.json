@@ -1434,6 +1434,7 @@
                                             "required": ["key", "label", "unit", "value", "group"]
                                         }
                                     },
+                                    "desktopApp": { "type": "boolean" },
                                     "tasks": {
                                         "type": "object",
                                         "properties": {
@@ -1660,6 +1661,7 @@
                                                         "format": "date-time",
                                                         "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
                                                     },
+                                                    "desktopApp": { "type": "boolean" },
                                                     "workloads": {
                                                         "type": "array",
                                                         "items": {
@@ -3692,14 +3694,21 @@
                         "in": "query",
                         "required": false,
                         "schema": { "type": "string", "format": "date-time" },
-                        "description": "Supply both absolute bounds together for a window of up to 30 days."
+                        "description": "Supply both absolute bounds together for a window of up to 90 days."
                     },
                     {
                         "name": "to",
                         "in": "query",
                         "required": false,
                         "schema": { "type": "string", "format": "date-time" },
-                        "description": "Supply both absolute bounds together for a window of up to 30 days."
+                        "description": "Supply both absolute bounds together for a window of up to 90 days."
+                    },
+                    {
+                        "name": "percentiles",
+                        "in": "query",
+                        "required": false,
+                        "schema": { "type": "string", "enum": ["true", "false"], "default": "false" },
+                        "description": "Include the 95th percentile of every point. Points without a complete distribution report p95Missing."
                     },
                     {
                         "name": "key",
@@ -3727,6 +3736,27 @@
                                             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
                                         },
                                         "resolutionSeconds": { "type": "number" },
+                                        "tier": { "type": "string", "enum": ["raw", "minute", "hour"] },
+                                        "gaps": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "object",
+                                                "properties": {
+                                                    "from": {
+                                                        "type": "string",
+                                                        "format": "date-time",
+                                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                    },
+                                                    "to": {
+                                                        "type": "string",
+                                                        "format": "date-time",
+                                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                    }
+                                                },
+                                                "required": ["from", "to"],
+                                                "additionalProperties": false
+                                            }
+                                        },
                                         "points": {
                                             "type": "array",
                                             "items": {
@@ -3739,7 +3769,9 @@
                                                     },
                                                     "value": { "type": "number" },
                                                     "min": { "type": "number" },
-                                                    "max": { "type": "number" }
+                                                    "max": { "type": "number" },
+                                                    "p95": { "type": "number" },
+                                                    "p95Missing": { "type": "boolean" }
                                                 },
                                                 "required": ["at", "value", "min", "max"],
                                                 "additionalProperties": false
@@ -3890,14 +3922,21 @@
                         "in": "query",
                         "required": false,
                         "schema": { "type": "string", "format": "date-time" },
-                        "description": "Supply both absolute bounds together for a window of up to 30 days."
+                        "description": "Supply both absolute bounds together for a window of up to 90 days."
                     },
                     {
                         "name": "to",
                         "in": "query",
                         "required": false,
                         "schema": { "type": "string", "format": "date-time" },
-                        "description": "Supply both absolute bounds together for a window of up to 30 days."
+                        "description": "Supply both absolute bounds together for a window of up to 90 days."
+                    },
+                    {
+                        "name": "percentiles",
+                        "in": "query",
+                        "required": false,
+                        "schema": { "type": "string", "enum": ["true", "false"], "default": "false" },
+                        "description": "Include the 95th percentile of every point. Points without a complete distribution report p95Missing."
                     },
                     {
                         "name": "keys",
@@ -3926,6 +3965,30 @@
                                             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
                                         },
                                         "resolutionSeconds": { "type": "number" },
+                                        "tier": { "type": "string", "enum": ["raw", "minute", "hour"] },
+                                        "gaps": {
+                                            "type": "object",
+                                            "additionalProperties": {
+                                                "type": "array",
+                                                "items": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                        "from": {
+                                                            "type": "string",
+                                                            "format": "date-time",
+                                                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                        },
+                                                        "to": {
+                                                            "type": "string",
+                                                            "format": "date-time",
+                                                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                        }
+                                                    },
+                                                    "required": ["from", "to"],
+                                                    "additionalProperties": false
+                                                }
+                                            }
+                                        },
                                         "series": {
                                             "type": "object",
                                             "additionalProperties": {
@@ -3940,7 +4003,9 @@
                                                         },
                                                         "value": { "type": "number" },
                                                         "min": { "type": "number" },
-                                                        "max": { "type": "number" }
+                                                        "max": { "type": "number" },
+                                                        "p95": { "type": "number" },
+                                                        "p95Missing": { "type": "boolean" }
                                                     },
                                                     "required": ["at", "value", "min", "max"],
                                                     "additionalProperties": false

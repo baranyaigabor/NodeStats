@@ -165,19 +165,32 @@ export const MonitorLiveSchema = z.object({
     metrics: z.array(MonitorMetricSchema),
     refreshIntervalMs: MonitorRefreshIntervalSchema.nullable().optional(),
 })
-export const MonitorPointSchema = z.object({ at: timestamp, value: z.number(), min: z.number(), max: z.number() })
+export const MonitorTierSchema = z.enum(['raw', 'minute', 'hour'])
+export const MonitorGapSchema = z.object({ from: timestamp, to: timestamp })
+export const MonitorPointSchema = z.object({
+    at: timestamp,
+    value: z.number(),
+    min: z.number(),
+    max: z.number(),
+    p95: z.number().optional(),
+    p95Missing: z.boolean().optional(),
+})
 const historyBounds = { from: timestamp, to: timestamp }
 export const MonitorHistorySchema = z.object({
     ...historyBounds,
     resolutionSeconds: z.number(),
+    tier: MonitorTierSchema.optional(),
+    gaps: z.array(MonitorGapSchema).optional(),
     points: z.array(MonitorPointSchema),
 })
 export const MonitorSeriesSchema = z.object({
     ...historyBounds,
     resolutionSeconds: z.number(),
+    tier: MonitorTierSchema.optional(),
+    gaps: z.record(z.string(), z.array(MonitorGapSchema)).optional(),
     series: z.record(z.string(), z.array(MonitorPointSchema)),
 })
-export const monitorRangeLimit = 30 * 86_400
+export const monitorRangeLimit = 90 * 86_400
 const rangePattern = /^([1-9]\d{0,6})([smhdw])$/
 const timeUnits = { s: 1, m: 60, h: 3600, d: 86_400, w: 604_800 } as const
 export function monitorRangeSeconds(range: string) {
@@ -190,11 +203,11 @@ export const MonitorRangeSchema = z
     .refine((range) => {
         const seconds = monitorRangeSeconds(range)
         return seconds >= 10 && seconds <= monitorRangeLimit
-    }, 'Choose a relative range from 10 seconds to 30 days.')
+    }, 'Choose a relative range from 10 seconds to 90 days.')
 export const MonitorHistoryWindowSchema = z.object(historyBounds).refine(({ from, to }) => {
     const elapsed = Date.parse(to) - Date.parse(from)
     return elapsed > 0 && elapsed <= monitorRangeLimit * 1000
-}, 'The end must follow the start and the range must be at most 30 days.')
+}, 'The end must follow the start and the range must be at most 90 days.')
 export const MonitorHistoryQuerySchema = z
     .object({
         range: MonitorRangeSchema.optional(),
@@ -207,11 +220,13 @@ export const MonitorHistoryQuerySchema = z
             const absolute = MonitorHistoryWindowSchema.safeParse({ from, to })
             if (absolute.success) return absolute.data
         }
-        ctx.addIssue({ code: 'custom', message: 'Supply a relative range or both start and end times, up to 30 days.' })
+        ctx.addIssue({ code: 'custom', message: 'Supply a relative range or both start and end times, up to 90 days.' })
         return z.NEVER
     })
 export type MonitorHistoryRange = z.infer<typeof MonitorHistoryQuerySchema>
 export type MonitorSeries = z.infer<typeof MonitorSeriesSchema>
+export type MonitorTier = z.infer<typeof MonitorTierSchema>
+export type MonitorGap = z.infer<typeof MonitorGapSchema>
 export type MonitorNode = z.infer<typeof MonitorNodeSchema>
 export type MonitorFolder = z.infer<typeof MonitorFolderSchema>
 export type MonitorTree = z.infer<typeof MonitorTreeSchema>

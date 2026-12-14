@@ -11,6 +11,8 @@ const {
     dialog,
     globalShortcut,
     ipcMain,
+    Menu,
+    MenuItem,
     net,
     Notification,
     protocol,
@@ -22,7 +24,10 @@ const {
 
 const { createCollector, collectorExecutable } = require('./collector.cjs')
 const { createLocalCollector } = require('./local-collector.cjs')
+const { createOverlayController } = require('./overlay-controller.cjs')
 const { createOverlayManager } = require('./overlay-manager.cjs')
+const { createOverlayPreferences } = require('./overlay-preferences.cjs')
+const { installApplicationMenu } = require('./tray/app-menu.cjs')
 const { createTray, normalizeSnapshot } = require('./tray.cjs')
 const { createNotificationChannels } = require('./notification-channels.cjs')
 const { createDeepLinks } = require('./deep-links.cjs')
@@ -59,9 +64,11 @@ let mainWindow
 let mainWindowMotion
 let linksReady = false
 let tray
+let applicationMenu
 let quitting = false
 let initialized = false
 const accelerator = 'CommandOrControl+Shift+N'
+const trayProbeBudgetMs = 750
 const notifications = new Set()
 
 function send(channel, payload) {
@@ -126,8 +133,15 @@ function overlayStatus(status) {
                   error: 'The HUD needs a Wayland compositor with layer-shell support or an X11 display (including XWayland).',
               }
             : {}),
+        ...overlayController.describe(),
         collecting: localCollector.isEnabled(),
     }
+}
+
+function publishOverlay(status = overlay.status()) {
+    broadcast('desktop:overlay-status', overlayStatus(status))
+    tray?.refreshHud()
+    applicationMenu?.refresh()
 }
 
 async function probeOverlay() {
@@ -150,7 +164,15 @@ const overlay = createOverlayManager({
         process.platform === 'win32' ? 'nodestats-overlay.exe' : 'nodestats-overlay',
     ),
     getSampleIntervalMs: () => configuredLocalIntervalMs,
-    publish: (status) => broadcast('desktop:overlay-status', overlayStatus(status)),
+    publish: publishOverlay,
+})
+
+const overlayController = createOverlayController({
+    manager: overlay,
+    preferences: createOverlayPreferences({ directory: () => app.getPath('userData') }),
+    isSupported: () => overlayStatus(overlay.status()).supported,
+    prepare: probeOverlay,
+    onChange: () => publishOverlay(),
 })
 
 const localCollector = createLocalCollector({
@@ -680,7 +702,7 @@ ipcMain.handle('desktop:local-collection', (event, enabled) => {
     if (typeof enabled !== 'boolean') throw new Error('Invalid collection setting')
     localCollector.setEnabled(enabled)
     if (!enabled) overlay.push(undefined)
-    broadcast('desktop:overlay-status', overlayStatus(overlay.status()))
+    publishOverlay()
 })
 ipcMain.handle('desktop:local-refresh-interval', (event, intervalMs) => {
     authorize(event)
@@ -861,15 +883,24 @@ ipcMain.handle('desktop:overlay-launch', async (event, settings) => {
     if (status.applicationTargeting === false && next.application) {
         return { ...status, error: 'Choose All applications for this Wayland session.' }
     }
-    return overlayStatus(overlay.launch(next))
+    return overlayStatus(await overlayController.launch(next))
 })
 ipcMain.handle('desktop:overlay-stop', async (event) => {
     authorize(event)
-    return overlayStatus(await overlay.stop())
+    return overlayStatus(await overlayController.stop())
 })
-ipcMain.handle('desktop:overlay-configure', (event, settings) => {
+ipcMain.handle('desktop:overlay-configure', async (event, settings) => {
     authorize(event)
-    overlay.configure(overlaySettings(settings))
+    await overlayController.configure(overlaySettings(settings))
+})
+ipcMain.handle('desktop:open-quick-panel', (event) => {
+    authorize(event)
+    tray?.openPanel()
+})
+ipcMain.handle('desktop:tray-status', async (event) => {
+    authorize(event)
+    await tray?.ready()
+    return { iconVisible: tray?.iconVisible() ?? false, host: tray?.hostState() ?? 'unknown' }
 })
 ipcMain.on('tray:action', (event, action, id) => {
     if (tray?.owns(event)) tray.action(action, id)
@@ -927,10 +958,10 @@ async function createWindow(path = '/', show = true) {
         send('desktop:workspace-visible', mainWindow.isVisible() && !mainWindow.isMinimized())
     for (const event of ['show', 'hide', 'minimize', 'restore']) mainWindow.on(event, publishVisibility)
     mainWindow.on('close', (event) => {
-        if (!quitting && tray) {
-            event.preventDefault()
-            mainWindowMotion?.hide()
-        }
+        if (quitting || !tray) return
+        event.preventDefault()
+        if (tray.iconVisible()) mainWindowMotion?.hide()
+        else mainWindow.minimize()
     })
     mainWindow.webContents.on('render-process-gone', () => {
         linksReady = false
@@ -982,10 +1013,25 @@ app.whenReady().then(async () => {
         })
     })
     try {
-        tray = createTray({ root, app, open: openWorkspace })
+        tray = createTray({
+            root,
+            app,
+            open: openWorkspace,
+            hud: overlayController,
+            onPanelVisibility: (visible) => send('desktop:tray-panel-visible', visible),
+        })
     } catch (error) {
         console.error('Could not create system tray', error)
     }
+    applicationMenu = installApplicationMenu({
+        Menu,
+        MenuItem,
+        platform: process.platform,
+        hud: overlayController,
+        openPanel: () => tray?.openPanel(),
+    })
+    overlayController.restore().catch((error) => console.error('Could not restore the Performance Monitor', error))
+    await Promise.race([tray?.ready(), new Promise((done) => setTimeout(done, trayProbeBudgetMs))])
     const background = startup.isStartupLaunch(app)
     try {
         startup.registerStartup(app, config.bundleId)
@@ -993,7 +1039,7 @@ app.whenReady().then(async () => {
         console.warn('Could not enable NodeStats at login', error)
     }
     updater.start()
-    await createWindow('/', !background || !tray || applicationLinks.hasPending())
+    await createWindow('/', !background || !tray?.iconVisible() || applicationLinks.hasPending())
     initialized = true
 })
 
@@ -1013,6 +1059,7 @@ app.on('before-quit', () => {
     }
     taskWindows.clear()
     if (app.isReady()) session.defaultSession.flushStorageData()
+    tray?.dispose()
     overlay.close()
     localCollector.close()
     void collector.stop()

@@ -79,6 +79,96 @@ stops alert checks and local collection. The current backend returns a compact
 summary for all account nodes. With an older backend, utilization and overload
 checks cover up to six live nodes. Offline checks work for all nodes.
 
+### Tray and quick panel
+
+The tray icon opens the quick panel on every platform. The panel is the same
+window everywhere. Only the icon and its position differ.
+
+| Platform | Icon                                                                                                 | Panel position                                                                                            |
+| -------- | ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| macOS    | Template icon with the selected readings in the menu bar.                                            | Below the icon, centered under it.                                                                        |
+| Windows  | Three live bars for CPU, GPU and memory, tinted by load, with a badge when data is stale or offline. | Above the taskbar next to the icon. It follows the taskbar on any edge, on any display and DPI scale.     |
+| Linux    | Static icon, shown when a StatusNotifier host is running.                                            | Docked to the taskbar edge near the click, or in the lower right corner of the display under the pointer. |
+
+The Windows icon is rendered in the main process for the exact DPI scale of the
+display that holds the tray and is cached per size and state, so a steady
+reading does not redraw it. The tooltip lists the featured node and the
+selected readings. The panel position is computed in DIPs from the display work
+area, so a moved, resized or auto-hidden taskbar and a secondary display place
+the panel on screen, never under the taskbar.
+
+On Linux, GNOME does not ship a tray. Install and enable the **AppIndicator and
+KStatusNotifierItem Support** extension (`gnome-shell-extension-appindicator`)
+to see the icon. NodeStats checks for a StatusNotifier host without blocking
+startup. Without a host the app stays reachable:
+
+- Closing the workspace minimizes it instead of hiding it in a missing tray.
+- **NodeStats → Open Quick Panel** in the application menu and the global
+  shortcut open the panel.
+- **Desktop settings → Open quick panel** opens it and explains the missing
+  host.
+
+While the quick panel is hidden, its page stops rendering, polling and chart
+work. The main process keeps computing the icon and alert state. When the panel
+opens it receives one fresh snapshot immediately, and the workspace refreshes
+the node list so the first frame is never stale.
+
+### Performance Monitor HUD
+
+The HUD is the existing Performance Monitor overlay. Turn it on or off from the
+tray menu (**Show Performance Monitor** and **Hide Performance Monitor**), from
+the application menu on Windows and Linux, or from **Performance Monitor** in
+the workspace. There is one HUD window. The tray menu and the application menu
+both list its position presets, so it can always be moved or turned off even
+when the workspace is closed.
+
+The choice persists. NodeStats stores the visibility and position in
+`overlay-preferences.json` in the user data folder, restores them at the next
+launch and keeps them when you sign out. Quitting NodeStats keeps the HUD
+enabled so it returns on the next start.
+
+**Above taskbar** is available on Windows only. It places the HUD in the
+bottom-right corner of the monitor work area and follows the taskbar when it
+moves or changes size. Other platforms offer the four corners.
+
+The HUD never takes mouse input. Clicks pass through to the windows below it on
+macOS, Windows and X11. On Wayland the overlay uses an empty input region where
+the compositor supports it. When the pointer hovers over the HUD it fades to
+10% opacity so the content below stays readable.
+
+### Manual verification
+
+Run these checks with a development package (`pnpm electron:package --development`) on each platform.
+Automated tests cover the placement math, icon rendering, tray state changes,
+panel suspend and resume, and HUD persistence. They cannot exercise a real
+taskbar, tray host or display.
+
+**macOS**
+
+1. Click the menu bar icon. The panel opens centered below it and closes when you click elsewhere.
+2. Repeat on a secondary display and with the menu bar icon near the screen edge. The panel stays on screen.
+3. Hide the panel, wait a minute, and open it. The first frame shows current readings.
+4. Choose **Show Performance Monitor** in the tray menu, quit and relaunch. The HUD returns at the same position.
+5. Click through the HUD onto a window below it. The click reaches the window.
+
+**Windows**
+
+1. At 100% and 200% display scale, check that the icon bars stay sharp and match the readings.
+2. Click the icon with the taskbar at the bottom, left, right and top. The panel opens next to the icon, above the taskbar.
+3. Move the taskbar to a secondary display and enable auto-hide. The panel still opens fully on screen.
+4. Sign out. The bars clear and the tooltip reads only NodeStats. With no new snapshot for two minutes, a badge marks the readings as stale.
+5. Show the HUD from the tray menu and choose **Above taskbar**. Move the taskbar and check that the HUD follows.
+6. Relaunch the app. The HUD returns with the same position.
+7. Click through the HUD onto a window below it. The click reaches the window.
+
+**Linux**
+
+1. On GNOME without the AppIndicator extension, start the app. The workspace opens, **Desktop settings** explains the missing host, and **Open quick panel**, the application menu and the shortcut open the panel.
+2. Close the workspace. It minimizes instead of disappearing.
+3. Enable the extension and restart. The tray icon appears and opens the panel.
+4. Toggle the HUD from the tray menu, relaunch, and confirm that visibility and position persist.
+5. Click through the HUD onto a window below it. The click reaches the window.
+
 ### Web workspace
 
 The web workspace shares the bell, alert rules, node views and quick panel with

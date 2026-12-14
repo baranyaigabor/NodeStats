@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { LuChartNoAxesCombined, LuClock3 } from 'react-icons/lu'
 import {
-    formatRefreshInterval,
+    describeHistoryResolution,
     MONITOR_REFRESH_DEFAULT_MS,
     MONITOR_REFRESH_LOCAL_DEFAULT_MS,
     type MonitorHistoryRange,
@@ -295,12 +295,7 @@ export default function Timeline({
 
     const color = colors[metric.group]
     const networkLabel = network?.find(({ reading }) => reading?.key === metric.key)?.name
-    const resolutionLabel =
-        batch && batch.resolutionSeconds < 1
-            ? `${formatRefreshInterval(batch.resolutionSeconds * 1000)} resolution`
-            : batch
-              ? `${batch.resolutionSeconds}s resolution`
-              : 'History'
+    const resolutionLabel = batch ? describeHistoryResolution(batch.resolutionSeconds, batch.tier) : 'History'
 
     return (
         <section className='plot-panel chart-card' aria-label='Metric history'>
