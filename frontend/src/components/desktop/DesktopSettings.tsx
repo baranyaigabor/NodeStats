@@ -28,7 +28,9 @@ import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
 import { NumberStepper } from '@/components/ui/number-stepper'
 import { ExternalLinksSection } from './ExternalLinks'
+import { AlertDeliverySource } from './AlertDeliverySource'
 import { AlertSettings } from './AlertSettings'
+import { AlertSnooze } from './AlertSnooze'
 import { NotificationChannels } from './NotificationChannels'
 
 function SettingsBackLink() {
@@ -416,6 +418,8 @@ export default function DesktopSettings() {
                                         rules={preferences.alerts}
                                         save={(alerts) => saveDesktopPreferences(user, { ...preferences, alerts })}
                                     />
+                                    <AlertSnooze user={user} nodes={deliveryNodes} />
+                                    <AlertDeliverySource user={user} rules={preferences.alerts} />
                                 </section>
                             </>
                         ) : (

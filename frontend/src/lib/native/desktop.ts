@@ -152,7 +152,7 @@ export type TaskManagerWindowTarget = {
     refreshIntervalMs?: number | null
 }
 
-export type AlertChannel = 'discord' | 'telegram' | 'slack' | 'email'
+export type AlertChannel = 'discord' | 'telegram' | 'slack' | 'email' | 'ntfy' | 'webhook'
 export type AlertDestinations = {
     discord: { url: string }
     telegram: { token: string; chatId: string }
@@ -166,8 +166,16 @@ export type AlertDestinations = {
         from: string
         to: string
     }
+    ntfy: { server?: string; topic: string; token?: string }
+    webhook: { url: string; secret?: string; headers?: { name: string; value: string }[] }
 }
-export type AlertChannelState = { configured: boolean; enabled: boolean; excludedNodeIds: string[]; lastError?: string }
+export type AlertChannelState = {
+    configured: boolean
+    enabled: boolean
+    excludedNodeIds: string[]
+    destination?: { label: string }
+    lastError?: string
+}
 export type AlertChannelStates = Record<AlertChannel, AlertChannelState>
 
 interface DesktopPlatform {
@@ -183,7 +191,11 @@ interface DesktopPlatform {
     onUpdateStatus?(listener: (status: DesktopUpdateStatus) => void): () => void
     updateTray(state: TrayState): Promise<void>
     setShortcut(enabled: boolean): Promise<boolean>
-    notifyAlerts?(account: string | undefined, alerts: AlertTransition[]): Promise<void>
+    notifyAlerts?(
+        account: string | undefined,
+        alerts: AlertTransition[],
+        options?: { channels?: boolean },
+    ): Promise<void>
     notificationChannels(account?: string): Promise<AlertChannelStates>
     onNotificationChannelStatus?(
         listener: (event: { account?: string; channel: AlertChannel; lastError?: string }) => void,

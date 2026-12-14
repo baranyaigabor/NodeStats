@@ -1096,7 +1096,9 @@ test('alert runtime runs only in the main desktop workspace, regardless of its r
     const render = (isDesktop, platform, pathname) => {
         const Runtime = compileModule('../src/components/desktop/DesktopRuntime.tsx', {
             react: {},
+            './alert-delivery': {},
             './alert-inbox': {},
+            './alert-routing': {},
             './panel-data': {},
             '@fullstack-starter/shared': {},
             '@fullstack-starter/shared/workspace-panel': {},
