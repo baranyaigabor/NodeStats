@@ -5,14 +5,17 @@
 //! object again right before it is removed, and maps the per-item results onto one command result.
 //! A command never removes anything it did not name: there is no pattern, no prune and no path.
 //!
-//! The result carries the report of the job as text in `output.logs` when the job did what it was
-//! asked to, and names the first problem in the failure message when an item failed.
+//! The result carries the outcome per item as typed `output.cleanup` whatever the job ended with, so
+//! the server sees the status, the attempts and the measured freed size of every item. The report
+//! as text in `output.logs` stays as the fallback for a server that does not read the typed form,
+//! and the failure message names the first problem when an item failed.
 
 use super::{
     super::{
         denial,
         executor::{CommandExecutor, ExecutionRequest},
         outcome::Outcome,
+        payload::{CleanupReport, ItemReport, ItemStatus},
     },
     Gate, INVALID_ARGUMENTS, NOT_SUPPORTED, arguments, not_a_host,
 };
@@ -184,6 +187,45 @@ fn refused(refusal: Refusal) -> Outcome {
 }
 
 fn outcome_of(cleaned: &Cleaned) -> Outcome {
+    let outcome = ending(cleaned);
+    match typed(cleaned) {
+        Some(report) => outcome.with_cleanup(report),
+        None => outcome,
+    }
+}
+
+fn typed(cleaned: &Cleaned) -> Option<CleanupReport> {
+    CleanupReport::new(
+        cleaned.dry_run,
+        cleaned.results.iter().map(item_report).collect(),
+    )
+}
+
+fn item_report(item: &ItemResult) -> ItemReport {
+    ItemReport {
+        id: item.id.clone(),
+        status: item_status(item.status),
+        attempts: item.attempts,
+        retryable: item.retryable,
+        estimated_bytes: item.estimated_bytes,
+        reclaimed_bytes: item.reclaimed_bytes,
+        message: item.message.clone(),
+    }
+}
+
+fn item_status(status: Status) -> ItemStatus {
+    match status {
+        Status::Removed => ItemStatus::Removed,
+        Status::WouldRemove => ItemStatus::WouldRemove,
+        Status::SkippedInUse => ItemStatus::SkippedInUse,
+        Status::SkippedMissing => ItemStatus::SkippedMissing,
+        Status::Unsupported => ItemStatus::Unsupported,
+        Status::Failed => ItemStatus::Failed,
+        Status::Cancelled => ItemStatus::Cancelled,
+    }
+}
+
+fn ending(cleaned: &Cleaned) -> Outcome {
     let totals = cleaned.totals;
     if totals.failed > 0 {
         Outcome::failed(CLEANUP_FAILED, &problems(cleaned, Status::Failed))
@@ -491,6 +533,111 @@ mod tests {
             (ResultStatus::Failed, String::from("cleanupCancelled"))
         );
         assert!(fake.removed().is_empty());
+    }
+
+    fn typed(outcome: &Outcome) -> Value {
+        let report = outcome
+            .output
+            .as_ref()
+            .and_then(|output| output.cleanup.as_ref())
+            .expect("a typed cleanup report");
+        serde_json::to_value(report).unwrap()
+    }
+
+    #[test]
+    fn the_typed_outcome_names_every_item_with_its_measured_size() {
+        let fake = Fake::with(&[
+            ("a", Fate::Removes(1_000)),
+            ("b", Fate::InUse),
+            ("c", Fate::Gone),
+        ]);
+        let (_dir, executor) = executor(fake, GRANT);
+        let outcome = run(
+            &executor,
+            &json!({"items": [item("a"), item("b"), item("c")]}),
+        );
+        assert_eq!(
+            typed(&outcome),
+            json!({
+                "dryRun": false,
+                "results": [
+                    {"id": "a", "status": "removed", "attempts": 1, "retryable": false,
+                     "estimatedBytes": 10, "reclaimedBytes": 1000},
+                    {"id": "b", "status": "skippedInUse", "attempts": 1, "retryable": false,
+                     "message": "it is used now"},
+                    {"id": "c", "status": "skippedMissing", "attempts": 1, "retryable": false,
+                     "message": "it no longer exists as it was selected"},
+                ],
+            })
+        );
+        assert!(
+            logs(&outcome).contains("removed: a"),
+            "the text stays as the fallback"
+        );
+    }
+
+    #[test]
+    fn a_dry_run_is_typed_as_a_dry_run_without_freed_bytes() {
+        let fake = Fake::with(&[("a", Fate::Removes(1_000))]);
+        let (_dir, executor) = executor(fake, GRANT);
+        let outcome = run(&executor, &json!({"items": [item("a")], "dryRun": true}));
+        let report = typed(&outcome);
+        assert_eq!(report["dryRun"], true);
+        assert_eq!(report["results"][0]["status"], "wouldRemove");
+        assert_eq!(report["results"][0]["estimatedBytes"], 10);
+        assert!(report["results"][0].get("reclaimedBytes").is_none());
+    }
+
+    #[test]
+    fn a_failed_job_still_reports_every_item_typed() {
+        let fake = Fake::with(&[("a", Fate::Removes(7)), ("b", Fate::Breaks)]);
+        let (_dir, executor) = executor(fake, GRANT);
+        let outcome = run(&executor, &json!({"items": [item("a"), item("b")]}));
+        assert_eq!(outcome.status, ResultStatus::Failed);
+        let report = typed(&outcome);
+        assert_eq!(report["results"][0]["status"], "removed");
+        assert_eq!(report["results"][0]["reclaimedBytes"], 7);
+        assert_eq!(report["results"][1]["status"], "failed");
+        assert_eq!(report["results"][1]["retryable"], true);
+        assert_eq!(report["results"][1]["message"], "docker refused");
+    }
+
+    #[test]
+    fn unsupported_and_stopped_items_are_typed_too() {
+        let fake = Fake::with(&[("a", Fate::Foreign)]);
+        let (_dir, unsupporting) = executor(fake, GRANT);
+        let outcome = run(&unsupporting, &json!({"items": [item("a")]}));
+        assert_eq!(outcome.status, ResultStatus::Unavailable);
+        assert_eq!(typed(&outcome)["results"][0]["status"], "unsupported");
+
+        let stopped = Fake {
+            cancelled: true,
+            ..Fake::with(&[("a", Fate::Removes(1))])
+        };
+        let (_dir, stopping) = executor(stopped, GRANT);
+        let outcome = run(&stopping, &json!({"items": [item("a")]}));
+        assert_eq!(typed(&outcome)["results"][0]["status"], "cancelled");
+    }
+
+    #[test]
+    fn a_job_beyond_the_schema_maximum_is_reported_as_text_only() {
+        let ids: Vec<String> = (0..65).map(|number| format!("i{number}")).collect();
+        let fates: Vec<(&str, Fate)> = ids.iter().map(|id| (id.as_str(), Fate::Gone)).collect();
+        let (_dir, executor) = executor(Fake::with(&fates), GRANT);
+        let items: Vec<Value> = ids.iter().map(|id| item(id)).collect();
+        let outcome = run(&executor, &json!({"items": items}));
+        assert_eq!(outcome.status, ResultStatus::Succeeded);
+        assert_eq!(outcome.output.as_ref().unwrap().cleanup, None);
+        assert!(logs(&outcome).contains("65 skipped missing"));
+    }
+
+    #[test]
+    fn refusals_carry_no_typed_outcome() {
+        let (_dir, executor) = executor(
+            Fake::refusing(Refusal::Denied(Denial::NotGranted(Capability::Cleanup))),
+            GRANT,
+        );
+        assert_eq!(run(&executor, &json!({"items": [item("a")]})).output, None);
     }
 
     #[test]

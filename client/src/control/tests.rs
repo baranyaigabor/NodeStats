@@ -24,6 +24,7 @@ use crate::{
         executor::ExecutionRequest,
         executors::{
             benchmark::{LocalMeasure, RunBenchmark},
+            cancel_benchmark::{ActiveRuns, CancelBenchmark},
             cleanup::{Cleaner, Cleanup, DockerCleaner},
             testing,
         },
@@ -1248,6 +1249,7 @@ fn a_benchmark_runs_once_over_the_channel_and_a_redelivery_only_repeats_the_answ
     let executor = Arc::new(RunBenchmark::new(
         gate,
         LocalMeasure::new(state.path().to_path_buf()),
+        ActiveRuns::default(),
     ));
     let _running = start_channel(&server, vec![executor]);
     server.connected();
@@ -1259,13 +1261,25 @@ fn a_benchmark_runs_once_over_the_channel_and_a_redelivery_only_repeats_the_answ
     let store = BenchmarkStore::new(state.path());
     let report = store.load(&id(1)).expect("the run stored its report");
     assert_eq!(report.cases.len(), 2);
+    assert_eq!(
+        result["output"]["benchmark"],
+        serde_json::to_value(&report).unwrap(),
+        "the numbers arrive with the result"
+    );
+    assert_eq!(result["output"]["benchmark"]["version"], 1);
+    assert_eq!(result["output"]["benchmark"]["runId"], id(1));
 
     let mut again = command_frame(1, "runBenchmark", &args, 60);
     again["attempt"] = json!(2);
     server.send(again);
     assert_eq!(server.frame("ack")["status"], "accepted");
     assert_eq!(server.frame("ack")["status"], "running");
-    assert_eq!(server.frame("result")["status"], "succeeded");
+    let repeated = server.frame("result");
+    assert_eq!(repeated["status"], "succeeded");
+    assert_eq!(
+        repeated["output"]["benchmark"],
+        result["output"]["benchmark"]
+    );
     assert_eq!(store.reports().len(), 1);
 
     let named = json!({"runId": id(1), "cases": ["cpu"], "threads": 1, "cpuIterations": 1000});
@@ -1288,6 +1302,7 @@ fn a_benchmark_is_refused_with_the_effective_capability_and_leaves_nothing_behin
     let executor = Arc::new(RunBenchmark::new(
         gate,
         LocalMeasure::new(state.path().to_path_buf()),
+        ActiveRuns::default(),
     ));
     let _running = start_channel(&server, vec![executor]);
     server.connected();
@@ -1297,6 +1312,82 @@ fn a_benchmark_is_refused_with_the_effective_capability_and_leaves_nothing_behin
     assert_eq!(result["status"], "denied");
     assert_eq!(result["error"]["code"], "capabilityMissing");
     assert!(BenchmarkStore::new(state.path()).reports().is_empty());
+}
+
+const LONG_BENCHMARK: &str = r#"{"cases":["cpu"],"threads":1,"cpuIterations":2000000000}"#;
+
+fn wait_until_measuring(runs: &ActiveRuns, run_id: &str) {
+    let deadline = Instant::now() + WAIT;
+    while !runs.is_active(run_id) {
+        assert!(Instant::now() < deadline, "the run never started measuring");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_measuring_benchmark_is_cancelled_over_the_channel_and_both_commands_answer() {
+    let server = FakeServer::start();
+    let state = tempfile::tempdir().unwrap();
+    let (_dir, gate) = granted_gate("allow_benchmark = true\n");
+    let runs = ActiveRuns::default();
+    let starter = Arc::new(RunBenchmark::new(
+        gate.clone(),
+        LocalMeasure::new(state.path().to_path_buf()),
+        runs.clone(),
+    ));
+    let stopper = Arc::new(CancelBenchmark::new(gate, runs.clone()));
+    let _running = start_channel(&server, vec![starter, stopper]);
+    server.connected();
+    server.frame("hello");
+
+    let args: Value = serde_json::from_str(LONG_BENCHMARK).unwrap();
+    server.send(command_frame(1, "runBenchmark", &args, 60));
+    wait_until_measuring(&runs, &id(1));
+    server.send(command_frame(
+        2,
+        "cancelBenchmark",
+        &json!({"runId": id(1)}),
+        60,
+    ));
+
+    let frames = frames_until(&server, |seen| {
+        seen.iter()
+            .filter(|frame| frame["type"] == "result")
+            .count()
+            == 2
+    });
+    let result_of = |number: usize| {
+        frames
+            .iter()
+            .find(|frame| frame["type"] == "result" && frame["commandId"] == id(number))
+            .unwrap_or_else(|| panic!("no result for command {number}: {frames:?}"))
+    };
+    assert_eq!(result_of(2)["status"], "succeeded");
+    assert_eq!(result_of(1)["status"], "failed");
+    assert_eq!(result_of(1)["error"]["code"], "benchmarkCancelled");
+    let report = &result_of(1)["output"]["benchmark"];
+    assert_eq!(report["status"], "cancelled");
+    assert_eq!(report["runId"], id(1));
+    assert!(!runs.is_active(&id(1)));
+    let stored = BenchmarkStore::new(state.path()).load(&id(1)).unwrap();
+    assert_eq!(*report, serde_json::to_value(&stored).unwrap());
+}
+
+#[test]
+fn cancelling_a_run_that_is_not_measuring_is_unavailable_and_malformed_ids_fail() {
+    let server = FakeServer::start();
+    let (_dir, gate) = granted_gate("");
+    let executor = Arc::new(CancelBenchmark::new(gate, ActiveRuns::default()));
+    let _running = start_channel(&server, vec![executor]);
+    server.connected();
+    server.frame("hello");
+
+    let unknown = answer_to(&server, 1, "cancelBenchmark", &json!({"runId": id(7)}));
+    assert_eq!(unknown["status"], "unavailable");
+    assert_eq!(unknown["error"]["code"], "benchmarkNotRunning");
+    let malformed = answer_to(&server, 2, "cancelBenchmark", &json!({"runId": "../x"}));
+    assert_eq!(malformed["status"], "failed");
+    assert_eq!(malformed["error"]["code"], "invalidArguments");
 }
 
 struct RemovesEverything;
@@ -1359,6 +1450,26 @@ fn a_cleanup_reports_what_it_removed_over_the_channel() {
         "{text}"
     );
     assert!(text.contains("1 removed (5 bytes reclaimed)"), "{text}");
+    assert_eq!(
+        done["output"]["cleanup"],
+        json!({
+            "dryRun": false,
+            "results": [{
+                "id": "docker/local/_/image/nginx",
+                "status": "removed",
+                "attempts": 1,
+                "retryable": false,
+                "estimatedBytes": 5,
+                "reclaimedBytes": 5,
+            }],
+        }),
+        "the typed outcome states the freed bytes per item"
+    );
+    assert_eq!(dry["output"]["cleanup"]["dryRun"], true);
+    assert_eq!(
+        dry["output"]["cleanup"]["results"][0]["status"],
+        "wouldRemove"
+    );
 }
 
 #[test]

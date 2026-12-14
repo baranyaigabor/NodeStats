@@ -94,7 +94,7 @@ pub(crate) enum AgentMessage {
         command_id: String,
         status: ResultStatus,
         #[serde(skip_serializing_if = "Option::is_none")]
-        output: Option<Output>,
+        output: Option<Box<Output>>,
         #[serde(skip_serializing_if = "Option::is_none")]
         error: Option<Failure>,
     },

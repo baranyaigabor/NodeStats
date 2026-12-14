@@ -2,8 +2,13 @@
 //!
 //! The measurement itself lives in [`crate::benchmark`]. This executor decodes the arguments of the
 //! command, authorizes the `benchmark` capability right before the first measurement and maps how
-//! the run ended onto a command result. The numbers are not part of the result: they are stored by
-//! the run and delivered by the `benchmark` section as its last result.
+//! the run ended onto a command result. The result carries the report of the run in
+//! `output.benchmark` (the version 1 report of the server's `BenchmarkRunReportSchema`), also when
+//! the run was cancelled or failed, so the numbers arrive with the result. The run stores the same
+//! report and the `benchmark` section delivers it as its last result.
+//!
+//! While a run measures it is listed in [`ActiveRuns`], which lets
+//! [`CancelBenchmark`](super::cancel_benchmark::CancelBenchmark) stop it.
 //!
 //! A command measures at most once. Its run id is the command id unless the arguments name one, and
 //! a run id that already has a stored result answers with that result without measuring again.
@@ -14,7 +19,9 @@ use super::{
         executor::{CommandExecutor, ExecutionRequest},
         outcome::Outcome,
     },
-    Gate, INVALID_ARGUMENTS, arguments, not_a_host,
+    Gate, INVALID_ARGUMENTS, arguments,
+    cancel_benchmark::ActiveRuns,
+    not_a_host,
 };
 use crate::{
     benchmark::{
@@ -119,14 +126,17 @@ impl Measure for LocalMeasure {
 pub(crate) struct RunBenchmark {
     gate: Gate,
     measure: Box<dyn Measure>,
+    runs: ActiveRuns,
 }
 
 impl RunBenchmark {
-    /// An executor behind `gate` that measures with `measure`. Agents of containers refuse it.
-    pub(crate) fn new(gate: Gate, measure: impl Measure) -> Self {
+    /// An executor behind `gate` that measures with `measure` and lists its runs in `runs`.
+    /// Agents of containers refuse it.
+    pub(crate) fn new(gate: Gate, measure: impl Measure, runs: ActiveRuns) -> Self {
         Self {
             gate,
             measure: Box::new(measure),
+            runs,
         }
     }
 }
@@ -147,10 +157,8 @@ impl CommandExecutor for RunBenchmark {
         let settings = args.settings(&self.measure.limits());
         let run_id = args.run_id.as_deref().unwrap_or(request.id);
         let authority = self.gate.authority(Duration::ZERO, Duration::MAX);
-        match self
-            .measure
-            .measure(&authority, run_id, settings, &Cancel::default())
-        {
+        let (cancel, _registration) = self.runs.register(run_id);
+        match self.measure.measure(&authority, run_id, settings, &cancel) {
             Ok(run) => outcome_of(&run.report),
             Err(refusal) => refused(refusal),
         }
@@ -171,6 +179,14 @@ fn refused(refusal: Refusal) -> Outcome {
 }
 
 fn outcome_of(report: &Report) -> Outcome {
+    let outcome = ending(report);
+    match serde_json::to_value(report) {
+        Ok(value) => outcome.with_benchmark(value),
+        Err(_) => outcome,
+    }
+}
+
+fn ending(report: &Report) -> Outcome {
     match report.status {
         RunStatus::Completed => Outcome::succeeded(),
         RunStatus::Cancelled => Outcome::failed(
@@ -203,6 +219,7 @@ fn failure_message(report: &Report) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::cancel_benchmark::CancelBenchmark;
     use super::{super::testing, *};
     use crate::{
         benchmark::model::{CaseResult, Host},
@@ -295,7 +312,7 @@ mod tests {
         if grant {
             std::fs::write(dir.path().join(CONFIG_FILE), "allow_benchmark = true\n").unwrap();
         }
-        (dir, RunBenchmark::new(gate, measure))
+        (dir, RunBenchmark::new(gate, measure, ActiveRuns::default()))
     }
 
     fn run(executor: &RunBenchmark, args: &Value) -> Outcome {
@@ -378,7 +395,7 @@ mod tests {
         let fake = Fake::answering(finished(RunStatus::Completed, Vec::new()));
         let (dir, gate) = testing::gate(Flags::default(), false, EngineState::Available);
         std::fs::write(dir.path().join(CONFIG_FILE), "allow_benchmark = true\n").unwrap();
-        let executor = RunBenchmark::new(gate, fake.clone());
+        let executor = RunBenchmark::new(gate, fake.clone(), ActiveRuns::default());
         assert_eq!(
             summary(&run(&executor, &json!({}))),
             (ResultStatus::Unavailable, String::from("notSupported"))
@@ -442,6 +459,159 @@ mod tests {
         );
     }
 
+    fn benchmark_of(outcome: &Outcome) -> Option<Value> {
+        outcome
+            .output
+            .as_ref()
+            .and_then(|output| output.benchmark.clone())
+    }
+
+    #[test]
+    fn a_finished_run_carries_its_report_as_typed_output() {
+        let case = CaseResult::without_metrics(CaseKind::Cpu, CaseStatus::Skipped, "not measured");
+        let expected = serde_json::to_value(report(RunStatus::Completed, vec![case.clone()]))
+            .expect("a report serializes");
+        let fake = Fake::answering(finished(RunStatus::Completed, vec![case]));
+        let (_dir, executor) = executor(fake, true);
+        let outcome = run(&executor, &json!({}));
+        assert_eq!(outcome.status, ResultStatus::Succeeded);
+        assert_eq!(benchmark_of(&outcome), Some(expected));
+        assert_eq!(outcome.output.unwrap().logs, None);
+    }
+
+    #[test]
+    fn the_typed_report_has_exactly_the_keys_of_the_server_schema() {
+        let fake = Fake::answering(finished(RunStatus::Completed, Vec::new()));
+        let (_dir, executor) = executor(fake, true);
+        let value = benchmark_of(&run(&executor, &json!({}))).expect("a report");
+        let mut keys: Vec<&str> = value
+            .as_object()
+            .expect("an object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            [
+                "cases",
+                "finishedAt",
+                "host",
+                "runId",
+                "settings",
+                "startedAt",
+                "status",
+                "testVersion",
+                "version"
+            ]
+        );
+        assert_eq!(value["version"], 1);
+        assert_eq!(value["runId"], COMMAND_ID);
+        assert_eq!(value["status"], "completed");
+    }
+
+    #[test]
+    fn a_stopped_or_failed_run_still_delivers_the_numbers_it_has() {
+        let failed_case =
+            CaseResult::without_metrics(CaseKind::Disk, CaseStatus::Failed, "no room");
+        for (status, cases, name) in [
+            (RunStatus::Cancelled, Vec::new(), "cancelled"),
+            (RunStatus::Failed, vec![failed_case], "failed"),
+        ] {
+            let (_dir, executor) = executor(Fake::answering(finished(status, cases)), true);
+            let outcome = run(&executor, &json!({}));
+            assert_eq!(outcome.status, ResultStatus::Failed);
+            let value = benchmark_of(&outcome).expect("the report of a run that ended early");
+            assert_eq!(value["status"], name);
+        }
+    }
+
+    #[test]
+    fn a_refused_run_has_no_report() {
+        for answer in [
+            Err(Refusal::Run(RunError::Busy)),
+            Err(Refusal::Denied(Denial::NotGranted(Capability::Benchmark))),
+        ] {
+            let (_dir, executor) = executor(Fake::answering(answer), true);
+            assert_eq!(run(&executor, &json!({})).output, None);
+        }
+    }
+
+    struct UntilCancelled {
+        started: std::sync::mpsc::Sender<()>,
+    }
+
+    impl Measure for UntilCancelled {
+        fn limits(&self) -> Limits {
+            Limits::for_host(4, 8 * GIB)
+        }
+
+        fn measure(
+            &self,
+            _authority: &Authority<'_>,
+            _run_id: &str,
+            _settings: Settings,
+            cancel: &Cancel,
+        ) -> Result<Run, Refusal> {
+            self.started.send(()).unwrap();
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            while !cancel.is_cancelled() && std::time::Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let status = if cancel.is_cancelled() {
+                RunStatus::Cancelled
+            } else {
+                RunStatus::Completed
+            };
+            finished(status, Vec::new())
+        }
+    }
+
+    #[test]
+    fn a_run_that_measures_is_stopped_by_the_cancellation_and_ends_as_cancelled() {
+        let runs = ActiveRuns::default();
+        let (started, running) = std::sync::mpsc::channel();
+        let (dir, gate) = testing::gate(Flags::default(), true, EngineState::Available);
+        std::fs::write(dir.path().join(CONFIG_FILE), "allow_benchmark = true\n").unwrap();
+        let starter = Arc::new(RunBenchmark::new(
+            gate.clone(),
+            UntilCancelled { started },
+            runs.clone(),
+        ));
+        let stopper = CancelBenchmark::new(gate, runs.clone());
+        let measuring = {
+            let starter = Arc::clone(&starter);
+            std::thread::spawn(move || run(&starter, &json!({"runId": COMMAND_ID})))
+        };
+        running.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(runs.is_active(COMMAND_ID));
+
+        let stopped = stopper.execute(&ExecutionRequest {
+            id: "00000000-0000-4000-8000-000000000009",
+            args: &json!({"runId": COMMAND_ID}),
+        });
+        assert_eq!(summary(&stopped), (ResultStatus::Succeeded, String::new()));
+        assert!(!runs.is_active(COMMAND_ID));
+
+        let outcome = measuring.join().unwrap();
+        assert_eq!(
+            summary(&outcome),
+            (ResultStatus::Failed, String::from("benchmarkCancelled"))
+        );
+        assert_eq!(benchmark_of(&outcome).unwrap()["status"], "cancelled");
+    }
+
+    #[test]
+    fn a_finished_run_leaves_the_list() {
+        let runs = ActiveRuns::default();
+        let (dir, gate) = testing::gate(Flags::default(), true, EngineState::Available);
+        std::fs::write(dir.path().join(CONFIG_FILE), "allow_benchmark = true\n").unwrap();
+        let fake = Fake::answering(finished(RunStatus::Completed, Vec::new()));
+        let executor = RunBenchmark::new(gate, fake, runs.clone());
+        run(&executor, &json!({}));
+        assert!(!runs.is_active(COMMAND_ID));
+    }
+
     fn tiny() -> Value {
         json!({
             "cases": ["cpu", "memory"],
@@ -471,7 +641,11 @@ mod tests {
             "allow_benchmark = true\nread_only = true\n",
         )
         .unwrap();
-        let executor = RunBenchmark::new(gate, LocalMeasure::new(state.path().to_path_buf()));
+        let executor = RunBenchmark::new(
+            gate,
+            LocalMeasure::new(state.path().to_path_buf()),
+            ActiveRuns::default(),
+        );
         assert_eq!(
             summary(&run(&executor, &tiny())),
             (ResultStatus::Denied, String::from("readOnly"))
@@ -483,18 +657,24 @@ mod tests {
     fn a_real_run_stores_its_report_and_a_second_dispatch_does_not_measure_again() {
         let state = tempfile::tempdir().unwrap();
         let (_dir, executor) = executor(LocalMeasure::new(state.path().to_path_buf()), true);
-        assert_eq!(
-            summary(&run(&executor, &tiny())),
-            (ResultStatus::Succeeded, String::new())
-        );
+        let outcome = run(&executor, &tiny());
+        assert_eq!(summary(&outcome), (ResultStatus::Succeeded, String::new()));
         let store = Store::new(state.path());
         let first = store.load(COMMAND_ID).expect("the run stored its report");
         assert_eq!(first.status, RunStatus::Completed);
         assert_eq!(first.cases.len(), 2);
-
         assert_eq!(
-            summary(&run(&executor, &json!({"cpuIterations": 40_000}))).0,
-            ResultStatus::Succeeded
+            benchmark_of(&outcome),
+            Some(serde_json::to_value(&first).unwrap()),
+            "the result carries the numbers the run stored"
+        );
+
+        let replay = run(&executor, &json!({"cpuIterations": 40_000}));
+        assert_eq!(replay.status, ResultStatus::Succeeded);
+        assert_eq!(
+            benchmark_of(&replay),
+            benchmark_of(&outcome),
+            "a known run id answers with the stored report"
         );
         assert_eq!(store.load(COMMAND_ID), Some(first));
         assert_eq!(store.reports().len(), 1);

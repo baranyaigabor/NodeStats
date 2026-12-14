@@ -238,6 +238,7 @@ mod tests {
     use super::*;
     use crate::control::{
         outcome::Outcome,
+        payload::{CleanupReport, ItemReport, ItemStatus},
         wire::{MAX_ERROR_CODE_CHARS, MAX_ERROR_MESSAGE_CHARS, MAX_LOG_CHARS},
     };
 
@@ -323,6 +324,62 @@ mod tests {
             loaded[1].outcome.as_ref().unwrap().status,
             Outcome::succeeded().status
         );
+    }
+
+    #[test]
+    fn typed_payloads_of_an_unstored_result_survive_a_restart_and_a_stored_one_drops_them() {
+        let (_directory, store) = store();
+        let report = CleanupReport::new(
+            false,
+            vec![ItemReport {
+                id: String::from("docker/local/_/image/web"),
+                status: ItemStatus::Removed,
+                attempts: 1,
+                retryable: false,
+                estimated_bytes: Some(10),
+                reclaimed_bytes: Some(9),
+                message: None,
+            }],
+        )
+        .unwrap();
+        let typed = Outcome::succeeded()
+            .with_benchmark(serde_json::json!({"version": 1, "status": "completed"}))
+            .with_cleanup(report);
+        store.save(&[
+            entry(1, Phase::Finished, Some(typed.clone()), false),
+            entry(2, Phase::Finished, Some(typed.clone()), true),
+        ]);
+        let loaded = store.load(8);
+        assert_eq!(loaded[0].outcome, Some(typed));
+        assert_eq!(
+            loaded[1].outcome,
+            Some(Outcome::succeeded()),
+            "a result the server stored is kept without its payload"
+        );
+    }
+
+    #[test]
+    fn a_ledger_written_before_the_typed_payloads_still_loads() {
+        let (directory, store) = store();
+        let old = serde_json::json!({
+            "version": 1,
+            "entries": [{
+                "id": id(1),
+                "requestId": null,
+                "kind": "workloadLogs",
+                "executed": true,
+                "phase": "finished",
+                "outcome": {
+                    "status": "succeeded",
+                    "output": {"logs": "old"},
+                    "failure": null,
+                },
+                "stored": false,
+            }],
+        });
+        std::fs::write(directory.path().join(FILE_NAME), old.to_string()).unwrap();
+        let loaded = store.load(8);
+        assert_eq!(loaded[0].outcome.as_ref().unwrap().log_chars(), Some(3));
     }
 
     #[test]

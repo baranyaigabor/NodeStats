@@ -31,6 +31,7 @@ mod ledger;
 mod log_stream;
 mod manager;
 mod outcome;
+mod payload;
 mod send_budget;
 mod server_clock;
 mod session;
@@ -48,6 +49,7 @@ use self::{
     executors::{
         Gate,
         benchmark::{LocalMeasure, Measure, RunBenchmark},
+        cancel_benchmark::{ActiveRuns, CancelBenchmark},
         cleanup::{Cleanup, DockerCleaner},
         process::ProcessForceQuit,
         update::{BuildJob, SelfUpdate, UpdateJob},
@@ -250,12 +252,14 @@ fn standard_registry(
     measure: impl Measure,
 ) -> ExecutorRegistry {
     let mut registry = ExecutorRegistry::new();
-    let executors: [Arc<dyn executor::CommandExecutor>; 6] = [
+    let runs = ActiveRuns::default();
+    let executors: [Arc<dyn executor::CommandExecutor>; 7] = [
         Arc::new(ProcessForceQuit::new(gate.clone())),
         Arc::new(WorkloadAction::new(gate.clone(), Arc::clone(inventory))),
         Arc::new(WorkloadLogs::new(gate.clone(), Arc::clone(inventory))),
         Arc::new(SelfUpdate::new(gate.clone(), update)),
-        Arc::new(RunBenchmark::new(gate.clone(), measure)),
+        Arc::new(RunBenchmark::new(gate.clone(), measure, runs.clone())),
+        Arc::new(CancelBenchmark::new(gate.clone(), runs)),
         Arc::new(Cleanup::new(gate, DockerCleaner)),
     ];
     for executor in executors {
