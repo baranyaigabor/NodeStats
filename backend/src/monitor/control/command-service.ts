@@ -35,6 +35,7 @@ const IN_PROGRESS_MESSAGES = {
     process: 'A force quit is already in progress',
     workload: 'Another workload action is in progress on this host',
     benchmark: 'A benchmark is already queued or running on this host',
+    cleanup: 'A cleanup job is already queued or running on this host',
 } as const
 
 /** The slice of a node row the ingest hands over together with a sample. */
@@ -68,9 +69,9 @@ function supportedRequest(input: ControlCommandSubmit): ControlCommandRequest {
             return { kind: input.kind, args: input.args }
         case 'runBenchmark':
         case 'cancelBenchmark':
+        case 'cleanup':
             throw dedicatedKindRefusal(input.kind)
         case 'selfUpdate':
-        case 'cleanup':
             throw reservedKindRefusal(input.kind)
         default: {
             const unreachable: never = input

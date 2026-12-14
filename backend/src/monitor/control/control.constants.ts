@@ -1,6 +1,7 @@
 import {
     BENCHMARK_LEASE_GRACE_MS,
     BENCHMARK_MAX_DURATION_MS,
+    CLEANUP_EXECUTION_TIMEOUT_MS,
     CONTROL_HEARTBEAT_INTERVAL_MS,
     CONTROL_HEARTBEAT_TIMEOUT_FACTOR,
     MONITOR_REFRESH_DEFAULT_MS,
@@ -27,6 +28,7 @@ export const COMMAND_EXECUTION_TIMEOUT_MS: Record<SupportedCommandKind, number> 
     workloadLogs: 30_000,
     runBenchmark: BENCHMARK_MAX_DURATION_MS + BENCHMARK_LEASE_GRACE_MS,
     cancelBenchmark: 15_000,
+    cleanup: CLEANUP_EXECUTION_TIMEOUT_MS,
 }
 
 /** Time an agent gets for one command after delivery. Kinds with a budget in their arguments derive it from there. */

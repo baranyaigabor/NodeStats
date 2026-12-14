@@ -25,6 +25,8 @@ export function unsupportedNodeMessage(request: Pick<ControlCommandRequest, 'kin
         case 'runBenchmark':
         case 'cancelBenchmark':
             return 'Benchmarks are unavailable for this node'
+        case 'cleanup':
+            return 'Cleanup is unavailable for this node'
         default: {
             const unreachable: never = request.kind
             return unreachable
@@ -54,6 +56,8 @@ function labelOf(row: NodeControlRow, state: NodeControlState, request: ControlC
             return 'Benchmark'
         case 'cancelBenchmark':
             return 'Benchmark cancellation'
+        case 'cleanup':
+            return 'Cleanup'
         default: {
             const unreachable: never = request
             return unreachable
