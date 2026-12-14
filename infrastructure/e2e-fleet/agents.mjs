@@ -128,7 +128,10 @@ export function deployAgent(member, version = crateVersion()) {
         ])
         return
     }
-    const target = ssh(host.ssh, `mkdir -p ${host.directory}/state`)
+    const target = ssh(
+        host.ssh,
+        `mkdir -p ${host.directory} && mkdir -p -m 700 ${host.directory}/state && chmod 700 ${host.directory}/state`,
+    )
     if (target.status !== 0) throw new Error(`Cannot prepare ${host.ssh}: ${target.stderr}`)
     mustRun('scp', ['-q', '-o', 'BatchMode=yes', binary, `${host.ssh}:${host.directory}/nodestats`])
     mustRun('ssh', ['-o', 'BatchMode=yes', host.ssh, `chmod +x ${host.directory}/nodestats`])

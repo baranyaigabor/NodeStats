@@ -101,6 +101,7 @@ export async function startSupervisedAgent(member) {
     const state = agentStateDirectory(member)
     const script = [
         'set -e',
+        `chmod 700 ${state}`,
         `rm -rf ${state}/updates-v1 ${state}/update-job.json ${directory}/supervisor.stop`,
         `cat > ${state}/config.toml <<'EOF'\n${SUPERVISED_CONFIG.join('\n')}\nEOF`,
         `cat > ${directory}/supervisor.sh <<'EOF'\n${supervisorScript(directory)}\nEOF`,
