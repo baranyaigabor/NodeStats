@@ -17,6 +17,7 @@ const minutes = (count) => new Date(NOW.getTime() + count * 60_000)
 
 const row = (overrides = {}) => ({
     id: '3f6c1d2e-0a4b-4c1e-8f60-2f7f6a1b9c01',
+    args: {},
     state: 'running',
     failureCode: null,
     result: null,
@@ -44,6 +45,24 @@ test('a succeeded command is a succeeded update with its finish time', () => {
     assert.equal(job.outcome, 'succeeded')
     assert.equal(job.finishedAt, minutes(-1).toISOString())
     assert.equal(job.reason, undefined)
+})
+
+test('the requested channel and version are shown with every outcome', () => {
+    for (const state of ['queued', 'running', 'succeeded', 'failed']) {
+        const job = status({ state, args: { channel: 'beta', version: '1.2.3' } })
+        assert.equal(job.channel, 'beta')
+        assert.equal(job.version, '1.2.3')
+    }
+    assert.deepEqual(Object.keys(status({ state: 'running' })).sort(), ['commandId', 'outcome', 'requestedAt'].sort())
+    assert.equal(status({ args: { channel: 'stable' } }).version, undefined)
+})
+
+test('stored arguments that do not match the update schema are never shown', () => {
+    for (const args of [null, 'beta', { url: 'https://example.test' }, { channel: '../beta' }, { version: '1.2' }]) {
+        const job = status({ args })
+        assert.equal(job.channel, undefined)
+        assert.equal(job.version, undefined)
+    }
 })
 
 test('the agent reported rollback is shown as rolledBack with its reason', () => {

@@ -16,7 +16,7 @@ export class UpdateJobService {
      */
     async latest(userId: string, nodeId: string): Promise<UpdateJobView> {
         const { rows } = await this.database.pool.query<LatestRow>(
-            `SELECT c.id, c.state, c.failure_code AS "failureCode", c.result, c.created_at AS "createdAt",
+            `SELECT c.id, c.args, c.state, c.failure_code AS "failureCode", c.result, c.created_at AS "createdAt",
                     c.expires_at AS "expiresAt", c.timeout_at AS "timeoutAt", c.finished_at AS "finishedAt"
              FROM monitor_node n
              LEFT JOIN LATERAL (

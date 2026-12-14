@@ -6605,6 +6605,11 @@
                                                         "unsupported"
                                                     ]
                                                 },
+                                                "channel": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" },
+                                                "version": {
+                                                    "type": "string",
+                                                    "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"
+                                                },
                                                 "reason": { "type": "string", "maxLength": 512 },
                                                 "code": { "type": "string", "maxLength": 64 },
                                                 "requestedAt": {

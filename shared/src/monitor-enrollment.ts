@@ -131,10 +131,12 @@ export const UPDATE_JOB_OUTCOMES = ['pending', 'succeeded', 'rolledBack', 'faile
 export const UpdateJobOutcomeSchema = z.enum(UPDATE_JOB_OUTCOMES)
 export type UpdateJobOutcome = z.infer<typeof UpdateJobOutcomeSchema>
 
-/** Status of the most recent update job of a node. */
+/** Status of the most recent update job of a node, including the release it asked for. */
 export const UpdateJobStatusSchema = z.object({
     commandId: z.uuid(),
     outcome: UpdateJobOutcomeSchema,
+    channel: z.string().regex(UPDATE_CHANNEL_PATTERN).optional(),
+    version: z.string().regex(UPDATE_VERSION_PATTERN).optional(),
     reason: z.string().max(512).optional(),
     code: z.string().max(64).optional(),
     requestedAt: timestamp,

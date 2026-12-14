@@ -122,7 +122,8 @@ async function checkOtherOutcomes(h, updates, node, agent) {
         await agent.nextOfType('stored')
         return (await updates.latest('alice', node.nodeId)).job
     }
-    assert.equal((await outcomeOf('succeeded')).outcome, 'succeeded')
+    const succeeded = await outcomeOf('succeeded')
+    assert.deepEqual([succeeded.outcome, succeeded.version, succeeded.channel], ['succeeded', '9.9.9', undefined])
     const unsupported = await outcomeOf('unavailable', { code: 'updateUnsupported', message: 'Redeploy the image' })
     assert.deepEqual([unsupported.outcome, unsupported.reason], ['unsupported', 'Redeploy the image'])
     const hashed = await outcomeOf('failed', { code: 'updateHashMismatch', message: 'Update hash did not match' })

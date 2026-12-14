@@ -1,4 +1,10 @@
-import type { ControlJobState, UpdateFailureCode, UpdateJobOutcome, UpdateJobStatus } from '@fullstack-starter/shared'
+import {
+    SelfUpdateArgsSchema,
+    type ControlJobState,
+    type UpdateFailureCode,
+    type UpdateJobOutcome,
+    type UpdateJobStatus,
+} from '@fullstack-starter/shared'
 import { FailureCode } from '../control/command-types.js'
 
 /** Command kind of a remote update. Commands of this kind are read without the typed control registry. */
@@ -25,6 +31,7 @@ export type StoredUpdateResult = { status: string; error?: { code: string; messa
 /** The columns of one `selfUpdate` command that decide how its job is shown. */
 export type UpdateCommandRow = {
     id: string
+    args: unknown
     state: ControlJobState
     failureCode: string | null
     result: StoredUpdateResult
@@ -45,8 +52,13 @@ function outcomeOf(code: string): UpdateJobOutcome {
     }
 }
 
-function base(row: UpdateCommandRow): Pick<UpdateJobStatus, 'commandId' | 'requestedAt'> {
-    return { commandId: row.id, requestedAt: row.createdAt.toISOString() }
+function base(row: UpdateCommandRow): Pick<UpdateJobStatus, 'commandId' | 'requestedAt' | 'channel' | 'version'> {
+    const requested = SelfUpdateArgsSchema.safeParse(row.args)
+    return {
+        commandId: row.id,
+        requestedAt: row.createdAt.toISOString(),
+        ...(requested.success ? requested.data : {}),
+    }
 }
 
 function failed(row: UpdateCommandRow, serverCode: string, finishedAt: Date | null): UpdateJobStatus {
