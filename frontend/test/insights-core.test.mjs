@@ -90,6 +90,8 @@ test('a policy flag is on, off or unreported, and a missing flag is never read a
     assert.equal(optIn.readPolicyFlag(capabilities({ networkInventory: false }), 'networkInventory'), 'off')
     assert.equal(optIn.readPolicyFlag(capabilities({}), 'vpnInventory'), 'unreported')
     assert.equal(optIn.readPolicyFlag(undefined, 'auditEvents'), 'unreported')
+    assert.equal(optIn.readPolicyFlag(capabilities({ trafficSummary: true }), 'trafficSummary'), 'on')
+    assert.equal(optIn.readPolicyFlag(capabilities({ trafficSummary: false }), 'trafficSummary'), 'off')
     assert.equal(
         optIn.readPolicyFlag(
             section({ name: 'capabilities', freshness: 'unknown', payload: undefined }),
@@ -144,6 +146,7 @@ test('every config key is named for its capability', () => {
         networkInventory: 'allow_network_inventory',
         vpnInventory: 'allow_vpn_inventory',
         auditEvents: 'allow_audit_events',
+        trafficSummary: 'allow_traffic_summary',
     })
 })
 

@@ -28,6 +28,9 @@ const Uptime = panel('uptime/UptimePanel.tsx')
 const Drift = panel('drift/DriftPanel.tsx')
 const ServiceMap = panel('service-map/ServiceMapPanel.tsx')
 const WorkloadDeep = panel('workload-deep/WorkloadDeepPanel.tsx')
+const ServiceMapDrawer = panel('service-map/ServiceMapDrawer.tsx')
+const graphLayout = loadTsModule(new URL('service-map/graph-layout.ts', base), stylesheets)
+const mapModel = loadTsModule(new URL('service-map/map-model.ts', base), stylesheets)
 
 const SAMPLE_TIME = Date.parse('2026-12-14T01:44:30.000Z')
 const text = (html) =>
@@ -288,6 +291,135 @@ test('a malformed node marks the map partial and keeps the others', () => {
     const output = rendered(ServiceMap, mapSections({ ...GRAPH, nodes: [...GRAPH.nodes, { id: 7 }] }))
     assert.match(output, /Partial/)
     assert.match(output, /Nodes 2/)
+})
+
+const TRAFFIC_NODES = [
+    { id: 'docker/local/_/container/web', kind: 'container', name: 'web' },
+    { id: 'docker/local/_/container/db', kind: 'container', name: 'db' },
+]
+const OBSERVED = {
+    from: 'docker/local/_/container/web',
+    to: 'docker/local/_/container/db',
+    type: 'observed',
+    protocol: 'tcp',
+    port: 5432,
+    connections: 7,
+}
+const summaryOf = (overrides = {}) => ({
+    method: 'procNetTcp',
+    attribution: 'supported',
+    workloads: 4,
+    unobserved: 0,
+    connections: 36,
+    attributed: 20,
+    inbound: 16,
+    internal: 0,
+    unattributed: 0,
+    ambiguous: 0,
+    truncated: false,
+    ...overrides,
+})
+const trafficMap = (payload, overrides, flags = {}) => ({
+    serviceMap: section(
+        'serviceMap',
+        { engines: MAP_ENGINE_OK, nodes: TRAFFIC_NODES, edges: [OBSERVED], ...payload },
+        overrides,
+    ),
+    capabilities: policy({ trafficSummary: true, ...flags }),
+})
+
+test('a granted connection sample says that it is a sample and counts how every connection ended up', () => {
+    const output = rendered(ServiceMap, trafficMap({ trafficAccess: 'available', traffic: summaryOf() }))
+    assert.match(output, /Observed edges are a sample/)
+    assert.match(output, /never requests, errors or bytes/)
+    assert.match(output, /Source: procNetTcp/)
+    assert.match(output, /Attribution: supported/)
+    assert.match(output, /Connections read 36 Attributed 20 Inbound 16 Internal 0 Unattributed 0 Ambiguous 0/)
+    assert.doesNotMatch(output, /Lower bound/)
+})
+
+test('connections that cannot be told to a workload and a cut read are flagged and the counts are a lower bound', () => {
+    const output = rendered(
+        ServiceMap,
+        trafficMap({
+            trafficAccess: 'available',
+            traffic: summaryOf({ unattributed: 3, ambiguous: 2, truncated: true }),
+        }),
+    )
+    assert.match(output, /5 connections could not be told to a workload and draw no edge/)
+    assert.match(output, /counts are a lower bound/)
+    assert.match(output, /Lower bound/)
+})
+
+test('a platform that cannot attribute connections says so instead of drawing guesses or an empty map', () => {
+    const output = rendered(
+        ServiceMap,
+        trafficMap({
+            edges: [],
+            trafficAccess: 'available',
+            traffic: summaryOf({
+                method: 'netstat',
+                attribution: 'unsupported',
+                attributed: 0,
+                unattributed: 36,
+                inbound: 0,
+            }),
+        }),
+    )
+    assert.match(output, /Connections cannot be attributed to workloads here/)
+    assert.match(output, /36 established connections of the machine were counted as unattributed \(netstat\)/)
+    assert.match(output, /Attribution: unsupported/)
+})
+
+test('an empty connection window is a measurement and an unreadable source is not', () => {
+    const empty = rendered(
+        ServiceMap,
+        trafficMap({
+            edges: [],
+            trafficAccess: 'available',
+            traffic: summaryOf({ connections: 0, attributed: 0, inbound: 0 }),
+        }),
+    )
+    assert.match(empty, /No established connection at the time of the read/)
+    assert.doesNotMatch(empty, /Connections are not readable|Connections could not be read/)
+    for (const [access, title] of [
+        ['denied', /Connections are not readable/],
+        ['unavailable', /Connections are unavailable/],
+        ['unknown', /Connections could not be read/],
+    ]) {
+        const output = rendered(ServiceMap, trafficMap({ edges: [], trafficAccess: access }))
+        assert.match(output, title, access)
+        assert.match(output, /not an empty window/, access)
+        assert.doesNotMatch(output, /No established connection at the time/, access)
+    }
+})
+
+test('a stale connection sample is not shown as the present one', () => {
+    const output = rendered(
+        ServiceMap,
+        trafficMap({ trafficAccess: 'available', traffic: summaryOf() }, { freshness: 'stale' }),
+    )
+    assert.match(output, /last report of the agent, which is stale/)
+})
+
+test('a map without the grant explains the opt-in with its key and one that the platform cannot serve says so', () => {
+    const off = rendered(ServiceMap, trafficMap({ trafficAccess: 'unsupported' }, undefined, { trafficSummary: false }))
+    assert.match(off, /Observed edges are switched off/)
+    assert.match(off, /allow_traffic_summary = true/)
+    const platform = rendered(ServiceMap, trafficMap({ trafficAccess: 'unsupported' }))
+    assert.match(platform, /No connection source on this platform/)
+    assert.doesNotMatch(platform, /allow_traffic_summary/)
+})
+
+test('the drawer shows the connections an observed edge was seen with and never invents bytes', () => {
+    const layout = graphLayout.layoutGraph(TRAFFIC_NODES, [OBSERVED])
+    const connections = new Map([[graphLayout.edgeKey(OBSERVED), 7]])
+    const props = { layout, nodeId: OBSERVED.from, overlay: mapModel.EMPTY_OVERLAY }
+    const counted = rendered(ServiceMapDrawer, {}, { ...props, connections })
+    assert.match(counted, /observed.*tcp\/5432.*7 connections sampled/)
+    assert.doesNotMatch(counted, /bytes| B\b/)
+    const unknown = rendered(ServiceMapDrawer, {}, { ...props, connections: new Map() })
+    assert.match(unknown, /no counts reported/)
 })
 
 const deepSections = (overrides = {}) => ({

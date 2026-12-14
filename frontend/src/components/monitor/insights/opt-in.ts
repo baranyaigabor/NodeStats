@@ -5,15 +5,17 @@
  * @module
  */
 import { z } from 'zod'
+import { TRAFFIC_SUMMARY_CONFIG_KEY } from '@fullstack-starter/shared'
 import { parseSectionPayload } from '@/lib/monitor/sections/section-payload'
 import { hasSectionData, type NodeSection } from '@/lib/monitor/sections/section-model'
 import { lenient } from './tolerant'
 
-/** Policy capabilities that switch a network section on, with the `config.toml` key that sets each one. */
+/** Policy capabilities that switch an opt-in reading on, with the `config.toml` key that sets each one. */
 export const OPT_IN_CONFIG_KEYS = {
     networkInventory: 'allow_network_inventory',
     vpnInventory: 'allow_vpn_inventory',
     auditEvents: 'allow_audit_events',
+    trafficSummary: TRAFFIC_SUMMARY_CONFIG_KEY,
 } as const
 
 /** A policy capability that gates a network section. */
@@ -48,6 +50,7 @@ const PolicyWireSchema = z.object({
             networkInventory: lenient(z.boolean()),
             vpnInventory: lenient(z.boolean()),
             auditEvents: lenient(z.boolean()),
+            trafficSummary: lenient(z.boolean()),
         }),
     ),
 })

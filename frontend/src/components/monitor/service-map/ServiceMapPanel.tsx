@@ -5,6 +5,7 @@ import type { NodeServiceMap } from '@fullstack-starter/shared'
 import type { SectionPanelProps } from '../sections/section-types'
 import { InsightFacts, InsightNotice, InsightPill } from '../insights/InsightParts'
 import { formatDateTime, formatSince } from '../insights/insight-format'
+import { readPolicyFlag, type PolicyFlag } from '../insights/opt-in'
 import { useNodeResource } from '../insights/use-node-resource'
 import ServiceMapCompare from './ServiceMapCompare'
 import ServiceMapDrawer from './ServiceMapDrawer'
@@ -22,6 +23,8 @@ import {
     unreadableEngines,
 } from './map-model'
 import { readServiceMapSection } from './map-sections'
+import { NO_CONNECTIONS, describeTraffic, readTraffic, type TrafficReading } from './map-traffic'
+import TrafficSummary from './TrafficSummary'
 import './service-map.css'
 
 const NO_BASE = ''
@@ -68,11 +71,22 @@ function Header({ map, nowMs }: { map: NodeServiceMap; nowMs: number }) {
     )
 }
 
-function MapNotices({ map }: { map: NodeServiceMap }) {
+function MapNotices({
+    map,
+    traffic,
+    flag,
+}: {
+    map: NodeServiceMap
+    traffic: TrafficReading | undefined
+    flag: PolicyFlag
+}) {
     const state = MAP_STATE_VIEWS[map.state]
     const holes = unreadableEngines(map.engines)
     const window = map.graph?.trafficWindow
     const hasObserved = map.graph?.edges.some((edge) => edge.type === 'observed') === true
+    const note = map.graph
+        ? describeTraffic({ traffic, flag, hasObserved, hasEdges: map.graph.edges.length > 0 })
+        : undefined
     return (
         <>
             {map.graph && !isCurrentMap(map) && (
@@ -95,11 +109,12 @@ function MapNotices({ map }: { map: NodeServiceMap }) {
                     has no measurement and is not a zero.
                 </InsightNotice>
             )}
-            {!hasObserved && map.graph && map.graph.edges.length > 0 && (
-                <InsightNotice tone='info' title='Configured connections only'>
-                    No measured traffic source reported, so no edge carries counts.
+            {note && (
+                <InsightNotice tone={note.tone} title={note.title}>
+                    {note.detail}
                 </InsightNotice>
             )}
+            {traffic?.access === 'available' && traffic.summary && <TrafficSummary summary={traffic.summary} />}
         </>
     )
 }
@@ -113,7 +128,7 @@ function Legend() {
             </li>
             <li>
                 <span className='map-swatch' data-type='observed' aria-hidden='true' />
-                Observed: from measured traffic
+                Observed: from established connections or measured traffic
             </li>
             <li>
                 <span className='map-swatch' data-type='errors' aria-hidden='true' />
@@ -123,7 +138,17 @@ function Legend() {
     )
 }
 
-function MapBody({ map, nodeId, active }: { map: NodeServiceMap; nodeId: string; active: boolean }) {
+function MapBody({
+    map,
+    nodeId,
+    active,
+    connections,
+}: {
+    map: NodeServiceMap
+    nodeId: string
+    active: boolean
+    connections: ReadonlyMap<string, number>
+}) {
     const graph = map.graph
     const layout = useMemo(() => layoutGraph(graph?.nodes ?? [], graph?.edges ?? []), [graph])
     const [selectedId, setSelectedId] = useState<string | undefined>(undefined)
@@ -182,6 +207,7 @@ function MapBody({ map, nodeId, active }: { map: NodeServiceMap; nodeId: string;
                     layout={layout}
                     nodeId={selectedId}
                     overlay={overlay}
+                    connections={connections}
                     onSelect={setSelectedId}
                     onClose={() => setSelectedId(undefined)}
                 />
@@ -205,7 +231,8 @@ function NoGraph({ map }: { map: NodeServiceMap }) {
 /**
  * The service map of a node: a topology graph of containers, pods and services from the Docker networks and the
  * Kubernetes services. Configured and observed edges look different, traffic and error counts appear only where a
- * measured source reported them, and a missing or denied engine is stated and never drawn as an empty map. The graph
+ * measured source reported them, the opt-in sample of established connections says what it could and could not
+ * attribute, and a missing or denied engine is stated and never drawn as an empty map. The graph
  * has pan, zoom and keyboard navigation, a drawer with the details of a node, and a comparison with an earlier
  * topology. The canonical graph comes from the server. When the server cannot be read, the live report of the agent
  * is drawn instead.
@@ -220,6 +247,8 @@ export default function ServiceMapPanel({ sections, nodeId, nowMs, active }: Sec
     })
     const live = useMemo(() => readServiceMapSection(sections.serviceMap), [sections.serviceMap])
     const map = stored.value ?? live
+    const traffic = useMemo(() => readTraffic(sections.serviceMap), [sections.serviceMap])
+    const flag = readPolicyFlag(sections.capabilities, 'trafficSummary')
     return (
         <div className='insight-stack'>
             {stored.status === 'error' && (
@@ -238,9 +267,17 @@ export default function ServiceMapPanel({ sections, nodeId, nowMs, active }: Sec
                 </p>
             )}
             {map && <Header map={map} nowMs={nowMs} />}
-            {map && <MapNotices map={map} />}
+            {map && <MapNotices map={map} traffic={traffic} flag={flag} />}
             {map && map.graph === null && <NoGraph map={map} />}
-            {map && <MapBody key={nodeId} map={map} nodeId={nodeId} active={active} />}
+            {map && (
+                <MapBody
+                    key={nodeId}
+                    map={map}
+                    nodeId={nodeId}
+                    active={active}
+                    connections={traffic?.connections ?? NO_CONNECTIONS}
+                />
+            )}
         </div>
     )
 }

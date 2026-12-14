@@ -10,6 +10,7 @@ const viewport = load('viewport.ts')
 const navigation = load('map-navigation.ts')
 const model = load('map-model.ts')
 const sections = load('map-sections.ts')
+const traffic = load('map-traffic.ts')
 
 const node = (id, overrides = {}) => ({ id, ...overrides })
 const edge = (from, to, overrides = {}) => ({ from, to, type: 'configured', ...overrides })
@@ -340,4 +341,105 @@ test('an unreadable engine or a malformed entry marks the graph partial and keep
     assert.equal(malformed.partial, true)
     assert.equal(malformed.graph.nodes.length, 1)
     assert.equal(malformed.graph.edges.length, 1)
+})
+
+const observed = (overrides = {}) => edge('a', 'b', { type: 'observed', protocol: 'tcp', port: 443, ...overrides })
+
+test('the traffic reading keeps the connections of observed edges by their identity and the access of the agent', () => {
+    const edges = [
+        observed({ connections: 7 }),
+        observed({ port: 80 }),
+        edge('a', 'b', { protocol: 'tcp', port: 443, connections: 99 }),
+        { from: 1 },
+    ]
+    const reading = traffic.readTraffic(live({ nodes: [node('a'), node('b')], edges, trafficAccess: 'available' }))
+    assert.equal(reading.access, 'available')
+    assert.equal(reading.stale, false)
+    assert.deepEqual([...reading.connections], [[layoutModule.edgeKey(observed()), 7]])
+    assert.equal(traffic.readTraffic(live({ edges: [] }, { freshness: 'stale' })).stale, true)
+    assert.equal(traffic.readTraffic(live(undefined, { freshness: 'denied' })), undefined)
+    assert.equal(traffic.readTraffic(undefined), undefined)
+})
+
+test('an access value the viewer does not know reads as unknown and a malformed summary is dropped', () => {
+    const reading = traffic.readTraffic(live({ nodes: [], trafficAccess: 'whatever', traffic: { method: 5 } }))
+    assert.equal(reading.access, 'unknown')
+    assert.equal(reading.summary, undefined)
+})
+
+const summary = (overrides = {}) => ({
+    method: 'procNetTcp',
+    attribution: 'supported',
+    workloads: 3,
+    unobserved: 1,
+    connections: 10,
+    attributed: 4,
+    inbound: 3,
+    internal: 1,
+    unattributed: 1,
+    ambiguous: 1,
+    truncated: false,
+    ...overrides,
+})
+const reading = (overrides) => ({
+    access: 'available',
+    summary: summary(),
+    connections: new Map(),
+    stale: false,
+    ...overrides,
+})
+
+test('the outcomes of a summary add up to the connections that were read', () => {
+    const outcomes = traffic.trafficOutcomes(summary())
+    const [read, ...rest] = outcomes
+    assert.equal(read.label, 'Connections read')
+    const ended = rest
+        .filter(({ label }) => label !== 'Workloads not readable')
+        .reduce((sum, { value }) => sum + value, 0)
+    assert.equal(ended, read.value)
+    assert.deepEqual(outcomes.at(-1), { label: 'Workloads not readable', value: 1 })
+})
+
+test('every access state of the traffic has its own tone and an unreadable source is never an empty window', () => {
+    const note = (traffic_, flag = 'on') =>
+        traffic.describeTraffic({ traffic: traffic_, flag, hasObserved: false, hasEdges: true })
+    assert.equal(note(reading()).title, 'Observed edges are a sample')
+    assert.equal(note(reading({ summary: summary({ truncated: true }) })).tone, 'warn')
+    assert.equal(
+        note(reading({ summary: summary({ attribution: 'unsupported' }) })).title,
+        'Connections cannot be attributed to workloads here',
+    )
+    assert.equal(
+        note(reading({ summary: summary({ connections: 0 }) })).title,
+        'No established connection at the time of the read',
+    )
+    assert.equal(note(reading({ access: 'denied', summary: undefined })).tone, 'danger')
+    assert.equal(note(reading({ access: 'unavailable', summary: undefined })).tone, 'warn')
+    assert.equal(note(reading({ access: 'unknown', summary: undefined })).tone, 'warn')
+    assert.equal(note(reading({ summary: undefined })), undefined)
+    assert.match(note(reading({ stale: true })).detail, /stale/)
+})
+
+test('a map without observed traffic names the switch only when the policy says it is off', () => {
+    const note = (flag, hasEdges = true, traffic_ = reading({ access: 'unsupported', summary: undefined })) =>
+        traffic.describeTraffic({ traffic: traffic_, flag, hasObserved: false, hasEdges })
+    assert.match(note('off').detail, /allow_traffic_summary = true/)
+    assert.equal(note('on').title, 'No connection source on this platform')
+    assert.equal(note('unreported').title, 'Configured connections only')
+    assert.equal(note('unreported', false), undefined)
+    assert.equal(note('unreported', true, undefined).title, 'Configured connections only')
+    assert.equal(
+        note('on', true, reading({ access: undefined, summary: undefined })).title,
+        'Configured connections only',
+    )
+    assert.equal(
+        note('off', true, reading({ access: undefined, summary: undefined })).title,
+        'Observed edges are switched off',
+    )
+})
+
+test('the count of an edge reads as one connection or many', () => {
+    assert.equal(traffic.connectionsLabel(1), '1 connection sampled')
+    assert.equal(traffic.connectionsLabel(0), '0 connections sampled')
+    assert.equal(traffic.connectionsLabel(12), '12 connections sampled')
 })
