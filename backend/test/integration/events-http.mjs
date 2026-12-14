@@ -26,6 +26,7 @@ import { MonitorModule } from '../../dist/monitor/monitor.module.js'
 import { SampleSectionDiscovery, SampleSectionRegistry } from '../../dist/monitor/sections/section-sink.js'
 import { ServiceMapModule } from '../../dist/monitor/service-map/service-map.module.js'
 import { UptimeModule } from '../../dist/monitor/uptime/uptime.module.js'
+import { wireCheck } from '../support/uptime-wire.mjs'
 import { HOUR, MINUTE, createNode, createUser, ingest } from './events-harness.mjs'
 
 const url = new URL(process.env.TEST_DATABASE_URL || 'invalid:')
@@ -84,12 +85,11 @@ const iso = (ms) => new Date(ms).toISOString()
 const inventory = (kernel) => ({
     status: 'ok',
     complete: true,
-    os: { name: 'Debian', version: '12' },
-    kernel: { version: kernel },
+    os: { name: 'Debian', version: '12', kernel, architecture: 'x86_64' },
     cpu: { model: 'AMD EPYC 7302', logicalCount: 32 },
-    memory: { physicalBytes: 68_719_476_736 },
+    memory: { totalBytes: 68_719_476_736 },
     disks: [{ id: 'S1', model: 'Samsung SSD 980', sizeBytes: 500_107_862_016 }],
-    engines: [{ name: 'docker', version: '26.1.0' }],
+    containerEngines: [{ name: 'docker', version: '26.1.0', source: 'server' }],
 })
 const authEvents = (now) => ({
     status: 'ok',
@@ -113,7 +113,7 @@ const authEvents = (now) => ({
 const uptimeChecks = (now, certDays) => ({
     status: 'ok',
     checks: [
-        {
+        wireCheck({
             name: 'api',
             kind: 'http',
             target: 'https://api.example.com/health',
@@ -123,7 +123,7 @@ const uptimeChecks = (now, certDays) => ({
             httpStatus: 200,
             certNotAfter: iso(now + certDays * 24 * HOUR),
             intervalSeconds: 60,
-        },
+        }),
     ],
 })
 const serviceMap = (names, now) => ({
