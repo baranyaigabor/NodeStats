@@ -16,6 +16,7 @@ pub(crate) mod cpu_topology;
 pub(crate) mod failed_services;
 pub(crate) mod memory_breakdown;
 pub(crate) mod os_limits;
+pub(crate) mod power_sources;
 
 /// Registers every host section. Each provider decides for itself whether the platform supports it.
 pub(crate) fn register(sections: &mut Sections, scheduler: &Scheduler, policy: &Arc<PolicyHandle>) {
@@ -26,4 +27,5 @@ pub(crate) fn register(sections: &mut Sections, scheduler: &Scheduler, policy: &
         scheduler,
         memory_breakdown::MemoryBreakdown::new(Arc::clone(policy)),
     ));
+    log_registration(sections.register(scheduler, power_sources::PowerSources::new()));
 }
