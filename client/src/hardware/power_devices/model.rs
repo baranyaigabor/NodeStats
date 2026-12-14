@@ -4,7 +4,7 @@
 //! looks like a measured zero. `chargeRateW` is positive while the device charges and negative
 //! while it discharges.
 
-use crate::hardware::{SourceState, SourceStatus};
+use crate::hardware::{SourceState, SourceStatus, round};
 use serde::Serialize;
 use time::OffsetDateTime;
 
@@ -48,6 +48,7 @@ pub(crate) enum CapacityBasis {
     #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
     Reported,
     /// The platform reports charge, converted to energy with a voltage.
+    #[cfg_attr(windows, allow(dead_code))]
     VoltageEstimate,
 }
 
@@ -203,12 +204,6 @@ const SECONDS_PER_MINUTE: f64 = 60.0;
 const MINUTES_PER_HOUR: f64 = 60.0;
 /// A time estimate beyond a week is a driver artifact and is dropped.
 const MAX_ESTIMATE_MINUTES: f64 = 7.0 * 24.0 * 60.0;
-
-/// Rounds `value` to `digits` decimal places.
-pub(crate) fn round(value: f64, digits: i32) -> f64 {
-    let factor = 10f64.powi(digits);
-    (value * factor).round() / factor
-}
 
 /// The supply that feeds the machine, derived from its batteries and the mains adapters.
 ///

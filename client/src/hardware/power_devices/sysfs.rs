@@ -6,13 +6,10 @@
 
 use super::model::{
     BatteryReading, CapacityBasis, ChargeState, DeviceKind, DeviceSource, PowerDevice,
-    estimate_minutes, round,
+    estimate_minutes,
 };
-use crate::hardware::{SourceState, SourceStatus};
-use std::{
-    fs, io,
-    path::{Path, PathBuf},
-};
+use crate::hardware::{SourceState, SourceStatus, attributes::Attributes, round};
+use std::{fs, io, path::Path};
 
 /// The class directory the kernel exposes.
 #[cfg(target_os = "linux")]
@@ -25,44 +22,6 @@ const MAX_TEXT_CHARS: usize = 64;
 const MICRO: f64 = 1e-6;
 const MICRO_SQUARED: f64 = 1e-12;
 const PARTIAL_ACCESS: &str = "some attributes are not readable by this account";
-
-/// A supply directory that remembers whether any attribute was refused.
-struct Supply {
-    dir: PathBuf,
-    refused: bool,
-}
-
-impl Supply {
-    fn new(dir: PathBuf) -> Self {
-        Self {
-            dir,
-            refused: false,
-        }
-    }
-
-    fn text(&mut self, name: &str) -> Option<String> {
-        match fs::read_to_string(self.dir.join(name)) {
-            Ok(text) => Some(text.trim().to_owned()).filter(|text| !text.is_empty()),
-            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
-                self.refused = true;
-                None
-            }
-            Err(_) => None,
-        }
-    }
-
-    fn bounded_text(&mut self, name: &str) -> Option<String> {
-        self.text(name)
-            .map(|text| text.chars().take(MAX_TEXT_CHARS).collect())
-    }
-
-    fn number(&mut self, name: &str) -> Option<f64> {
-        self.text(name)?
-            .parse::<f64>()
-            .ok()
-            .filter(|value| value.is_finite())
-    }
-}
 
 /// Reads every battery, UPS and mains supply under `root`.
 pub(crate) fn read(root: &Path) -> BatteryReading {
@@ -87,7 +46,7 @@ pub(crate) fn read(root: &Path) -> BatteryReading {
     let mut devices = Vec::new();
     let mut mains = Vec::new();
     for name in names {
-        let mut supply = Supply::new(root.join(&name));
+        let mut supply = Attributes::new(root.join(&name));
         let kind = supply.text("type").unwrap_or_default();
         if kind == "Battery" || kind == "UPS" {
             devices.extend(device(&name, &kind, &mut supply));
@@ -113,11 +72,17 @@ pub(crate) fn read(root: &Path) -> BatteryReading {
     }
 }
 
+fn bounded_text(supply: &mut Attributes, name: &str) -> Option<String> {
+    supply
+        .text(name)
+        .map(|text| text.chars().take(MAX_TEXT_CHARS).collect())
+}
+
 fn is_input_supply(kind: &str) -> bool {
     kind == "Mains" || kind == "Wireless" || kind.starts_with("USB")
 }
 
-fn device(name: &str, kind: &str, supply: &mut Supply) -> Option<PowerDevice> {
+fn device(name: &str, kind: &str, supply: &mut Attributes) -> Option<PowerDevice> {
     if supply.number("present") == Some(0.0) {
         return None;
     }
@@ -132,9 +97,9 @@ fn device(name: &str, kind: &str, supply: &mut Supply) -> Option<PowerDevice> {
     );
     let mut device = PowerDevice::new(id, kind, DeviceSource::Sysfs);
     device.name = Some(name.chars().take(MAX_TEXT_CHARS).collect());
-    device.manufacturer = supply.bounded_text("manufacturer");
-    device.model = supply.bounded_text("model_name");
-    device.technology = supply.bounded_text("technology");
+    device.manufacturer = bounded_text(supply, "manufacturer");
+    device.model = bounded_text(supply, "model_name");
+    device.technology = bounded_text(supply, "technology");
     device.state = supply.text("status").map(|text| charge_state(&text));
     device.percent = supply
         .number("capacity")
@@ -147,7 +112,7 @@ fn device(name: &str, kind: &str, supply: &mut Supply) -> Option<PowerDevice> {
     apply_capacity(&mut device, supply);
     apply_rate_and_time(&mut device, supply);
     device.derive_health();
-    if supply.refused {
+    if !supply.refused().is_empty() {
         let nothing_read = device.percent.is_none() && device.state.is_none();
         let state = if nothing_read {
             SourceState::denied(PARTIAL_ACCESS)
@@ -169,8 +134,8 @@ fn charge_state(text: &str) -> ChargeState {
     }
 }
 
-fn apply_capacity(device: &mut PowerDevice, supply: &mut Supply) {
-    let energy = |supply: &mut Supply, name: &str| supply.number(name).map(|uwh| uwh * MICRO);
+fn apply_capacity(device: &mut PowerDevice, supply: &mut Attributes) {
+    let energy = |supply: &mut Attributes, name: &str| supply.number(name).map(|uwh| uwh * MICRO);
     let design = energy(supply, "energy_full_design");
     let full = energy(supply, "energy_full");
     let now = energy(supply, "energy_now");
@@ -190,7 +155,7 @@ fn apply_capacity(device: &mut PowerDevice, supply: &mut Supply) {
     else {
         return;
     };
-    let from_charge = |supply: &mut Supply, name: &str| {
+    let from_charge = |supply: &mut Attributes, name: &str| {
         supply
             .number(name)
             .map(|microamp_hours| microamp_hours * MICRO * volts)
@@ -218,7 +183,7 @@ fn round_capacity(device: &mut PowerDevice) {
     }
 }
 
-fn apply_rate_and_time(device: &mut PowerDevice, supply: &mut Supply) {
+fn apply_rate_and_time(device: &mut PowerDevice, supply: &mut Attributes) {
     let magnitude = supply
         .number("power_now")
         .map(|microwatts| microwatts * MICRO)

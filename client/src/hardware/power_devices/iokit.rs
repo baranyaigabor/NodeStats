@@ -7,9 +7,9 @@
 
 use super::model::{
     BatteryReading, CapacityBasis, ChargeState, DeviceKind, DeviceSource, PowerDevice,
-    estimate_minutes, round,
+    estimate_minutes,
 };
-use crate::hardware::SourceState;
+use crate::hardware::{SourceState, round};
 use plist::{Dictionary, Value};
 
 #[cfg(target_os = "macos")]

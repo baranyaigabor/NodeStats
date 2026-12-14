@@ -10,7 +10,13 @@
 //! (`denied`), never read (`unknown`) or older than its freshness window (`stale`). A real zero is
 //! always a number and never one of these states.
 
+#[cfg(any(target_os = "linux", test))]
+pub(crate) mod attributes;
+pub(crate) mod gpu_details;
 pub(crate) mod power_devices;
+
+#[cfg(windows)]
+pub(crate) mod powershell;
 
 use crate::{
     policy::PolicyHandle,
@@ -80,10 +86,17 @@ impl SourceState {
     }
 }
 
+/// Rounds `value` to `digits` decimal places.
+pub(crate) fn round(value: f64, digits: i32) -> f64 {
+    let factor = 10f64.powi(digits);
+    (value * factor).round() / factor
+}
+
 /// Registers the hardware sections that exist on this platform.
 ///
 /// A registration problem is logged and never stops the agent.
 pub(crate) fn register(sections: &mut Sections, scheduler: &Scheduler, policy: &Arc<PolicyHandle>) {
+    log_registration(sections.register(scheduler, gpu_details::GpuDetailsSection::new()));
     log_registration(sections.register(
         scheduler,
         power_devices::PowerSection::new(Arc::clone(policy)),
@@ -93,5 +106,5 @@ pub(crate) fn register(sections: &mut Sections, scheduler: &Scheduler, policy: &
 /// The names of the sections [`register`] adds on this platform, in registration order.
 #[cfg(test)]
 pub(crate) fn section_names() -> Vec<&'static str> {
-    vec![power_devices::SECTION]
+    vec![gpu_details::SECTION, power_devices::SECTION]
 }
