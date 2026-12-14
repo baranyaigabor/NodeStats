@@ -41,6 +41,7 @@ export default function EditorDialog({
     const node = editor.kind === 'node' || editor.kind === 'refresh' ? editor.node : undefined
     const folder = editor.kind === 'folder' ? editor.folder : undefined
     const refresh = editor.kind === 'refresh'
+    const currentNode = node && (tree.nodes.find((candidate) => candidate.id === node.id) ?? node)
     const isLocalRefresh = editor.kind === 'refresh' && Boolean(editor.local)
     const defaultRefreshMs = isLocalRefresh ? MONITOR_REFRESH_LOCAL_DEFAULT_MS : MONITOR_REFRESH_DEFAULT_MS
     const [folderId, setFolderId] = useState(node?.folderId || '')
@@ -328,7 +329,7 @@ export default function EditorDialog({
                                       : 'Save changes'}
                         </button>
                     </form>
-                    {!refresh && node && <NodeUpdate node={node} />}
+                    {!refresh && currentNode && <NodeUpdate node={currentNode} />}
                     {refresh && node?.refreshIntervalMs != null && (
                         <div className='sheet-danger'>
                             <button
