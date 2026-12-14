@@ -34,6 +34,10 @@ function parse<T>(schema: z.ZodType<T>, input: unknown): T {
 }
 const name = MonitorIdentitySchema.shape.name
 const metricKey = MonitorMetricSchema.shape.key
+const percentilesFlag = z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true')
 
 @Controller('monitor')
 export class MonitorController {
@@ -144,12 +148,14 @@ export class MonitorController {
         @Query('from') from: unknown,
         @Query('to') to: unknown,
         @Query('key') key: unknown,
+        @Query('percentiles') percentiles: unknown,
     ) {
         return this.monitor.history(
             session.user.id,
             id,
             parse(MonitorHistoryQuerySchema, { range, from, to }),
             parse(metricKey.default('cpu.usage'), key),
+            parse(percentilesFlag, percentiles),
         )
     }
 
@@ -161,6 +167,7 @@ export class MonitorController {
         @Query('from') from: unknown,
         @Query('to') to: unknown,
         @Query('keys') keys: unknown,
+        @Query('percentiles') percentiles: unknown,
     ) {
         const requested = parse(
             z
@@ -170,8 +177,12 @@ export class MonitorController {
                 .pipe(z.array(metricKey).min(1).max(24)),
             keys,
         )
-        return this.monitor.series(session.user.id, id, parse(MonitorHistoryQuerySchema, { range, from, to }), [
-            ...new Set(requested),
-        ])
+        return this.monitor.series(
+            session.user.id,
+            id,
+            parse(MonitorHistoryQuerySchema, { range, from, to }),
+            [...new Set(requested)],
+            parse(percentilesFlag, percentiles),
+        )
     }
 }
