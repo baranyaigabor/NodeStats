@@ -164,6 +164,10 @@ function createTray({
         if (!onIntent(intent)) showUnavailable(intent.nodeId, failure)
     }
 
+    function isListed(nodeId) {
+        return state.nodes.some(({ id }) => id === nodeId)
+    }
+
     function handleIntent(raw) {
         const intent = normalizeIntent(raw)
         if (!intent) return
@@ -172,8 +176,8 @@ function createTray({
         } else if (intent.kind === 'details') {
             selectCard(intent.nodeId)
         } else if (intent.kind === 'snooze') {
-            onIntent(intent)
-        } else if (state.nodes.some(({ id }) => id === intent.nodeId)) {
+            if (state.snoozeAvailable && (intent.nodeId === undefined || isListed(intent.nodeId))) onIntent(intent)
+        } else if (isListed(intent.nodeId)) {
             deliver(intent, 'Open the NodeStats window to run this action.')
         }
     }
@@ -212,6 +216,7 @@ function createTray({
         onToggleHud: () => void hud?.toggle().catch(logFailure('Could not toggle the Performance Monitor')),
         onSelectHudPosition: (position) =>
             void hud?.setPosition(position).catch(logFailure('Could not move the Performance Monitor')),
+        onSnooze: () => handleIntent({ kind: 'snooze' }),
     }
 
     function cursorAnchor() {
@@ -381,7 +386,13 @@ function createTray({
         tray.on('click', () => openPanel())
         tray.on('right-click', () =>
             tray.popUpContextMenu(
-                Menu.buildFromTemplate(buildMacContextMenuTemplate({ hud: hud?.state() ?? noHud, handlers })),
+                Menu.buildFromTemplate(
+                    buildMacContextMenuTemplate({
+                        hud: hud?.state() ?? noHud,
+                        snoozeAvailable: state.snoozeAvailable,
+                        handlers,
+                    }),
+                ),
             ),
         )
     } else {

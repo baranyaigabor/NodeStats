@@ -135,3 +135,71 @@ test('local workload actions use the desktop collector and retain Start for a st
         rmSync(dir, { recursive: true, force: true })
     }
 })
+
+test('local-only extra metrics join the kept sample and history but are never forwarded', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'nodestats-local-extra-'))
+    const { calls, spawnProcess } = fakeSpawn()
+    const forwarded = []
+    let extra = [
+        { key: 'frame.time.p99', label: 'Frame time (99th percentile)', unit: 'ms', value: 21.5, group: 'system' },
+        { key: 'cpu.usage', label: 'Duplicate', unit: '%', value: 99, group: 'cpu' },
+        { key: 'throttle.power', label: 'Power limit', unit: 'state', value: null, group: 'system' },
+    ]
+    const collector = createLocalCollector({
+        executable: '/collector',
+        stateDirectory: () => dir,
+        forward: (sample) => forwarded.push(sample),
+        extraMetrics: () => extra,
+        spawnProcess,
+    })
+    try {
+        collector.setEnabled(true)
+        const at = Math.floor(Date.now() / 1000) * 1000 - 1000
+        const emit = (offset) =>
+            calls[0].child.stdout.write(
+                JSON.stringify({
+                    sample: {
+                        at: new Date(at + offset).toISOString(),
+                        metrics: [
+                            { key: 'cpu.usage', label: 'CPU', group: 'cpu', unit: '%', value: 12, scope: 'host' },
+                        ],
+                    },
+                }) + '\n',
+            )
+        emit(0)
+        await new Promise((resolve) => setTimeout(resolve, 25))
+
+        assert.deepEqual(
+            forwarded[0].metrics.map(({ key }) => key),
+            ['cpu.usage'],
+        )
+        const kept = collector.snapshot().sample.metrics
+        assert.deepEqual(
+            kept.map(({ key }) => key),
+            ['cpu.usage', 'frame.time.p99', 'throttle.power'],
+        )
+        assert.equal(kept[0].value, 12, 'a collector reading is never replaced by an extra one')
+        const history = await collector.series(at - 1000, at + 2000, ['frame.time.p99', 'throttle.power'], false)
+        assert.equal(history.series['frame.time.p99'].length, 1)
+        assert.equal(history.series['frame.time.p99'][0].value, 21.5)
+        assert.deepEqual(history.series['throttle.power'], [], 'a missing reading is not stored')
+
+        extra = []
+        emit(1000)
+        await new Promise((resolve) => setTimeout(resolve, 25))
+        assert.deepEqual(
+            collector.snapshot().sample.metrics.map(({ key }) => key),
+            ['cpu.usage'],
+        )
+
+        extra = null
+        emit(2000)
+        await new Promise((resolve) => setTimeout(resolve, 25))
+        assert.equal(collector.snapshot().sample.at, new Date(at + 2000).toISOString())
+        assert.equal(collector.snapshot().status, 'collecting')
+    } finally {
+        collector.close()
+        await new Promise((resolve) => setTimeout(resolve, 25))
+        rmSync(dir, { recursive: true, force: true })
+    }
+})

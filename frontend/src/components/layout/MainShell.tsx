@@ -2,6 +2,7 @@
 
 import { useEffect } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
+import AlertSnoozePalette from '@/components/desktop/AlertSnoozePalette'
 import WebAlertRuntime from '@/components/desktop/WebAlertRuntime'
 import Navbar from '@/components/layout/Navbar'
 import { PaletteRoot } from '@/components/palette/palette-context'
@@ -27,6 +28,7 @@ export default function MainShell({ children }: { children: React.ReactNode }) {
             {!isDesktop && session?.user.id && <WebAlertRuntime user={session.user.id} />}
             <Navbar />
             <PaletteRoot account={session?.user.id ?? null}>
+                <AlertSnoozePalette user={session?.user.id} />
                 <main>{children}</main>
             </PaletteRoot>
         </>

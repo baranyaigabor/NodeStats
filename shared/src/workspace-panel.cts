@@ -266,7 +266,7 @@ type Snapshot = {
     alerts?: SavedAlertPreferences
     pins?: readonly string[]
     activeAlerts?: readonly ActiveAlert[]
-    snooze?: { available: boolean }
+    snooze?: { available: boolean; notice?: DetailNotice }
 }
 
 const numberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 })
@@ -485,25 +485,31 @@ export function normalizeActiveAlerts(raw: unknown): ActiveAlert[] {
 
 export const snoozeMinutes = 60
 
-/** Request to pause alerts for one hour from the quick panel footer. */
-export type SnoozeAction = { type: 'snooze'; minutes: typeof snoozeMinutes; source: 'quick-panel' }
-
 /**
- * Destination of the snooze button. Until the alert engine exposes a snooze API the endpoint reports itself as
- * unavailable and the button stays disabled.
+ * Request to pause alerts for one hour from the quick panel footer. Without a node the whole account is paused,
+ * with a node only the alerts of that node.
  */
+export type SnoozeAction = {
+    type: 'snooze'
+    minutes: typeof snoozeMinutes
+    source: 'quick-panel'
+    nodeId?: string
+}
+
+/** Destination of the snooze button. An unavailable endpoint keeps the button disabled. */
 export interface SnoozeEndpoint {
     available: boolean
-    run(action: SnoozeAction): Promise<void>
+    run(action: SnoozeAction): Promise<DetailNotice>
 }
 
 /**
  * Builds the snooze request sent by the quick panel.
  *
+ * @param nodeId Node whose alerts are paused, or nothing to pause every alert.
  * @returns The one hour snooze action.
  */
-export function quickPanelSnooze(): SnoozeAction {
-    return { type: 'snooze', minutes: snoozeMinutes, source: 'quick-panel' }
+export function quickPanelSnooze(nodeId?: string): SnoozeAction {
+    return { type: 'snooze', minutes: snoozeMinutes, source: 'quick-panel', ...(nodeId ? { nodeId } : {}) }
 }
 
 export function presentPanel(state: Snapshot, now = Date.now()) {
@@ -523,6 +529,7 @@ export function presentPanel(state: Snapshot, now = Date.now()) {
         pinLimit: maxPins,
         alertActive: nodes.some(({ id }) => alerting.has(id)),
         snoozeAvailable: state.snooze?.available === true,
+        snoozeNotice: state.snooze?.notice ?? null,
         nodes: nodes.map(({ id, name, status, favorite, values, readings, lastSeen }) => ({
             id,
             name,
