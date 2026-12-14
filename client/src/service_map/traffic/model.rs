@@ -73,6 +73,8 @@ pub(crate) struct Reading {
     pub unobserved: u32,
     /// Whether a limit stopped the read before everything was seen.
     pub truncated: bool,
+    /// The method that produced this reading, when it differs from the one the source names.
+    pub method: Option<Method>,
 }
 
 /// Where the connections come from. A platform constructs only the variant of its own source.
@@ -84,6 +86,8 @@ pub(crate) enum Method {
     ProcNetTcp,
     /// The system `netstat`.
     Netstat,
+    /// The system `lsof`, for a caller to whom the system hides the table `netstat` reads.
+    Lsof,
     /// `GetExtendedTcpTable`.
     ExtendedTcpTable,
     /// No source exists on this platform.

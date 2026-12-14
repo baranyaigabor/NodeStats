@@ -15,9 +15,9 @@ mod aggregate;
 mod index;
 #[cfg(any(target_os = "linux", all(test, unix)))]
 mod linux;
-mod model;
 #[cfg(any(target_os = "macos", test))]
-mod netstat;
+mod macos;
+mod model;
 #[cfg(test)]
 mod tests;
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
@@ -139,7 +139,7 @@ fn summarize(
 ) -> Summary {
     let support = source.support();
     Summary {
-        method: support.method,
+        method: reading.method.unwrap_or(support.method),
         attribution: support.attribution,
         workloads: u32::try_from(reading.workloads.len()).unwrap_or(u32::MAX),
         unobserved: reading.unobserved,
@@ -211,7 +211,7 @@ fn system_source() -> Box<dyn Source> {
 
 #[cfg(target_os = "macos")]
 fn system_source() -> Box<dyn Source> {
-    Box::new(netstat::Netstat::system())
+    Box::new(macos::Macos::system())
 }
 
 #[cfg(windows)]

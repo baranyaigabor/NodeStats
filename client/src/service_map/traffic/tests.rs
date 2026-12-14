@@ -1,7 +1,7 @@
 mod addresses;
 mod capability;
 mod flows;
-mod netstat_source;
+mod macos_source;
 #[cfg(unix)]
 mod proc_source;
 mod report;

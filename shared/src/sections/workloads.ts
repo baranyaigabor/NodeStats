@@ -324,7 +324,7 @@ export const BenchmarkSectionSchema = z.object({
 export type BenchmarkSection = z.infer<typeof BenchmarkSectionSchema>
 
 /** Where the connections of the traffic summary come from on one platform. */
-export const TRAFFIC_METHODS = ['procNetTcp', 'netstat', 'extendedTcpTable', 'none'] as const
+export const TRAFFIC_METHODS = ['procNetTcp', 'netstat', 'lsof', 'extendedTcpTable', 'none'] as const
 export const TrafficMethodSchema = z.enum(TRAFFIC_METHODS)
 export type TrafficMethod = z.infer<typeof TrafficMethodSchema>
 

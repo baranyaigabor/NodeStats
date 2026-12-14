@@ -154,13 +154,18 @@ Platform support:
 | Platform | `method`           | `attribution` | What it gives                                                                       |
 | -------- | ------------------ | ------------- | ----------------------------------------------------------------------------------- |
 | Linux    | `procNetTcp`       | `supported`   | Observed edges between Docker containers, Pods of this node, Services and endpoints |
-| macOS    | `netstat`          | `unsupported` | The number of established connections of the machine, counted as unattributed       |
+| macOS    | `netstat`, `lsof`  | `unsupported` | The number of established connections of the machine, counted as unattributed       |
 | Windows  | `extendedTcpTable` | `unsupported` | The number of established connections of the machine, counted as unattributed       |
 | Others   | `none`             | `unsupported` | Nothing: `trafficAccess` is `unsupported`                                           |
 
 On macOS and Windows the containers live in a virtual machine (or in a virtual network of their own), so their sockets are
 not in the tables of the host kernel and no connection can be attributed to a workload. That is stated as
 `attribution: unsupported` instead of guessing.
+
+On macOS `netstat` is read first. The system shows its table only to callers it knows, so a binary that is not signed gets
+an empty table. When `netstat` shows no established connection, `lsof -nP -iTCP -sTCP:ESTABLISHED -F n` is run instead and
+`method` says `lsof`: it asks about every process of the account, so it works for every caller but counts only the sockets
+of that account (every connection once, by its address pair).
 
 How Linux attributes connections without privileges: for every running workload that has an address of its own, the agent
 finds one process through its control group (`docker-<id>.scope`, `/docker/<id>`, `pod<uid>`), which `/proc/<pid>/cgroup`
@@ -199,7 +204,7 @@ Fields:
   counts. `truncated` means a limit cut the read or the edge list, so the counts are a lower bound.
 
 Bounds: 400 workloads per read, 100000 connections, 200000 processes scanned in 10 seconds, 300 observed edges (the flows
-with the most connections are kept) and 5 seconds and 8 MiB for `netstat`. Because `connections` changes while the traffic
+with the most connections are kept) and 5 seconds and 8 MiB for each of `netstat` and `lsof`. Because `connections` changes while the traffic
 changes, a granted summary makes the section deliver more often than the topology alone would.
 
 ## `cleanupInventory` (slow tier, 4.4)
