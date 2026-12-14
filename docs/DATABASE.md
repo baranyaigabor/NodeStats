@@ -208,8 +208,10 @@ backend instance may settle any run or job with the same outcome.
 | `monitor_cleanup_job`       | Dry runs and cleanup jobs (`retry_of`, `dry_run_id`, inventory revision, failure). | 50 jobs per node, active jobs are never trimmed.  |
 | `monitor_cleanup_item`      | One row per object of a job with status, attempts, bytes and message.              | Deleted with its job.                             |
 
-A partial unique index on `monitor_cleanup_job (node_id, dry_run_id)` makes an approval create exactly one job. The specifications
-are `docs/spec/benchmark.md` and `docs/spec/cleanup.md`.
+A partial unique index on `monitor_cleanup_job (node_id, dry_run_id)` makes an approval create exactly one job. Migration
+`0021_cleanup_reclaimed_exact` adds `monitor_cleanup_item.reclaimed_exact` (default `false`): it is `true` only when the agent
+measured the `reclaimed_bytes` of a removed item, and `false` for a share of a text report, so the UI can show an estimate with
+`~` and a measured figure without it. The specifications are `docs/spec/benchmark.md` and `docs/spec/cleanup.md`.
 
 ## Backups and recovery
 

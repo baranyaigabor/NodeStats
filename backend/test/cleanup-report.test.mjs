@@ -51,6 +51,8 @@ test('the reclaimed bytes of the job are split over the removed items by their e
     const outcome = outcomeFromReport(logs, items([IMAGE, 3000], [VOLUME, 500], [LAYER, 1000]), false)
     const results = byId(outcome)
     assert.equal(results[IMAGE].reclaimedBytes + results[LAYER].reclaimedBytes, 1001)
+    assert.equal(results[IMAGE].reclaimedExact, false)
+    assert.equal(results[LAYER].reclaimedExact, false)
     assert.ok(results[IMAGE].reclaimedBytes > results[LAYER].reclaimedBytes)
     assert.equal(results[VOLUME].reclaimedBytes, undefined)
     const single = outcomeFromReport(
@@ -190,4 +192,28 @@ test('the structured outcome of an agent wins and a broken one falls back to the
         outcomeOf({ ...base, state: 'succeeded', logs: undefined, structured: undefined }, items([IMAGE]), false),
         null,
     )
+})
+
+test('a typed outcome marks the sizes the agent measured as exact and leaves a missing figure unmeasured', () => {
+    const base = { failureCode: null, errorCode: null, errorMessage: null, logs: undefined }
+    const structured = {
+        dryRun: false,
+        results: [
+            { id: IMAGE, status: 'removed', attempts: 1, retryable: false, reclaimedBytes: 4096 },
+            { id: LAYER, status: 'removed', attempts: 1, retryable: false },
+            { id: VOLUME, status: 'removed', attempts: 1, retryable: false, reclaimedBytes: 0, reclaimedExact: false },
+            { id: CACHE, status: 'failed', attempts: 1, retryable: true, reclaimedExact: true },
+        ],
+    }
+    const outcome = outcomeOf(
+        { ...base, state: 'succeeded', structured },
+        items([IMAGE], [LAYER], [VOLUME], [CACHE]),
+        false,
+    )
+    const results = byId(outcome)
+    assert.equal(results[IMAGE].reclaimedExact, true)
+    assert.equal(results[LAYER].reclaimedExact, false)
+    assert.equal(results[LAYER].reclaimedBytes, undefined)
+    assert.equal(results[VOLUME].reclaimedExact, true)
+    assert.equal(results[CACHE].reclaimedExact, false)
 })

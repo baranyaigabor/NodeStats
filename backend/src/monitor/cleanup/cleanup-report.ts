@@ -131,7 +131,7 @@ function toOutcome(
             attempts: 1,
             retryable: status === 'failed',
             ...(message === undefined ? {} : { message }),
-            ...(status === 'removed' ? { reclaimedBytes: shares.get(item.id) ?? 0 } : {}),
+            ...(status === 'removed' ? { reclaimedBytes: shares.get(item.id) ?? 0, reclaimedExact: false } : {}),
         }
     })
     return { dryRun, results }
@@ -230,6 +230,16 @@ export function outcomeFromFailure(
     return toOutcome(decided, items, parsed.counts.reclaimedBytes, dryRun)
 }
 
+function measured(outcome: CleanupOutcome): CleanupOutcome {
+    return {
+        ...outcome,
+        results: outcome.results.map((result) => ({
+            ...result,
+            reclaimedExact: result.status === 'removed' && result.reclaimedBytes !== undefined,
+        })),
+    }
+}
+
 /**
  * The outcome of a finished cleanup command, from the most precise source: the structured `output.cleanup` an
  * agent may send, the text report of a command that succeeded, or the counts in the message of a command that
@@ -246,7 +256,7 @@ export function outcomeOf(
     dryRun: boolean,
 ): CleanupOutcome | null {
     const structured = CleanupOutcomeSchema.safeParse(command.structured)
-    if (structured.success) return structured.data
+    if (structured.success) return measured(structured.data)
     if (command.state === 'succeeded') return outcomeFromReport(command.logs, items, dryRun)
     if (command.state === 'failed')
         return outcomeFromFailure(command.errorCode ?? command.failureCode, command.errorMessage, items, dryRun)

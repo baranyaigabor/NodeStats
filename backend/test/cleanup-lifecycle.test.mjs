@@ -61,6 +61,7 @@ const item = (id, overrides = {}) => ({
     retryable: false,
     estimatedBytes: 1000,
     reclaimedBytes: null,
+    reclaimedExact: false,
     message: null,
     ...overrides,
 })
@@ -146,7 +147,7 @@ test('an outcome gives every item its result and the job its status', () => {
         job({ status: 'running', startedAt: start }),
         items,
         outcome(false, [
-            result(IMAGE, 'removed', { reclaimedBytes: 900 }),
+            result(IMAGE, 'removed', { reclaimedBytes: 900, reclaimedExact: true }),
             result(VOLUME, 'failed', { retryable: true, message: 'volume is busy' }),
             result(LAYER, 'skippedInUse'),
         ]),
@@ -162,6 +163,8 @@ test('an outcome gives every item its result and the job its status', () => {
         ],
     )
     assert.equal(settled.items[0].reclaimedBytes, 900)
+    assert.equal(settled.items[0].reclaimedExact, true)
+    assert.equal(settled.items[1].reclaimedExact, false)
     assert.equal(settled.items[1].message, 'volume is busy')
     assert.deepEqual(changedItems(items, settled.items).length, 3)
 })

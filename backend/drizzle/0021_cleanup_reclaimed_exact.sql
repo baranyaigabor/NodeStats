@@ -1,0 +1,1 @@
+ALTER TABLE "monitor_cleanup_item" ADD COLUMN "reclaimed_exact" boolean DEFAULT false NOT NULL;

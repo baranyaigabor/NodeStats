@@ -211,6 +211,18 @@ test('totals add up only the bytes of removed items', () => {
         item('failed'),
     ])
     assert.equal(totals.reclaimedBytes, 150)
+    assert.equal(totals.reclaimedUnmeasured, 0)
     assert.equal(totals.removed, 2)
     assert.equal(totals.failed, 1)
+})
+
+test('a removed item without a figure is counted as not measured, so the sum is a lower bound', () => {
+    const totals = summarizeCleanupItems([
+        item('removed', { reclaimedBytes: 100 }),
+        item('removed', { reclaimedBytes: null }),
+        item('removed', { reclaimedBytes: 0 }),
+        item('wouldRemove'),
+    ])
+    assert.equal(totals.reclaimedBytes, 100)
+    assert.equal(totals.reclaimedUnmeasured, 1)
 })

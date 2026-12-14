@@ -408,6 +408,8 @@ try {
                 ['done', 'failed: layer is busy'],
             )
             assert.equal(partial.totals.reclaimedBytes, 5000)
+            assert.equal(partial.totals.reclaimedUnmeasured, 0)
+            assert.equal(partial.items[0].reclaimedExact, false)
             assert.equal(partial.canRetry, true)
             assert.equal(partial.items[1].retryable, true)
         })
@@ -471,6 +473,44 @@ try {
             const refused = await refusal(service.retry(user, node.nodeId, approved.id, {}))
             assert.deepEqual([refused.status, refused.code], [409, 'NOTHING_TO_RETRY'])
         })
+
+        await pass(
+            'a typed outcome marks measured sizes as exact and counts removed items without a figure',
+            async () => {
+                const fresh = await service.dryRun(user, node.nodeId, { items: select(IMAGE, LAYER) })
+                const probe = await nextCleanup(agent)
+                answer(agent, probe, true, [
+                    { id: IMAGE, status: 'wouldRemove' },
+                    { id: LAYER, status: 'wouldRemove' },
+                ])
+                await harness.untilState(probe.id, 'succeeded')
+                const approved = await service.approve(user, node.nodeId, { dryRunId: fresh.id })
+                const command = await nextCleanup(agent)
+                agent.ack(command.id, 'running')
+                agent.result(command.id, 'succeeded', {
+                    output: outcome(false, [
+                        { id: IMAGE, status: 'removed', attempts: 1, retryable: false, reclaimedBytes: 4096 },
+                        { id: LAYER, status: 'removed', attempts: 1, retryable: false },
+                    ]),
+                })
+                await harness.untilState(command.id, 'succeeded')
+                const done = await service.job(user, node.nodeId, approved.id)
+                assert.equal(done.status, 'succeeded')
+                const [image, layer] = done.items
+                assert.deepEqual([image.reclaimedBytes, image.reclaimedExact], [4096, true])
+                assert.deepEqual([layer.reclaimedBytes, layer.reclaimedExact], [null, false])
+                assert.equal(done.totals.reclaimedBytes, 4096)
+                assert.equal(done.totals.reclaimedUnmeasured, 1)
+                const stored = await pool.query(
+                    `SELECT item_id, reclaimed_exact FROM monitor_cleanup_item WHERE node_id=$1 AND job_id=$2 ORDER BY position`,
+                    [node.nodeId, approved.id],
+                )
+                assert.deepEqual(
+                    stored.rows.map((row) => row.reclaimed_exact),
+                    [true, false],
+                )
+            },
+        )
 
         await pass('an item the agent keeps failing is retried until its attempts run out', async () => {
             const fresh = await service.dryRun(user, node.nodeId, { items: select(CACHE) })

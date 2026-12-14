@@ -254,6 +254,7 @@ export class CleanupService {
             retryable: false,
             estimatedBytes,
             reclaimedBytes: null,
+            reclaimedExact: false,
             message: null,
         }
     }

@@ -37,6 +37,7 @@ export type ListCleanupJobs200JobsItemItemsItem = {
      * @nullable
      */
     reclaimedBytes: number | null
+    reclaimedExact: boolean
     /**
      * @maxLength 300
      * @nullable

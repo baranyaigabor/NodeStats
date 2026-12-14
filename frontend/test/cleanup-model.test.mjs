@@ -63,6 +63,7 @@ const item = (kind, name, status, overrides = {}) => ({
     retryable: false,
     estimatedBytes: 100 * MIB,
     reclaimedBytes: null,
+    reclaimedExact: false,
     message: null,
     label: status,
     ...overrides,
@@ -78,6 +79,7 @@ const totals = (overrides = {}) => ({
     failed: 0,
     cancelled: 0,
     reclaimedBytes: 0,
+    reclaimedUnmeasured: 0,
     ...overrides,
 })
 
@@ -261,7 +263,21 @@ test('every job state has a headline and a failed job shows its reason', () => {
     )
     assert.match(
         model.jobHeadline(job({ mode: 'execute', totals: totals({ removed: 3, reclaimedBytes: 300 * MIB }) })),
-        /3 items removed, about 300 MiB freed/,
+        /3 items removed, 300 MiB freed\./,
+    )
+    assert.match(
+        model.jobHeadline(
+            job({ mode: 'execute', totals: totals({ removed: 3, reclaimedBytes: 300 * MIB, reclaimedUnmeasured: 1 }) }),
+        ),
+        /3 items removed, at least 300 MiB freed \(1 not measured\)\./,
+    )
+    assert.match(
+        model.jobHeadline(job({ mode: 'execute', totals: totals({ removed: 2, reclaimedUnmeasured: 2 }) })),
+        /2 items removed, freed size not measured \(2 not measured\)\./,
+    )
+    assert.equal(
+        model.jobHeadline(job({ mode: 'execute', totals: totals({ removed: 1 }) })),
+        'Cleanup finished: 1 item removed.',
     )
 })
 
@@ -277,6 +293,12 @@ test('item results read done, skipped: in use and failed: reason', () => {
     assert.equal(model.itemTone('failed'), 'bad')
     assert.equal(model.itemTone('skippedInUse'), 'neutral')
     assert.equal(model.itemBytesText(item('image', 'a', 'removed', { reclaimedBytes: 80 * MIB })), '~80 MiB')
+    assert.equal(
+        model.itemBytesText(item('image', 'a', 'removed', { reclaimedBytes: 80 * MIB, reclaimedExact: true })),
+        '80 MiB',
+    )
+    assert.equal(model.itemBytesText(item('image', 'a', 'removed', { reclaimedBytes: 0, reclaimedExact: true })), '0 B')
+    assert.equal(model.itemBytesText(item('image', 'a', 'removed', { reclaimedBytes: null })), '~100 MiB')
     assert.equal(model.itemBytesText(item('image', 'a', 'wouldRemove')), '~100 MiB')
     assert.equal(model.itemBytesText(item('image', 'a', 'failed', { estimatedBytes: null })), '—')
 })
@@ -285,6 +307,10 @@ test('the totals line leaves out zero counts and adds the freed space', () => {
     assert.equal(
         model.totalsLine(totals({ removed: 2, skippedInUse: 1, failed: 1, reclaimedBytes: 200 * MIB })),
         '2 done · 1 skipped: in use · 1 failed · 200 MiB freed',
+    )
+    assert.equal(
+        model.totalsLine(totals({ removed: 2, reclaimedBytes: 200 * MIB, reclaimedUnmeasured: 1 })),
+        '2 done · at least 200 MiB freed',
     )
     assert.equal(model.totalsLine(totals()), 'No results yet')
 })
