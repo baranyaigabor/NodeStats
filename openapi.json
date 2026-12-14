@@ -1601,6 +1601,9 @@
                                                             "benchmark": { "default": false, "type": "boolean" },
                                                             "updater": { "default": false, "type": "boolean" },
                                                             "cleanup": { "default": false, "type": "boolean" },
+                                                            "networkInventory": { "type": "boolean" },
+                                                            "vpnInventory": { "type": "boolean" },
+                                                            "auditEvents": { "type": "boolean" },
                                                             "remoteExec": {
                                                                 "default": false,
                                                                 "type": "boolean",
@@ -1660,7 +1663,10 @@
                                                             "logRead": { "default": false, "type": "boolean" },
                                                             "benchmark": { "default": false, "type": "boolean" },
                                                             "updater": { "default": false, "type": "boolean" },
-                                                            "cleanup": { "default": false, "type": "boolean" }
+                                                            "cleanup": { "default": false, "type": "boolean" },
+                                                            "networkInventory": { "type": "boolean" },
+                                                            "vpnInventory": { "type": "boolean" },
+                                                            "auditEvents": { "type": "boolean" }
                                                         }
                                                     },
                                                     "reportedAt": {
@@ -3785,7 +3791,10 @@
                                                                         "type": "boolean"
                                                                     },
                                                                     "updater": { "default": false, "type": "boolean" },
-                                                                    "cleanup": { "default": false, "type": "boolean" }
+                                                                    "cleanup": { "default": false, "type": "boolean" },
+                                                                    "networkInventory": { "type": "boolean" },
+                                                                    "vpnInventory": { "type": "boolean" },
+                                                                    "auditEvents": { "type": "boolean" }
                                                                 },
                                                                 "required": [
                                                                     "processKill",
@@ -3880,6 +3889,45 @@
                                                                         ]
                                                                     },
                                                                     "cleanup": {
+                                                                        "type": "string",
+                                                                        "enum": [
+                                                                            "unknown",
+                                                                            "stale",
+                                                                            "readOnly",
+                                                                            "capabilityMissing",
+                                                                            "engineUnavailable",
+                                                                            "engineDenied",
+                                                                            "engineUnknown",
+                                                                            "notSupported"
+                                                                        ]
+                                                                    },
+                                                                    "networkInventory": {
+                                                                        "type": "string",
+                                                                        "enum": [
+                                                                            "unknown",
+                                                                            "stale",
+                                                                            "readOnly",
+                                                                            "capabilityMissing",
+                                                                            "engineUnavailable",
+                                                                            "engineDenied",
+                                                                            "engineUnknown",
+                                                                            "notSupported"
+                                                                        ]
+                                                                    },
+                                                                    "vpnInventory": {
+                                                                        "type": "string",
+                                                                        "enum": [
+                                                                            "unknown",
+                                                                            "stale",
+                                                                            "readOnly",
+                                                                            "capabilityMissing",
+                                                                            "engineUnavailable",
+                                                                            "engineDenied",
+                                                                            "engineUnknown",
+                                                                            "notSupported"
+                                                                        ]
+                                                                    },
+                                                                    "auditEvents": {
                                                                         "type": "string",
                                                                         "enum": [
                                                                             "unknown",
@@ -5110,7 +5158,10 @@
                                                         "logRead": { "default": false, "type": "boolean" },
                                                         "benchmark": { "default": false, "type": "boolean" },
                                                         "updater": { "default": false, "type": "boolean" },
-                                                        "cleanup": { "default": false, "type": "boolean" }
+                                                        "cleanup": { "default": false, "type": "boolean" },
+                                                        "networkInventory": { "type": "boolean" },
+                                                        "vpnInventory": { "type": "boolean" },
+                                                        "auditEvents": { "type": "boolean" }
                                                     },
                                                     "required": [
                                                         "processKill",
@@ -5205,6 +5256,45 @@
                                                             ]
                                                         },
                                                         "cleanup": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        },
+                                                        "networkInventory": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        },
+                                                        "vpnInventory": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        },
+                                                        "auditEvents": {
                                                             "type": "string",
                                                             "enum": [
                                                                 "unknown",
@@ -5660,7 +5750,10 @@
                                                         "logRead": { "default": false, "type": "boolean" },
                                                         "benchmark": { "default": false, "type": "boolean" },
                                                         "updater": { "default": false, "type": "boolean" },
-                                                        "cleanup": { "default": false, "type": "boolean" }
+                                                        "cleanup": { "default": false, "type": "boolean" },
+                                                        "networkInventory": { "type": "boolean" },
+                                                        "vpnInventory": { "type": "boolean" },
+                                                        "auditEvents": { "type": "boolean" }
                                                     },
                                                     "required": [
                                                         "processKill",
@@ -5755,6 +5848,45 @@
                                                             ]
                                                         },
                                                         "cleanup": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        },
+                                                        "networkInventory": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        },
+                                                        "vpnInventory": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        },
+                                                        "auditEvents": {
                                                             "type": "string",
                                                             "enum": [
                                                                 "unknown",
@@ -7412,7 +7544,10 @@
                                                         "logRead": { "default": false, "type": "boolean" },
                                                         "benchmark": { "default": false, "type": "boolean" },
                                                         "updater": { "default": false, "type": "boolean" },
-                                                        "cleanup": { "default": false, "type": "boolean" }
+                                                        "cleanup": { "default": false, "type": "boolean" },
+                                                        "networkInventory": { "type": "boolean" },
+                                                        "vpnInventory": { "type": "boolean" },
+                                                        "auditEvents": { "type": "boolean" }
                                                     },
                                                     "required": [
                                                         "processKill",
@@ -7507,6 +7642,45 @@
                                                             ]
                                                         },
                                                         "cleanup": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        },
+                                                        "networkInventory": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        },
+                                                        "vpnInventory": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        },
+                                                        "auditEvents": {
                                                             "type": "string",
                                                             "enum": [
                                                                 "unknown",
@@ -13337,7 +13511,10 @@
                                                                             "cleanup": {
                                                                                 "default": false,
                                                                                 "type": "boolean"
-                                                                            }
+                                                                            },
+                                                                            "networkInventory": { "type": "boolean" },
+                                                                            "vpnInventory": { "type": "boolean" },
+                                                                            "auditEvents": { "type": "boolean" }
                                                                         },
                                                                         "required": [
                                                                             "processKill",
@@ -13432,6 +13609,45 @@
                                                                                 ]
                                                                             },
                                                                             "cleanup": {
+                                                                                "type": "string",
+                                                                                "enum": [
+                                                                                    "unknown",
+                                                                                    "stale",
+                                                                                    "readOnly",
+                                                                                    "capabilityMissing",
+                                                                                    "engineUnavailable",
+                                                                                    "engineDenied",
+                                                                                    "engineUnknown",
+                                                                                    "notSupported"
+                                                                                ]
+                                                                            },
+                                                                            "networkInventory": {
+                                                                                "type": "string",
+                                                                                "enum": [
+                                                                                    "unknown",
+                                                                                    "stale",
+                                                                                    "readOnly",
+                                                                                    "capabilityMissing",
+                                                                                    "engineUnavailable",
+                                                                                    "engineDenied",
+                                                                                    "engineUnknown",
+                                                                                    "notSupported"
+                                                                                ]
+                                                                            },
+                                                                            "vpnInventory": {
+                                                                                "type": "string",
+                                                                                "enum": [
+                                                                                    "unknown",
+                                                                                    "stale",
+                                                                                    "readOnly",
+                                                                                    "capabilityMissing",
+                                                                                    "engineUnavailable",
+                                                                                    "engineDenied",
+                                                                                    "engineUnknown",
+                                                                                    "notSupported"
+                                                                                ]
+                                                                            },
+                                                                            "auditEvents": {
                                                                                 "type": "string",
                                                                                 "enum": [
                                                                                     "unknown",
@@ -13803,7 +14019,10 @@
                                                                             "cleanup": {
                                                                                 "default": false,
                                                                                 "type": "boolean"
-                                                                            }
+                                                                            },
+                                                                            "networkInventory": { "type": "boolean" },
+                                                                            "vpnInventory": { "type": "boolean" },
+                                                                            "auditEvents": { "type": "boolean" }
                                                                         },
                                                                         "required": [
                                                                             "processKill",
@@ -13898,6 +14117,45 @@
                                                                                 ]
                                                                             },
                                                                             "cleanup": {
+                                                                                "type": "string",
+                                                                                "enum": [
+                                                                                    "unknown",
+                                                                                    "stale",
+                                                                                    "readOnly",
+                                                                                    "capabilityMissing",
+                                                                                    "engineUnavailable",
+                                                                                    "engineDenied",
+                                                                                    "engineUnknown",
+                                                                                    "notSupported"
+                                                                                ]
+                                                                            },
+                                                                            "networkInventory": {
+                                                                                "type": "string",
+                                                                                "enum": [
+                                                                                    "unknown",
+                                                                                    "stale",
+                                                                                    "readOnly",
+                                                                                    "capabilityMissing",
+                                                                                    "engineUnavailable",
+                                                                                    "engineDenied",
+                                                                                    "engineUnknown",
+                                                                                    "notSupported"
+                                                                                ]
+                                                                            },
+                                                                            "vpnInventory": {
+                                                                                "type": "string",
+                                                                                "enum": [
+                                                                                    "unknown",
+                                                                                    "stale",
+                                                                                    "readOnly",
+                                                                                    "capabilityMissing",
+                                                                                    "engineUnavailable",
+                                                                                    "engineDenied",
+                                                                                    "engineUnknown",
+                                                                                    "notSupported"
+                                                                                ]
+                                                                            },
+                                                                            "auditEvents": {
                                                                                 "type": "string",
                                                                                 "enum": [
                                                                                     "unknown",
