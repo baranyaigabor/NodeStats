@@ -20,7 +20,7 @@ use std::sync::Arc;
 pub(crate) fn register(sections: &mut Sections, scheduler: &Scheduler, policy: &Arc<PolicyHandle>) {
     log_registration(sections.register(scheduler, WorkloadDeep::default()));
     log_registration(sections.register(scheduler, ImageFreshness::new(Arc::clone(policy))));
-    log_registration(sections.register(scheduler, ServiceMap::default()));
+    log_registration(sections.register(scheduler, ServiceMap::new(Arc::clone(policy))));
     log_registration(sections.register(scheduler, CleanupInventory::default()));
     log_registration(sections.register(scheduler, WorkloadInventory::default()));
     log_registration(sections.register(scheduler, BenchmarkSection::new(policy.state_dir())));
