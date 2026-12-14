@@ -83,6 +83,8 @@ enum Cmd {
     },
     /// Redeem a one-time enrollment token from the dashboard and store the credential.
     Enroll(enroll::Options),
+    /// Apply a signed update through the background service, or show how the last one ended.
+    Update(update::cli::Options),
     /// Start the configured background agent.
     Start,
     /// Stop the background agent until the next start or reboot.
@@ -1281,6 +1283,7 @@ fn main() -> Result<()> {
             service::Manager::detect()?.control(service::Action::Status)
         }
         Cmd::Enroll(options) => enroll::run(options),
+        Cmd::Update(options) => update::cli::run(options),
         Cmd::Start => service::Manager::detect()?.control(service::Action::Start),
         Cmd::Stop => service::Manager::detect()?.control(service::Action::Stop),
         #[cfg(target_os = "windows")]
