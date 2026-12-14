@@ -1,0 +1,163 @@
+{
+  "complete": true,
+  "edges": [
+    {
+      "from": "docker/local/_/network/ns-wp14-map-back",
+      "id": "docker/local/_/network/ns-wp14-map-back>member>docker/local/_/container/ns-wp14-map-stopped",
+      "relation": "member",
+      "to": "docker/local/_/container/ns-wp14-map-stopped",
+      "type": "configured"
+    },
+    {
+      "from": "docker/local/_/network/ns-wp14-map-back",
+      "id": "docker/local/_/network/ns-wp14-map-back>member>docker/local/_/container/ns-wp14-map-web",
+      "relation": "member",
+      "to": "docker/local/_/container/ns-wp14-map-web",
+      "type": "configured"
+    },
+    {
+      "from": "docker/local/_/network/ns-wp14-map-back",
+      "id": "docker/local/_/network/ns-wp14-map-back>member>docker/local/ns-wp14-shop/container/ns-wp14-map-api",
+      "relation": "member",
+      "to": "docker/local/ns-wp14-shop/container/ns-wp14-map-api",
+      "type": "configured"
+    },
+    {
+      "from": "docker/local/_/network/ns-wp14-map-front",
+      "id": "docker/local/_/network/ns-wp14-map-front>member>docker/local/_/container/ns-wp14-map-web",
+      "relation": "member",
+      "to": "docker/local/_/container/ns-wp14-map-web",
+      "type": "configured"
+    },
+    {
+      "connections": 2,
+      "from": "docker/local/_/container/ns-wp14-map-web",
+      "id": "docker/local/_/container/ns-wp14-map-web>observed>docker/local/ns-wp14-shop/container/ns-wp14-map-api:tcp/8080",
+      "port": 8080,
+      "protocol": "tcp",
+      "to": "docker/local/ns-wp14-shop/container/ns-wp14-map-api",
+      "type": "observed"
+    },
+    {
+      "connections": 1,
+      "from": "docker/local/_/container/ns-wp14-map-web",
+      "id": "docker/local/_/container/ns-wp14-map-web>observed>external/_/_/endpoint/public:tcp/443",
+      "port": 443,
+      "protocol": "tcp",
+      "to": "external/_/_/endpoint/public",
+      "type": "observed"
+    }
+  ],
+  "engines": [
+    {
+      "cluster": "local",
+      "engine": "docker",
+      "status": "ok"
+    }
+  ],
+  "nodes": [
+    {
+      "cluster": "local",
+      "engine": "docker",
+      "id": "docker/local/_/container/ns-wp14-map-stopped",
+      "instances": [
+        "32d19fe64278"
+      ],
+      "kind": "container",
+      "name": "ns-wp14-map-stopped",
+      "namespace": "_",
+      "state": "exited"
+    },
+    {
+      "addresses": [
+        {
+          "address": "10.231.2.10",
+          "network": "ns-wp14-map-back"
+        },
+        {
+          "address": "10.231.1.10",
+          "network": "ns-wp14-map-front"
+        }
+      ],
+      "cluster": "local",
+      "engine": "docker",
+      "id": "docker/local/_/container/ns-wp14-map-web",
+      "instances": [
+        "037b4730333f"
+      ],
+      "kind": "container",
+      "name": "ns-wp14-map-web",
+      "namespace": "_",
+      "state": "running"
+    },
+    {
+      "cluster": "local",
+      "driver": "bridge",
+      "engine": "docker",
+      "id": "docker/local/_/network/ns-wp14-map-back",
+      "kind": "network",
+      "name": "ns-wp14-map-back",
+      "namespace": "_",
+      "subnets": [
+        "10.231.2.0/24"
+      ]
+    },
+    {
+      "cluster": "local",
+      "driver": "bridge",
+      "engine": "docker",
+      "id": "docker/local/_/network/ns-wp14-map-front",
+      "kind": "network",
+      "name": "ns-wp14-map-front",
+      "namespace": "_",
+      "subnets": [
+        "10.231.1.0/24"
+      ]
+    },
+    {
+      "addresses": [
+        {
+          "address": "10.231.2.11",
+          "network": "ns-wp14-map-back"
+        }
+      ],
+      "cluster": "local",
+      "engine": "docker",
+      "id": "docker/local/ns-wp14-shop/container/ns-wp14-map-api",
+      "instances": [
+        "e78bf2e2e3f7"
+      ],
+      "kind": "container",
+      "name": "ns-wp14-map-api",
+      "namespace": "ns-wp14-shop",
+      "state": "running"
+    },
+    {
+      "cluster": "_",
+      "engine": "external",
+      "id": "external/_/_/endpoint/public",
+      "kind": "external",
+      "name": "public",
+      "namespace": "_"
+    }
+  ],
+  "traffic": {
+    "ambiguous": 0,
+    "attributed": 3,
+    "attribution": "supported",
+    "connections": 5,
+    "inbound": 2,
+    "internal": 0,
+    "method": "procNetTcp",
+    "truncated": false,
+    "unattributed": 0,
+    "unobserved": 0,
+    "workloads": 2
+  },
+  "trafficAccess": "available",
+  "trafficWindow": {
+    "from": "1970-01-01T00:00:00Z",
+    "to": "1970-01-01T00:00:00Z"
+  },
+  "version": 1
+}

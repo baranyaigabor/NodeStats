@@ -150,6 +150,31 @@ try {
     assert.equal(storedMap.graph.trafficWindow, null)
     console.log('PASS the serviceMap example reaches the service map sink with every node and edge')
 
+    const auditSources = {
+        authEventsWindows: ['eventlog', 'eventlog_status', 'ok'],
+        authEventsMacos: ['unifiedlog', 'unifiedlog_status', 'ok'],
+        authEventsWindowsDenied: ['none', 'eventlog_status', 'denied'],
+    }
+    for (const [name, [coverage, statusColumn, status]] of Object.entries(auditSources)) {
+        const auditNode = await createNode(pool, owner, `section-examples-${name}`)
+        const raw = example(name)
+        await ingestParsed(auditNode, { authEvents: raw }, new Date(raw.collectedAt))
+        const {
+            rows: [auditState],
+        } = await pool.query(
+            `SELECT coverage, events_status, ${statusColumn} AS source FROM monitor_audit_state WHERE node_id=$1`,
+            [auditNode],
+        )
+        assert.deepEqual([auditState.coverage, auditState.source], [coverage, status], name)
+        assert.equal(
+            await count(pool, 'SELECT count(*) FROM monitor_audit_bucket WHERE node_id=$1', [auditNode]),
+            raw.events.length,
+            name,
+        )
+    }
+    assertNoSinkFailures(warnings)
+    console.log('PASS the Windows and macOS authEvents examples keep their coverage, source status and every counter')
+
     const bad = example('listeners')
     bad.listeners = 'not a list'
     await ingestParsed(node, { listeners: bad, meshVpn: { status: 'denied', tier: 'medium' } }, new Date())
