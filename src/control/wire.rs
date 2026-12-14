@@ -414,7 +414,7 @@ mod tests {
     #[test]
     fn hello_carries_the_envelope_capabilities_and_resume_lists() {
         let frame = encode(&AgentMessage::Hello {
-            agent_version: "0.2.5",
+            agent_version: "0.3.0",
             capabilities: Some(json!({"version": 1})),
             resume: Resume {
                 inflight: vec![COMMAND_ID.into()],
@@ -428,7 +428,7 @@ mod tests {
             json!({
                 "v": 1,
                 "type": "hello",
-                "agentVersion": "0.2.5",
+                "agentVersion": "0.3.0",
                 "capabilities": {"version": 1},
                 "resume": {"inflight": [COMMAND_ID], "unconfirmed": []},
             })
@@ -438,7 +438,7 @@ mod tests {
     #[test]
     fn hello_lists_the_optional_features_the_agent_implements() {
         let frame = encode(&AgentMessage::Hello {
-            agent_version: "0.2.5",
+            agent_version: "0.3.0",
             capabilities: None,
             resume: Resume::default(),
             features: &[FEATURE_LOG_STREAM],
