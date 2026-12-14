@@ -45,7 +45,18 @@ export type SubmitNodeCommandBody =
           requestId?: string
       }
     | {
-          kind: 'runBenchmark' | 'selfUpdate' | 'cleanup'
+          kind: 'selfUpdate'
+          args: {
+              /** @pattern ^[a-z][a-z0-9-]{0,31}$ */
+              channel?: string
+              /** @pattern ^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$ */
+              version?: string
+          }
+          /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
+          requestId?: string
+      }
+    | {
+          kind: 'runBenchmark' | 'cleanup'
           args: { [key: string]: unknown }
           /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
           requestId?: string
