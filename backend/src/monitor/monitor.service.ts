@@ -35,6 +35,7 @@ import {
     type WorkloadControl,
 } from './workload-actions.js'
 import { WorkloadLogCache } from './workload-log-cache.js'
+import { MemoryHistory } from './anomaly/memory-history.js'
 import { DatabaseService } from '../database/database.service.js'
 import { readSeries } from './history/series-reader.js'
 import { retentionPolicyFromEnvironment } from './rollup/retention-policy.js'
@@ -66,6 +67,7 @@ export class MonitorService {
         private readonly database: DatabaseService,
         private readonly nodeQuota: NodeQuota,
         @Optional() private readonly workloadLogs?: WorkloadLogCache,
+        @Optional() private readonly memoryHistory?: MemoryHistory,
     ) {}
 
     private async transaction<T>(work: (client: PoolClient) => Promise<T>) {
@@ -305,6 +307,7 @@ export class MonitorService {
                  WHERE id=$1 AND (sample_at IS NULL OR sample_at < $2)`,
                 [node.id, timestamp, JSON.stringify(sample.metrics), state],
             )
+            if (saved.rowCount) void this.memoryHistory?.record(node.id, sample).catch(() => undefined)
             if (saved.rowCount && exchange.excerpt) {
                 await this.workloadLogs?.put(exchange.excerpt.id, exchange.excerpt.logs).catch(() => undefined)
             }
