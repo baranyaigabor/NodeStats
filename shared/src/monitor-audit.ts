@@ -78,7 +78,7 @@ export const AuthEventsSectionSchema = withSectionMeta(
         sessions: lenient(AuthSessionsSchema),
     }),
 )
-export type AuthEventsSectionInput = z.infer<typeof AuthEventsSectionSchema>
+export type AuthEventsSection = z.infer<typeof AuthEventsSectionSchema>
 
 /** What the server knows about the audit sources of one node. */
 export const AuditStateSchema = z.object({

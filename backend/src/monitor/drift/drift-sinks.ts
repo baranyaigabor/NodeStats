@@ -3,7 +3,7 @@ import {
     InventorySectionSchema,
     WorkloadInventorySectionSchema,
     sectionIsCurrent,
-    type InventorySectionInput,
+    type InventorySection,
     type WorkloadInventorySection,
 } from '@fullstack-starter/shared'
 import { SectionSink, type SampleSectionContext, type SampleSectionSink } from '../sections/section-sink.js'
@@ -13,19 +13,13 @@ import { DriftRecorder } from './drift-recorder.js'
 /** Feeds the host inventory of the `inventory` section into the drift log. A section that is not current is ignored. */
 @Injectable()
 @SectionSink()
-export class InventorySink implements SampleSectionSink<InventorySectionInput> {
+export class InventorySink implements SampleSectionSink<InventorySection> {
     readonly section = 'inventory'
     readonly schema = InventorySectionSchema
 
     constructor(private readonly recorder: DriftRecorder) {}
 
-    async ingest({
-        client,
-        node,
-        receivedAt,
-        payload,
-        meta,
-    }: SampleSectionContext<InventorySectionInput>): Promise<void> {
+    async ingest({ client, node, receivedAt, payload, meta }: SampleSectionContext<InventorySection>): Promise<void> {
         if (!sectionIsCurrent(meta)) return
         await this.recorder.record(client, node.id, 'host', inventorySnapshot(payload), receivedAt)
     }

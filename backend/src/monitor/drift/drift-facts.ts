@@ -3,7 +3,7 @@ import {
     DRIFT_VALUE_MAX_LENGTH,
     DriftCategorySchema,
     type DriftCategory,
-    type InventorySectionInput,
+    type InventorySection,
     type WorkloadInventorySection,
 } from '@fullstack-starter/shared'
 
@@ -128,8 +128,8 @@ function scalar(category: DriftCategory, attribute: string, value: string | numb
     return value === undefined ? [] : [{ category, subject: null, attribute, value: String(value) }]
 }
 
-type InventoryDisk = NonNullable<NonNullable<InventorySectionInput['disks']>[number]>
-type InventoryEngine = NonNullable<NonNullable<InventorySectionInput['containerEngines']>[number]>
+type InventoryDisk = NonNullable<NonNullable<InventorySection['disks']>[number]>
+type InventoryEngine = NonNullable<NonNullable<InventorySection['containerEngines']>[number]>
 
 const PRESENT_VALUE = 'present'
 
@@ -138,11 +138,11 @@ function diskValue(disk: InventoryDisk): string {
     return parts.filter((part) => part !== undefined).join(' | ') || PRESENT_VALUE
 }
 
-function identifiedDisks(section: InventorySectionInput): Array<InventoryDisk & { id: string }> {
+function identifiedDisks(section: InventorySection): Array<InventoryDisk & { id: string }> {
     return (section.disks ?? []).flatMap((disk) => (disk?.id === undefined ? [] : [{ ...disk, id: disk.id }]))
 }
 
-function namedEngines(section: InventorySectionInput): InventoryEngine[] {
+function namedEngines(section: InventorySection): InventoryEngine[] {
     return (section.containerEngines ?? []).flatMap((engine) => (engine === null ? [] : [engine]))
 }
 
@@ -151,7 +151,7 @@ function namedEngines(section: InventorySectionInput): InventoryEngine[] {
  * disk is followed by its identifier and an engine by its name.
  * @param section The validated `inventory` section.
  */
-export function inventoryEntries(section: InventorySectionInput): FactEntry[] {
+export function inventoryEntries(section: InventorySection): FactEntry[] {
     return [
         ...scalar('os', 'name', section.os?.name),
         ...scalar('os', 'version', section.os?.version),
@@ -176,7 +176,7 @@ export function inventoryEntries(section: InventorySectionInput): FactEntry[] {
     ]
 }
 
-function inventoryAuthority(section: InventorySectionInput): Set<DriftCategory> {
+function inventoryAuthority(section: InventorySection): Set<DriftCategory> {
     const authoritative = new Set<DriftCategory>()
     if (section.disks !== undefined) authoritative.add('disk')
     if (section.containerEngines !== undefined) authoritative.add('engine')
@@ -189,7 +189,7 @@ function isCollectionField(field: string): boolean {
     )
 }
 
-function collectionsAreWhole(section: InventorySectionInput): boolean {
+function collectionsAreWhole(section: InventorySection): boolean {
     const everyDiskKnown = (section.disks ?? []).every((disk) => disk !== null && disk.id !== undefined)
     const everyEngineKnown = (section.containerEngines ?? []).every((engine) => engine !== null)
     return everyDiskKnown && everyEngineKnown && !(section.uncollected ?? []).some(isCollectionField)
@@ -200,7 +200,7 @@ function collectionsAreWhole(section: InventorySectionInput): boolean {
  * removed or added as events, so a field such as the CPU model that the agent could not collect does not matter. Without
  * a list of the fields that were not collected, only the flag of the agent can vouch for a whole inventory.
  */
-function inventoryIsWhole(section: InventorySectionInput): boolean {
+function inventoryIsWhole(section: InventorySection): boolean {
     if (section.partial === true) return false
     if (section.complete === true) return collectionsAreWhole(section)
     const explained = (section.uncollected ?? []).length > 0
@@ -271,7 +271,7 @@ function snapshotOf(
  * and nothing was cut. Fields named in `uncollected` that are not collections stay unknown and change nothing.
  * @param section The validated section.
  */
-export function inventorySnapshot(section: InventorySectionInput): FactSnapshot {
+export function inventorySnapshot(section: InventorySection): FactSnapshot {
     return snapshotOf(inventoryEntries(section), inventoryIsWhole(section), inventoryAuthority(section))
 }
 

@@ -3,7 +3,7 @@ import {
     UptimeCheckResultSchema,
     UptimeChecksSectionSchema,
     sectionIsCurrent,
-    type UptimeChecksSectionInput,
+    type UptimeChecksSection,
 } from '@fullstack-starter/shared'
 import { SectionSink, type SampleSectionContext, type SampleSectionSink } from '../sections/section-sink.js'
 import { normalizeResult, type NormalizedResult } from './uptime-result.js'
@@ -15,7 +15,7 @@ import { UptimeStore } from './uptime-store.js'
  */
 @Injectable()
 @SectionSink()
-export class UptimeChecksSink implements SampleSectionSink<UptimeChecksSectionInput> {
+export class UptimeChecksSink implements SampleSectionSink<UptimeChecksSection> {
     readonly section = 'uptimeChecks'
     readonly schema = UptimeChecksSectionSchema
 
@@ -27,13 +27,13 @@ export class UptimeChecksSink implements SampleSectionSink<UptimeChecksSectionIn
         receivedAt,
         payload,
         meta,
-    }: SampleSectionContext<UptimeChecksSectionInput>): Promise<void> {
+    }: SampleSectionContext<UptimeChecksSection>): Promise<void> {
         if (!sectionIsCurrent(meta)) return
         await this.store.record(client, node.id, readResults(payload, receivedAt), receivedAt)
     }
 }
 
-function readResults(section: UptimeChecksSectionInput, receivedAt: Date): NormalizedResult[] {
+function readResults(section: UptimeChecksSection, receivedAt: Date): NormalizedResult[] {
     const results: NormalizedResult[] = []
     for (const entry of section.checks ?? []) {
         const parsed = UptimeCheckResultSchema.safeParse(entry)

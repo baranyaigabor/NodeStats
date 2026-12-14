@@ -80,7 +80,7 @@ export const InventorySectionSchema = withSectionMeta(
         containerEngines: z.array(InventoryEngineSchema.nullable().catch(null)).max(16).optional(),
     }),
 )
-export type InventorySectionInput = z.infer<typeof InventorySectionSchema>
+export type InventorySection = z.infer<typeof InventorySectionSchema>
 
 /** One container of a Kubernetes deployment or of a container engine with its image reference. */
 export const WorkloadImageSchema = z.object({

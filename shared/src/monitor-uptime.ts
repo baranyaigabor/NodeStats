@@ -1,7 +1,9 @@
 import { z } from 'zod'
 import { alertNoDataBehaviorSchema } from './alerts.js'
 import { withSectionMeta } from './monitor-sections.js'
-import { UPTIME_CHECK_KINDS } from './sections/network.js'
+
+/** Kinds of probes an agent runs. */
+export const UPTIME_CHECK_KINDS = ['http', 'tcp'] as const
 
 /** States of a check. `unknown` means that no result is known yet. */
 export const UPTIME_STATES = ['up', 'down', 'unknown'] as const
@@ -110,7 +112,7 @@ export type UptimeCheckResult = z.infer<typeof UptimeCheckResultSchema>
 export const UptimeChecksSectionSchema = withSectionMeta(
     z.object({ checks: z.array(z.unknown()).max(UPTIME_MAX_CHECKS_PER_NODE).optional() }),
 )
-export type UptimeChecksSectionInput = z.infer<typeof UptimeChecksSectionSchema>
+export type UptimeChecksSection = z.infer<typeof UptimeChecksSectionSchema>
 
 /** Latest state of one check. */
 export const UptimeCheckSchema = z.object({
@@ -131,7 +133,7 @@ export const UptimeCheckSchema = z.object({
     consecutiveFailures: z.number().int().nonnegative(),
     stale: z.boolean(),
 })
-export type UptimeCheckStatus = z.infer<typeof UptimeCheckSchema>
+export type UptimeCheck = z.infer<typeof UptimeCheckSchema>
 
 /** The checks of one node. */
 export const NodeUptimeSchema = z.object({ checks: z.array(UptimeCheckSchema) })

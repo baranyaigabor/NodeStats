@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common'
-import { AUDIT_RETENTION_DAYS, type AuthEventsSectionInput } from '@fullstack-starter/shared'
+import { AUDIT_RETENTION_DAYS, type AuthEventsSection } from '@fullstack-starter/shared'
 import type { PoolClient } from 'pg'
 import { mergeState, readBuckets, readState, type AuditBucketRow, type AuditStateRow } from './audit-buckets.js'
 
@@ -53,7 +53,7 @@ export class AuditStore {
     async record(
         client: PoolClient,
         nodeId: string,
-        section: AuthEventsSectionInput,
+        section: AuthEventsSection,
         current: boolean,
         receivedAt: Date,
     ): Promise<void> {

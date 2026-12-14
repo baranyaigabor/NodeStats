@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common'
-import { AuthEventsSectionSchema, sectionIsCurrent, type AuthEventsSectionInput } from '@fullstack-starter/shared'
+import { AuthEventsSectionSchema, sectionIsCurrent, type AuthEventsSection } from '@fullstack-starter/shared'
 import { SectionSink, type SampleSectionContext, type SampleSectionSink } from '../sections/section-sink.js'
 import { AuditStore } from './audit-store.js'
 
@@ -10,19 +10,13 @@ import { AuditStore } from './audit-store.js'
  */
 @Injectable()
 @SectionSink()
-export class AuthEventsSink implements SampleSectionSink<AuthEventsSectionInput> {
+export class AuthEventsSink implements SampleSectionSink<AuthEventsSection> {
     readonly section = 'authEvents'
     readonly schema = AuthEventsSectionSchema
 
     constructor(private readonly store: AuditStore) {}
 
-    async ingest({
-        client,
-        node,
-        receivedAt,
-        payload,
-        meta,
-    }: SampleSectionContext<AuthEventsSectionInput>): Promise<void> {
+    async ingest({ client, node, receivedAt, payload, meta }: SampleSectionContext<AuthEventsSection>): Promise<void> {
         await this.store.record(client, node.id, payload, sectionIsCurrent(meta), receivedAt)
     }
 }
