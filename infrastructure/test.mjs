@@ -285,6 +285,7 @@ try {
                     'alerts',
                     'anomaly',
                     'benchmark',
+                    'cleanup',
                     ...(native ? ['native'] : []),
                 ])
                     await run(process.execPath, [`backend/test/integration/${name}.mjs`], { env: testEnv })
