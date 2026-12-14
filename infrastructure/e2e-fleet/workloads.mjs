@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { DOCKER } from './config.mjs'
 import { mustRun, run } from './process-tools.mjs'
 
@@ -6,6 +9,8 @@ const NODE_IMAGE = 'node:22.23.2-alpine'
 const LEAK_CHUNK_BYTES = 1024 * 1024
 const LEAK_INTERVAL_MS = 10_000
 const LEAK_MAX_CHUNKS = 600
+const CLEANUP_IMAGE = 'e2e-fleet-cleanup-victim:1'
+const CLEANUP_PAYLOAD_BYTES = 4 * 1024 * 1024
 
 const LEAK_SCRIPT = `const held = []
 setInterval(() => {
@@ -103,6 +108,52 @@ function runWorkload({ service, image, command, dependsOn, memory }) {
     ])
 }
 
+/** Reference of the image the cleanup flow removes. Nothing else uses it. */
+export const CLEANUP_VICTIM_IMAGE = CLEANUP_IMAGE
+
+/**
+ * Builds a small labeled image that no container uses, so the cleanup inventory of the host lists it as unused.
+ *
+ * @returns {void}
+ */
+export function createCleanupVictim() {
+    const context = mkdtempSync(join(tmpdir(), 'e2e-fleet-victim-'))
+    try {
+        writeFileSync(join(context, 'payload'), Buffer.alloc(CLEANUP_PAYLOAD_BYTES, 7))
+        writeFileSync(
+            join(context, 'Dockerfile'),
+            `FROM scratch\nLABEL ${DOCKER.workloadLabel}\nCOPY payload /payload\n`,
+        )
+        mustRun('docker', ['build', '--quiet', '-t', CLEANUP_IMAGE, context])
+    } finally {
+        rmSync(context, { recursive: true, force: true })
+    }
+}
+
+/**
+ * Reports whether the image of the cleanup flow still exists.
+ *
+ * @returns {boolean} True while the image is in the local image store.
+ */
+export function cleanupVictimExists() {
+    return run('docker', ['image', 'inspect', CLEANUP_IMAGE]).status === 0
+}
+
+/**
+ * Replaces the container of a service with a new one that runs another image, which is what a deployment of a new
+ * image tag does. Without an image the service goes back to the image of the test set.
+ *
+ * @param {string} service Compose service name.
+ * @param {string} [image] Image reference to run instead of the one of the test set.
+ * @returns {void}
+ */
+export function recreateWorkload(service, image) {
+    const workload = WORKLOADS.find((entry) => entry.service === service)
+    if (!workload) throw new Error(`Unknown workload ${service}`)
+    run('docker', ['rm', '-f', containerName(service)])
+    runWorkload({ ...workload, image: image ?? workload.image })
+}
+
 /**
  * Creates the network and starts the labeled workloads that are not running yet.
  *
@@ -141,4 +192,5 @@ export function workloadsDown() {
     const existing = ids.filter(Boolean)
     if (existing.length) run('docker', ['rm', '-f', ...existing])
     run('docker', ['network', 'rm', DOCKER.network])
+    run('docker', ['rmi', CLEANUP_IMAGE])
 }

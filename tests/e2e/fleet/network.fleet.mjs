@@ -1,0 +1,123 @@
+import { test, expect } from '@playwright/test'
+import {
+    disableNetworkPolicy,
+    enableNetworkPolicy,
+    failedSshLogins,
+} from '../../../infrastructure/e2e-fleet/network-flows.mjs'
+import { sql } from '../../../infrastructure/e2e-fleet/database.mjs'
+import { api, findNode } from './support/api.mjs'
+import { ORIGINS } from './support/bed.mjs'
+import { shoot } from './support/evidence.mjs'
+import { openOverview, openView, panelFrame, shootPanel } from './support/panels.mjs'
+import { signIn } from './support/session.mjs'
+import { openNode, showFleet } from './support/workspace.mjs'
+
+const MEMBERS = ['mac', 'debian', 'ubuntu', 'windows']
+const DASHBOARD_PORT = '41800'
+const SECTION_TIMEOUT_MS = 240_000
+const EVENT_TIMEOUT_MS = 300_000
+const CERTIFICATE_CHECK = 'e2e short lived certificate'
+const REMOTE_OWNERS = { debian: /sshd/, ubuntu: /Owner not visible/ }
+
+test.beforeAll(() => {
+    for (const member of MEMBERS) enableNetworkPolicy(member)
+})
+
+test.afterAll(() => {
+    for (const member of MEMBERS) disableNetworkPolicy(member)
+})
+
+async function openHost(page, member) {
+    await signIn(page, ORIGINS.local)
+    await showFleet(page)
+    await openNode(page, `fleet-${member}`)
+}
+
+for (const member of MEMBERS) {
+    test(`the listening ports of the ${member} agent include the dashboard port`, async ({ page }, info) => {
+        test.setTimeout(SECTION_TIMEOUT_MS + 60_000)
+        await openHost(page, member)
+        const frame = await openView(page, 'Listening ports')
+        await expect(frame).toContainText('Listeners', { timeout: SECTION_TIMEOUT_MS })
+        await frame.getByRole('searchbox').fill(DASHBOARD_PORT)
+        const row = frame.getByRole('row').filter({ hasText: DASHBOARD_PORT }).first()
+        await expect(row).toBeVisible()
+        await expect(row).toContainText('TCP')
+        await expect(row).toContainText(member === 'mac' ? 'All interfaces' : 'Loopback only')
+        if (REMOTE_OWNERS[member]) await expect(row).toContainText(REMOTE_OWNERS[member])
+        await shootPanel(frame, info, `network-listening-ports-${member}`)
+    })
+}
+
+for (const member of MEMBERS) {
+    test(`the audit events panel of the ${member} agent names the source it reads`, async ({ page }, info) => {
+        test.setTimeout(SECTION_TIMEOUT_MS + 60_000)
+        await openHost(page, member)
+        const frame = await openView(page, 'Audit events')
+        await expect(frame).toContainText('Source:', { timeout: SECTION_TIMEOUT_MS })
+        await expect(frame.getByRole('alert')).toHaveCount(0)
+        await shootPanel(frame, info, `network-audit-events-${member}`)
+    })
+}
+
+async function failureTotal(frame) {
+    let total = 0
+    for (const kind of ['Login failed', 'Invalid user']) {
+        const row = frame.getByRole('row').filter({ hasText: kind }).first()
+        if ((await row.count()) === 0) continue
+        const cells = await row.getByRole('cell').allInnerTexts()
+        total += Number.parseInt(cells[1].replaceAll(/[^0-9]/g, ''), 10) || 0
+    }
+    return total
+}
+
+test('failed ssh logins on the Debian host show up as failures in the audit events', async ({ page }, info) => {
+    test.setTimeout(EVENT_TIMEOUT_MS + 120_000)
+    await openHost(page, 'debian')
+    const frame = await openView(page, 'Audit events')
+    await expect(frame).toContainText('Source:', { timeout: SECTION_TIMEOUT_MS })
+    const before = await failureTotal(frame)
+    await shootPanel(frame, info, 'network-audit-failed-ssh-before')
+    const refused = failedSshLogins(3)
+    expect(refused).toBe(3)
+    await expect(async () => {
+        await page.reload()
+        await showFleet(page)
+        await openNode(page, 'fleet-debian')
+        const reopened = await openView(page, 'Audit events')
+        await expect(reopened).toContainText('Source:')
+        expect(await failureTotal(reopened)).toBeGreaterThanOrEqual(before + 3)
+    }).toPass({ timeout: EVENT_TIMEOUT_MS, intervals: [20_000] })
+    await shootPanel(panelFrame(page, 'Audit events'), info, 'network-audit-failed-ssh-after')
+})
+
+test('an https check with a short lived certificate is reported down and gets a certificate rule', async ({
+    page,
+}, info) => {
+    test.setTimeout(EVENT_TIMEOUT_MS + 120_000)
+    await openHost(page, 'mac')
+    await openOverview(page)
+    const frame = panelFrame(page, 'Uptime and TLS')
+    const check = frame.getByRole('row').filter({ hasText: CERTIFICATE_CHECK })
+    await expect(check).toBeVisible({ timeout: SECTION_TIMEOUT_MS })
+    await expect(check).toContainText('Down')
+    await expect(check).toContainText(/Expires (today|tomorrow|in \d+ days?)/)
+    await shootPanel(frame, info, 'uptime-certificate-before-rule')
+    const since = sql('select now()')
+    await check.getByRole('button', { name: /day certificate rule/ }).click()
+    await expect(check.getByText(/Alert 14 d before expiry/)).toBeVisible()
+    await shootPanel(frame, info, 'uptime-certificate-rule-created')
+    const node = await findNode(page, 'fleet-mac')
+    try {
+        await expect(async () => {
+            const events = sql(
+                `select transition from monitor_alert_event where rule_key like 'uptime:%' and node_id = '${node.id}' and transition = 'firing' and occurred_at > '${since}'`,
+            )
+            expect(events).toContain('firing')
+        }).toPass({ timeout: EVENT_TIMEOUT_MS, intervals: [15_000] })
+        await shoot(page, info, 'uptime-certificate-alert')
+    } finally {
+        const { body } = await api(page, '/monitor/uptime/rules')
+        for (const rule of body.rules ?? []) await api(page, `/monitor/uptime/rules/${rule.id}`, { method: 'DELETE' })
+    }
+})

@@ -48,6 +48,7 @@ function forwardRequest(upstreams, incoming, outgoing) {
         if (!outgoing.headersSent) outgoing.writeHead(502)
         outgoing.end()
     })
+    outgoing.on('close', () => upstream.destroy())
     incoming.pipe(upstream)
 }
 
