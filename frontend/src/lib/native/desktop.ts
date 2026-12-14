@@ -58,6 +58,9 @@ export const overlayMetrics = [
     'temperature',
     'power',
     'displayHz',
+    'frametime',
+    'low1',
+    'low01',
 ] as const
 export const overlayPositions = ['top-left', 'top-right', 'bottom-left', 'bottom-right', 'above-taskbar'] as const
 export type OverlayPosition = (typeof overlayPositions)[number]

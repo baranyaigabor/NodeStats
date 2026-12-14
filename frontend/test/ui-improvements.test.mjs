@@ -626,6 +626,7 @@ test('panel-data and Timeline helpers follow configured per-node refresh interva
     const timeline = compileModule('../src/components/monitor/Timeline.tsx', {
         './export-data': { timelineCsvTraces: () => [] },
         './ChartMetricsExport': () => null,
+        './chart-markers': compileModule('../src/components/monitor/chart-markers.ts'),
         react: {
             useEffect: () => {},
             useMemo: (fn) => fn(),

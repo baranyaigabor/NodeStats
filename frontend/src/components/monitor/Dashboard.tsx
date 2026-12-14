@@ -73,6 +73,8 @@ const WorkloadView = dynamic(() => import('./WorkloadView'), {
     ),
 })
 const WorkloadCharts = dynamic(() => import('./WorkloadCharts'))
+const FrametimeChart = dynamic(() => import('@/components/desktop/FrametimeChart'))
+import { throttleMarkers } from './chart-markers'
 import { collectWorkloadLeaves, findWorkload, workloadHierarchy, type WorkloadTarget } from './workload-hierarchy'
 import { clampSidebarWidth, readSavedSidebarWidth, writeSavedSidebarWidth } from './sidebar-width'
 import {
@@ -671,6 +673,7 @@ function NodeView({
                             onZoomOut={onZoomOut}
                             renderEvents={renderEvents}
                             onMetricChange={setSelected}
+                            markers={isLocal ? throttleMarkers : undefined}
                         />
                     ) : (
                         renderEvents(
@@ -701,6 +704,7 @@ function NodeView({
                                     onZoom={onZoom}
                                     onZoomOut={onZoomOut}
                                     onMetricChange={setSelected}
+                                    markers={isLocal ? throttleMarkers : undefined}
                                 />
                             ) : metric ? (
                                 <div className='waiting-panel' role='status'>
@@ -744,6 +748,14 @@ function NodeView({
                             </div>
                         </section>
                     </div>
+                    {isLocal && (
+                        <FrametimeChart
+                            active={active}
+                            liveSample={sample}
+                            range={range}
+                            refreshIntervalMs={effectiveRefreshMs}
+                        />
+                    )}
                     {metric?.group === 'cpu' && cores.length > 0 && (
                         <section className='cores'>
                             <div className='overview-title'>
