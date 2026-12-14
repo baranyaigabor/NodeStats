@@ -171,12 +171,23 @@ struct SessionsReport<'a> {
     items: Option<Vec<SessionEntry<'a>>>,
 }
 
+/// Why `eventsStatus` is not the plain result of reading the source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Reason {
+    /// The reading position and the counts could not be saved in the state directory, so a restart
+    /// would lose them.
+    StateNotWritable,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Report<'a> {
     version: u8,
     coverage: Coverage,
     events_status: SourceStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    events_reason: Option<Reason>,
     source_status: SourceStatuses,
     #[serde(
         skip_serializing_if = "Option::is_none",
@@ -304,8 +315,12 @@ impl AuthEvents {
             ledger.strip_sources();
         }
         let mut intake = self.backend.pull(ledger, now, include_sources);
+        let mut reason = None;
         if ledger.save().is_err() {
-            intake.status = SourceStatus::Unknown;
+            reason = Some(Reason::StateNotWritable);
+            if intake.status == SourceStatus::Ok {
+                intake.status = SourceStatus::Unknown;
+            }
         }
         match intake.status {
             SourceStatus::Ok => self.last_ok = Some(now),
@@ -323,6 +338,7 @@ impl AuthEvents {
                 version: SECTION_VERSION,
                 coverage: intake.coverage,
                 events_status: intake.status,
+                events_reason: reason,
                 source_status: intake.sources,
                 last_ok_at,
                 bucket_seconds: BUCKET_SECS,
