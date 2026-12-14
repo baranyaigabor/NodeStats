@@ -8,6 +8,8 @@
 //! something was removed, only that it was not seen this time.
 
 mod containers;
+#[cfg(any(target_os = "linux", test))]
+mod cpu_model;
 mod disks;
 
 #[cfg(test)]
@@ -22,7 +24,7 @@ use containers::Engine;
 use disks::{Disk, Disks};
 use serde::Serialize;
 use serde_json::Value;
-use std::time::Duration;
+use std::{path::PathBuf, time::Duration};
 use sysinfo::{CpuRefreshKind, System};
 
 /// The section name used in the sample.
@@ -129,14 +131,30 @@ pub(crate) fn gather_host() -> Gathered {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn fallback_cpu_model(directories: &[PathBuf]) -> Option<String> {
+    cpu_model::read(directories)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn fallback_cpu_model(_directories: &[PathBuf]) -> Option<String> {
+    None
+}
+
 /// Reads everything of this machine.
 pub(crate) fn gather() -> Gathered {
-    let (engines, engines_failed) = containers::read(&containers::search_directories());
+    let directories = containers::search_directories();
+    let (engines, engines_failed) = containers::read(&directories);
+    let host = gather_host();
     Gathered {
+        cpu_model: host
+            .cpu_model
+            .clone()
+            .or_else(|| fallback_cpu_model(&directories)),
         disks: disks::read(),
         engines,
         engines_failed,
-        ..gather_host()
+        ..host
     }
 }
 
