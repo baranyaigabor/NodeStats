@@ -87,7 +87,8 @@ fn run(tool: &Path, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&outcome.stdout).into_owned())
 }
 
-fn locate(name: &str, directories: &[PathBuf]) -> Option<PathBuf> {
+/// The first of the `directories` that holds an executable called `name`.
+pub(super) fn locate(name: &str, directories: &[PathBuf]) -> Option<PathBuf> {
     let file = if cfg!(windows) {
         format!("{name}.exe")
     } else {
