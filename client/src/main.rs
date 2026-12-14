@@ -1,5 +1,6 @@
 mod capabilities;
 mod config;
+mod devices;
 mod disk_activity;
 mod engines;
 mod io_metrics;
@@ -11,6 +12,7 @@ mod metrics;
 mod network;
 mod platform;
 mod policy;
+mod process_sample;
 mod scheduler;
 mod service;
 mod smart;
@@ -1176,6 +1178,9 @@ mod tests {
         let sample = super::metrics::Sample {
             at: time::OffsetDateTime::UNIX_EPOCH,
             metrics: vec![],
+            sections: Default::default(),
+            capabilities: None,
+            process_sample: None,
             metal_fps: Some(source),
         };
         let wire = serde_json::to_value(super::LocalSample {

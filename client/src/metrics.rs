@@ -1,9 +1,18 @@
+use crate::{
+    capabilities::Capabilities,
+    config::Sampling,
+    devices::Devices,
+    process_sample::ProcessSection,
+    scheduler::{Handle, Registration, Scheduler, SectionReport, Tier},
+    smart::{self, Smart},
+    workloads::Discovery,
+};
 use serde::Serialize;
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     time::{Duration, Instant},
 };
-use sysinfo::{Components, Disks, Networks, System};
+use sysinfo::{Networks, System};
 use time::OffsetDateTime;
 
 #[derive(Clone, Debug, Serialize)]
@@ -82,6 +91,12 @@ pub struct Sample {
     #[serde(with = "time::serde::rfc3339")]
     pub at: OffsetDateTime,
     pub metrics: Vec<Metric>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub sections: BTreeMap<&'static str, SectionReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<Capabilities>,
+    #[serde(rename = "processSample", skip_serializing_if = "Option::is_none")]
+    pub process_sample: Option<ProcessSection>,
     #[cfg(target_os = "macos")]
     #[serde(skip)]
     pub(crate) metal_fps: Option<crate::macos::MetalFrameRate>,
@@ -96,16 +111,25 @@ pub fn id(s: &str) -> String {
     format!("{hash:08x}")
 }
 
+/// What a [`Collector`] gathers besides the always-on CPU, memory and network readings.
+#[derive(Clone, Copy, Debug)]
+pub struct Options {
+    pub workload: bool,
+    pub interactive: bool,
+    pub desktop: bool,
+    /// Collect S.M.A.R.T. even when no desktop app is attached. Opt-in in service mode.
+    pub smart: bool,
+}
+
 pub struct Collector {
     sys: System,
-    disks: Disks,
     nets: Networks,
-    temps: Components,
     last: Instant,
-    last_slow_refresh: Instant,
+    scheduler: Scheduler,
+    devices: Handle<Vec<Metric>>,
     extended: crate::platform::Extras,
-    smart: Option<crate::smart::Smart>,
-    discovery: Option<crate::workloads::Discovery>,
+    smart: Option<Handle<Vec<Metric>>>,
+    discovery: Option<Handle<Vec<Metric>>>,
     interval: Duration,
     workload: bool,
     #[cfg(target_os = "linux")]
@@ -114,6 +138,22 @@ pub struct Collector {
 }
 impl Collector {
     pub fn new(workload: bool, interactive: bool, desktop: bool, interval: Duration) -> Self {
+        let scheduler = Scheduler::new(interval, &Sampling::default());
+        let options = Options {
+            workload,
+            interactive,
+            desktop,
+            smart: false,
+        };
+        Self::with_scheduler(&scheduler, options, interval)
+    }
+    pub fn with_scheduler(scheduler: &Scheduler, options: Options, interval: Duration) -> Self {
+        let Options {
+            workload,
+            interactive,
+            desktop,
+            smart,
+        } = options;
         let mut sys = System::new();
         if workload {
             // Capacity fallback needs the CPU count, not per-core usage or clocks.
@@ -123,22 +163,23 @@ impl Collector {
             sys.refresh_memory();
         }
         let discovery = (!workload).then(|| {
-            crate::workloads::Discovery::new(
-                sys.cpus().len() as f64,
-                sys.total_memory() as f64,
-                interval,
+            scheduler.register(
+                Registration::new("workloads", Tier::Medium),
+                Discovery::new(sys.cpus().len() as f64, sys.total_memory() as f64),
             )
         });
-        let now = Instant::now();
         Self {
             sys,
-            disks: Disks::new_with_refreshed_list(),
             nets: Networks::new_with_refreshed_list(),
-            temps: Components::new_with_refreshed_list(),
-            last: now,
-            last_slow_refresh: now.checked_sub(Duration::from_secs(1)).unwrap_or(now),
-            extended: crate::platform::Extras::new(interactive, desktop, interval, !workload),
-            smart: (desktop && !workload).then(crate::smart::Smart::new),
+            last: Instant::now(),
+            scheduler: scheduler.clone(),
+            devices: scheduler.register(
+                Registration::new("devices", Tier::Fast),
+                Devices::new(workload),
+            ),
+            extended: crate::platform::Extras::new(scheduler, interactive, desktop, !workload),
+            smart: ((desktop || smart) && !workload)
+                .then(|| scheduler.register(Registration::new("smart", Tier::Slow), Smart)),
             discovery,
             interval,
             workload,
@@ -147,12 +188,12 @@ impl Collector {
             energy: HashMap::new(),
         }
     }
+    pub fn scheduler(&self) -> &Scheduler {
+        &self.scheduler
+    }
     pub fn set_interval(&mut self, interval: Duration) {
         self.interval = interval;
-        self.extended.set_interval(interval);
-        if let Some(discovery) = &self.discovery {
-            discovery.set_interval(interval);
-        }
+        self.scheduler.set_interval(Tier::Fast, interval);
     }
     pub fn sample(&mut self) -> Sample {
         let now = Instant::now();
@@ -163,12 +204,8 @@ impl Collector {
             self.sys.refresh_memory();
         }
         self.nets.refresh(true);
-        if now.duration_since(self.last_slow_refresh) >= Duration::from_millis(250) {
-            self.disks.refresh(true);
-            self.temps.refresh(true);
-            self.last_slow_refresh = now;
-        }
         let mut m = Vec::new();
+        let mut sections = BTreeMap::new();
         let scope = if self.workload { "workload" } else { "host" };
         if !self.workload {
             m.push(Metric::new(
@@ -248,62 +285,11 @@ impl Collector {
         if self.workload {
             m.extend(self.cg.sample(self.sys.cpus().len()));
         }
-        let mut disks = self
-            .disks
-            .list()
-            .iter()
-            .filter(|d| d.total_space() > 0)
-            .collect::<Vec<_>>();
-        disks.sort_by_key(|d| d.mount_point());
-        for disk in disks {
-            let mount = disk.mount_point().to_string_lossy();
-            // Container bind mounts can expose host devices unrelated to this workload.
-            if self.workload && mount != "/" {
-                continue;
-            }
-            let k = id(&mount);
-            let label = if mount == "/" {
-                "Root volume"
-            } else {
-                mount.as_ref()
-            };
-            let total = disk.total_space();
-            let used = total.saturating_sub(disk.available_space());
-            let ds = if self.workload {
-                "backing filesystem"
-            } else {
-                "volume"
-            };
-            for (field, unit, value) in [
-                ("usage", "%", 100.0 * used as f64 / total as f64),
-                ("used", "B", used as f64),
-                ("capacity", "B", total as f64),
-            ] {
-                m.push(Metric::new(
-                    format!("storage.{k}.{field}"),
-                    format!("{label} {field}"),
-                    "storage",
-                    unit,
-                    value,
-                    ds,
-                ));
-            }
-            if !self.workload {
-                for (field, bytes) in [
-                    ("read", disk.usage().read_bytes),
-                    ("write", disk.usage().written_bytes),
-                ] {
-                    m.push(Metric::new(
-                        format!("storage.{k}.{field}"),
-                        format!("{label} {field}"),
-                        "storage",
-                        "B/s",
-                        bytes as f64 / dt,
-                        ds,
-                    ));
-                }
-            }
+        let devices = self.devices.read();
+        if let Some(rows) = &devices.value {
+            m.extend(rows.iter().cloned());
         }
+        sections.insert(self.devices.name(), devices.report);
         let mut download = 0u64;
         let mut upload = 0u64;
         let mut has_network = false;
@@ -357,23 +343,9 @@ impl Collector {
                 )
             });
         }
-        for c in self.temps.list() {
-            if let Some(value) = c
-                .temperature()
-                .filter(|v| v.is_finite() && *v > -100. && *v < 250.)
-            {
-                m.push(Metric::new(
-                    format!("temperature.{}", id(c.label())),
-                    c.label(),
-                    "temperature",
-                    "°C",
-                    value as f64,
-                    "host",
-                ));
-            }
-        }
         let extended = self.extended.read();
-        m.extend(extended.sensors);
+        sections.extend(extended.sections);
+        m.extend(extended.readings.sensors);
         // Estimate session energy per sensor, without bridging outages or double-counting domains.
         let mut estimates = Vec::new();
         let max_energy_gap =
@@ -429,21 +401,23 @@ impl Collector {
             }
         }
         if let Some(smart) = &self.smart {
-            m.extend(smart.readings());
+            let reading = smart.read();
+            m.extend(smart::rows(&reading));
+            sections.insert(smart.name(), reading.report);
         }
         let mut keys = std::collections::HashSet::new();
         m.retain(|v| keys.insert(v.key.clone()));
         if let Some(discovery) = &self.discovery {
-            m.extend(
-                discovery
-                    .read()
-                    .into_iter()
-                    .take(4096usize.saturating_sub(m.len())),
-            );
+            let reading = discovery.read();
+            if let Some(rows) = &reading.value {
+                m.extend(rows.iter().take(4096usize.saturating_sub(m.len())).cloned());
+            }
+            sections.insert(discovery.name(), reading.report);
         }
         // Preserve room for the ping added by the reporting and desktop callers.
         m.extend(
             extended
+                .readings
                 .io
                 .into_iter()
                 .take(4095usize.saturating_sub(m.len())),
@@ -451,8 +425,11 @@ impl Collector {
         Sample {
             at: OffsetDateTime::now_utc(),
             metrics: m,
+            sections,
+            capabilities: None,
+            process_sample: None,
             #[cfg(target_os = "macos")]
-            metal_fps: extended.metal_fps,
+            metal_fps: extended.readings.metal_fps,
         }
     }
 }

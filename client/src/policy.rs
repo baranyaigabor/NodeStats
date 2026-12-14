@@ -6,7 +6,7 @@
 //! A configuration that cannot be read or parsed fails closed, which forces read-only.
 
 use crate::{
-    config::{self, ConfigState, FileConfig},
+    config::{self, ConfigState, FileConfig, Sampling},
     engines::{EngineKind, EngineState, Reachability, SystemReachability},
 };
 use ring::digest;
@@ -364,6 +364,7 @@ impl fmt::Display for Denial {
 
 struct Cached {
     policy: Arc<Policy>,
+    sampling: Sampling,
     loaded_at: Instant,
     logged: Option<String>,
 }
@@ -389,6 +390,7 @@ impl PolicyHandle {
     ) -> Arc<Self> {
         let env = FileConfig::from_env(lookup);
         let file = read_config(state_dir.as_deref());
+        let sampling = Sampling::resolve(&file, &env);
         let policy = Arc::new(Policy::resolve(entry, &file, &env, flags));
         let mut logged = None;
         log_invalid(&policy, &mut logged);
@@ -399,6 +401,7 @@ impl PolicyHandle {
             flags,
             cached: Mutex::new(Cached {
                 policy,
+                sampling,
                 loaded_at: Instant::now(),
                 logged,
             }),
@@ -414,6 +417,15 @@ impl PolicyHandle {
         Arc::clone(&cached.policy)
     }
 
+    /// The tier cadences and the S.M.A.R.T. opt-in, re-read together with the policy.
+    pub(crate) fn sampling(&self) -> Sampling {
+        let mut cached = self.cached.lock().unwrap();
+        if cached.loaded_at.elapsed() >= RELOAD_INTERVAL {
+            self.reload(&mut cached);
+        }
+        cached.sampling
+    }
+
     /// The policy, re-read from disk right now. Execution paths use this one.
     pub(crate) fn fresh(&self) -> Arc<Policy> {
         let mut cached = self.cached.lock().unwrap();
@@ -427,13 +439,10 @@ impl PolicyHandle {
     }
 
     fn reload(&self, cached: &mut Cached) {
-        let policy = Policy::resolve(
-            self.entry,
-            &read_config(self.state_dir.as_deref()),
-            &self.env,
-            self.flags,
-        );
+        let file = read_config(self.state_dir.as_deref());
+        let policy = Policy::resolve(self.entry, &file, &self.env, self.flags);
         log_invalid(&policy, &mut cached.logged);
+        cached.sampling = Sampling::resolve(&file, &self.env);
         cached.policy = Arc::new(policy);
         cached.loaded_at = Instant::now();
     }

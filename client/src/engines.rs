@@ -5,6 +5,7 @@
 //! is absent or stopped, and `denied` means it exists but this account may not use it.
 
 use crate::{
+    scheduler::{Context, Provider, Reading},
     tasks,
     workloads::{docker_endpoint, local_kube_server, tool},
 };
@@ -93,6 +94,25 @@ pub(crate) fn probe(kind: EngineKind) -> EngineState {
         EngineKind::Kubernetes => kubernetes_state(),
         EngineKind::Processes => processes_state(),
     }
+}
+
+/// The section name used in the sample.
+pub(crate) const SECTION: &str = "engines";
+
+/// Probes every engine on the medium tier, so a slow CLI only delays its own section.
+pub(crate) struct EngineProbe;
+
+impl Provider for EngineProbe {
+    type Output = Engines;
+
+    fn collect(&mut self, _context: &Context) -> Engines {
+        probe_all()
+    }
+}
+
+/// The engines of a reading. An engine that was never probed or aged out is `unknown`.
+pub(crate) fn current(reading: &Reading<Engines>) -> Engines {
+    reading.value.as_deref().copied().unwrap_or_default()
 }
 
 /// Probes every engine.
@@ -184,6 +204,35 @@ fn connection_state(_: &std::path::Path) -> EngineState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scheduler::{SectionReport, Status, Tier};
+    use std::sync::Arc;
+
+    fn reading(status: Status, value: Option<Engines>) -> Reading<Engines> {
+        Reading {
+            value: value.map(Arc::new),
+            report: SectionReport {
+                tier: Tier::Medium,
+                status,
+                collected_at: None,
+                partial: false,
+                interval_ms: 10_000,
+            },
+        }
+    }
+
+    #[test]
+    fn engines_that_were_never_probed_or_aged_out_are_unknown() {
+        let probed = Engines {
+            docker: EngineState::Available,
+            kubernetes: EngineState::Denied,
+            processes: EngineState::Unavailable,
+        };
+        assert_eq!(current(&reading(Status::Ok, Some(probed))), probed);
+        assert_eq!(current(&reading(Status::Stale, Some(probed))), probed);
+        assert_eq!(current(&reading(Status::Stale, None)), Engines::default());
+        assert_eq!(current(&reading(Status::Unknown, None)), Engines::default());
+        assert_eq!(Engines::default().docker, EngineState::Unknown);
+    }
 
     #[test]
     fn process_control_distinguishes_container_denied_and_available() {

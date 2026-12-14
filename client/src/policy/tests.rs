@@ -474,3 +474,21 @@ fn handle_reads_the_environment_once_at_startup() {
     assert!(!handle.allows(Capability::DockerControl));
     assert!(handle.allows(Capability::LogRead));
 }
+
+#[test]
+fn sampling_cadences_follow_the_configuration_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = handle(&dir, EntryPoint::Host, Flags::default());
+    assert_eq!(handle.sampling(), Sampling::default());
+
+    fs::write(
+        dir.path().join(CONFIG_FILE),
+        "medium_interval_secs = 15\nslow_interval_secs = 600\nenable_smart = true\n",
+    )
+    .unwrap();
+    handle.fresh();
+    let sampling = handle.sampling();
+    assert_eq!(sampling.medium, Duration::from_secs(15));
+    assert_eq!(sampling.slow, Duration::from_secs(600));
+    assert!(sampling.smart);
+}
