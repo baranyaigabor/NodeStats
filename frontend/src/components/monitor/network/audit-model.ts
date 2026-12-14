@@ -224,6 +224,13 @@ export function coverageView(coverage: string | undefined): CoverageView {
                 label: 'auth.log',
                 detail: 'The journal was not usable, so the log file is read, rotation included.',
             }
+        case 'eventlog':
+            return {
+                label: 'Windows Event Log',
+                detail: 'Events are read from the Security channel of the Windows Event Log.',
+            }
+        case 'unifiedlog':
+            return { label: 'Unified log', detail: 'Events are read from the macOS unified log.' }
         case 'none':
             return { label: 'No readable source', detail: 'Neither the journal nor the log file could be read.' }
         case undefined:
