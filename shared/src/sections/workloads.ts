@@ -317,8 +317,9 @@ export type BenchmarkSection = z.infer<typeof BenchmarkSectionSchema>
 /**
  * The typed workload sections with their metadata fields. `serviceMap` and `workloadInventory` are read by the
  * server through the schemas of `monitor-service-map.ts` and `monitor-drift.ts`, which the agent payload follows,
- * so they are listed here as they are. A package adds one line per entry to `SAMPLE_SECTION_SCHEMAS` in
- * `monitor-sections.ts` to type the section in `MonitorSample`.
+ * so they are listed here as they are and must stay out of `SAMPLE_SECTION_SCHEMAS`, because their sinks already
+ * validate them. The other entries become typed in `MonitorSample` with one line each in `sample-sections.ts`, which
+ * also changes the generated API files.
  */
 export const WORKLOAD_SECTION_SCHEMAS = {
     workloadDeep: withSectionMeta(WorkloadDeepSectionSchema),

@@ -10,6 +10,8 @@ use std::{
     fs::File,
     io::{self, Read},
     path::{Path, PathBuf},
+    thread,
+    time::Duration,
 };
 
 /// How many finished runs are kept. Older results are deleted.
@@ -20,6 +22,8 @@ const MAX_RESULT_BYTES: u64 = 1 << 20;
 const MAX_SCANNED_FILES: usize = 100;
 const RESULT_EXTENSION: &str = "json";
 const TEMPORARY_PREFIX: &str = ".tmp";
+const LOCK_ATTEMPTS: u32 = 10;
+const LOCK_RETRY_DELAY: Duration = Duration::from_millis(25);
 
 /// Why a run id is refused.
 #[derive(Debug, PartialEq, Eq)]
@@ -80,7 +84,22 @@ impl Store {
     }
 
     /// Takes the exclusive run lock, or returns `None` while another run holds it.
+    ///
+    /// A process that is being spawned on another thread briefly shares the descriptor of a lock
+    /// that was just released, so a refusal is confirmed a few times before it is reported.
     pub(crate) fn lock(&self) -> io::Result<Option<RunLock>> {
+        for attempt in 1..=LOCK_ATTEMPTS {
+            if let Some(lock) = self.try_lock()? {
+                return Ok(Some(lock));
+            }
+            if attempt < LOCK_ATTEMPTS {
+                thread::sleep(LOCK_RETRY_DELAY);
+            }
+        }
+        Ok(None)
+    }
+
+    fn try_lock(&self) -> io::Result<Option<RunLock>> {
         create_private_dir(&self.root)?;
         let file = fs::OpenOptions::new()
             .create(true)
