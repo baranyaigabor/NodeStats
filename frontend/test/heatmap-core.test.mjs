@@ -9,6 +9,7 @@ const plan = loadTsModule(new URL('heatmap-plan.ts', dir))
 const model = loadTsModule(new URL('heatmap-model.ts', dir))
 const view = loadTsModule(new URL('heatmap-view-model.ts', dir))
 const history = loadTsModule(new URL('core-history.ts', dir))
+const layout = loadTsModule(new URL('heatmap-layout.ts', dir))
 
 const START = Date.parse('2026-12-14T10:00:00.000Z')
 const SECOND = 1000
@@ -452,4 +453,58 @@ test('loading fails when every batch fails and propagates cancellation', async (
         },
     }
     await assert.rejects(history.loadCoreHistory(pageOne, aborting, controller.signal), /aborted/)
+})
+
+test('labels stay readable on the whole scale', () => {
+    assert.equal(color.heatTextColor(0), '#f5f5f6')
+    assert.equal(color.heatTextColor(100), '#17181c')
+    assert.equal(color.heatTextColor(null), '#f5f5f6')
+})
+
+test('core ids survive the dependency key round trip', () => {
+    assert.equal(topology.joinCoreIds([3, 1, 3, 2]), '1,2,3')
+    assert.deepEqual(topology.parseCoreIds('1,2,3'), [1, 2, 3])
+    assert.deepEqual(topology.parseCoreIds(''), [])
+})
+
+test('every core note has words except none', () => {
+    assert.equal(view.noteText(null), null)
+    for (const note of ['offline', 'joined', 'no-data', 'unavailable']) {
+        assert.ok(view.noteText(note).length > 0, note)
+    }
+})
+
+test('rows shrink with the core count and labels thin out', () => {
+    assert.equal(layout.rowHeightFor(8), layout.MAX_ROW_HEIGHT)
+    assert.equal(layout.rowHeightFor(48), 10)
+    assert.equal(layout.rowHeightFor(2000), layout.MIN_ROW_HEIGHT)
+    assert.equal(layout.labelStride(14), 1)
+    assert.equal(layout.labelStride(3), 3)
+    assert.equal(layout.rowGapFor(10), 1)
+    assert.equal(layout.rowGapFor(4), 0)
+    assert.equal(layout.plotWidthFor(10), 1)
+})
+
+test('drawn column edges and pointer positions agree for every pixel', () => {
+    for (const [columns, width] of [
+        [7, 100],
+        [480, 333],
+        [1, 50],
+        [24, 24],
+    ]) {
+        const geometry = layout.layoutFor(3, columns, width + layout.LABEL_WIDTH + layout.RIGHT_PADDING)
+        assert.equal(geometry.width, width)
+        const covered = []
+        for (let column = 0; column < columns; column += 1) {
+            const span = layout.columnSpan(column, geometry)
+            assert.ok(span.width >= 0)
+            for (let x = span.x; x < span.x + span.width; x += 1) {
+                assert.deepEqual(model.cellFromPoint(x, 1, geometry), { row: 0, column }, `${columns}:${x}`)
+                covered.push(x)
+            }
+        }
+        assert.equal(covered.length, width)
+    }
+    const geometry = layout.layoutFor(5, 4, 200)
+    assert.equal(layout.canvasHeight(geometry), 5 * geometry.rowHeight)
 })

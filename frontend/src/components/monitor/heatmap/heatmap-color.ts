@@ -77,3 +77,21 @@ export function heatColor(value: number | null | undefined): string | null {
 export function heatGradient(): string {
     return `linear-gradient(90deg, ${HEAT_STOPS.map((stop) => `${cssColor(stop.rgb)} ${stop.at}%`).join(', ')})`
 }
+
+const LIGHT_TEXT = '#f5f5f6'
+const DARK_TEXT = '#17181c'
+const RED_WEIGHT = 0.2126
+const GREEN_WEIGHT = 0.7152
+const BLUE_WEIGHT = 0.0722
+const LIGHT_BACKGROUND_THRESHOLD = 140
+
+/**
+ * Picks the text color that stays readable on top of a heat color.
+ * @param value Load in percent, or `null` for a cell without data.
+ */
+export function heatTextColor(value: number | null | undefined): string {
+    const rgb = heatRgb(value)
+    if (!rgb) return LIGHT_TEXT
+    const lightness = rgb[0] * RED_WEIGHT + rgb[1] * GREEN_WEIGHT + rgb[2] * BLUE_WEIGHT
+    return lightness > LIGHT_BACKGROUND_THRESHOLD ? DARK_TEXT : LIGHT_TEXT
+}

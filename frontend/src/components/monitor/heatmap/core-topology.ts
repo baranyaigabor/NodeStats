@@ -49,6 +49,22 @@ export function coreKey(id: number): string {
 }
 
 /**
+ * Joins indices into a stable string that can serve as a dependency key.
+ * @param ids Logical CPU indices.
+ */
+export function joinCoreIds(ids: readonly number[]): string {
+    return sortedUnique(ids).join(',')
+}
+
+/**
+ * Reads indices back from {@link joinCoreIds}.
+ * @param key Joined indices.
+ */
+export function parseCoreIds(key: string): number[] {
+    return key ? key.split(',').map(Number) : []
+}
+
+/**
  * Number under which a core is shown. It matches the one-based numbering of the existing core grid.
  * @param id Logical CPU index.
  */

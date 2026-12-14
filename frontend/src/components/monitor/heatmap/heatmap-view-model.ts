@@ -110,3 +110,26 @@ export function buildLiveGroups(
         topology,
     ).map((group) => ({ group, tiles: group.cores.flatMap((id) => byId.get(id) ?? []) }))
 }
+
+/**
+ * Words for a core note, or `null` when the core needs none.
+ * @param note Note of a core.
+ */
+export function noteText(note: CoreNote): string | null {
+    switch (note) {
+        case null:
+            return null
+        case 'offline':
+            return 'Core went offline in this window'
+        case 'joined':
+            return 'Core came online in this window'
+        case 'no-data':
+            return 'No samples in this window'
+        case 'unavailable':
+            return 'History could not be loaded'
+        default: {
+            const unreachable: never = note
+            return unreachable
+        }
+    }
+}
