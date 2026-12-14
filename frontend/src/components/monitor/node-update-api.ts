@@ -22,11 +22,15 @@ export async function readNodeUpdate(nodeId: string, signal?: AbortSignal): Prom
     return { status: control.capabilities, job: update.job }
 }
 
-/** Asks the agent of a node to update. A repeated request with the same id is answered with the first command. */
+/**
+ * Asks the agent of a node to update. A repeated request with the same id is answered with the first command.
+ * Resolves with the id of the request once the server accepted it.
+ */
 export async function requestNodeUpdate(
     nodeId: string,
     args: SelfUpdateArgs,
     requestId: string = crypto.randomUUID(),
-): Promise<void> {
+): Promise<string> {
     await monitor(nodePath(nodeId) + '/commands', 'POST', updateCommandBody(args, requestId))
+    return requestId
 }

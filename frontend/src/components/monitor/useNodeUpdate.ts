@@ -4,6 +4,7 @@ import { readNodeUpdate, requestNodeUpdate } from './node-update-api'
 import {
     parseUpdateTarget,
     nodeUpdateGate,
+    startedUpdateJob,
     UPDATE_POLL_INTERVAL_MS,
     updatePending,
     type UpdateGate,
@@ -96,7 +97,8 @@ export function useNodeUpdate(node: MonitorNode): NodeUpdateModel {
         setSending(true)
         setError('')
         try {
-            await requestNodeUpdate(node.id, parsed.args)
+            const requestId = await requestNodeUpdate(node.id, parsed.args)
+            setJob(startedUpdateJob(requestId, parsed.args, new Date()))
             setConfirming(false)
             setRequests((count) => count + 1)
         } catch (failure) {

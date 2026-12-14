@@ -20,6 +20,7 @@ const job = (overrides = {}) => ({
     requestedAt: '2026-03-01T12:00:00.000Z',
     ...overrides,
 })
+const REQUEST_ID = '9b1e5c7a-2d3f-4a6b-8c9d-0e1f2a3b4c5d'
 const settle = () => new Promise((resolve) => setImmediate(resolve))
 
 /**
@@ -65,6 +66,7 @@ function createHarness({ node: initialNode, reads = [], requests = [] }) {
             calls.requests.push([nodeId, plain(args)])
             const outcome = requests.shift()
             if (outcome instanceof Error) throw outcome
+            return REQUEST_ID
         },
     }
     const hook = loadTs(
@@ -268,4 +270,28 @@ test('a refused request shows the server message and leaves the confirmation', a
     assert.equal(harness.model.confirming, false)
     assert.equal(harness.model.sending, false)
     assert.equal(harness.calls.reads, 1)
+})
+
+test('the outcome of an earlier update is replaced at once by the update that was just confirmed', async () => {
+    const harness = createHarness({
+        node: remoteNode(),
+        reads: [
+            { status: capabilities, job: job({ outcome: 'rolledBack', version: '0.2.7' }) },
+            { status: capabilities, job: job({ outcome: 'succeeded', version: '0.2.6' }) },
+        ],
+    })
+    harness.render()
+    await harness.flush()
+    assert.equal(harness.model.job.outcome, 'rolledBack')
+    harness.model.setVersion('0.2.6')
+    harness.render()
+    harness.model.ask()
+    harness.render()
+    await harness.model.confirm()
+    harness.render()
+    assert.equal(harness.model.job.outcome, 'pending')
+    assert.equal(harness.model.job.commandId, REQUEST_ID)
+    assert.equal(harness.model.job.version, '0.2.6')
+    await harness.flush()
+    assert.equal(harness.model.job.outcome, 'succeeded')
 })
