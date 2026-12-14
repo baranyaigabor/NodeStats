@@ -27,26 +27,51 @@ const KNOWN_KINDS: Readonly<Record<string, AuditKindView>> = {
     loginFailure: { label: 'Login failed', tone: 'danger', color: '#ff8f80' },
     invalidUser: { label: 'Invalid user', tone: 'warn', color: '#e8c36a' },
     privilegeUse: { label: 'Privilege use', tone: 'muted', color: '#8ab4f8' },
+    logoff: { label: 'Logoff', tone: 'muted', color: '#b79cf2' },
+    logCleared: { label: 'Event log cleared', tone: 'danger', color: '#f28fc2' },
+    other: { label: 'Other', tone: 'muted', color: '#9c9da0' },
 }
 
-const OTHER_KIND_COLOR = '#9c9da0'
+const OTHER_VALUE = 'other'
+const ANY_SERVICE = 'any'
+const KNOWN_SERVICES: ReadonlySet<string> = new Set([
+    'sshd',
+    'sudo',
+    'su',
+    'login',
+    'console',
+    'rdp',
+    'network',
+    'system',
+    OTHER_VALUE,
+])
 
-/** Kinds in the order they are listed. A kind this version does not know follows them by name. */
+/** Kinds in the order they are listed. A kind this version does not know is listed as `other`, last. */
 export const KIND_ORDER: readonly string[] = Object.keys(KNOWN_KINDS)
 
 /**
- * Wording of a kind.
+ * The kind a counter is shown under. The contract asks a reader to show a value it does not know as `other`.
+ * @param kind Kind the source reported.
+ */
+export function normalizeKind(kind: string): string {
+    return Object.hasOwn(KNOWN_KINDS, kind) ? kind : OTHER_VALUE
+}
+
+/**
+ * Wording of a kind. A kind this version does not know reads as `other`.
  * @param kind Kind the source reported.
  */
 export function kindView(kind: string): AuditKindView {
-    return Object.hasOwn(KNOWN_KINDS, kind)
-        ? KNOWN_KINDS[kind]
-        : { label: kind, tone: 'muted', color: OTHER_KIND_COLOR }
+    return KNOWN_KINDS[normalizeKind(kind)]
 }
 
-/** Wording of a service, `sshd` stays `sshd`. A missing service reads as `any`. */
+/**
+ * Wording of a service. A missing service reads as `any` and a service this version does not know as `other`.
+ * @param service Service the source reported.
+ */
 export function serviceLabel(service: string | null | undefined): string {
-    return service ?? 'any'
+    if (service === null || service === undefined) return ANY_SERVICE
+    return KNOWN_SERVICES.has(service) ? service : OTHER_VALUE
 }
 
 /** A window of the history the viewer can pick. */
@@ -162,7 +187,8 @@ export function buildTimeline(counters: readonly AuditCounter[], range: AuditRan
         const at = Date.parse(counter.bucketStart)
         const index = Math.floor((at - startMs) / stepMs)
         if (!Number.isFinite(at) || index < 0 || index >= binCount) continue
-        byKind[index][counter.kind] = (byKind[index][counter.kind] ?? 0) + counter.count
+        const kind = normalizeKind(counter.kind)
+        byKind[index][kind] = (byKind[index][kind] ?? 0) + counter.count
     }
     const bins = byKind.map((kinds, index) => {
         const binStart = startMs + index * stepMs
@@ -174,7 +200,7 @@ export function buildTimeline(counters: readonly AuditCounter[], range: AuditRan
         stepMs,
         unit: range.granularity,
         maxTotal: Math.max(0, ...bins.map((bin) => bin.total)),
-        kinds: orderKinds(counters.map((counter) => counter.kind)),
+        kinds: orderKinds(counters.map((counter) => normalizeKind(counter.kind))),
     }
 }
 
@@ -191,7 +217,8 @@ export interface KindTotal {
  */
 export function totalsByKind(counters: readonly AuditCounter[]): KindTotal[] {
     const kinds = new Map<string, Map<string, number>>()
-    for (const { kind, service, count } of counters) {
+    for (const { kind: reported, service, count } of counters) {
+        const kind = normalizeKind(reported)
         const services = kinds.get(kind) ?? new Map<string, number>()
         const label = serviceLabel(service)
         services.set(label, (services.get(label) ?? 0) + count)
@@ -232,7 +259,7 @@ export function coverageView(coverage: string | undefined): CoverageView {
         case 'unifiedlog':
             return { label: 'Unified log', detail: 'Events are read from the macOS unified log.' }
         case 'none':
-            return { label: 'No readable source', detail: 'Neither the journal nor the log file could be read.' }
+            return { label: 'No readable source', detail: 'None of the event sources of this host could be read.' }
         case undefined:
             return { label: 'Source not reported', detail: 'The agent did not say where the events come from.' }
         default:

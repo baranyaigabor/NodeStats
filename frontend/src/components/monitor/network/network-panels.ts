@@ -22,7 +22,7 @@ export const meshVpnPanel = definePanel({
     component: () => import('./MeshVpnPanel'),
 })
 
-/** Login and audit events of a Linux node. Reads the opt-in `authEvents` section and the policy in `capabilities`. */
+/** Login and audit events of a node on Linux, macOS or Windows. Reads the opt-in `authEvents` section and the policy in `capabilities`. */
 export const auditEventsPanel = definePanel({
     id: 'audit-events',
     title: 'Audit events',

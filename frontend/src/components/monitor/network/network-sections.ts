@@ -191,7 +191,7 @@ export interface AuthSessionsReading {
 
 /** What the `authEvents` section says. */
 export interface AuthEventsReading {
-    /** Where the events come from, for example `journal` or `authlog`. Another source keeps its own name. */
+    /** Where the events come from, for example `journal`, `authlog`, `eventlog` or `unifiedlog`. Another source keeps its own name. */
     readonly coverage?: string
     readonly eventsStatus: SectionStatus
     readonly sourceStatus: Readonly<Record<string, SectionStatus>>

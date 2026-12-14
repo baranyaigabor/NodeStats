@@ -347,10 +347,11 @@ function AuditContent({
 }
 
 /**
- * Login and audit events of a Linux node: where the events come from, the aggregated counters over time from the
- * history the server keeps, and the active sessions. A journal the agent may not read is shown as not readable and
- * never as an empty result. User names and addresses appear only when the host opted in to share them. The inventory
- * is opt-in, so a host that has it switched off gets the setting to change.
+ * Login and audit events of a node on Linux, macOS or Windows: where the events come from, the aggregated counters
+ * over time from the history the server keeps, and the active sessions. A source the agent may not read is shown as
+ * not readable and never as an empty result, and a cleared event log stands out. User names and addresses appear only
+ * when the host opted in to share them. The inventory is opt-in, so a host that has it switched off gets the setting
+ * to change.
  * @param props.sections The `authEvents` and `capabilities` sections of the node.
  * @param props.nodeId Node the panel belongs to.
  * @param props.nowMs Time of this render, for the ages and the window.
@@ -364,8 +365,8 @@ export default function AuditEventsPanel({ sections, nodeId, nowMs, active }: Se
         flag: readPolicyFlag(sections.capabilities, 'auditEvents'),
         subject: 'Audit events',
         deniedHint:
-            'The agent is not allowed to read the login sources of this host. Run it with access to the journal.',
-        unsupportedHint: 'Audit events are collected on Linux only.',
+            'The agent is not allowed to read the login sources of this host. On Linux give it access to the journal, on Windows run it as the service or add its account to Event Log Readers, on macOS run it as an administrator.',
+        unsupportedHint: 'The agent has no event source it can use on this host.',
     })
     if (gap) return <SectionGapNotice explanation={gap} />
     if (reading === undefined) {

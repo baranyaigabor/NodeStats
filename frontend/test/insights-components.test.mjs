@@ -117,6 +117,31 @@ test('the audit example shows its coverage source, the sessions and that nothing
     assert.match(output, /User names and addresses are not shared/)
 })
 
+test('a Windows report names the event log, spells out a cleared log and files an unknown service as other', () => {
+    const output = rendered(AuditEvents, {
+        authEvents: section('authEvents', {
+            eventsStatus: 'ok',
+            coverage: 'eventlog',
+            sourceStatus: { eventlog: 'ok' },
+            includeSources: false,
+            events: [
+                { kind: 'loginSuccess', service: 'rdp', bucketStart: '2026-12-14T01:30:00Z', count: 4 },
+                { kind: 'logoff', service: 'console', bucketStart: '2026-12-14T01:30:00Z', count: 2 },
+                { kind: 'logCleared', service: 'system', bucketStart: '2026-12-14T01:35:00Z', count: 1 },
+                { kind: 'loginFailure', service: 'brandNew', bucketStart: '2026-12-14T01:35:00Z', count: 3 },
+            ],
+            sessions: { status: 'ok', source: 'wts', total: 0, items: [] },
+        }),
+        capabilities: policy({}),
+    })
+    assert.match(output, /Source: Windows Event Log/)
+    assert.match(output, /eventlog: ok/)
+    assert.match(output, /Event log cleared 1 system 1/)
+    assert.match(output, /Logoff 2 console 2/)
+    assert.match(output, /Login failed 3 other 3/)
+    assert.match(output, /\(wts\)/)
+})
+
 test('a denied journal is explained and an unsupported platform or a disabled policy has its own sentence', () => {
     const denied = rendered(AuditEvents, {
         authEvents: section('authEvents', {
@@ -132,7 +157,7 @@ test('a denied journal is explained and an unsupported platform or a disabled po
     assert.match(denied, /Login events is not readable/)
     assert.match(
         rendered(AuditEvents, { authEvents: missing('authEvents', 'unsupported'), capabilities: policy({}) }),
-        /Linux only/,
+        /no event source it can use/,
     )
     assert.match(
         rendered(AuditEvents, {

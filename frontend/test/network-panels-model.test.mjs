@@ -258,7 +258,40 @@ test('known kinds are ordered first and an unknown kind follows by name', () => 
         'zzz',
     ])
     assert.equal(audit.kindView('loginFailure').tone, 'danger')
-    assert.equal(audit.kindView('novel').label, 'novel')
+    assert.equal(audit.kindView('novel').label, 'Other')
+    assert.equal(audit.kindView('novel').tone, 'muted')
+})
+
+test('the kinds of the Windows and macOS sources have their own wording and a cleared log is a danger', () => {
+    assert.equal(audit.kindView('logoff').label, 'Logoff')
+    assert.equal(audit.kindView('logoff').tone, 'muted')
+    assert.equal(audit.kindView('logCleared').label, 'Event log cleared')
+    assert.equal(audit.kindView('logCleared').tone, 'danger')
+    assert.deepEqual(audit.orderKinds(['logCleared', 'other', 'logoff', 'loginSuccess']), [
+        'loginSuccess',
+        'logoff',
+        'logCleared',
+        'other',
+    ])
+})
+
+test('a service or kind the viewer does not know is shown as other and is summed with the other ones', () => {
+    assert.equal(audit.serviceLabel('rdp'), 'rdp')
+    assert.equal(audit.serviceLabel('console'), 'console')
+    assert.equal(audit.serviceLabel('gdm'), 'other')
+    assert.equal(audit.serviceLabel(null), 'any')
+    assert.equal(audit.serviceLabel(undefined), 'any')
+    assert.equal(audit.normalizeKind('loginFailure'), 'loginFailure')
+    assert.equal(audit.normalizeKind('somethingNew'), 'other')
+    const counters = [
+        { bucketStart: '2026-05-01T10:00:00Z', kind: 'somethingNew', service: 'gdm', count: 2 },
+        { bucketStart: '2026-05-01T10:05:00Z', kind: 'alsoNew', service: 'other', count: 3 },
+        { bucketStart: '2026-05-01T10:05:00Z', kind: 'logCleared', service: 'system', count: 1 },
+    ]
+    assert.deepEqual(audit.totalsByKind(counters), [
+        { kind: 'logCleared', total: 1, services: [{ service: 'system', count: 1 }] },
+        { kind: 'other', total: 5, services: [{ service: 'other', count: 5 }] },
+    ])
 })
 
 test('the history query asks for the window and the granularity of the range', () => {
@@ -290,6 +323,22 @@ test('a timeline separates a real zero from a time before the source reported an
     assert.equal(afterwards.total, 0)
     assert.equal(timeline.maxTotal, 5)
     assert.deepEqual(timeline.kinds, ['loginSuccess', 'loginFailure'])
+})
+
+test('a timeline files a kind it does not know under other', () => {
+    const [day] = audit.AUDIT_RANGES
+    const window = audit.windowOf(day, NOW)
+    const at = new Date(NOW - 2 * 3_600_000).toISOString()
+    const timeline = audit.buildTimeline(
+        [
+            { bucketStart: at, kind: 'novel', service: 'rdp', count: 4 },
+            { bucketStart: at, kind: 'logCleared', service: 'system', count: 1 },
+        ],
+        day,
+        window,
+    )
+    assert.deepEqual(timeline.kinds, ['logCleared', 'other'])
+    assert.equal(timeline.maxTotal, 5)
 })
 
 test('a timeline never grows beyond its bin bound', () => {
