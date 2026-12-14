@@ -9,6 +9,9 @@ export const CONTROL_PROTOCOL_VERSION = 1
 /** Path of the agent initiated control channel endpoint, below the global API prefix. */
 export const MONITOR_CONTROL_PATH = '/api/monitor/control'
 
+/** WebSocket subprotocol an agent offers to select version 1 of the control protocol. */
+export const CONTROL_SUBPROTOCOL = 'nodestats.control.v1'
+
 /** Largest accepted text frame in bytes, in both directions. */
 export const CONTROL_MAX_MESSAGE_BYTES = 65_536
 

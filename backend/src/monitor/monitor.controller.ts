@@ -27,7 +27,7 @@ import {
 import { z } from 'zod'
 import { MonitorService } from './monitor.service.js'
 
-function parse<T>(schema: z.ZodType<T>, input: unknown): T {
+export function parse<T>(schema: z.ZodType<T>, input: unknown): T {
     const result = schema.safeParse(input)
     if (!result.success) throw new BadRequestException(result.error.issues[0]?.message ?? 'Invalid request')
     return result.data
