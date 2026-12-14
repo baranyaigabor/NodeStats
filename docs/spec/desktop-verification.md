@@ -42,7 +42,7 @@ and the docked panel were checked again at 100 percent.
 | HUD click-through onto the window below                      | n/v    | Yes    | Yes     |
 | HUD move (position change) and disable                       | n/v    | Yes    | Yes     |
 | Missing tray host, quick panel from the main window          | n/a    | Yes    | n/a     |
-| Stale state, backend stopped and restarted                   | Partly | No     | No      |
+| Stale state, backend stopped and restarted                   | Partly | Partly | Partly  |
 | Logout clears the panel                                      | n/v    | Yes    | Yes     |
 | Compare export, native save and saved ZIP                    | Partly | Yes    | Yes     |
 
@@ -53,6 +53,24 @@ Notes on the partial results:
   was stopped, answered 403 and came back: it stayed stale for the five minute grace period, signed out after it and
   recovered within ten seconds. The quick panel text itself was not read, because the panel hides as soon as the app is
   not the frontmost application and cannot be held open from a script.
+- Debian and Windows: the stale state was checked again on the real Electron app (Debian 13 arm64 under Cinnamon,
+  Windows 11 arm64 in the interactive console session) against the same stub backend, with the same shell code as on
+  the Mac. A backend that answered 503, hung, answered an empty session, answered 403, and was stopped and restarted
+  gave the same timings on both systems: stale 60 seconds after the last successful check, the sign-out exactly 300
+  seconds after it, the refusal at the next check, and the recovery 2 to 11 seconds after the backend answered (the
+  longest after a hung request, which needs its ten second timeout first). The quick panel text was read through the
+  DevTools protocol and said "Could not refresh nodes." while the state was stale and after the grace period; on
+  Windows the docked panel was also seen on the desktop. The look of the stale tray icon was not inspected on either
+  system (the Windows icon sits in the overflow flyout, the Debian session was locked by the screensaver), only the
+  state the shell published for it.
+- Debian and Windows, replay of the account requests: with the account collector paired and the local workload
+  management on, a sign-out by a 403 and by the end of the grace period was followed by the recovery of the backend.
+  Within 6 to 10 seconds the shell played the remembered collector request and the local workload request again on both
+  systems, and the collector status named the account again. The pairing itself ended in the stub's 404 for the pairing
+  endpoint, which the stub does not implement.
+- Debian and Windows, local sections: the real collector binaries (`nodestats 0.2.5` for Linux arm64 and the Windows
+  arm64 agent, copied from other workers' builds) filled `LocalSnapshot.sections` with 15 sections of at most 1 KiB each
+  on both systems.
 - Debian: the tray icon, the tooltip and the panel were checked at the native scale and, for the 200 percent case, with
   a scale factor of 2 forced on the Electron app only (`--force-device-scale-factor=2`), because the Cinnamon settings
   daemon that publishes the desktop scale does not run in this VM session. That checks the app, not the desktop. The
@@ -87,8 +105,9 @@ Notes on the partial results:
    is not JSON) keeps the last verified account for a grace period of five minutes from the last successful check,
    never beyond the session expiry, and the tray and the quick panel show the nodes as stale ("Could not refresh
    nodes"). A 401, 403 or any other refusal still ends the account at once. After the grace period the account is
-   signed out and only this machine is published, and the shell recovers within ten seconds of the backend. See
-   "Backend outages and the signed in account" in `docs/ELECTRON.md`.
+   signed out and only this machine is published, and the shell recovers about ten seconds after the backend answers,
+   plays the last valid account collector and local workload management requests again and so pairs the collector again
+   without a restart. See "Backend outages and the signed in account" in `docs/ELECTRON.md`.
 2. `GET /monitor/tree?summary=1` took 9 to 12 seconds while the Mac's local node reported about 2000 metrics, and 28
    milliseconds without that node. The panel loads slowly in that case.
 3. On Linux the secure storage needs an unlocked keyring. With an autologin session and a locked login keyring the app
@@ -106,6 +125,7 @@ Notes on the partial results:
 - **macOS tray and panel.** The development app could not be activated in the automated session (no Accessibility or
   Screen Recording permission, no foreground window), so the menu bar item, its panel and the context menu were not seen.
   Only the deep links and the native save dialog were exercised there.
+- **Stale tray icon on Debian and Windows.** Only the published state was traced there, see the notes above.
 - **Multiple displays, a moved taskbar, mixed DPI.** The VMs have one display and the taskbar stays at the bottom.
 - **FPS and frame times in the HUD.** The HUD shows `--` without a running 3D application and the VMs have no GPU.
 - **Native arm64 Windows build.** The x64 build ran under emulation. An arm64 build was not produced.

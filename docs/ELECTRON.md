@@ -313,13 +313,13 @@ reads "Could not refresh nodes", the Windows and Linux icon turns to its stale l
 refresh nodes."), and the first successful check clears it. After the grace period, or when no account was verified in
 this run, the shell signs the account out: it unpairs the account collector, switches the local workload management
 off, and publishes only this machine with the failure marker. The stored session is kept, so the shell verifies it
-again at most ten seconds after the backend answers. The renderer keeps its own session through an outage because its
-client only drops the session on a 401.
+again about ten seconds after the backend answers (a request that hung needs its ten second timeout first). The
+renderer keeps its own session through an outage because its client only drops the session on a 401.
 
 The shell remembers the last valid account collector request and the last valid local workload management request of
 the signed in account. When the server verifies the same account again after the shell signed it out, the shell plays
 both requests again, so the account collector is paired again and the local workload management is switched back on
-within ten seconds of the backend answering, without a restart. A request that the renderer sends in the meantime
+about ten seconds after the backend answers, without a restart. A request that the renderer sends in the meantime
 wins over the replay. The memory is dropped when a different account is verified, when a session is stored (a login)
 or removed (a logout), and when the renderer unpairs the collector.
 
