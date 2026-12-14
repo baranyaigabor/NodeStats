@@ -113,6 +113,43 @@ work. The main process keeps computing the icon and alert state. When the panel
 opens it receives one fresh snapshot immediately, and the workspace refreshes
 the node list so the first frame is never stale.
 
+#### Node cards, signals and pins
+
+Each node card has a chevron on the right. Click the chevron to open the card
+without leaving the panel. Click the node name to open that node in the
+workspace instead. The workspace opens on the node of the right account even
+when it was closed or showing another page. A link that carries another
+account is ignored.
+
+An open card shows the three busiest processes, ordered by CPU or by memory,
+the workload state, the temperature and the network rate as `down/up`.
+
+- **Kill** on a process and **Restart** on a failed or unhealthy container ask
+  for an inline confirmation in the card before anything is sent, and call the
+  same endpoints as the Task Manager and the workload menu. Both are disabled with a reason when the node is
+  read-only, does not support the action, or its data is stale.
+- Details load when a card opens and refresh while it stays open. Closing the
+  card, opening another one or hiding the panel stops the requests. Reopening
+  the panel shows fresh data at once, never the last open card's old state.
+
+The top bar shows the readings chosen in **Desktop settings** (CPU, GPU, RAM,
+Net, Watt and Temp). Percent readings use the warning color from 85% and the critical color from 90%.
+Temperature uses them from 80 °C and 90 °C. Watt and network rates keep the
+neutral color. A red dot in the header marks alerts that are firing on this
+device, and an offline node reads `Offline · 5m ago` from its last report.
+
+The footer holds the Mini HUD switch, which turns the Performance Monitor HUD on
+and off like the tray menu does, and a pin list. Pin up to three nodes per
+account with the **Pin** button in each row. With pins the list shows only the
+pinned nodes until you choose **Show all**, and they appear in pin order. Pins
+of a deleted node are removed, and pins of an offline node stay. Settings saved
+with the single featured node migrate to the pin list once and keep working
+with older versions.
+
+**Snooze 1h** is disabled for now with a tooltip. The panel only sends a typed
+`SnoozeAction` through a `SnoozeEndpoint`, and no alert endpoint accepts it
+yet, so the button cannot pretend to snooze.
+
 ### Performance Monitor HUD
 
 The HUD is the existing Performance Monitor overlay. Turn it on or off from the
@@ -142,6 +179,16 @@ Run these checks with a development package (`pnpm electron:package --developmen
 Automated tests cover the placement math, icon rendering, tray state changes,
 panel suspend and resume, and HUD persistence. They cannot exercise a real
 taskbar, tray host or display.
+
+**All platforms (quick panel)**
+
+1. Open the chevron of a live node. The top three processes, the workload, the temperature and `down/up` appear. Click it again and the card collapses.
+2. Click **Kill** on a user process and **Restart** on a stopped container. Each asks for confirmation inside the card. On a read-only node both are disabled with a reason.
+3. Hide the panel with a card open. No details requests follow. Open it again and the card shows fresh values.
+4. Close the workspace window, then click a node name. The workspace opens on that node. Repeat with another route open.
+5. Stop a paired node. Its row reads `Offline · Xm ago`. Delete a pinned node from the account and reopen the panel. The pin is gone.
+6. Pin three nodes and check that a fourth cannot be pinned. Toggle **Mini HUD** and confirm that the HUD follows the tray menu.
+7. Check that **Snooze 1h** is disabled and explains why.
 
 **macOS**
 
