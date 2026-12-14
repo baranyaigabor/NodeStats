@@ -145,15 +145,18 @@ test('scrolling waits for a lazily rendered panel and then scrolls once', () => 
     })
 })
 
-test('scrolling gives up after a bounded number of frames', () => {
+test('scrolling gives up after a bounded wait', () => {
     withAnimationFrames(({ step, pending }) => {
-        navigation.scrollToPanel('Missing', frames([]))
+        const frameMs = 100
+        let time = 0
+        navigation.scrollToPanel('Missing', frames([]), () => time)
         let steps = 0
-        while (pending() > 0 && steps < navigation.MAX_SCROLL_FRAMES * 2) {
+        while (pending() > 0 && steps < navigation.MAX_SCROLL_WAIT_MS) {
+            time += frameMs
             step()
             steps += 1
         }
-        assert.equal(steps, navigation.MAX_SCROLL_FRAMES)
+        assert.equal(steps, navigation.MAX_SCROLL_WAIT_MS / frameMs)
     })
 })
 
