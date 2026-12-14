@@ -12,6 +12,14 @@ export interface Viewport {
     readonly scale: number
 }
 
+/** A rectangle of the layout, in layout coordinates. */
+export interface LayoutRect {
+    readonly x: number
+    readonly y: number
+    readonly width: number
+    readonly height: number
+}
+
 /** Size of the drawing area in viewBox units. */
 export interface ViewSize {
     readonly width: number
@@ -66,15 +74,18 @@ export function fitViewport(content: ViewSize, view: ViewSize): Viewport {
 
 /**
  * Viewport a graph starts in. A graph that fits at a readable size starts fitted. A larger one starts at the
- * readable size, with its top left corner in view, and not shrunk into a strip whose titles cannot be read.
+ * readable size, centered on a node that is worth starting from, or on its top left corner when there is none, and
+ * not shrunk into a strip whose titles cannot be read.
  * @param content Size of the layout.
  * @param view Size of the drawing area.
+ * @param focus Rectangle to start on when the graph is too large to be fitted.
  */
-export function initialViewport(content: ViewSize, view: ViewSize): Viewport {
+export function initialViewport(content: ViewSize, view: ViewSize, focus?: LayoutRect): Viewport {
     const fitted = fitViewport(content, view)
     if (fitted.scale >= MIN_READABLE_SCALE) return fitted
-    const scale = MIN_READABLE_SCALE
-    return { scale, x: Math.max(FIT_MARGIN, (view.width - content.width * scale) / 2), y: FIT_MARGIN }
+    const readable: Viewport = { x: 0, y: 0, scale: MIN_READABLE_SCALE }
+    if (focus !== undefined) return centerOn(readable, focus, view)
+    return { ...readable, x: Math.max(FIT_MARGIN, (view.width - content.width * readable.scale) / 2), y: FIT_MARGIN }
 }
 
 /**
@@ -124,11 +135,7 @@ export function centerOn(
  * @param target The rectangle in layout coordinates.
  * @param view Size of the drawing area.
  */
-export function revealViewport(
-    viewport: Viewport,
-    target: { x: number; y: number; width: number; height: number },
-    view: ViewSize,
-): Viewport {
+export function revealViewport(viewport: Viewport, target: LayoutRect, view: ViewSize): Viewport {
     return centerOn({ ...viewport, scale: Math.max(viewport.scale, MIN_READABLE_SCALE) }, target, view)
 }
 

@@ -116,6 +116,11 @@ test('a graph that fits at a readable size starts fitted and a larger one starts
     const wide = viewport.initialViewport({ width: 9600, height: 5200 }, view)
     assert.deepEqual([wide.scale, wide.x, wide.y], [viewport.MIN_READABLE_SCALE, 24, 24])
     assert.deepEqual(viewport.initialViewport({ width: 0, height: 0 }, view), { x: 0, y: 0, scale: 1 })
+    const focus = { x: 1472, y: 3000, width: 176, height: 44 }
+    const focused = viewport.initialViewport(strip, view, focus)
+    assert.equal(focused.scale, viewport.MIN_READABLE_SCALE)
+    assert.equal(viewport.isVisible(focused, focus, view), true)
+    assert.deepEqual(viewport.initialViewport(small, view, focus), viewport.fitViewport(small, view))
 })
 
 test('revealing a node zooms in to a readable size, keeps a larger zoom and puts the node in the middle', () => {
@@ -510,4 +515,17 @@ test('a search that matches more nodes than the limit still counts every match',
     const found = model.findNodes(nodes, 'web', 2)
     assert.equal(found.matches.length, 2)
     assert.equal(found.total, 3)
+})
+
+test('the busiest node is the one with the most edges and a tie goes to the first in the layout', () => {
+    assert.equal(model.busiestNode(layoutModule.layoutGraph([], [])), undefined)
+    const hub = layoutModule.layoutGraph(
+        ['a', 'b', 'c', 'd'].map((id) => node(id)),
+        [edge('a', 'b'), edge('c', 'b'), edge('d', 'b')],
+    )
+    assert.equal(model.busiestNode(hub).node.id, 'b')
+    const tied = layoutModule.layoutGraph(NODES, EDGES)
+    assert.equal(model.busiestNode(tied).node.id, 'k8s/c/ns/service/web')
+    const isolated = layoutModule.layoutGraph(NODES, [])
+    assert.equal(model.busiestNode(isolated).node.id, isolated.nodes[0].node.id)
 })

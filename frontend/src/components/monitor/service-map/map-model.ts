@@ -311,6 +311,26 @@ export function truncateLabel(text: string, maxLength: number): string {
     return text.length <= maxLength ? text : `${text.slice(0, Math.max(1, maxLength - 1))}${ELLIPSIS}`
 }
 
+/**
+ * The node with the most edges, which is where a graph too large to be seen at once is best started from. Ties go to
+ * the node that comes first in the layout, so the start is the same on every read.
+ * @param layout The layout.
+ */
+export function busiestNode(layout: GraphLayout): PlacedNode | undefined {
+    const degree = new Map<string, number>()
+    for (const { edge } of layout.edges) {
+        degree.set(edge.from, (degree.get(edge.from) ?? 0) + 1)
+        degree.set(edge.to, (degree.get(edge.to) ?? 0) + 1)
+    }
+    let busiest: PlacedNode | undefined
+    for (const placed of layout.nodes) {
+        if (busiest === undefined || (degree.get(placed.node.id) ?? 0) > (degree.get(busiest.node.id) ?? 0)) {
+            busiest = placed
+        }
+    }
+    return busiest
+}
+
 /** The nodes a search found, best first, and how many matched in all. */
 export interface NodeMatches {
     readonly matches: readonly PlacedNode[]

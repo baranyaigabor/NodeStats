@@ -6,6 +6,7 @@ import { fmt } from '../data'
 import { NODE_HEIGHT, NODE_WIDTH, type GraphLayout, type PlacedEdge, type PlacedNode } from './graph-layout'
 import {
     EMPTY_OVERLAY,
+    busiestNode,
     describeEdge,
     emphasisOf,
     nodeSubtitle,
@@ -28,6 +29,7 @@ import {
     panBy,
     revealViewport,
     zoomAt,
+    type LayoutRect,
     type ViewPoint,
     type ViewSize,
     type Viewport,
@@ -49,6 +51,11 @@ function trafficText(parts: readonly TrafficPart[]): string {
     return parts
         .map((part) => (part.unit === 'bytes' ? fmt(part.value, 'B') : `${part.value} ${UNIT_TEXT[part.unit]}`))
         .join(' · ')
+}
+
+function startingPoint(layout: GraphLayout): LayoutRect | undefined {
+    const placed = busiestNode(layout)
+    return placed === undefined ? undefined : { x: placed.x, y: placed.y, width: NODE_WIDTH, height: NODE_HEIGHT }
 }
 
 function clientToView(svg: SVGSVGElement, clientX: number, clientY: number): ViewPoint {
@@ -193,7 +200,7 @@ export default function ServiceMapGraph({
     lastKnown: boolean
 }) {
     const content = useMemo(() => ({ width: layout.width, height: layout.height }), [layout.width, layout.height])
-    const [viewport, setViewport] = useState<Viewport>(() => initialViewport(content, VIEW))
+    const [viewport, setViewport] = useState<Viewport>(() => initialViewport(content, VIEW, startingPoint(layout)))
     const [focusId, setFocusId] = useState<string | undefined>(() => selectedId ?? firstNodeId(layout))
     const [seenSelectedId, setSeenSelectedId] = useState(selectedId)
     const svgRef = useRef<SVGSVGElement>(null)
