@@ -4,6 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { LogStreamQuerySchema } from '@fullstack-starter/shared'
 import { capabilityReport } from '../support/control-client.mjs'
 import { LOGS_TARGET, refusal, until } from './control-harness.mjs'
+import { checkLogHttp } from './control-log-http-checks.mjs'
 
 const OTHER_TARGET = 'workload.docker.ffffffffffff'
 
@@ -614,4 +615,5 @@ export async function checkLogStreams(h) {
     await checkAdmission(h)
     await checkLimitsAndResume(h)
     await checkIsolation(h)
+    await checkLogHttp(h)
 }
