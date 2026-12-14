@@ -1,4 +1,11 @@
-import type { AlertState, MemoryGrowthAlertData, MemoryGrowthConfig, MemorySubject } from '@fullstack-starter/shared'
+import {
+    formatMemoryBytes,
+    formatMemoryWindow,
+    type AlertState,
+    type MemoryGrowthAlertData,
+    type MemoryGrowthConfig,
+    type MemorySubject,
+} from '@fullstack-starter/shared'
 import type { AlertObservation } from '../alerts/state-machine.js'
 import type { FitParameters, GrowthFit, InsufficientReason, MemoryAssessment } from './memory-fit.js'
 import type { MemoryHistoryPolicy } from './memory-history-policy.js'
@@ -6,8 +13,6 @@ import type { MemoryHistoryPolicy } from './memory-history-policy.js'
 const MS_PER_HOUR = 3_600_000
 const MS_PER_MINUTE = 60_000
 const MS_PER_SECOND = 1000
-const BYTE_UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB'] as const
-const BYTES_PER_UNIT = 1024
 const PERCENT = 100
 
 /** Share of the growth threshold that keeps a firing incident open, so a rate near the limit does not flap. */
@@ -28,21 +33,6 @@ const insufficientDetails: Record<InsufficientReason, string> = {
     gap: 'The memory history has a gap that is too long to fit.',
     samples: 'Not enough samples in the window yet.',
     coverage: 'The window is not covered by enough samples yet.',
-}
-
-/**
- * Formats a byte count with binary units.
- * @param bytes Non-negative number of bytes, or a signed rate.
- */
-export function formatBytes(bytes: number): string {
-    const sign = bytes < 0 ? '-' : ''
-    let value = Math.abs(bytes)
-    let unit = 0
-    while (value >= BYTES_PER_UNIT && unit < BYTE_UNITS.length - 1) {
-        value /= BYTES_PER_UNIT
-        unit++
-    }
-    return sign + (unit === 0 ? String(Math.round(value)) : value.toFixed(1)) + ' ' + BYTE_UNITS[unit]
 }
 
 /**
@@ -73,9 +63,8 @@ export function fitParameters(
  * @param fit Fit to describe.
  */
 export function describeFit(name: string, fit: GrowthFit): string {
-    const hours = Math.round(fit.windowMs / MS_PER_HOUR)
     return (
-        `${name} memory grows ${formatBytes(fit.growthBytesPerHour)}/h over ${hours} h ` +
+        `${name} memory grows ${formatMemoryBytes(fit.growthBytesPerHour)}/h over ${formatMemoryWindow(fit.windowMs / MS_PER_SECOND)} ` +
         `(R² ${fit.rSquared.toFixed(2)}, ${fit.samples} samples, ${Math.round(fit.coverage * PERCENT)}% coverage).`
     )
 }
@@ -136,7 +125,7 @@ export function observeMemoryGrowth(
                 kind: holding ? 'hold' : 'healthy',
                 at: now,
                 value: assessment.fit.growthBytesPerHour,
-                detail: `${subject.name} memory is not growing (${formatBytes(assessment.fit.growthBytesPerHour)}/h).`,
+                detail: `${subject.name} memory is not growing (${formatMemoryBytes(assessment.fit.growthBytesPerHour)}/h).`,
                 data: alertData(subject, assessment.fit),
             }
         }

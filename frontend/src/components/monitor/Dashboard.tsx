@@ -51,6 +51,7 @@ import type { MetricEventGap } from './event-presentation'
 const StorageView = dynamic(() => import('./StorageView'))
 import { useAlertInbox } from '@/components/desktop/alert-inbox'
 import { useStorageViewPalette, useWorkspacePalette } from '@/components/palette/palette-hooks'
+import { useMemoryGrowthPalette } from './anomaly/useMemoryGrowthPalette'
 import { operationEvent, sampleEvents, workspaceHostEventHistory, type HostEventHistory } from './host-events'
 import { timeRangeBounds } from './timeRange'
 import { useWorkspaceVisibility } from './useWorkspaceVisibility'
@@ -1265,6 +1266,11 @@ export default function Dashboard() {
             },
             connectNode: () => edit({ kind: 'pair' }),
         },
+    })
+    useMemoryGrowthPalette({
+        account: user ?? null,
+        nodes: remoteNodes,
+        navigation: { openNode: (id) => select(id), openWorkload: (id, item) => select(id, item) },
     })
     if (!user && !isDesktop)
         return (

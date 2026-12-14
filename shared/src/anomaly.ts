@@ -2,8 +2,12 @@ import { z } from 'zod'
 import { MEMORY_GROWTH_ALERT_RULE_PREFIX, alertNoDataBehaviorSchema } from './alerts.js'
 import { MonitorTaskProcessSchema } from './monitor-tasks.js'
 
-const BYTES_PER_MEBIBYTE = 1024 ** 2
-const BYTES_PER_GIBIBYTE = 1024 ** 3
+const BYTES_PER_UNIT = 1024
+const BYTES_PER_MEBIBYTE = BYTES_PER_UNIT ** 2
+const BYTES_PER_GIBIBYTE = BYTES_PER_UNIT ** 3
+const BYTE_UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB'] as const
+const SECONDS_PER_MINUTE = 60
+const SECONDS_PER_HOUR = 3600
 const timestamp = z.iso.datetime({ offset: true })
 
 /** Bounds an account may choose for the memory growth rule. */
@@ -156,3 +160,28 @@ export const memoryGrowthAlertDataSchema = z.object({
     coverage: z.number().min(0).max(1),
 })
 export type MemoryGrowthAlertData = z.infer<typeof memoryGrowthAlertDataSchema>
+
+/**
+ * Formats a byte count or a signed byte rate with binary units, for example `120.0 MiB`.
+ * @param bytes Number of bytes, negative for a shrinking series.
+ */
+export function formatMemoryBytes(bytes: number): string {
+    const sign = bytes < 0 ? '-' : ''
+    let value = Math.abs(bytes)
+    let unit = 0
+    while (value >= BYTES_PER_UNIT && unit < BYTE_UNITS.length - 1) {
+        value /= BYTES_PER_UNIT
+        unit++
+    }
+    return sign + (unit === 0 ? String(Math.round(value)) : value.toFixed(1)) + ' ' + BYTE_UNITS[unit]
+}
+
+/**
+ * Formats the length of a regression window in whole hours, or in minutes when it is shorter than an hour.
+ * @param seconds Window length in seconds.
+ */
+export function formatMemoryWindow(seconds: number): string {
+    return seconds >= SECONDS_PER_HOUR
+        ? Math.round(seconds / SECONDS_PER_HOUR) + ' h'
+        : Math.max(1, Math.round(seconds / SECONDS_PER_MINUTE)) + ' min'
+}
