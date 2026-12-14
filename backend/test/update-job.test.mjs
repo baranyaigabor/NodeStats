@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
-import { UPDATE_FAILURE_CODES, UpdateJobStatusSchema } from '@fullstack-starter/shared'
+import {
+    ControlCommandSubmitSchema,
+    RESERVED_COMMAND_KINDS,
+    SUPPORTED_COMMAND_KINDS,
+    ServerMessageSchema,
+    UPDATE_FAILURE_CODES,
+    UpdateJobStatusSchema,
+    capabilityForCommand,
+} from '@fullstack-starter/shared'
 import { toUpdateJobStatus } from '../dist/monitor/update-job/update-job-status.js'
 
 const NOW = new Date('2026-03-01T12:00:00.000Z')
@@ -111,4 +119,39 @@ test('the failure codes of the agent and the shared list never drift apart', asy
     const source = await readFile(new URL('../../client/src/update/job.rs', import.meta.url), 'utf8')
     const codes = source.match(/=> "update[A-Za-z]+"/g).map((match) => match.slice(4, -1))
     assert.deepEqual([...codes].sort(), [...UPDATE_FAILURE_CODES].sort())
+})
+
+test('the selfUpdate command is enabled, needs the updater capability and can never carry a URL', () => {
+    assert.ok(SUPPORTED_COMMAND_KINDS.includes('selfUpdate'))
+    assert.ok(!RESERVED_COMMAND_KINDS.includes('selfUpdate'))
+    const submit = (args) => ControlCommandSubmitSchema.safeParse({ kind: 'selfUpdate', args })
+    assert.equal(submit({}).success, true)
+    assert.equal(submit({ channel: 'beta', version: '1.2.3' }).success, true)
+    for (const hostile of [
+        { url: 'https://example.test/agent' },
+        { channel: 'https://example.test' },
+        { channel: '../beta' },
+        { version: '1.2' },
+        { version: '1.2.3-rc1' },
+        { source: 'file:///tmp/agent' },
+    ]) {
+        assert.equal(submit(hostile).success, false, JSON.stringify(hostile))
+    }
+    assert.equal(capabilityForCommand({ kind: 'selfUpdate', args: {} }), 'updater')
+})
+
+test('the command message of an update validates like every other kind', () => {
+    const message = {
+        v: 1,
+        type: 'command',
+        id: '3f6c1d2e-0a4b-4c1e-8f60-2f7f6a1b9c01',
+        kind: 'selfUpdate',
+        args: { channel: 'stable' },
+        issuedAt: '2026-03-01T12:00:00.000Z',
+        expiresAt: '2026-03-01T12:00:20.000Z',
+        timeoutMs: 900_000,
+        attempt: 1,
+    }
+    assert.equal(ServerMessageSchema.safeParse(message).success, true)
+    assert.equal(ServerMessageSchema.safeParse({ ...message, args: { url: 'https://example.test' } }).success, false)
 })

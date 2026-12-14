@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { AgentCapabilitiesSchema, NodeCapabilityStatusSchema, type ControlCapability } from './monitor-capabilities.js'
+import { SelfUpdateArgsSchema } from './monitor-enrollment.js'
 import { MonitorTaskTargetSchema } from './monitor-tasks.js'
 import { WorkloadTargetSchema } from './monitor-workload-actions.js'
 
@@ -61,10 +62,10 @@ const envelope = <Type extends string>(type: Type) => ({
 })
 
 /** Command kinds the server can dispatch today. There is no general remote shell or exec kind. */
-export const SUPPORTED_COMMAND_KINDS = ['processForceQuit', 'workloadAction', 'workloadLogs'] as const
+export const SUPPORTED_COMMAND_KINDS = ['processForceQuit', 'workloadAction', 'workloadLogs', 'selfUpdate'] as const
 
 /** Command kinds reserved in the schema that stay rejected until their own work packages enable them. */
-export const RESERVED_COMMAND_KINDS = ['runBenchmark', 'selfUpdate', 'cleanup'] as const
+export const RESERVED_COMMAND_KINDS = ['runBenchmark', 'cleanup'] as const
 
 export const ControlCommandKindSchema = z.enum([...SUPPORTED_COMMAND_KINDS, ...RESERVED_COMMAND_KINDS])
 export type ControlCommandKind = z.infer<typeof ControlCommandKindSchema>
@@ -86,6 +87,7 @@ export const ControlCommandRequestSchema = z.discriminatedUnion('kind', [
     commandRequest('processForceQuit', ProcessForceQuitArgsSchema),
     commandRequest('workloadAction', WorkloadActionArgsSchema),
     commandRequest('workloadLogs', WorkloadLogsArgsSchema),
+    commandRequest('selfUpdate', SelfUpdateArgsSchema),
 ])
 export type ControlCommandRequest = z.infer<typeof ControlCommandRequestSchema>
 
@@ -101,6 +103,7 @@ export const ControlCommandSubmitSchema = z.discriminatedUnion('kind', [
     commandRequest('processForceQuit', ProcessForceQuitArgsSchema).extend(idempotencyKey),
     commandRequest('workloadAction', WorkloadActionArgsSchema).extend(idempotencyKey),
     commandRequest('workloadLogs', WorkloadLogsArgsSchema).extend(idempotencyKey),
+    commandRequest('selfUpdate', SelfUpdateArgsSchema).extend(idempotencyKey),
     reservedRequest.extend(idempotencyKey),
 ])
 export type ControlCommandSubmit = z.infer<typeof ControlCommandSubmitSchema>
@@ -261,6 +264,7 @@ export const CommandMessageSchema = z.discriminatedUnion('kind', [
     z.object({ ...commandBase, kind: z.literal('processForceQuit'), args: ProcessForceQuitArgsSchema }),
     z.object({ ...commandBase, kind: z.literal('workloadAction'), args: WorkloadActionArgsSchema }),
     z.object({ ...commandBase, kind: z.literal('workloadLogs'), args: WorkloadLogsArgsSchema }),
+    z.object({ ...commandBase, kind: z.literal('selfUpdate'), args: SelfUpdateArgsSchema }),
 ])
 export type CommandMessage = z.infer<typeof CommandMessageSchema>
 
@@ -305,6 +309,8 @@ export function capabilityForCommand(command: ControlCommandRequest): ControlCap
             return command.args.target.startsWith('workload.kubernetes.') ? 'kubernetesControl' : 'dockerControl'
         case 'workloadLogs':
             return 'logRead'
+        case 'selfUpdate':
+            return 'updater'
         default: {
             const unreachable: never = command
             return unreachable

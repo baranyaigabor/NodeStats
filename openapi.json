@@ -4973,8 +4973,8 @@
                                                 "processForceQuit",
                                                 "workloadAction",
                                                 "workloadLogs",
-                                                "runBenchmark",
                                                 "selfUpdate",
+                                                "runBenchmark",
                                                 "cleanup"
                                             ]
                                         },
@@ -5288,10 +5288,33 @@
                                     {
                                         "type": "object",
                                         "properties": {
-                                            "kind": {
-                                                "type": "string",
-                                                "enum": ["runBenchmark", "selfUpdate", "cleanup"]
+                                            "kind": { "type": "string", "enum": ["selfUpdate"] },
+                                            "args": {
+                                                "type": "object",
+                                                "properties": {
+                                                    "channel": {
+                                                        "type": "string",
+                                                        "pattern": "^[a-z][a-z0-9-]{0,31}$"
+                                                    },
+                                                    "version": {
+                                                        "type": "string",
+                                                        "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"
+                                                    }
+                                                },
+                                                "additionalProperties": false
                                             },
+                                            "requestId": {
+                                                "type": "string",
+                                                "format": "uuid",
+                                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                            }
+                                        },
+                                        "required": ["kind", "args"]
+                                    },
+                                    {
+                                        "type": "object",
+                                        "properties": {
+                                            "kind": { "type": "string", "enum": ["runBenchmark", "cleanup"] },
                                             "args": { "type": "object", "additionalProperties": {} },
                                             "requestId": {
                                                 "type": "string",
@@ -5344,8 +5367,8 @@
                                                 "processForceQuit",
                                                 "workloadAction",
                                                 "workloadLogs",
-                                                "runBenchmark",
                                                 "selfUpdate",
+                                                "runBenchmark",
                                                 "cleanup"
                                             ]
                                         },

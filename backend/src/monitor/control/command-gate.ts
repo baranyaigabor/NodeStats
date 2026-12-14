@@ -1,4 +1,4 @@
-import { capabilityForCommand, type ControlCommandRequest } from '@fullstack-starter/shared'
+import { capabilityForCommand, type ControlCommandRequest, type SupportedCommandKind } from '@fullstack-starter/shared'
 import { eligibleWorkload } from '../workload-actions.js'
 import { capabilityRefusal, missingRefusal, offlineRefusal, targetRefusal } from './capability-errors.js'
 import {
@@ -11,6 +11,14 @@ import {
 
 const TASK_OFFLINE = 'Task Manager is offline or disabled'
 const WORKLOAD_OFFLINE = 'Workload controls are disabled or the host is offline'
+const UPDATE_OFFLINE = 'Updates need an agent that is connected over the control channel'
+
+const OFFLINE_MESSAGES: Record<SupportedCommandKind, string> = {
+    processForceQuit: TASK_OFFLINE,
+    workloadAction: WORKLOAD_OFFLINE,
+    workloadLogs: WORKLOAD_OFFLINE,
+    selfUpdate: UPDATE_OFFLINE,
+}
 
 /** Message for a node that cannot take this kind of command at all, matching the original endpoints. */
 export function unsupportedNodeMessage(request: Pick<ControlCommandRequest, 'kind'>): string {
@@ -35,6 +43,9 @@ function labelOf(row: NodeControlRow, state: NodeControlState, request: ControlC
             }
             return ''
         }
+        case 'selfUpdate':
+            if (!state.connected) throw offlineRefusal(UPDATE_OFFLINE)
+            return request.args.version ?? request.args.channel ?? ''
         default: {
             const unreachable: never = request
             return unreachable
@@ -47,13 +58,15 @@ function labelOf(row: NodeControlRow, state: NodeControlState, request: ControlC
  * unsupported node, capability gate, unreachable node, then the target itself. Returns the display label.
  */
 export function admitCommand(row: NodeControlRow | undefined, request: ControlCommandRequest, now: number): string {
-    if (!row || !tasksSupported(row)) throw missingRefusal(unsupportedNodeMessage(request))
+    if (!row || (request.kind !== 'selfUpdate' && !tasksSupported(row))) {
+        throw missingRefusal(unsupportedNodeMessage(request))
+    }
     const state = buildNodeControlState(row, now)
     const status = nodeCapabilityStatus(state, now)
     const capability = capabilityForCommand(request)
     if (!status.effective[capability]) throw capabilityRefusal(status.reasons[capability] ?? 'unknown', capability)
     if (!state.connected && !state.lastSeenFresh) {
-        throw offlineRefusal(request.kind === 'processForceQuit' ? TASK_OFFLINE : WORKLOAD_OFFLINE)
+        throw offlineRefusal(OFFLINE_MESSAGES[request.kind])
     }
     return labelOf(row, state, request)
 }

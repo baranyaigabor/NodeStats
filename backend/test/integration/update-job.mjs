@@ -7,6 +7,8 @@ import { runMigrations } from '../../dist/database/migrations.js'
 import { MonitorService } from '../../dist/monitor/monitor.service.js'
 import { NodeQuota } from '../../dist/monitor/node-quota.js'
 import { UpdateJobService } from '../../dist/monitor/update-job/update-job.service.js'
+import { capabilityReport } from '../support/control-client.mjs'
+import { ControlHarness, refusal, until } from './control-harness.mjs'
 
 const adminUrl = new URL(process.env.TEST_DATABASE_URL || 'invalid:')
 assert.ok(adminUrl.pathname.endsWith('_test'), 'TEST_DATABASE_URL must select a disposable database ending in _test')
@@ -60,6 +62,93 @@ async function rejection(work) {
 async function pass(name, work) {
     await work()
     console.log('PASS ' + name)
+}
+
+const UPDATER_ALLOWED = { policy: { updater: true } }
+
+async function checkUpdateFlow(h, updates) {
+    const node = await h.pair('alice')
+    const closed = await h.connect(node)
+    const denied = await refusal(h.stack.commands.submit('alice', node.nodeId, { kind: 'selfUpdate', args: {} }))
+    assert.deepEqual([denied.status, denied.code], [403, 'CAPABILITY_MISSING'])
+    await closed.close()
+
+    const agent = await h.connect(node, { capabilities: capabilityReport(UPDATER_ALLOWED) })
+    const started = await h.stack.commands.submit('alice', node.nodeId, {
+        kind: 'selfUpdate',
+        args: { channel: 'beta' },
+        requestId: randomUUID(),
+    })
+    const command = await agent.nextOfType('command')
+    assert.deepEqual(
+        [command.id, command.kind, command.args, command.timeoutMs],
+        [started.id, 'selfUpdate', { channel: 'beta' }, 900_000],
+    )
+    assert.equal((await h.row(command.id)).label, 'beta')
+    agent.ack(command.id, 'accepted')
+    agent.ack(command.id, 'running')
+    await h.untilState(command.id, 'running')
+    assert.equal((await updates.latest('alice', node.nodeId)).job.outcome, 'pending')
+    const second = await refusal(h.stack.commands.submit('alice', node.nodeId, { kind: 'selfUpdate', args: {} }))
+    assert.deepEqual([second.status, second.code], [409, 'COMMAND_IN_PROGRESS'])
+    return { node, agent, command }
+}
+
+async function checkRestartKeepsTheJob(h, updates, { node, agent, command }) {
+    await agent.close()
+    await until(async () => (await h.stack.commands.nodeStatus('alice', node.nodeId)).connected === false)
+    const resumed = await h.connect(node, {
+        capabilities: capabilityReport(UPDATER_ALLOWED),
+        resume: { inflight: [command.id] },
+    })
+    assert.equal((await h.row(command.id)).state, 'running')
+    resumed.result(command.id, 'failed', {
+        error: { code: 'updateRolledBack', message: 'The new build did not start' },
+    })
+    assert.equal((await resumed.nextOfType('stored')).state, 'failed')
+    const { job } = await updates.latest('alice', node.nodeId)
+    assert.deepEqual([job.commandId, job.outcome, job.code], [command.id, 'rolledBack', 'updateRolledBack'])
+    assert.equal(job.reason, 'The new build did not start')
+    return resumed
+}
+
+async function checkOtherOutcomes(h, updates, node, agent) {
+    const outcomeOf = async (status, error) => {
+        await h.stack.commands.submit('alice', node.nodeId, { kind: 'selfUpdate', args: { version: '9.9.9' } })
+        const command = await agent.nextOfType('command')
+        assert.equal(command.args.version, '9.9.9')
+        agent.ack(command.id, 'accepted')
+        agent.result(command.id, status, error ? { error } : {})
+        await agent.nextOfType('stored')
+        return (await updates.latest('alice', node.nodeId)).job
+    }
+    assert.equal((await outcomeOf('succeeded')).outcome, 'succeeded')
+    const unsupported = await outcomeOf('unavailable', { code: 'updateUnsupported', message: 'Redeploy the image' })
+    assert.deepEqual([unsupported.outcome, unsupported.reason], ['unsupported', 'Redeploy the image'])
+    const hashed = await outcomeOf('failed', { code: 'updateHashMismatch', message: 'Update hash did not match' })
+    assert.deepEqual([hashed.outcome, hashed.code], ['failed', 'updateHashMismatch'])
+}
+
+async function checkLostAgent(h, updates) {
+    const node = await h.pair('alice')
+    const agent = await h.connect(node, { capabilities: capabilityReport(UPDATER_ALLOWED) })
+    await h.stack.commands.submit('alice', node.nodeId, { kind: 'selfUpdate', args: {} })
+    const command = await agent.nextOfType('command')
+    agent.ack(command.id, 'running')
+    await h.untilState(command.id, 'running')
+    await agent.close()
+    await until(async () => (await h.stack.commands.nodeStatus('alice', node.nodeId)).connected === false)
+    await h.connect(node, { capabilities: capabilityReport(UPDATER_ALLOWED) })
+    await h.untilState(command.id, 'failed')
+    const { job } = await updates.latest('alice', node.nodeId)
+    assert.deepEqual([job.outcome, job.code], ['failed', 'agentRestarted'])
+}
+
+async function checkOfflineRefusal(h) {
+    const node = await h.pair('alice')
+    await h.ingest(node, { capabilities: capabilityReport(UPDATER_ALLOWED) })
+    const refused = await refusal(h.stack.commands.submit('alice', node.nodeId, { kind: 'selfUpdate', args: {} }))
+    assert.deepEqual([refused.status, refused.code], [409, 'AGENT_OFFLINE'])
 }
 
 try {
@@ -117,6 +206,33 @@ try {
         await insertCommand('alice', bobNode, { state: 'succeeded' })
         assert.deepEqual(await updates.latest('bob', bobNode), { job: null })
     })
+
+    const harness = new ControlHarness({ pool, user: 'alice', otherUser: 'bob' })
+    await harness.start()
+    try {
+        let started
+        let resumed
+        await pass(
+            'an update needs the updater capability, runs over the socket and refuses a second one',
+            async () => {
+                started = await checkUpdateFlow(harness, updates)
+            },
+        )
+        await pass('a restarted agent that still holds the command reports its rollback', async () => {
+            resumed = await checkRestartKeepsTheJob(harness, updates, started)
+        })
+        await pass('success, unsupported and failure outcomes are mapped', () =>
+            checkOtherOutcomes(harness, updates, started.node, resumed),
+        )
+        await pass('an agent that restarts without the command fails it as restarted', () =>
+            checkLostAgent(harness, updates),
+        )
+        await pass('an agent that is not connected over the socket cannot be updated', () =>
+            checkOfflineRefusal(harness),
+        )
+    } finally {
+        await harness.shutdown()
+    }
 } finally {
     await pool.end().catch(() => undefined)
     await admin.query(`DROP DATABASE IF EXISTS ${databaseName} WITH (FORCE)`)
