@@ -83,9 +83,14 @@ function createSessionVerifier({ apiUrl, readToken, fetch, now = Date.now, timeo
  * account was ever verified, the session ends the same way as a refusal. A failed check is remembered for `retryMs`
  * so a flood of requests cannot hammer an unreachable backend.
  *
+ * `onSignedOut` receives the id of the account whose session just ended, `undefined` when no account was ever verified.
+ * `onVerified` receives the id of the account each time a check of the server confirms the session, never while the
+ * server cannot answer.
+ *
  * @param {{
  *   verify: () => Promise<{ id: string, expiresAt: number }>,
- *   onSignedOut: () => void,
+ *   onSignedOut: (accountId: string | undefined) => void,
+ *   onVerified?: (accountId: string) => void,
  *   recheckMs?: number,
  *   retryMs?: number,
  *   graceMs?: number,
@@ -103,6 +108,7 @@ function createSessionVerifier({ apiUrl, readToken, fetch, now = Date.now, timeo
 function createAccountSession({
     verify,
     onSignedOut,
+    onVerified,
     recheckMs = defaultRecheckMs,
     retryMs = defaultRetryMs,
     graceMs = defaultGraceMs,
@@ -149,8 +155,9 @@ function createAccountSession({
     }
 
     function signOut() {
+        const ended = known?.id
         reset()
-        onSignedOut()
+        onSignedOut(ended)
         failedAt = now()
     }
 
@@ -158,19 +165,24 @@ function createAccountSession({
         if (failedAt !== undefined && now() - failedAt < retryMs) throw new Error(signInMessage)
         if (validation && validation.until <= now()) validation = undefined
         const check = (validation ??= startCheck())
+        let id
         try {
-            const id = await check.result
+            id = await check.result
             if (validation !== check) throw new Error(signInMessage)
             cancel(timer)
             timer = schedule(() => {
                 validation = undefined
                 void requireAccount().catch(() => undefined)
             }, check.until - now())
-            return id
         } catch {
             if (validation === check) signOut()
             throw new Error(signInMessage)
         }
+        if (status === 'verified' && !check.announced) {
+            check.announced = true
+            onVerified?.(id)
+        }
+        return id
     }
 
     function invalidate() {

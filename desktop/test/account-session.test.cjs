@@ -66,15 +66,19 @@ function createSession(overrides = {}) {
     const clock = fakeClock()
     const backend = scriptedBackend(clock)
     const signedOut = []
+    const endedAccounts = []
     const session = createAccountSession({
         verify: backend.verify,
-        onSignedOut: () => signedOut.push(clock.now()),
+        onSignedOut: (account) => {
+            signedOut.push(clock.now())
+            endedAccounts.push(account)
+        },
         now: clock.now,
         schedule: clock.schedule,
         cancel: clock.cancel,
         ...overrides,
     })
-    return { clock, backend, signedOut, session }
+    return { clock, backend, signedOut, endedAccounts, session }
 }
 
 test('a verified account is reused until the recheck interval and checked again afterwards', async () => {
@@ -309,4 +313,44 @@ test('only server errors, timeouts and rate limits count as transient statuses',
     const final = [200, 301, 400, 401, 403, 404, 410, 422, 499]
     for (const status of transient) assert.equal(isTransientStatus(status), true, String(status))
     for (const status of final) assert.equal(isTransientStatus(status), false, String(status))
+})
+
+test('the sign-out reports the account whose session ended and nothing when none was verified', async () => {
+    const { clock, backend, endedAccounts, session } = createSession()
+    await session.require()
+    backend.refuse()
+    await clock.advance(minute)
+    assert.deepEqual(endedAccounts, ['alice'])
+    const fresh = createSession()
+    fresh.backend.refuse()
+    await assert.rejects(fresh.session.require(), { message: signInMessage })
+    assert.deepEqual(fresh.endedAccounts, [undefined])
+})
+
+test('the verified callback fires once per confirmation by the server and never during an outage', async () => {
+    const verified = []
+    const { clock, backend, session } = createSession({ onVerified: (account) => verified.push(account) })
+    await Promise.all([session.require(), session.require(), session.require()])
+    await session.require()
+    assert.deepEqual(verified, ['alice'])
+    backend.unreachable()
+    await clock.advance(minute)
+    assert.equal(session.status(), 'stale')
+    await session.require()
+    await clock.advance(30_000)
+    assert.deepEqual(verified, ['alice'])
+    backend.accept()
+    await clock.advance(10_000)
+    assert.deepEqual(verified, ['alice', 'alice'])
+})
+
+test('a failing verified callback surfaces its error without ending the session', async () => {
+    const { signedOut, session } = createSession({
+        onVerified: () => {
+            throw new Error('callback failed')
+        },
+    })
+    await assert.rejects(session.require(), { message: 'callback failed' })
+    assert.equal(signedOut.length, 0)
+    assert.equal(session.status(), 'verified')
 })
