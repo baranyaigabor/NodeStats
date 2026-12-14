@@ -122,11 +122,27 @@ The shared result status has no `rolledBack`, so a rollback travels as `failed` 
 maps the stored command back into the outcome an account sees:
 
 `GET /api/monitor/nodes/{id}/update` returns `{ job }` with `commandId`, `outcome` (`pending`, `succeeded`, `rolledBack`,
-`failed`, `unsupported`), the agent's `code` and `reason`, `requestedAt` and `finishedAt`, or `{ job: null }` when the node never
-updated. The agent's own error code wins over the code the server assigned to an `unavailable` result.
+`failed`, `unsupported`), the requested `channel` and `version` when the command named them, the agent's `code` and `reason`,
+`requestedAt` and `finishedAt`, or `{ job: null }` when the node never updated. The agent's own error code wins over the code
+the server assigned to an `unavailable` result.
 
 An update is started with the generic command endpoint, `POST /api/monitor/nodes/{id}/commands` with
 `{ "kind": "selfUpdate", "args": { "channel": "stable" } }`, which is idempotent per `requestId`.
+
+### Update agent in the dashboard
+
+The node settings (`Manage node`) of a remote node carry an **Agent update** section below the form.
+
+- It is rendered only when the node reports a current or stale capability view whose `updater` capability is usable. Nodes
+  without a capability report, agents with the capability off, the desktop app and container agents never show it.
+- A read-only host, a stale report or an agent that is not connected over the control channel shows the action disabled with the
+  reason.
+- It shows the installed agent version and two optional fields, the channel (`stable`, `beta`, ...) and an exact version
+  (`1.2.3`). Both are validated like the command arguments, and there is no field for an address.
+- **Update agent** asks for a confirmation that explains the restart and the automatic rollback, then sends `selfUpdate`.
+- While the job is pending the section reads `GET .../control` and `GET .../update` every three seconds. The final status is
+  one of `Updated`, `Rolled back` (with the reason the agent gave), `Update failed` (with the failure reason) and
+  `Not supported on this host`, together with what was requested and when.
 
 ### Not covered by the update job
 
