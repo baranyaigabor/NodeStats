@@ -107,6 +107,7 @@ export class AgentSession {
                         status: message.status,
                         error: message.error,
                         logs: message.output?.logs,
+                        output: message.output,
                     }),
                 )
             case 'error':

@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { CancelBenchmarkArgsSchema, RunBenchmarkArgsSchema } from './monitor-benchmark.js'
+import { CleanupArgsSchema } from './monitor-cleanup.js'
 import { AgentCapabilitiesSchema, NodeCapabilityStatusSchema, type ControlCapability } from './monitor-capabilities.js'
 import {
     CONTROL_MAX_FEATURES,
@@ -69,10 +71,24 @@ const envelope = <Type extends string>(type: Type) => ({
 })
 
 /** Command kinds the server can dispatch today. There is no general remote shell or exec kind. */
-export const SUPPORTED_COMMAND_KINDS = ['processForceQuit', 'workloadAction', 'workloadLogs', 'selfUpdate'] as const
+export const SUPPORTED_COMMAND_KINDS = [
+    'processForceQuit',
+    'workloadAction',
+    'workloadLogs',
+    'selfUpdate',
+    'runBenchmark',
+    'cancelBenchmark',
+    'cleanup',
+] as const
 
-/** Command kinds reserved in the schema that stay rejected until their own work packages enable them. */
-export const RESERVED_COMMAND_KINDS = ['runBenchmark', 'cleanup'] as const
+/**
+ * Supported kinds that only their own domain endpoint queues, because the domain applies limits and keeps
+ * records the generic command endpoint knows nothing about.
+ */
+export const DEDICATED_COMMAND_KINDS = ['runBenchmark', 'cancelBenchmark', 'cleanup'] as const
+
+/** Command kinds reserved in the schema that stay rejected until their own work packages enable them. None is reserved now. */
+export const RESERVED_COMMAND_KINDS = [] as const
 
 export const ControlCommandKindSchema = z.enum([...SUPPORTED_COMMAND_KINDS, ...RESERVED_COMMAND_KINDS])
 export type ControlCommandKind = z.infer<typeof ControlCommandKindSchema>
@@ -95,11 +111,14 @@ export const ControlCommandRequestSchema = z.discriminatedUnion('kind', [
     commandRequest('workloadAction', WorkloadActionArgsSchema),
     commandRequest('workloadLogs', WorkloadLogsArgsSchema),
     commandRequest('selfUpdate', SelfUpdateArgsSchema),
+    commandRequest('runBenchmark', RunBenchmarkArgsSchema),
+    commandRequest('cancelBenchmark', CancelBenchmarkArgsSchema),
+    commandRequest('cleanup', CleanupArgsSchema),
 ])
 export type ControlCommandRequest = z.infer<typeof ControlCommandRequestSchema>
 
 const reservedRequest = z.object({
-    kind: z.enum(RESERVED_COMMAND_KINDS),
+    kind: z.enum([...DEDICATED_COMMAND_KINDS, ...RESERVED_COMMAND_KINDS]),
     args: z.record(z.string(), z.unknown()),
 })
 
@@ -136,7 +155,11 @@ export const ControlResultStatusSchema = z.enum(['succeeded', 'failed', 'unavail
 export type ControlResultStatus = z.infer<typeof ControlResultStatusSchema>
 
 const failure = z.object({ code: z.string().min(1).max(64), message: z.string().max(512) })
-const resultOutput = z.object({ logs: z.string().max(CONTROL_LOG_MAX_CHARS).optional() })
+const resultOutput = z.object({
+    logs: z.string().max(CONTROL_LOG_MAX_CHARS).optional(),
+    benchmark: z.unknown().optional(),
+    cleanup: z.unknown().optional(),
+})
 
 const resume = z.object({
     inflight: z.array(commandId).max(CONTROL_RESUME_MAX_INFLIGHT).default([]),
@@ -283,6 +306,9 @@ export const CommandMessageSchema = z.discriminatedUnion('kind', [
     z.object({ ...commandBase, kind: z.literal('workloadAction'), args: WorkloadActionArgsSchema }),
     z.object({ ...commandBase, kind: z.literal('workloadLogs'), args: WorkloadLogsArgsSchema }),
     z.object({ ...commandBase, kind: z.literal('selfUpdate'), args: SelfUpdateArgsSchema }),
+    z.object({ ...commandBase, kind: z.literal('runBenchmark'), args: RunBenchmarkArgsSchema }),
+    z.object({ ...commandBase, kind: z.literal('cancelBenchmark'), args: CancelBenchmarkArgsSchema }),
+    z.object({ ...commandBase, kind: z.literal('cleanup'), args: CleanupArgsSchema }),
 ])
 export type CommandMessage = z.infer<typeof CommandMessageSchema>
 
@@ -339,6 +365,11 @@ export function capabilityForCommand(command: ControlCommandRequest): ControlCap
             return 'logRead'
         case 'selfUpdate':
             return 'updater'
+        case 'runBenchmark':
+        case 'cancelBenchmark':
+            return 'benchmark'
+        case 'cleanup':
+            return 'cleanup'
         default: {
             const unreachable: never = command
             return unreachable

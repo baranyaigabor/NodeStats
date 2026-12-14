@@ -5,13 +5,13 @@ import { CommandStore } from './command-store.js'
 import type { CommandRecord } from './command-types.js'
 import { commandMessage } from './control-codec.js'
 import {
-    COMMAND_EXECUTION_TIMEOUT_MS,
     COMMAND_PURGE_BATCH,
     COMMAND_RETENTION_MS,
     DISPATCH_SWEEP_INTERVAL_MS,
     MAX_ACTIVE_COMMANDS_PER_NODE,
     PURGE_INTERVAL_MS,
     SWEEP_BATCH,
+    executionTimeoutMs,
 } from './control.constants.js'
 import { ConnectionRegistry } from './connection-registry.js'
 import { deliveryDenial } from './delivery-policy.js'
@@ -102,7 +102,7 @@ export class CommandDispatcher implements OnModuleInit, OnModuleDestroy {
                         type: 'deliver',
                         at: now,
                         channel: 'ws',
-                        timeoutMs: COMMAND_EXECUTION_TIMEOUT_MS[command.kind],
+                        timeoutMs: executionTimeoutMs(command),
                     } as const
                     const outcome = await this.store.apply(client, nodeId, command.id, event)
                     if (outcome.outcome === 'applied') delivered.push(outcome.record)

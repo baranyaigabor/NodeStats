@@ -132,6 +132,12 @@ The newest `reportedAt` wins; older reports are ignored. Queued commands are re-
 `stored` confirmation. One exception: a command the server timed out (`failed` / `timeout`) accepts exactly one late result,
 which replaces the timeout.
 
+`output` may also carry `benchmark` (the report of a `runBenchmark` command) or `cleanup` (the outcome of a `cleanup`
+command); the agent of this repository sends neither and reports a cleanup as text in `output.logs` instead. The server does
+not interpret them here: the domain of the command kind validates and stores its part inside the
+transaction that stores the result, and a malformed part never loses the command result. The whole frame still has to fit
+65 536 bytes.
+
 ### `error`
 
 `{ "v": 1, "type": "error", "code": "...", "message": "...", "commandId": "<uuid, optional>" }`. With a `commandId` it is treated
@@ -209,10 +215,16 @@ stream it, or reading failed. The server does not answer.
 | `workloadAction`   | `{ target, operation: "start" \| "stop" \| "restart" }` | `dockerControl` or `kubernetesControl` (by the target) | 60 000      |
 | `workloadLogs`     | `{ target, maxChars? }` (at most 12 000 characters)     | `logRead`                                              | 30 000      |
 | `selfUpdate`       | `{ channel?, version? }`, never a URL                   | `updater`                                              | 900 000     |
+| `runBenchmark`     | `{ runId, cases?, threads?, … }`, flat                  | `benchmark`                                            | 180 000     |
+| `cancelBenchmark`  | `{ runId }`                                             | `benchmark`                                            | 15 000      |
+| `cleanup`          | `{ dryRun, items[] }`                                   | `cleanup`                                              | 300 000     |
 
-`runBenchmark` and `cleanup` are reserved in the schema and rejected by the server until their own work packages enable
-them. `selfUpdate` needs a connected agent (it is never offered over the HTTP fallback) and is described in
-`docs/spec/enrollment.md`. There is **no exec, shell or arbitrary command kind**, and `policy.remoteExec` must stay `false`.
+`runBenchmark` and `cancelBenchmark` are queued only by the benchmark endpoints (`docs/spec/benchmark.md`) and `cleanup`
+only by the cleanup endpoints (`docs/spec/cleanup.md`), which apply their own limits; the generic command endpoint refuses
+them with `COMMAND_KIND_DEDICATED`. They are delivered over the control channel only: a node without a connected channel is
+refused with `AGENT_OFFLINE`, the HTTP exchange never carries them. `selfUpdate` needs a connected agent as well (it is never
+offered over the HTTP fallback) and is described in `docs/spec/enrollment.md`. There is **no exec, shell or arbitrary command
+kind**, and `policy.remoteExec` must stay `false`.
 
 The agent must:
 
@@ -452,16 +464,16 @@ contract and now use the same command table.
 
 Refusals carry a stable `code` next to the `message`:
 
-| Status | `code`                                                                           | Meaning                                                      |
-| ------ | -------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| 403    | `CAPABILITY_READ_ONLY`, `CAPABILITY_MISSING`, `ENGINE_DENIED`, `NOT_SUPPORTED`   | The host does not allow the action                           |
-| 409    | `CAPABILITY_UNKNOWN`, `CAPABILITY_STALE`, `ENGINE_UNAVAILABLE`, `ENGINE_UNKNOWN` | The state of the host is unknown or temporarily unusable     |
-| 409    | `AGENT_OFFLINE`, `TARGET_UNAVAILABLE`, `COMMAND_IN_PROGRESS`                     | Offline host, vanished target, another command of the family |
-| 422    | `COMMAND_KIND_RESERVED`                                                          | `runBenchmark` or `cleanup`                                  |
-| 429    | `RATE_LIMITED`                                                                   | More than 8 active commands on the node                      |
-| 409    | `LOG_STREAM_UNSUPPORTED`                                                         | The agent does not implement `logStream.v1`                  |
-| 429    | `LOG_STREAM_LIMIT`                                                               | Too many log streams or browsers (account, node or stream)   |
-| 410    | `LOG_STREAM_GONE`                                                                | The stream to resume ended long ago or never existed         |
+| Status | `code`                                                                           | Meaning                                                                |
+| ------ | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| 403    | `CAPABILITY_READ_ONLY`, `CAPABILITY_MISSING`, `ENGINE_DENIED`, `NOT_SUPPORTED`   | The host does not allow the action                                     |
+| 409    | `CAPABILITY_UNKNOWN`, `CAPABILITY_STALE`, `ENGINE_UNAVAILABLE`, `ENGINE_UNKNOWN` | The state of the host is unknown or temporarily unusable               |
+| 409    | `AGENT_OFFLINE`, `TARGET_UNAVAILABLE`, `COMMAND_IN_PROGRESS`                     | Offline host, vanished target, another command of the family           |
+| 422    | `COMMAND_KIND_DEDICATED`                                                         | `runBenchmark`, `cancelBenchmark` or `cleanup` on the generic endpoint |
+| 429    | `RATE_LIMITED`                                                                   | More than 8 active commands on the node                                |
+| 409    | `LOG_STREAM_UNSUPPORTED`                                                         | The agent does not implement `logStream.v1`                            |
+| 429    | `LOG_STREAM_LIMIT`                                                               | Too many log streams or browsers (account, node or stream)             |
+| 410    | `LOG_STREAM_GONE`                                                                | The stream to resume ended long ago or never existed                   |
 
 ## Limits and abuse protection
 

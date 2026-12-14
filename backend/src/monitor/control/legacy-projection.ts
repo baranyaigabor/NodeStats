@@ -62,14 +62,8 @@ export function legacyWorkloadJob(
     target: string,
     now: number,
 ): Omit<NonNullable<WorkloadActions['job']>, 'logs'> | null {
-    if (
-        !record ||
-        record.kind === 'processForceQuit' ||
-        record.kind === 'selfUpdate' ||
-        record.args.target !== target
-    ) {
-        return null
-    }
+    if (!record || (record.kind !== 'workloadAction' && record.kind !== 'workloadLogs')) return null
+    if (record.args.target !== target) return null
     const command = settleAt(record, new Date(now))
     return {
         id: command.id,
