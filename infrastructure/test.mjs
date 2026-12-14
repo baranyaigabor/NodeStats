@@ -278,6 +278,8 @@ try {
                 for (const name of [
                     'database',
                     'tsdb',
+                    'energy',
+                    'energy-http',
                     'queue',
                     'http',
                     'alerts',

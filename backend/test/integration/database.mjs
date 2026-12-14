@@ -1,6 +1,7 @@
 import 'reflect-metadata'
 import assert from 'node:assert/strict'
 import { Pool } from 'pg'
+import { checkControlChannel } from './control.mjs'
 import { checkMonitoring } from './monitor.mjs'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { sql } from 'drizzle-orm'
@@ -36,6 +37,11 @@ try {
         'monitor_alert_state',
         'monitor_anomaly_rule',
         'monitor_anomaly_watch',
+        'monitor_command',
+        'monitor_energy_cursor',
+        'monitor_energy_hour',
+        'monitor_energy_source',
+        'monitor_energy_tariff',
         'monitor_folder',
         'monitor_memory_point',
         'monitor_memory_subject',
@@ -61,6 +67,7 @@ try {
     )
     console.log('PASS duplicate display names')
     await checkMonitoring(pool, 'user_one', 'user_two')
+    await checkControlChannel(pool, 'user_one', 'user_two')
     await pool.query("INSERT INTO billing_customer VALUES ('user_one','cus_test')")
     await pool.query('CREATE TABLE product_effect (id text primary key)')
     let fail = false

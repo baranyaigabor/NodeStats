@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import type { MemorySubject, MonitorMetric, MonitorSample } from '@fullstack-starter/shared'
+import { sectionIsCurrent, type MemorySubject, type MonitorMetric, type MonitorSample } from '@fullstack-starter/shared'
 
 /** One known memory reading of a workload or process taken from a sample. */
 export type MemoryReading = {
@@ -105,9 +105,12 @@ export function processMemoryReadings(
 }
 
 /**
- * Picks the process snapshot of a sample: the partial section of the agent, or the Task Manager list.
+ * Picks the process snapshot of a sample: the `processSample` section while it is fresh, otherwise the Task
+ * Manager list. A stale, denied or unsupported section carries no new reading and is never replayed.
  * @param sample Validated sample.
  */
 export function sampleProcesses(sample: MonitorSample): readonly NamedProcess[] {
-    return sample.processSample?.processes ?? sample.tasks?.processes ?? []
+    const section = sample.processSample
+    if (section && sectionIsCurrent(section)) return section.processes
+    return sample.tasks?.processes ?? []
 }

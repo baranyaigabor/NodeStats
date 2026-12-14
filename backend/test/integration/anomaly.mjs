@@ -17,6 +17,7 @@ import { MemorySeriesStore } from '../../dist/monitor/anomaly/memory-series.stor
 import { MonitorService } from '../../dist/monitor/monitor.service.js'
 import { NodeQuota } from '../../dist/monitor/node-quota.js'
 import { NotificationChannelsService } from '../../dist/monitor/notification-channels.service.js'
+import { createControlStack } from '../support/control-stack.mjs'
 
 const adminUrl = new URL(process.env.TEST_DATABASE_URL || 'invalid:')
 assert.ok(adminUrl.pathname.endsWith('_test'), 'TEST_DATABASE_URL must select a disposable database ending in _test')
@@ -88,7 +89,14 @@ function memorySample(minute, readings, processes) {
     return MonitorSampleSchema.parse({
         at: new Date(at(minute)).toISOString(),
         metrics,
-        ...(processes ? { processSample: { partial: true, processes } } : {}),
+        ...(processes
+            ? {
+                  processSample: {
+                      partial: true,
+                      processes: processes.map((entry) => ({ cpu: 0, canQuit: false, ...entry })),
+                  },
+              }
+            : {}),
     })
 }
 
@@ -250,7 +258,14 @@ try {
                 ...memorySample(WINDOW_MINUTES, [{ id: workloadId('01'), name: 'api', bytes: 700 * MIB }]),
                 at: new Date().toISOString(),
             })
-            const recording = new MonitorService({ pool }, new NodeQuota({ pool }), undefined, history)
+            const stack = createControlStack(pool)
+            const recording = new MonitorService(
+                { pool },
+                new NodeQuota({ pool }),
+                stack.commands,
+                stack.sections,
+                history,
+            )
             const recorded = await pair(recording, 'ingest-recorded')
             await recording.ingest('Bearer ' + recorded.token, sampleNow())
             for (let attempt = 0; attempt < 50 && !(await nodeCount('ingest-recorded')); attempt++)
@@ -261,7 +276,13 @@ try {
                 record: async () => Promise.reject(new Error('history is down')),
                 watchedProcesses: async () => new Set(),
             })
-            const resilient = new MonitorService({ pool }, new NodeQuota({ pool }), undefined, failing)
+            const resilient = new MonitorService(
+                { pool },
+                new NodeQuota({ pool }),
+                stack.commands,
+                stack.sections,
+                failing,
+            )
             const survivor = await pair(resilient, 'ingest-failing')
             assert.deepEqual(await resilient.ingest('Bearer ' + survivor.token, sampleNow()), { ok: true })
             assert.equal(await nodeCount('ingest-failing'), 0)

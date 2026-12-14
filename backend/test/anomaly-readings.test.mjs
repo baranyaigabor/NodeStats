@@ -87,16 +87,31 @@ test('process subject ids are stable, bounded and distinct for similar names', (
     assert.match(processSubjectId('Chrome Helper (GPU).exe'), /^process\.[a-z0-9._-]+\.[0-9a-f]{8}$/)
 })
 
-test('the process snapshot of the agent section wins over the task manager list', () => {
+test('the fresh process snapshot of the agent section wins over the task manager list', () => {
     const base = {
         at: '2026-01-01T00:00:00Z',
         metrics: [metric('cpu.usage', 5, '%', { group: 'cpu' })],
     }
-    const section = { partial: true, processes: [{ pid: 1, started: '1', name: 'a', memory: 1 }] }
-    const tasks = { processes: [{ pid: 2, started: '2', name: 'b', cpu: 0, memory: 2, canQuit: false }] }
+    const entry = (pid, name, memory) => ({ pid, started: String(pid), name, cpu: 0, memory, canQuit: false })
+    const section = { partial: true, processes: [entry(1, 'a', 1)] }
+    const tasks = { processes: [entry(2, 'b', 2)] }
     assert.equal(sampleProcesses(MonitorSampleSchema.parse({ ...base, processSample: section, tasks }))[0].name, 'a')
     assert.equal(sampleProcesses(MonitorSampleSchema.parse({ ...base, tasks }))[0].name, 'b')
     assert.deepEqual(sampleProcesses(MonitorSampleSchema.parse(base)), [])
+})
+
+test('a stale or denied process section is never replayed as a new reading', () => {
+    const base = {
+        at: '2026-01-01T00:00:00Z',
+        metrics: [metric('cpu.usage', 5, '%', { group: 'cpu' })],
+    }
+    const entry = { pid: 1, started: '1', name: 'a', cpu: 0, memory: 1, canQuit: false }
+    for (const status of ['stale', 'denied', 'unsupported', 'unknown']) {
+        const sample = MonitorSampleSchema.parse({ ...base, processSample: { status, processes: [entry] } })
+        assert.deepEqual(sampleProcesses(sample), [], status)
+    }
+    const current = MonitorSampleSchema.parse({ ...base, processSample: { status: 'ok', processes: [entry] } })
+    assert.equal(sampleProcesses(current).length, 1)
 })
 
 test('a malformed process section is ignored and never rejects the sample', () => {

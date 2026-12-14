@@ -17,10 +17,15 @@ struct Counting {
     cost: Duration,
     calls: Arc<AtomicUsize>,
     panic_on: Option<usize>,
+    availability: Arc<Mutex<Availability>>,
 }
 
 impl Provider for Counting {
     type Output = usize;
+
+    fn availability(&self) -> Availability {
+        *self.availability.lock().unwrap()
+    }
 
     fn collect(&mut self, _context: &Context) -> usize {
         let call = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
@@ -38,6 +43,7 @@ struct Fixture {
     handle: Handle<usize>,
     control: Arc<Control>,
     calls: Arc<AtomicUsize>,
+    availability: Arc<Mutex<Availability>>,
 }
 
 impl Fixture {
@@ -49,11 +55,13 @@ impl Fixture {
         ));
         let slot = Arc::new(Slot::default());
         let calls = Arc::new(AtomicUsize::new(0));
+        let availability = Arc::new(Mutex::new(Availability::Available));
         let provider = Counting {
             clock: Arc::clone(&clock),
             cost,
             calls: Arc::clone(&calls),
             panic_on,
+            availability: Arc::clone(&availability),
         };
         let worker = Worker::new(
             registration,
@@ -74,7 +82,12 @@ impl Fixture {
             handle,
             control,
             calls,
+            availability,
         }
+    }
+
+    fn set_availability(&self, availability: Availability) {
+        *self.availability.lock().unwrap() = availability;
     }
 
     fn medium(cost: Duration) -> Self {
@@ -186,6 +199,65 @@ fn a_new_collection_after_a_stall_makes_the_section_fresh_again() {
     assert_eq!(reading.report.status, Status::Ok);
     assert_eq!(reading.value.as_deref(), Some(&2));
     assert_eq!(fixture.calls(), 2);
+}
+
+#[test]
+fn a_provider_that_reports_denied_or_unsupported_says_so_with_the_collection_time() {
+    for (availability, status) in [
+        (Availability::Denied, Status::Denied),
+        (Availability::Unsupported, Status::Unsupported),
+    ] {
+        let mut fixture = Fixture::medium(Duration::ZERO);
+        fixture.set_availability(availability);
+        fixture.worker.step();
+        let reading = fixture.handle.read();
+        assert_eq!(reading.report.status, status);
+        assert_eq!(
+            reading.report.collected_at,
+            Some(time::OffsetDateTime::UNIX_EPOCH)
+        );
+        assert_eq!(reading.value.as_deref(), Some(&1));
+    }
+}
+
+#[test]
+fn a_denied_section_turns_stale_with_its_original_time_when_the_provider_stops() {
+    let mut fixture = Fixture::medium(Duration::ZERO);
+    fixture.set_availability(Availability::Denied);
+    fixture.worker.step();
+    let collected_at = fixture.handle.read().report.collected_at;
+    fixture.clock.advance(seconds(30));
+    assert_eq!(fixture.handle.read().report.status, Status::Denied);
+    fixture.clock.advance(seconds(1));
+    let stale = fixture.handle.read();
+    assert_eq!(stale.report.status, Status::Stale);
+    assert_eq!(stale.report.collected_at, collected_at);
+}
+
+#[test]
+fn a_section_recovers_from_denied_when_access_is_granted() {
+    let mut fixture = Fixture::medium(Duration::ZERO);
+    fixture.set_availability(Availability::Denied);
+    fixture.worker.step();
+    assert_eq!(fixture.handle.read().report.status, Status::Denied);
+    fixture.set_availability(Availability::Available);
+    fixture.clock.advance(MEDIUM);
+    fixture.worker.step();
+    assert_eq!(fixture.handle.read().report.status, Status::Ok);
+}
+
+#[test]
+fn denied_and_unsupported_reports_serialize_in_lowercase() {
+    for (availability, name) in [
+        (Availability::Denied, "denied"),
+        (Availability::Unsupported, "unsupported"),
+    ] {
+        let mut fixture = Fixture::medium(Duration::ZERO);
+        fixture.set_availability(availability);
+        fixture.worker.step();
+        let json = serde_json::to_value(fixture.handle.read().report).unwrap();
+        assert_eq!(json["status"], name);
+    }
 }
 
 #[test]

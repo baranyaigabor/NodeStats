@@ -1,6 +1,5 @@
 import { z } from 'zod'
 import { MEMORY_GROWTH_ALERT_RULE_PREFIX, alertNoDataBehaviorSchema } from './alerts.js'
-import { MonitorTaskProcessSchema } from './monitor-tasks.js'
 
 const BYTES_PER_UNIT = 1024
 const BYTES_PER_MEBIBYTE = BYTES_PER_UNIT ** 2
@@ -124,20 +123,6 @@ export type ProcessWatchInput = z.infer<typeof processWatchInputSchema>
 export const processWatchListSchema = z.object({
     watches: z.array(processWatchSchema).max(MEMORY_PROCESS_WATCH_LIMIT),
 })
-
-const PROCESS_SAMPLE_LIMIT = 200
-
-/**
- * The partial process snapshot the agent attaches to a sample. It is a view of the busiest processes, so a process
- * that is missing from it is unknown and never gone.
- */
-export const processSampleSectionSchema = z.object({
-    partial: z.boolean().optional(),
-    processes: z
-        .array(MonitorTaskProcessSchema.pick({ pid: true, started: true, name: true, memory: true }))
-        .max(PROCESS_SAMPLE_LIMIT),
-})
-export type ProcessSampleSection = z.infer<typeof processSampleSectionSchema>
 
 /**
  * Builds the alert rule key of a memory history subject.

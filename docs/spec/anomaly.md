@@ -2,7 +2,7 @@
 
 This document specifies the memory leak and anomaly detection (section 4.2). The wire contract lives in
 `shared/src/anomaly.ts`, the backend in `backend/src/monitor/anomaly/`, the interface in
-`frontend/src/components/monitor/anomaly/` and the migration is `0010_memory_anomaly`. The rule is one more rule of the shared
+`frontend/src/components/monitor/anomaly/` and the migration is `0013_memory_anomaly`. The rule is one more rule of the shared
 alert engine (`docs/spec/alerts.md`), so events, snoozes, deduplication, quiet hours, channels and the no-data policy behave like
 every other rule.
 

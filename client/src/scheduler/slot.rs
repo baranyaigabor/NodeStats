@@ -19,6 +19,32 @@ pub(crate) enum Status {
     Stale,
     /// Nothing was ever collected.
     Unknown,
+    /// The source exists, but the agent has no permission to read it.
+    Denied,
+    /// The host has no such source.
+    Unsupported,
+}
+
+/// What a provider found out about its source during its latest collection.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Availability {
+    /// The source was read.
+    #[default]
+    Available,
+    /// The source exists, but the agent has no permission to read it.
+    Denied,
+    /// The host has no such source.
+    Unsupported,
+}
+
+impl Availability {
+    fn status(self) -> Status {
+        match self {
+            Self::Available => Status::Ok,
+            Self::Denied => Status::Denied,
+            Self::Unsupported => Status::Unsupported,
+        }
+    }
 }
 
 /// The metadata that accompanies a section on the wire.
@@ -50,6 +76,7 @@ struct Stored<T> {
     value: Arc<T>,
     at: Instant,
     wall: OffsetDateTime,
+    availability: Availability,
 }
 
 /// The cell a worker writes and every reader shares.
@@ -72,11 +99,18 @@ impl<T> Slot<T> {
     }
 
     /// Replaces the stored value with a collection that finished at `at` / `wall`.
-    pub(crate) fn store(&self, value: T, at: Instant, wall: OffsetDateTime) {
+    pub(crate) fn store(
+        &self,
+        value: T,
+        at: Instant,
+        wall: OffsetDateTime,
+        availability: Availability,
+    ) {
         *self.lock() = Some(Stored {
             value: Arc::new(value),
             at,
             wall,
+            availability,
         });
     }
 
@@ -106,16 +140,16 @@ impl<T> Slot<T> {
                 let age = now.saturating_duration_since(stored.at);
                 Reading {
                     value: retained(&stored.value, age, windows),
-                    report: report(status(age, windows), Some(stored.wall)),
+                    report: report(status(age, windows, stored.availability), Some(stored.wall)),
                 }
             }
         }
     }
 }
 
-fn status(age: Duration, windows: Windows) -> Status {
+fn status(age: Duration, windows: Windows, availability: Availability) -> Status {
     if age <= windows.fresh {
-        Status::Ok
+        availability.status()
     } else {
         Status::Stale
     }

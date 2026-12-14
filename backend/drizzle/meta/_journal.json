@@ -75,8 +75,29 @@
     {
       "idx": 10,
       "version": "7",
-      "when": 1797209389414,
-      "tag": "0010_memory_anomaly",
+      "when": 1797209016315,
+      "tag": "0010_control_channel",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797209650956,
+      "tag": "0011_process_sample",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797210338034,
+      "tag": "0012_energy_cost",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797210749712,
+      "tag": "0013_memory_anomaly",
       "breakpoints": true
     }
   ]

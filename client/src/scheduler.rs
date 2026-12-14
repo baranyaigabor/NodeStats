@@ -22,7 +22,7 @@ mod tests;
 #[cfg(test)]
 pub(crate) use clock::ManualClock;
 pub(crate) use clock::{Clock, SystemClock};
-pub(crate) use slot::{Reading, SectionReport, Status};
+pub(crate) use slot::{Availability, Reading, SectionReport, Status};
 pub(crate) use tier::Tier;
 
 use std::{
@@ -51,6 +51,12 @@ pub(crate) trait Provider: Send + 'static {
 
     /// Collects one value. May block; only this provider's own slot waits for it.
     fn collect(&mut self, context: &Context) -> Self::Output;
+
+    /// What the latest [`Provider::collect`] found out about the source. Read right after each
+    /// collection. The default is a source that was read.
+    fn availability(&self) -> Availability {
+        Availability::Available
+    }
 }
 
 /// Static facts about a provider.
@@ -256,7 +262,12 @@ impl<P: Provider> Worker<P> {
     fn collect(&mut self, context: Context) {
         let collected = panic::catch_unwind(AssertUnwindSafe(|| self.provider.collect(&context)));
         match collected {
-            Ok(value) => self.slot.store(value, self.clock.now(), self.clock.wall()),
+            Ok(value) => self.slot.store(
+                value,
+                self.clock.now(),
+                self.clock.wall(),
+                self.provider.availability(),
+            ),
             Err(_) => self.report_panic(),
         }
     }

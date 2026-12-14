@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
 import {
     boolean,
+    char,
     check,
     customType,
     doublePrecision,
@@ -8,11 +9,13 @@ import {
     index,
     integer,
     jsonb,
+    numeric,
     pgTable,
     primaryKey,
     text,
     timestamp,
     unique,
+    uniqueIndex,
     uuid,
 } from 'drizzle-orm/pg-core'
 
@@ -152,8 +155,61 @@ export const monitorNode = pgTable(
         metricsReadHash: text('metrics_read_hash').unique(),
         metrics: jsonb('metrics').notNull().default([]),
         taskState: jsonb('task_state'),
+        capabilities: jsonb('capabilities'),
+        capabilitiesSeenAt: timestamp('capabilities_seen_at', { withTimezone: true }),
+        controlSeenAt: timestamp('control_seen_at', { withTimezone: true }),
+        processSample: jsonb('process_sample'),
+        processSampleAt: timestamp('process_sample_at', { withTimezone: true }),
     },
     (table) => [index('monitor_node_owner_idx').on(table.userId)],
+)
+
+export const monitorCommand = pgTable(
+    'monitor_command',
+    {
+        id: uuid('id').primaryKey(),
+        userId: text('user_id')
+            .notNull()
+            .references(() => user.id, { onDelete: 'cascade' }),
+        nodeId: uuid('node_id')
+            .notNull()
+            .references(() => monitorNode.id, { onDelete: 'cascade' }),
+        kind: text('kind').notNull(),
+        args: jsonb('args').notNull(),
+        state: text('state').notNull(),
+        label: text('label').notNull().default(''),
+        requestKey: text('request_key'),
+        requestedBy: text('requested_by').notNull(),
+        channel: text('channel'),
+        attempts: integer('attempts').notNull().default(0),
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+        expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+        sentAt: timestamp('sent_at', { withTimezone: true }),
+        ackedAt: timestamp('acked_at', { withTimezone: true }),
+        startedAt: timestamp('started_at', { withTimezone: true }),
+        timeoutAt: timestamp('timeout_at', { withTimezone: true }),
+        finishedAt: timestamp('finished_at', { withTimezone: true }),
+        result: jsonb('result'),
+        failureCode: text('failure_code'),
+    },
+    (table) => [
+        index('monitor_command_node_state_idx').on(table.nodeId, table.state),
+        index('monitor_command_node_created_idx').on(table.nodeId, table.createdAt),
+        index('monitor_command_finished_idx').on(table.finishedAt),
+        index('monitor_command_queued_expiry_idx')
+            .on(table.expiresAt)
+            .where(sql`${table.state} = 'queued'`),
+        index('monitor_command_inflight_timeout_idx')
+            .on(table.timeoutAt)
+            .where(sql`${table.state} IN ('sent','acked','running')`),
+        uniqueIndex('monitor_command_request_key_idx')
+            .on(table.nodeId, table.requestKey)
+            .where(sql`${table.requestKey} IS NOT NULL`),
+        check(
+            'monitor_command_state_check',
+            sql`${table.state} IN ('queued','sent','acked','running','succeeded','failed','expired','cancelled')`,
+        ),
+    ],
 )
 
 export const monitorPair = pgTable(
@@ -223,6 +279,70 @@ export const monitorRollupHour = pgTable('monitor_rollup_hour', rollupColumns, (
         sql`${table.samples} > 0 AND ${table.low} <= ${table.high} AND date_trunc('hour', ${table.bucketStart} AT TIME ZONE 'UTC') = ${table.bucketStart} AT TIME ZONE 'UTC'`,
     ),
 ])
+
+export const monitorEnergySource = pgTable('monitor_energy_source', {
+    nodeId: uuid('node_id')
+        .primaryKey()
+        .references(() => monitorNode.id, { onDelete: 'cascade' }),
+    powerKey: text('power_key').notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+export const monitorEnergyCursor = pgTable(
+    'monitor_energy_cursor',
+    {
+        nodeId: uuid('node_id')
+            .primaryKey()
+            .references(() => monitorNode.id, { onDelete: 'cascade' }),
+        sourceKey: text('source_key').notNull(),
+        kind: text('kind').notNull(),
+        at: timestamp('at', { withTimezone: true }).notNull(),
+        value: doublePrecision('value'),
+        expectedUntil: timestamp('expected_until', { withTimezone: true }).notNull(),
+        trackedFrom: timestamp('tracked_from', { withTimezone: true }).notNull(),
+    },
+    (table) => [check('monitor_energy_cursor_kind', sql`${table.kind} IN ('power', 'counter')`)],
+)
+
+export const monitorEnergyHour = pgTable(
+    'monitor_energy_hour',
+    {
+        nodeId: uuid('node_id')
+            .notNull()
+            .references(() => monitorNode.id, { onDelete: 'cascade' }),
+        bucketStart: timestamp('bucket_start', { withTimezone: true }).notNull(),
+        energyWh: doublePrecision('energy_wh').notNull(),
+        coveredSeconds: doublePrecision('covered_seconds').notNull(),
+        expectedSeconds: doublePrecision('expected_seconds').notNull(),
+    },
+    (table) => [
+        primaryKey({ columns: [table.nodeId, table.bucketStart] }),
+        index('monitor_energy_hour_time_idx').on(table.bucketStart),
+        check(
+            'monitor_energy_hour_valid',
+            sql`${table.energyWh} >= 0 AND ${table.coveredSeconds} >= 0 AND ${table.expectedSeconds} >= 0 AND date_trunc('hour', ${table.bucketStart} AT TIME ZONE 'UTC') = ${table.bucketStart} AT TIME ZONE 'UTC'`,
+        ),
+    ],
+)
+
+export const monitorEnergyTariff = pgTable(
+    'monitor_energy_tariff',
+    {
+        id: uuid('id').primaryKey(),
+        userId: text('user_id')
+            .notNull()
+            .references(() => user.id, { onDelete: 'cascade' }),
+        effectiveFrom: timestamp('effective_from', { withTimezone: true }).notNull(),
+        currency: char('currency', { length: 3 }).notNull(),
+        pricePerKwh: numeric('price_per_kwh', { precision: 14, scale: 6 }).notNull(),
+        billingTimeZone: text('billing_time_zone').notNull(),
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    },
+    (table) => [
+        unique('monitor_energy_tariff_effective_unique').on(table.userId, table.effectiveFrom),
+        check('monitor_energy_tariff_price', sql`${table.pricePerKwh} > 0`),
+    ],
+)
 
 export const monitorPrometheusAlert = pgTable(
     'monitor_prometheus_alert',
