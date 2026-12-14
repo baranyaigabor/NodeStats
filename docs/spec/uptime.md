@@ -7,10 +7,15 @@ deduplication, quiet hours, channels, snoozes and the no-data policy behave like
 
 ## Section
 
-The agent reports its checks in the `uptimeChecks` section (interim shape of `UptimeChecksSectionSchema`). Each check result
-carries `name` (unique per node), `kind` (`http` or `tcp`), `target`, `up`, `checkedAt`, and when known `latencyMs`,
-`httpStatus`, `tlsError`, `certNotAfter`, `intervalSeconds` and `consecutiveFailures`. Optional fields are tolerant: a value
-that does not fit is dropped, a result without `name`, `up` or `checkedAt` is skipped. A node keeps at most 64 checks.
+The agent reports its checks in the `uptimeChecks` section, whose wire contract is `docs/spec/sections/network.md`. Each check
+result carries `name` (unique per node), `kind` (`http` or `tcp`), `target`, `state` (`up`, `down` or `unknown`), `checkedAt`,
+and when known `latencyMs`, `httpStatus`, `error`, `intervalSeconds`, `consecutiveFailures` and the certificate in `tls`
+(`notAfter` and `error`). Optional fields are tolerant: a value that does not fit is dropped. A result without `name` or with a
+`state` that is not one of the three is skipped.
+
+The agent applies its own failure threshold, so `state` is its judgment and the server never recounts failures. A check whose
+state is `unknown` has not been judged yet and changes nothing. A result without `checkedAt` takes the collection time of the
+section, and without both it is skipped. `lastProbeOk`, the probe settings and `rejected[]` are not read.
 
 The target is sanitized before it is stored: user names, passwords, query strings and fragments are removed.
 
@@ -20,7 +25,8 @@ The target is sanitized before it is stored: user names, passwords, query string
   and a reordered delivery are harmless. The effective time never lies in the future of the receive time.
 - **Events** are recorded on transitions only: `down`, `recovered`, `tls_error`, `tls_ok` and `certificate_renewed`. A retry
   (`consecutiveFailures` counting up) is not an event, and a recovery inside the rule window never fires.
-- **Unreachable host.** A failed check without certificate data keeps the last known `certNotAfter`.
+- **Unreachable host.** A failed check without certificate data keeps the last known certificate expiry (`tls.notAfter`).
+  A certificate that fails validation still reports its expiry, so an expired certificate raises `tls_error` next to `down`.
 - **Stale.** A check is stale when no result arrived for three intervals (at least 300 seconds, at most one day). A stale check
   is never reported as `up`.
 - **Bounded.** 14 days and 2000 results per check, 90 days and 500 events per check, and 64 checks per node.
