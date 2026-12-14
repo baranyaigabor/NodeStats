@@ -40,7 +40,12 @@ try {
     Set-Access $state @("${admins}:(OI)(CI)F", "${system}:(OI)(CI)F", "${service}:(OI)(CI)RX")
 
     $users = '*S-1-5-32-545'
-    New-Item -ItemType Directory -Path $status -Force | Out-Null
+    foreach ($path in @($statusRoot, $status)) {
+        New-Item -ItemType Directory -Path $path -Force | Out-Null
+        & "$env:SystemRoot\System32\icacls.exe" $path /setowner $admins | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Could not take ownership of $path." }
+    }
+    Set-Access $statusRoot @("${admins}:(OI)(CI)F", "${system}:(OI)(CI)F", "${users}:(OI)(CI)RX")
     Set-Access $status @("${admins}:(OI)(CI)F", "${system}:(OI)(CI)F", "${service}:(OI)(CI)M", "${users}:(OI)(CI)RX")
     Copy-Item -LiteralPath $sourceBinary -Destination $agent -Force
     Copy-Item -LiteralPath $sourceIdentity -Destination $identity -Force
@@ -51,10 +56,11 @@ try {
 
     $account = [Security.Principal.SecurityIdentifier]::new('S-1-5-19').Translate([Security.Principal.NTAccount]).Value
     $action = New-ScheduledTaskAction -Execute $agent -Argument ('run --managed --state-dir "' + $state + '"')
-    $trigger = New-ScheduledTaskTrigger -AtStartup
+    $startup = New-ScheduledTaskTrigger -AtStartup
+    $watchdog = New-ScheduledTaskTrigger -Once -At ([DateTime]::Today) -RepetitionInterval ([TimeSpan]::FromMinutes(1))
     $principal = New-ScheduledTaskPrincipal -UserId $account -LogonType ServiceAccount -RunLevel Limited
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 3 -RestartInterval ([TimeSpan]::FromMinutes(1))
-    Register-ScheduledTask -TaskName NodeStats -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+    Register-ScheduledTask -TaskName NodeStats -Action $action -Trigger @($startup, $watchdog) -Principal $principal -Settings $settings -Force | Out-Null
     Start-ScheduledTask -TaskName NodeStats
 } catch {
     # UAC may start this process in a separate window. Show the failure before that window closes.
