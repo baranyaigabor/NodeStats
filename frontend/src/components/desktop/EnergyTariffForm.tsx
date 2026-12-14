@@ -49,8 +49,10 @@ export function EnergyTariffForm({
 }) {
     const [values, setValues] = useState(initial)
     const [formError, setFormError] = useState('')
-    const change = (field: keyof TariffFormValues) => (event: FormEvent<HTMLInputElement>) =>
-        setValues((previous) => ({ ...previous, [field]: event.currentTarget.value }))
+    const change = (field: keyof TariffFormValues) => (event: FormEvent<HTMLInputElement>) => {
+        const { value } = event.currentTarget
+        setValues((previous) => ({ ...previous, [field]: value }))
+    }
 
     function submit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault()
