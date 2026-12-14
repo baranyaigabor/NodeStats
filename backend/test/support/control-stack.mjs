@@ -7,6 +7,10 @@ import { ControlGateway } from '../../dist/monitor/control/control-gateway.js'
 import { ControlMaintenance } from '../../dist/monitor/control/control-maintenance.js'
 import { HttpExchange } from '../../dist/monitor/control/http-exchange.js'
 import { NodeControlStore } from '../../dist/monitor/control/node-control-store.js'
+import { CapabilitiesSink } from '../../dist/monitor/sections/capabilities-sink.js'
+import { ProcessSampleSink } from '../../dist/monitor/sections/process-sample-sink.js'
+import { ProcessSampleStore } from '../../dist/monitor/sections/process-sample-store.js'
+import { SampleSectionRegistry } from '../../dist/monitor/sections/section-sink.js'
 
 /**
  * Wires the control channel services by hand, the way the Nest module does, on top of one database pool.
@@ -27,5 +31,22 @@ export function createControlStack(pool) {
     const maintenance = new ControlMaintenance(registry, nodes)
     const adapterHost = { httpAdapter: { getHttpServer: () => undefined } }
     const gateway = new ControlGateway(adapterHost, nodes, registry, reports, dispatcher)
-    return { database, store, nodes, registry, dispatcher, exchange, commands, reports, maintenance, gateway }
+    const processSamples = new ProcessSampleStore(database)
+    const sections = new SampleSectionRegistry()
+    sections.register(new CapabilitiesSink(nodes))
+    sections.register(new ProcessSampleSink(processSamples))
+    return {
+        database,
+        store,
+        nodes,
+        registry,
+        dispatcher,
+        exchange,
+        commands,
+        reports,
+        maintenance,
+        gateway,
+        sections,
+        processSamples,
+    }
 }

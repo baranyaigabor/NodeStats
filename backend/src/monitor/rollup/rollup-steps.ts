@@ -1,5 +1,6 @@
 import type { PoolClient } from 'pg'
 import { expireAlertRecords } from '../alerts/alert-retention.js'
+import { expireMemoryHistory } from '../anomaly/memory-retention.js'
 import { HOUR_BUCKET_MS, MINUTE_BUCKET_MS, aggregateReadings, regroupBuckets } from './bucket-stats.js'
 import type { TierCutoffs } from './retention-policy.js'
 import {
@@ -77,6 +78,7 @@ export const expirePairings: RollupStep = async (client) => {
 export const rollupSteps: readonly RollupStep[] = [
     expirePairings,
     expireAlertRecords,
+    expireMemoryHistory,
     rollRawIntoMinutes,
     rollMinutesIntoHours,
     rollLegacyIntoHours,
