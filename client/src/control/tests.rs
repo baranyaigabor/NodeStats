@@ -10,7 +10,10 @@ use super::{
     send_budget::BURST,
     *,
 };
-use crate::control::executor::ExecutionRequest;
+use crate::control::{
+    executor::ExecutionRequest,
+    log_stream::{OpenFailure, SourceState, fakes::FakeLogs},
+};
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
@@ -404,6 +407,15 @@ fn start_channel_with(
     executors: Vec<Arc<dyn CommandExecutor>>,
     ledger: Ledger,
 ) -> Running {
+    start_channel_full(server, executors, ledger, None)
+}
+
+fn start_channel_full(
+    server: &FakeServer,
+    executors: Vec<Arc<dyn CommandExecutor>>,
+    ledger: Ledger,
+    logs: Option<Arc<dyn LogOpener>>,
+) -> Running {
     let mut registry = ExecutorRegistry::new();
     for executor in executors {
         registry.register(executor).unwrap();
@@ -418,6 +430,7 @@ fn start_channel_with(
         capabilities: capabilities.clone(),
         tuning: Tuning::fast(),
         enabled: Arc::new(move || switch.load(Ordering::SeqCst)),
+        logs,
         inventory: Arc::new(WorkloadInventory::new()),
     };
     Running {
@@ -983,4 +996,212 @@ fn only_workload_presence_and_control_rows_reach_the_inventory() {
     ]);
     let snapshot = running.channel.inventory.latest().unwrap();
     assert_eq!(snapshot.metrics.len(), 1);
+}
+
+const STREAM_TARGET: &str = "workload.docker.0123456789ab";
+
+fn stream_id(number: usize) -> String {
+    format!("11111111-0000-4000-8000-{number:012}")
+}
+
+fn subscribe_frame(number: usize, target: &str, lines_per_second: u32) -> Value {
+    let expires = OffsetDateTime::now_utc() + time::Duration::seconds(120);
+    json!({
+        "v": 1,
+        "type": "logSubscribe",
+        "streamId": stream_id(number),
+        "target": target,
+        "tail": 50,
+        "expiresAt": expires.format(&Rfc3339).unwrap(),
+        "limits": {
+            "maxLinesPerSecond": lines_per_second,
+            "maxBytesPerSecond": 131_072,
+            "maxChunkRecords": 200,
+            "maxLineChars": 4096,
+        },
+    })
+}
+
+fn start_streaming(server: &FakeServer, logs: &Arc<FakeLogs>) -> Running {
+    let opener: Arc<dyn LogOpener> = Arc::clone(logs) as Arc<dyn LogOpener>;
+    start_channel_full(server, vec![], Ledger::new(LEDGER_CAPACITY), Some(opener))
+}
+
+fn texts(frames: &[Value]) -> Vec<String> {
+    frames
+        .iter()
+        .filter(|frame| frame["type"] == "logChunk")
+        .flat_map(|frame| frame["records"].as_array().cloned().unwrap_or_default())
+        .filter_map(|record| record["text"].as_str().map(str::to_owned))
+        .collect()
+}
+
+fn frames_until(server: &FakeServer, mut done: impl FnMut(&[Value]) -> bool) -> Vec<Value> {
+    let deadline = Instant::now() + WAIT;
+    let mut seen = Vec::new();
+    while !done(&seen) {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        assert!(
+            !remaining.is_zero(),
+            "the expected frames never came: {seen:?}"
+        );
+        seen.extend(server.frames(1, remaining.min(Duration::from_millis(250))));
+    }
+    seen
+}
+
+#[test]
+fn the_hello_offers_log_streams_only_to_an_agent_that_can_serve_them() {
+    let server = FakeServer::start();
+    let logs = FakeLogs::new();
+    let streaming = start_streaming(&server, &logs);
+    server.connected();
+    let hello = server.frame("hello");
+    assert_eq!(hello["features"], json!(["logStream.v1"]));
+    drop(streaming);
+    settle_events(&server);
+
+    let _plain = start_channel(&server, vec![]);
+    server.connected();
+    assert!(server.frame("hello").get("features").is_none());
+}
+
+#[test]
+fn a_subscription_streams_the_lines_until_the_server_ends_it() {
+    let server = FakeServer::start();
+    let logs = FakeLogs::new();
+    logs.line(STREAM_TARGET, "web", "history");
+    let _running = start_streaming(&server, &logs);
+    server.connected();
+    server.frame("hello");
+    server.send(subscribe_frame(1, STREAM_TARGET, 300));
+    let seen = frames_until(&server, |seen| texts(seen).len() == 1);
+    assert_eq!(seen[0]["streamId"], json!(stream_id(1)));
+    assert_eq!(seen[0]["records"][0]["source"], json!("web"));
+    assert_eq!(seen[0]["records"][0]["stream"], json!("stdout"));
+
+    logs.error_line(STREAM_TARGET, "web", "live");
+    let seen = frames_until(&server, |seen| texts(seen).contains(&String::from("live")));
+    assert_eq!(texts(&seen), ["live"]);
+
+    server.send(json!({
+        "v": 1, "type": "logEnd", "streamId": stream_id(1), "reason": "windowEnded",
+    }));
+    wait_until(|| logs.closed() == 1);
+    logs.line(STREAM_TARGET, "web", "after the end");
+    assert!(
+        server
+            .frames(1, Duration::from_millis(600))
+            .iter()
+            .all(|frame| frame["type"] != "logChunk")
+    );
+}
+
+#[test]
+fn a_source_that_ends_closes_its_stream_with_a_reason() {
+    let server = FakeServer::start();
+    let logs = FakeLogs::new();
+    logs.line(STREAM_TARGET, "web", "bye");
+    logs.end(STREAM_TARGET, SourceState::Finished);
+    let _running = start_streaming(&server, &logs);
+    server.connected();
+    server.frame("hello");
+    server.send(subscribe_frame(1, STREAM_TARGET, 300));
+    let seen = frames_until(&server, |seen| {
+        seen.iter().any(|frame| frame["type"] == "logEnd")
+    });
+    assert_eq!(texts(&seen), ["bye"]);
+    let end = seen.last().unwrap();
+    assert_eq!(end["streamId"], json!(stream_id(1)));
+    assert_eq!(end["reason"], json!("finished"));
+}
+
+#[test]
+fn a_refused_subscription_is_answered_with_the_reason_and_leaves_no_stream() {
+    let server = FakeServer::start();
+    let logs = FakeLogs::new();
+    logs.refuse(OpenFailure::Denied(String::from("not allowed")));
+    let _running = start_streaming(&server, &logs);
+    server.connected();
+    server.frame("hello");
+    server.send(subscribe_frame(1, STREAM_TARGET, 300));
+    let end = server.frame("logEnd");
+    assert_eq!(end["reason"], json!("denied"));
+    assert_eq!(end["message"], json!("not allowed"));
+    server.send(subscribe_frame(2, "../../etc/passwd", 300));
+    assert_eq!(server.frame("logEnd")["reason"], json!("error"));
+    assert_eq!(logs.opens().len(), 1);
+}
+
+#[test]
+fn a_connection_that_drops_takes_its_streams_with_it() {
+    let server = FakeServer::start();
+    let logs = FakeLogs::new();
+    let _running = start_streaming(&server, &logs);
+    server.connected();
+    server.frame("hello");
+    server.send(subscribe_frame(1, STREAM_TARGET, 300));
+    wait_until(|| !logs.opens().is_empty());
+    std::thread::sleep(Duration::from_millis(100));
+    server.act(Action::Drop);
+    server.connected();
+    server.frame("hello");
+    wait_until(|| logs.closed() == 1);
+    logs.line(STREAM_TARGET, "web", "orphan");
+    assert!(
+        server
+            .frames(1, Duration::from_millis(600))
+            .iter()
+            .all(|frame| frame["type"] != "logChunk")
+    );
+}
+
+#[test]
+fn a_flood_is_paced_batched_and_accounted_for() {
+    let server = FakeServer::start();
+    let logs = FakeLogs::new();
+    for number in 0..600 {
+        logs.line(STREAM_TARGET, "web", &format!("line {number}"));
+    }
+    let _running = start_streaming(&server, &logs);
+    server.connected();
+    server.frame("hello");
+    server.send(subscribe_frame(1, STREAM_TARGET, 100));
+    let started = Instant::now();
+    let seen = frames_until(&server, |seen| {
+        let delivered = texts(seen).len() as u64;
+        let dropped: u64 = seen
+            .iter()
+            .filter_map(|frame| frame["dropped"]["count"].as_u64())
+            .sum();
+        delivered + dropped == 600
+    });
+    let chunks = seen
+        .iter()
+        .filter(|frame| frame["type"] == "logChunk")
+        .count();
+    assert!(
+        chunks <= 6,
+        "{chunks} chunks for one flood after {:?}",
+        started.elapsed()
+    );
+    assert!(texts(&seen).len() <= 110, "the line rate was not respected");
+}
+
+#[test]
+fn a_withdrawn_permission_ends_a_running_stream() {
+    let server = FakeServer::start();
+    let logs = FakeLogs::new();
+    logs.line(STREAM_TARGET, "web", "visible");
+    let _running = start_streaming(&server, &logs);
+    server.connected();
+    server.frame("hello");
+    server.send(subscribe_frame(1, STREAM_TARGET, 300));
+    frames_until(&server, |seen| texts(seen).len() == 1);
+    logs.permit(false);
+    let seen = frames_until(&server, |seen| {
+        seen.iter().any(|frame| frame["type"] == "logEnd")
+    });
+    assert_eq!(seen.last().unwrap()["reason"], json!("denied"));
+    wait_until(|| logs.closed() == 1);
 }

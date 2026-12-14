@@ -16,6 +16,7 @@
 //! - [`executor`] is the extension point: later packages register their own
 //!   [`CommandExecutor`](executor::CommandExecutor) in [`standard_registry`]. The executors of
 //!   this package are in [`executors`].
+//! - [`log_stream`] serves the read-only log streams of `logStream.v1`.
 //! - [`capability_feed`] reports the policy and engine reachability, [`inventory`] hands the
 //!   workload inventory of the sampling loop to the workload executors.
 
@@ -27,6 +28,7 @@ mod executor;
 mod executors;
 mod inventory;
 mod ledger;
+mod log_stream;
 mod manager;
 mod outcome;
 mod send_budget;
@@ -51,6 +53,7 @@ use self::{
     },
     inventory::WorkloadInventory,
     ledger::{Ledger, Store},
+    log_stream::{DockerLogs, LogOpener},
     manager::Manager,
     session::{EnabledSwitch, Environment},
     stop::StopSignal,
@@ -130,8 +133,11 @@ impl ControlChannel {
             }
         };
         let inventory = Arc::new(WorkloadInventory::new());
+        let gate = Gate::system(Arc::clone(&policy), settings.host);
+        let logs: Arc<dyn LogOpener> =
+            Arc::new(DockerLogs::new(gate.clone(), Arc::clone(&inventory)));
         let registry = standard_registry(
-            Gate::system(Arc::clone(&policy), settings.host),
+            gate,
             &inventory,
             BuildJob::new(
                 settings.state_dir.clone(),
@@ -147,6 +153,7 @@ impl ControlChannel {
             capabilities: Arc::new(LiveCapabilities::new(policy, engines)),
             tuning: Tuning::default(),
             enabled: config_switch(state_dir),
+            logs: Some(logs),
             inventory,
         };
         match spawn(parts) {
@@ -196,6 +203,7 @@ struct Parts {
     capabilities: Arc<dyn CapabilitySource>,
     tuning: Tuning,
     enabled: EnabledSwitch,
+    logs: Option<Arc<dyn LogOpener>>,
     inventory: Arc<WorkloadInventory>,
 }
 
@@ -209,6 +217,7 @@ fn spawn(parts: Parts) -> io::Result<ControlChannel> {
         tuning: parts.tuning,
         stop: stop.clone(),
         enabled: parts.enabled,
+        logs: parts.logs,
     };
     eprintln!(
         "Control channel starting for {} (commands: {}).",
