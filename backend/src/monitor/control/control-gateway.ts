@@ -23,6 +23,7 @@ import {
     MAX_CONTROL_CONNECTIONS,
     MAX_PENDING_HANDSHAKES,
     MAX_TRACKED_CREDENTIALS,
+    SHUTDOWN_GRACE_MS,
 } from './control.constants.js'
 import { nodeCredentialHash } from '../credential.js'
 import { NodeControlStore, type NodeIdentity } from './node-control-store.js'
@@ -35,6 +36,13 @@ const REASONS: Record<number, string> = {
 }
 
 const GOING_AWAY_CLOSE_CODE = 1001
+
+function whenClosed(socket: WebSocket): Promise<void> {
+    return new Promise((resolve) => {
+        if (socket.readyState === socket.CLOSED) resolve()
+        else socket.once('close', () => resolve())
+    })
+}
 
 function requestPath(request: IncomingMessage): string {
     return new URL(request.url ?? '/', 'http://localhost').pathname
@@ -62,6 +70,7 @@ export class ControlGateway implements OnApplicationBootstrap, OnModuleDestroy {
         perMessageDeflate: false,
         handleProtocols: (offered) => (offered.has(CONTROL_SUBPROTOCOL) ? CONTROL_SUBPROTOCOL : false),
     })
+    private readonly cleanups = new Set<Promise<void>>()
     private server?: Server
     private handshakes = 0
 
@@ -77,9 +86,18 @@ export class ControlGateway implements OnApplicationBootstrap, OnModuleDestroy {
         this.attach(this.adapterHost.httpAdapter.getHttpServer() as Server)
     }
 
-    onModuleDestroy(): void {
+    /**
+     * Stops accepting upgrades, asks every agent to close, terminates stragglers after the grace period and
+     * waits until the presence of every disconnected node is cleaned up.
+     */
+    async onModuleDestroy(): Promise<void> {
         this.server?.off('upgrade', this.onUpgrade)
-        for (const connection of this.registry.all()) connection.close(GOING_AWAY_CLOSE_CODE, 'Server is shutting down')
+        const open = [...this.sockets.clients]
+        for (const socket of open) socket.close(GOING_AWAY_CLOSE_CODE, 'Server is shutting down')
+        const forced = setTimeout(() => open.forEach((socket) => socket.terminate()), SHUTDOWN_GRACE_MS)
+        await Promise.all(open.map(whenClosed))
+        clearTimeout(forced)
+        await Promise.allSettled([...this.cleanups])
         this.sockets.close()
     }
 
@@ -137,7 +155,9 @@ export class ControlGateway implements OnApplicationBootstrap, OnModuleDestroy {
         socket.on('error', (error) => this.logger.debug(`Control socket error: ${error.message}`))
         socket.on('close', () => {
             clearTimeout(helloTimer)
-            void this.closed(connection)
+            const cleanup = this.closed(connection)
+            this.cleanups.add(cleanup)
+            void cleanup.finally(() => this.cleanups.delete(cleanup))
         })
     }
 

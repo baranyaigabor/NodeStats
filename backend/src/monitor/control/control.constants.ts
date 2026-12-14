@@ -90,6 +90,9 @@ export const MAX_TRACKED_CREDENTIALS = 10_000
 /** Retry-After value sent when the server refuses new control connections. */
 export const CONNECTION_RETRY_AFTER_SECONDS = 5
 
+/** How long a graceful shutdown waits for agents to complete the close handshake before sockets are terminated. */
+export const SHUTDOWN_GRACE_MS = 2_000
+
 /** Telemetry interval assumed for nodes without a configured refresh interval. */
 export const DEFAULT_REFRESH_INTERVAL_MS = MONITOR_REFRESH_DEFAULT_MS
 

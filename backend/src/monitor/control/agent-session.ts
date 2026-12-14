@@ -125,10 +125,10 @@ export class AgentSession {
             this.connection.send(errorMessage('duplicateHello', 'hello was already received'))
             return
         }
-        this.connection.send(welcomeMessage(this.connection.id, new Date()))
         if (message.capabilities) await this.reports.recordCapabilities(this.nodeId, message.capabilities)
         await this.reports.reconcile(this.nodeId, message.resume)
         this.connection.ready = true
+        this.connection.send(welcomeMessage(this.connection.id, new Date()))
         for (const stored of await this.reports.storedResults(this.nodeId, message.resume?.unconfirmed ?? [])) {
             this.connection.send(this.storedMessage(stored.id, stored.state))
         }
