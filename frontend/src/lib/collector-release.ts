@@ -3,7 +3,7 @@
  * `<version>-<revision>`. The revision is the first 12 characters of the commit the files were built from, and
  * every file and the checksum list of the release carry it in their names.
  */
-export const collectorRelease = '0.2.4-42a02e483732'
+export const collectorRelease = '0.3.0-4289ce7d54ec'
 
 /**
  * Version of the desktop installers the downloads page offers in the manual release mode. Every installer and

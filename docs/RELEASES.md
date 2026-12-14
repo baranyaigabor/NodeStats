@@ -79,7 +79,31 @@ the first 12 characters of the commit the agent was built from) and `desktopRele
    names of a release published on GitHub.
 
 The agent files of earlier releases are tracked in git (`git add -f`). The desktop installers are 100 MB class files
-and stay out of git: `.gitignore` excludes `nodestats-desktop-*` in that directory.
+and stay out of git: `.gitignore` excludes `nodestats-desktop-*` in that directory. The files are part of the
+frontend image, so they must be present in the build context of the production build.
+
+The desktop section of the page is only built in when `NEXT_PUBLIC_NODESTATS_DOWNLOADS=true` is set for the
+frontend build (`docker-compose.prod.yml` defaults it to `false`). Leave `NEXT_PUBLIC_NODESTATS_CLI_VERSION` unset to
+keep the manual release mode.
+
+Where the update feeds are served from:
+
+| Feed    | Path                                                                                                | Origin                                             | Listener                                                                               |
+| ------- | --------------------------------------------------------------------------------------------------- | -------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| Desktop | `/downloads/nodestats-desktop-updates-v1.json`                                                      | origin of `NATIVE_API_URL`                         | native listener 8083, which only passes this feed and the versioned desktop installers |
+| Agent   | `/downloads/nodestats-updates-v1.json` and `/downloads/nodestats-agent-<version>-<os>-<arch>[.exe]` | `https://nodestats.hu` (`NODESTATS_UPDATE_ORIGIN`) | web listeners 80 and 8081, which pass everything in `frontend/public/downloads`        |
+
+The agent feed needs the raw agent executables under their `nodestats-agent-*` names, so it cannot be derived from
+the packaged agent files of the manual release. Agents built without the update public key never request it.
+
+After signing, check the desktop feed with the public key the clients embed:
+
+```sh
+NODESTATS_UPDATE_PUBLIC_KEY=<64 hex characters> pnpm downloads:verify-feed
+```
+
+The check refuses a signature of another key, a feed that lists other files than the page links, and any installer
+whose size or SHA-256 differs from the feed or from the checksum list of the release.
 
 ### Desktop download updates and agent boot updates
 
