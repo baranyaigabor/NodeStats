@@ -12,7 +12,8 @@ use super::{
     dispatch::{Dispatcher, Disposition},
     ledger::{Ledger, Phase, Step},
     log_stream::{LogOpener, StreamSet},
-    outcome::Outcome,
+    outcome::{Outcome, Squeeze},
+    payload::MAX_ITEM_MESSAGE_CHARS,
     send_budget::SendBudget,
     server_clock::ServerClock,
     stop::StopSignal,
@@ -37,7 +38,33 @@ use tungstenite::{
 
 const LONGEST_HEARTBEAT: Duration = Duration::from_secs(120);
 const LONGEST_HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(600);
-const LOG_LADDER: [usize; 4] = [MAX_LOG_CHARS, 6_000, 2_000, 500];
+const SQUEEZE_LADDER: [Squeeze; 5] = [
+    Squeeze {
+        log_chars: MAX_LOG_CHARS,
+        message_chars: MAX_ITEM_MESSAGE_CHARS,
+        typed: true,
+    },
+    Squeeze {
+        log_chars: 6_000,
+        message_chars: 120,
+        typed: true,
+    },
+    Squeeze {
+        log_chars: 2_000,
+        message_chars: 0,
+        typed: true,
+    },
+    Squeeze {
+        log_chars: 500,
+        message_chars: 0,
+        typed: true,
+    },
+    Squeeze {
+        log_chars: 500,
+        message_chars: 0,
+        typed: false,
+    },
+];
 const LONGEST_SERVER_TEXT: usize = 200;
 const RESULT_TOO_LARGE: &str = "resultTooLarge";
 
@@ -493,10 +520,11 @@ fn result_message(command_id: &str, outcome: &Outcome) -> AgentMessage {
     }
 }
 
-/// Encodes a result, shortening a log excerpt until the frame fits the size limit.
+/// Encodes a result, shortening the log excerpt, then the item messages of a typed cleanup report
+/// and last the typed payloads themselves until the frame fits the size limit.
 fn encode_result(command_id: &str, outcome: &Outcome) -> Result<String, EncodeError> {
-    for limit in LOG_LADDER {
-        let shortened = outcome.clone().with_log_limit(limit);
+    for squeeze in SQUEEZE_LADDER {
+        let shortened = outcome.clone().squeezed(squeeze);
         if let Ok(frame) = encode(&result_message(command_id, &shortened)) {
             return Ok(frame);
         }
@@ -511,4 +539,99 @@ fn log_server_error(error: &ServerError) {
     let message: String = error.message.chars().take(LONGEST_SERVER_TEXT).collect();
     let code: String = error.code.chars().take(LONGEST_SERVER_TEXT).collect();
     eprintln!("Control channel: the server reported {code} ({message}).");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::control::{
+        payload::{CleanupReport, ItemReport, ItemStatus},
+        wire::MAX_FRAME_BYTES,
+    };
+    use serde_json::{Value, json};
+
+    const COMMAND_ID: &str = "00000000-0000-4000-8000-000000000001";
+
+    fn item(number: usize, id_chars: usize, message_chars: usize) -> ItemReport {
+        ItemReport {
+            id: format!("{number:03}{}", "i".repeat(id_chars)),
+            status: ItemStatus::Failed,
+            attempts: 1,
+            retryable: true,
+            estimated_bytes: Some(1_000),
+            reclaimed_bytes: None,
+            message: Some("m".repeat(message_chars)),
+        }
+    }
+
+    fn report(id_chars: usize, message_chars: usize) -> CleanupReport {
+        let results = (0..64)
+            .map(|number| item(number, id_chars, message_chars))
+            .collect();
+        CleanupReport::new(false, results).expect("within the schema maximum")
+    }
+
+    fn frame_of(outcome: &Outcome) -> Value {
+        let frame = encode_result(COMMAND_ID, outcome).expect("a result always fits");
+        assert!(frame.len() <= MAX_FRAME_BYTES, "{} bytes", frame.len());
+        serde_json::from_str(&frame).unwrap()
+    }
+
+    #[test]
+    fn a_small_typed_result_travels_untouched() {
+        let outcome = Outcome::succeeded_with_logs("done".into())
+            .with_benchmark(json!({"version": 1, "status": "completed"}))
+            .with_cleanup(report(20, 40));
+        let frame = frame_of(&outcome);
+        assert_eq!(frame["output"]["logs"], "done");
+        assert_eq!(frame["output"]["benchmark"]["status"], "completed");
+        assert_eq!(
+            frame["output"]["cleanup"]["results"][0]["message"],
+            "m".repeat(40)
+        );
+    }
+
+    #[test]
+    fn long_texts_are_shortened_before_the_typed_report_is_given_up() {
+        let outcome =
+            Outcome::succeeded_with_logs("é".repeat(MAX_LOG_CHARS)).with_cleanup(report(400, 300));
+        let frame = frame_of(&outcome);
+        let results = frame["output"]["cleanup"]["results"].as_array().unwrap();
+        assert_eq!(results.len(), 64, "no item is dropped");
+        assert!(
+            results
+                .iter()
+                .all(|result| result["id"].as_str().unwrap().len() == 403),
+            "no id is cut"
+        );
+        assert_eq!(results[0]["message"].as_str().map(str::len), Some(120));
+        assert_eq!(
+            frame["output"]["logs"]
+                .as_str()
+                .map(|logs| logs.chars().count()),
+            Some(6_000)
+        );
+    }
+
+    #[test]
+    fn a_report_that_cannot_fit_even_without_messages_is_dropped_and_the_text_stays() {
+        let outcome = Outcome::failed("cleanupFailed", "1 failed").with_cleanup(report(1_000, 300));
+        let frame = frame_of(&outcome);
+        assert!(frame["output"].get("cleanup").is_none());
+        assert_eq!(frame["error"]["code"], "cleanupFailed");
+
+        let with_text = Outcome::succeeded_with_logs("Cleanup: 64 failed".into())
+            .with_cleanup(report(1_000, 300));
+        let frame = frame_of(&with_text);
+        assert!(frame["output"].get("cleanup").is_none());
+        assert_eq!(frame["output"]["logs"], "Cleanup: 64 failed");
+    }
+
+    #[test]
+    fn a_benchmark_report_keeps_its_place_next_to_the_longest_log() {
+        let outcome = Outcome::succeeded_with_logs("l".repeat(MAX_LOG_CHARS))
+            .with_benchmark(json!({"version": 1, "cases": vec!["x".repeat(100); 20]}));
+        let frame = frame_of(&outcome);
+        assert_eq!(frame["output"]["benchmark"]["version"], 1);
+    }
 }

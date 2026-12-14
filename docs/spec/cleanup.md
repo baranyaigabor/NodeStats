@@ -97,7 +97,15 @@ The status of a finished job is derived from the totals of its items (`cleanupSt
 Item statuses: `pending`, `removed` (shown as "done"), `wouldRemove` (dry run), `skippedInUse` ("skipped: in use"),
 `skippedMissing` ("skipped: no longer present"), `unsupported` ("skipped: not supported"), `failed` ("failed: reason") and `cancelled`. An item the agent leaves out
 of its outcome is `failed` with the reason "The agent reported no result for this item" and is retryable. `reclaimedBytes` is what
-the agent measured (for the whole job: the per item figure is its share and the UI shows it with a `~`), `estimatedBytes` what the inventory promised; they are never mixed.
+the agent measured, `estimatedBytes` what the inventory promised; they are never mixed.
+
+`reclaimedExact` says how far the `reclaimedBytes` of an item can be trusted. It is `true` only for a removed item whose typed
+result carries a `reclaimedBytes` the agent measured; the server sets it and ignores what an agent sends. It is `false` for a figure
+that is the share of a text report (the agent states the bytes for the whole job and the server splits them), for an item that was
+not removed and for a removed item the agent could not measure (`reclaimedBytes` is then `null`, never an estimate). The UI shows an
+exact figure without a prefix and every other figure with `~` in front. The `totals` of a job add up the figures of the removed items
+and `reclaimedUnmeasured` counts the removed items without one: while it is above 0 the total is a lower bound and the UI says "at
+least" (and never states a total it cannot stand behind as exact).
 
 An unknown outcome (`timeout`, `agentRestarted`) fails the job with that code. The control channel accepts one late result for a
 timed out command, and the late outcome corrects the job. Any other failure is final. The attempts of an item are counted by the
@@ -166,9 +174,12 @@ The agent:
   `docker builder prune --force --filter id=<one id>`); a failure of one item never stops the others;
 - lists Kubernetes claims and finished pods and the system log read-only (`executable: false`) and reports them `unsupported` if a
   job names them anyway; it never touches system logs, never accepts a path and never runs a shell;
-- reports one result per item as text (below); the server counts the attempts and stops after 3 per item;
+- reports one result per item as typed `output.cleanup` and as text (below); the server counts the attempts and stops after 3 per item;
 - delivers the `cleanupInventory` section on change and at the latest every 15 minutes, sorted so the reclaimable objects come first.
-  `estimatedBytes` is an estimate (Docker reports decimal human sizes); the freed bytes are reported once per job.
+  `estimatedBytes` is an estimate (Docker reports decimal human sizes); `reclaimedBytes` of a removed item is measured: Docker's
+  own total for a build cache prune, otherwise the size Docker listed right before the removal, counted only when a fresh listing
+  right after it no longer holds the object (an image that only lost one of several tags reports `0`, and the field is left out
+  when the listing cannot be read).
 
 The result carries the report as text in `output.logs` (the agent keeps the last 12 000 characters), in three shapes the server
 reads with `cleanup-report.ts`:
@@ -197,9 +208,12 @@ kind (`Cleanup` for a dry run) or without the counts line is not a report and fa
 the reclaimed bytes for the whole job, so the server splits them over the removed items in proportion to their estimated sizes
 (the sum is exact, a single removed item gets all of it).
 
-An agent may instead send the typed `output.cleanup` (`CleanupOutcomeSchema`: `{ dryRun, results: [{ id, status, attempts?,
-retryable?, estimatedBytes?, reclaimedBytes?, message? }] }`), which wins over the text when it parses; a result for an id that is
-not in the job is ignored and an outcome whose `dryRun` does not match the job is ignored.
+The agent of this repository sends the typed `output.cleanup` with every result of a job that ran (also `failed` and
+`unavailable` ones, at most 64 items, item messages shortened first when the frame is too large) and keeps the text above as the
+fallback. The typed outcome (`CleanupOutcomeSchema`: `{ dryRun, results: [{ id, status, attempts?, retryable?, estimatedBytes?,
+reclaimedBytes?, message? }] }`) wins over the text when it parses; a result for an id that is not in the job is ignored and an
+outcome whose `dryRun` does not match the job is ignored. Docker rounds the figures it reports to four significant digits, and an
+image that only lost one of several tags frees `0` bytes: both are shown as they are measured.
 
 A command that succeeds without an applicable report fails the job with `invalidOutcome`. The reasons shown for whole-job failures
 are `commandExpired`, `dispatchLost`, `policyDenied`, `targetUnavailable`, `agentError`, `invalidOutcome`, `capabilityRevoked`,
@@ -208,11 +222,11 @@ are `commandExpired`, `dispatchLost`, `policyDenied`, `targetUnavailable`, `agen
 
 ## Database
 
-| Table                       | Holds                                                                                               |
-| --------------------------- | --------------------------------------------------------------------------------------------------- |
-| `monitor_cleanup_inventory` | The newest inventory of a node (primary key `node_id`): revision, access states, summary, objects.  |
-| `monitor_cleanup_job`       | Jobs (primary key `(node_id, id)`): mode, status, `retry_of`, `dry_run_id`, the inventory revision. |
-| `monitor_cleanup_item`      | The items of a job with status, attempts, `retryable`, estimated and reclaimed bytes, message.      |
+| Table                       | Holds                                                                                                                                      |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `monitor_cleanup_inventory` | The newest inventory of a node (primary key `node_id`): revision, access states, summary, objects.                                         |
+| `monitor_cleanup_job`       | Jobs (primary key `(node_id, id)`): mode, status, `retry_of`, `dry_run_id`, the inventory revision.                                        |
+| `monitor_cleanup_item`      | The items of a job with status, attempts, `retryable`, estimated and reclaimed bytes (`reclaimed_exact` marks a measured figure), message. |
 
 A partial unique index on `(node_id, dry_run_id)` is what makes an approval create one job. All three tables are deleted with the
 node. A settlement pass (every 2 s) settles jobs from the state of their commands, so an expired, lost or timed out job never stays

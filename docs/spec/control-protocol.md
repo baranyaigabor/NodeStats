@@ -133,8 +133,10 @@ The newest `reportedAt` wins; older reports are ignored. Queued commands are re-
 which replaces the timeout.
 
 `output` may also carry `benchmark` (the report of a `runBenchmark` command) or `cleanup` (the outcome of a `cleanup`
-command); the agent of this repository sends neither and reports a cleanup as text in `output.logs` instead. The server does
-not interpret them here: the domain of the command kind validates and stores its part inside the
+command); the agent of this repository sends both: the report of every `runBenchmark` that measured (also a cancelled or failed
+run) and the per item outcome of every `cleanup` that ran (the text report stays in `output.logs` as a fallback). A result that
+does not fit the frame shrinks its log excerpt, then the item messages of the cleanup outcome and last the typed parts. The
+server does not interpret them here: the domain of the command kind validates and stores its part inside the
 transaction that stores the result, and a malformed part never loses the command result. The whole frame still has to fit
 65 536 bytes.
 
@@ -216,8 +218,13 @@ stream it, or reading failed. The server does not answer.
 | `workloadLogs`     | `{ target, maxChars? }` (at most 12 000 characters)     | `logRead`                                              | 30 000      |
 | `selfUpdate`       | `{ channel?, version? }`, never a URL                   | `updater`                                              | 900 000     |
 | `runBenchmark`     | `{ runId, cases?, threads?, … }`, flat                  | `benchmark`                                            | 180 000     |
-| `cancelBenchmark`  | `{ runId }`                                             | `benchmark`                                            | 15 000      |
+| `cancelBenchmark`  | `{ runId }`                                             | none (a live control channel is enough)                | 15 000      |
 | `cleanup`          | `{ dryRun, items[] }`                                   | `cleanup`                                              | 300 000     |
+
+The **Capability** column is the capability the server requires to be effective on the node before it admits the command and again
+before it delivers a queued one (`capabilityForCommand`). `cancelBenchmark` has none: it only stops work the local policy allowed
+to start, so the agent runs it without any capability (also in read-only mode) and the server sends it whenever the control channel
+is connected. Every other kind keeps its gate.
 
 `runBenchmark` and `cancelBenchmark` are queued only by the benchmark endpoints (`docs/spec/benchmark.md`) and `cleanup`
 only by the cleanup endpoints (`docs/spec/cleanup.md`), which apply their own limits; the generic command endpoint refuses

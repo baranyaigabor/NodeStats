@@ -209,6 +209,7 @@ export const alertSettingsSchema = z.object({
 export type AlertSettings = z.infer<typeof alertSettingsSchema>
 
 export const alertSettingsInputSchema = z.object({
+    revision: z.number().int().nonnegative().optional(),
     serverEvaluation: z.boolean().optional(),
     timeZone: z.string().min(1).max(64).optional(),
     preferences: z.record(z.string(), z.union([z.boolean(), z.number(), z.string()])).optional(),

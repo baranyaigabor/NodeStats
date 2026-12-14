@@ -195,7 +195,12 @@ export const CLEANUP_ITEM_STATUSES = [
 export const CleanupItemStatusSchema = z.enum(CLEANUP_ITEM_STATUSES)
 export type CleanupItemStatus = z.infer<typeof CleanupItemStatusSchema>
 
-/** What the agent reports for one item. */
+/**
+ * What the agent reports for one item. `reclaimedBytes` is the size the agent measured for the item and is
+ * left out when it could not measure it, never replaced by an estimate. `reclaimedExact` is set by the server,
+ * not by the agent: `true` for a figure the agent measured per item, `false` for a share of the job total that
+ * the server worked out from a text report.
+ */
 export const CleanupItemResultSchema = z.object({
     id: CleanupItemIdSchema,
     status: CleanupItemStatusSchema.exclude(['pending']),
@@ -203,13 +208,15 @@ export const CleanupItemResultSchema = z.object({
     retryable: z.boolean().default(false),
     estimatedBytes: z.number().int().min(0).optional(),
     reclaimedBytes: z.number().int().min(0).optional(),
+    reclaimedExact: z.boolean().optional(),
     message: z.string().trim().max(300).optional(),
 })
 export type CleanupItemResult = z.infer<typeof CleanupItemResultSchema>
 
 /**
- * The outcome of a finished cleanup command. The agent of this repository reports it as text, which the server
- * turns into this shape; an agent may also send it as `output.cleanup`.
+ * The outcome of a finished cleanup command. The agent of this repository sends it as `output.cleanup` with the
+ * size it measured per removed item. The text report in `output.logs`, which older agents send alone, is the
+ * fallback the server turns into this shape.
  */
 export const CleanupOutcomeSchema = z.object({
     dryRun: z.boolean(),
@@ -242,6 +249,7 @@ export const CleanupJobItemSchema = z.object({
     retryable: z.boolean(),
     estimatedBytes: z.number().int().min(0).nullable(),
     reclaimedBytes: z.number().int().min(0).nullable(),
+    reclaimedExact: z.boolean(),
     message: z.string().max(300).nullable(),
     label: z.string().max(340),
 })
@@ -257,6 +265,7 @@ export const CleanupTotalsSchema = z.object({
     failed: z.number().int().min(0),
     cancelled: z.number().int().min(0),
     reclaimedBytes: z.number().int().min(0),
+    reclaimedUnmeasured: z.number().int().min(0),
 })
 export type CleanupTotals = z.infer<typeof CleanupTotalsSchema>
 
@@ -340,7 +349,10 @@ export function cleanupItemLabel(status: CleanupItemStatus, message: string | nu
     }
 }
 
-/** Counts the items per status and adds up the bytes that were actually freed. */
+/**
+ * Counts the items per status and adds up the bytes that were actually freed. A removed item without a figure
+ * is counted in `reclaimedUnmeasured`, so the sum is a lower bound while that count is above zero.
+ */
 export function summarizeCleanupItems(
     items: readonly Pick<CleanupJobItem, 'status' | 'reclaimedBytes'>[],
 ): CleanupTotals {
@@ -354,10 +366,13 @@ export function summarizeCleanupItems(
         failed: 0,
         cancelled: 0,
         reclaimedBytes: 0,
+        reclaimedUnmeasured: 0,
     }
     for (const item of items) {
         totals[item.status] += 1
-        if (item.status === 'removed') totals.reclaimedBytes += item.reclaimedBytes ?? 0
+        if (item.status !== 'removed') continue
+        if (item.reclaimedBytes === null) totals.reclaimedUnmeasured += 1
+        else totals.reclaimedBytes += item.reclaimedBytes
     }
     return totals
 }

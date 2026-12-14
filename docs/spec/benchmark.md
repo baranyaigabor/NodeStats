@@ -49,7 +49,7 @@ A run is created `queued` by the start request and ends in exactly one final sta
 A run settles from three sources, all through the same lifecycle:
 
 1. the optional `output.benchmark` report of the command result, in the same transaction as the result (the agent of this
-   repository does not send it: its result frame carries no numbers);
+   repository sends it with every run that measured, also a cancelled or failed one with the numbers it has);
 2. the `benchmark` sample section (`lastResult`), which is how the numbers of a run reach the server. The agent delivers the
    section on change, in its slow tier (every 5 to 15 minutes by default), so the numbers can arrive minutes after the run;
 3. the state of the command on a periodic pass (every 2 s): a lost dispatch, an expired command, a failed or cancelled command,
@@ -89,13 +89,34 @@ with `benchmarkFailed` and the reason is shown in the history row.
 ### Cancel
 
 `POST .../cancel` marks the run (`cancelRequestedAt`). A run no agent holds yet is cancelled at once (the queued command is
-cancelled and the run settles `cancelled`). A delivered run gets a `cancelBenchmark` command and the run stays `running`. The
-agent of this repository has no such command: it answers `notSupported` and finishes the run it started, which its own
-120 s budget ends. If the agent does not confirm the cancellation within 30 s the server settles the run as `cancelled` with
-`cancelUnconfirmed`, and the numbers the agent delivers later still complete it (a `succeeded` run with figures). A command that
-fails with `benchmarkCancelled` settles `cancelled` when the user asked to stop, and otherwise `failed` with `timeBudget`.
-Cancelling a finished run changes nothing. The UI says all of this: "Stop requested: the agent ends the run it started within
-2 min".
+cancelled and the run settles `cancelled`). A delivered run gets a `cancelBenchmark` command and the run stays `running` until
+the agent confirms the stop:
+
+1. The agent stops the run it is measuring and answers `cancelBenchmark` with `succeeded` once the run has really stopped. A run
+   that does not stop within 10 s answers `failed` / `benchmarkStopPending`, a run that is not measuring on the agent
+   `unavailable` / `benchmarkNotRunning` (for example when the cancel overtakes the start), a container agent
+   `unavailable` / `notSupported`.
+2. The `runBenchmark` command then ends `failed` with `benchmarkCancelled` and carries the report of what was measured, with status
+   `cancelled`, in `output.benchmark`. The server settles the run `cancelled` with `cancelledByUser` and keeps that report: the
+   tests that completed before the stop keep their figures (a cancelled report is shown but never compared).
+3. If the agent does not confirm within 30 s the server settles the run as `cancelled` with `cancelUnconfirmed`, and the numbers the
+   agent delivers later still complete it (a `succeeded` run with figures, or the cancelled report of the late result). A command
+   that fails with `benchmarkCancelled` settles `cancelled` when the user asked to stop, and otherwise `failed` with `timeBudget`.
+
+Cancelling a finished run changes nothing.
+
+**Gates.** Stopping needs no capability, neither on the agent nor on the server: it only ends work the local policy and the `benchmark`
+grant already allowed to start. The agent runs `cancelBenchmark` in read-only mode and after the `benchmark` grant was withdrawn on the
+host, and the server sends the command whenever the control channel of the node is alive. It does **not** apply the effective
+`benchmark` capability to it (`capabilityForCommand` returns `null` for `cancelBenchmark`, so neither the admission check nor the
+delivery check of queued commands asks for a grant); starting a run (`runBenchmark`) keeps the full gate. Only when the channel is not
+connected is the stop not sent: the cancel request is still stored (`cancelRequested`), no command is queued, and the run settles
+`cancelled` / `cancelUnconfirmed` after 30 s while the agent keeps measuring until its own 120 s ceiling.
+
+The UI says all of this. While waiting it shows "Stop requested: waiting for the agent to confirm that the run has stopped, at most
+30 s". A confirmed stop reads "Cancelled, the agent confirmed that the run stopped (n of m tests completed)", an unconfirmed one keeps
+the reason of the server ("The cancellation was requested but the agent never confirmed it."), and the start dialog states the same
+before a run begins.
 
 ### Restart handling
 
@@ -144,14 +165,15 @@ The agent side is specified in `docs/spec/sections/workloads.md` (`benchmark`) a
 
 Commands (see `docs/spec/control-protocol.md` for the envelope, acknowledgement and result frames):
 
-| Kind              | `args`                                                                                             | Notes                                                                                                                              |
-| ----------------- | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `runBenchmark`    | `{ runId, cases?, threads?, cpuIterations?, memoryBytes?, diskBytes?, blockBytes?, randomReads? }` | Flat, unknown keys are refused (`invalidArguments`). Runs only when the local policy allows `benchmark`. `timeoutMs` is 180 000.   |
-| `cancelBenchmark` | `{ runId }`                                                                                        | Not implemented by the agent, which answers `unavailable` / `notSupported`. An agent that implements it should answer `succeeded`. |
+| Kind              | `args`                                                                                             | Notes                                                                                                                                                                                                                                                                                                           |
+| ----------------- | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `runBenchmark`    | `{ runId, cases?, threads?, cpuIterations?, memoryBytes?, diskBytes?, blockBytes?, randomReads? }` | Flat, unknown keys are refused (`invalidArguments`). Runs only when the local policy allows `benchmark`. `timeoutMs` is 180 000.                                                                                                                                                                                |
+| `cancelBenchmark` | `{ runId }`                                                                                        | Needs no capability: not on the agent (read-only mode is fine) and not for the server dispatch, only a live channel. The agent answers `succeeded` once the run stopped, `failed` / `benchmarkStopPending` when it did not stop within 10 s, `unavailable` / `benchmarkNotRunning` when it is not measuring it. |
 
-The agent answers a run with `succeeded` (numbers only in the `benchmark` section), `failed` with `benchmarkFailed`,
-`benchmarkCancelled` (its own 120 s ceiling or a shutdown) or `benchmarkStorage`, `unavailable` with `benchmarkBusy` (another
-run holds the lock) or `notSupported` (a container agent), or `denied`. The result of a command never carries the figures.
+The agent answers a run with `succeeded` (the report in `output.benchmark`, delivered again by the `benchmark` section), `failed` with `benchmarkFailed`,
+`benchmarkCancelled` (a confirmed `cancelBenchmark`, its own 120 s ceiling or a shutdown) or `benchmarkStorage`, `unavailable` with `benchmarkBusy` (another
+run holds the lock) or `notSupported` (a container agent), or `denied`. Every result of a run that measured carries the
+report in `output.benchmark`, also `benchmarkFailed` and `benchmarkCancelled`; a refused run carries none.
 
 The agent:
 
@@ -176,7 +198,7 @@ The agent:
 - bumps `testVersion` whenever a change makes figures incomparable with older ones (different workload, algorithm, seeds).
   Changing only the settings does not change the version, they are part of the report.
 
-The command result carries `output.benchmark`, a report of version 1:
+The command result carries `output.benchmark`, a report of version 1 (the agent of this repository sends it, see above):
 
 ```json
 {

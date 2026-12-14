@@ -9,6 +9,7 @@ import {
     type BenchmarkRun,
     type BenchmarkRunState,
     type BenchmarkReportedSettings,
+    type BenchmarkRunReport,
 } from '@fullstack-starter/shared'
 import { formatBytes, formatDuration } from '../operation-format'
 
@@ -102,7 +103,7 @@ export function runProgress(run: BenchmarkRun, nowMs: number): RunProgress {
         return {
             phase: 'cancelling',
             fraction: null,
-            label: `Stop requested: the agent ends the run it started within ${formatDuration(BENCHMARK_RUN_BUDGET_MS)}`,
+            label: `Stop requested: waiting for the agent to confirm that the run has stopped, at most ${formatDuration(BENCHMARK_CANCEL_GRACE_MS)}`,
         }
     }
     if (run.status !== 'running' || !run.startedAt) {
@@ -124,12 +125,23 @@ function unreportedText(status: BenchmarkRunState): string {
         : 'No result reported'
 }
 
-/** One line on how a finished run ended: its failure reason or how many tests passed. */
+function completedTests(report: BenchmarkRunReport): string {
+    const ok = report.cases.filter((result) => result.status === 'ok').length
+    return `${ok} of ${report.cases.length} tests completed`
+}
+
+/**
+ * One line on how a finished run ended: its failure reason or how many tests passed. A run the agent confirmed
+ * as stopped says so and keeps the tests it completed; a run the agent never confirmed keeps the reason of the
+ * server.
+ */
 export function outcomeText(run: BenchmarkRun): string {
+    if (run.status === 'cancelled' && run.failure?.code === 'cancelledByUser' && run.report?.status === 'cancelled') {
+        return `Cancelled, the agent confirmed that the run stopped (${completedTests(run.report)})`
+    }
     if (run.failure) return run.failure.message
     if (!run.report) return unreportedText(run.status)
-    const ok = run.report.cases.filter((result) => result.status === 'ok').length
-    return `${ok} of ${run.report.cases.length} tests completed`
+    return completedTests(run.report)
 }
 
 /** The first figure of each completed test, for the history row. */
@@ -178,7 +190,7 @@ export function loadStatement(nodeName: string, cases: readonly BenchmarkCase[])
         `This starts a benchmark on ${nodeName} that runs for at most ${formatDuration(BENCHMARK_RUN_BUDGET_MS)}.`,
         ...cases.map((name) => CASE_LOAD[name]),
         'Other workloads on the host may slow down while it runs, so the figures are not a measure of idle capacity.',
-        `A run that has not started yet is cancelled at once. The agent finishes a run it already started, so after ${formatDuration(BENCHMARK_CANCEL_GRACE_MS)} the run is marked cancelled and what it measures is kept if the agent reports it.`,
+        `A run that has not started yet is cancelled at once. The agent stops a run it already started and confirms it, which takes a few seconds, and what it measured until then is kept. Without that confirmation the run is marked cancelled, unconfirmed, after ${formatDuration(BENCHMARK_CANCEL_GRACE_MS)} and the figures the agent still delivers later are kept.`,
     ]
 }
 

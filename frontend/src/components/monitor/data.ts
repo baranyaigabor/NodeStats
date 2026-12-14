@@ -154,6 +154,19 @@ export const clock = (at: string | number, day = false, subsecond = false) =>
                   hour12: false,
               },
     )
+/** A monitor request the server refused: its message plus the HTTP status and error code it answered with. */
+export class MonitorRequestError extends Error {
+    readonly status: number
+    readonly code: string | undefined
+
+    constructor(message: string, status: number, code?: string) {
+        super(message)
+        this.name = 'MonitorRequestError'
+        this.status = status
+        this.code = code
+    }
+}
+
 export async function monitor<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
     const res = await apiFetch(apiUrl('/monitor' + path), {
         method,
@@ -183,7 +196,7 @@ export async function monitor<T>(path: string, method = 'GET', body?: unknown, s
                 retryable: true,
             })
         }
-        throw new Error(message)
+        throw new MonitorRequestError(message, res.status, typeof data?.code === 'string' ? data.code : undefined)
     }
     const data = await res.text()
     return (data ? JSON.parse(data) : undefined) as T

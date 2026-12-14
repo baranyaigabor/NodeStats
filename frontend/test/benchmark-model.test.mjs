@@ -113,7 +113,7 @@ test('a queued run has no fraction and a cancelled one says it is stopping', () 
     )
     assert.equal(cancelling.phase, 'cancelling')
     assert.equal(cancelling.fraction, null)
-    assert.match(cancelling.label, /agent ends the run it started within 2 min/)
+    assert.match(cancelling.label, /waiting for the agent to confirm that the run has stopped, at most 30 s/)
 })
 
 test('a failed run shows its reason and a successful one how many tests completed', () => {
@@ -126,6 +126,45 @@ test('a failed run shows its reason and a successful one how many tests complete
     assert.equal(model.outcomeText(run(ID(2))), '2 of 2 tests completed')
     assert.equal(model.outcomeText(pending(ID(3))), 'In progress')
     assert.equal(model.outcomeText(run(ID(4), { status: 'cancelled', report: null })), 'No result reported')
+})
+
+test('a cancelled run says whether the agent confirmed the stop and keeps the tests it completed', () => {
+    const stopped = report(ID(8), {
+        status: 'cancelled',
+        cases: [
+            {
+                case: 'cpu',
+                status: 'ok',
+                durationMs: 900,
+                metrics: [{ name: 'throughput', value: 90, unit: 'Mops/s' }],
+            },
+            { case: 'disk', status: 'cancelled', durationMs: 5, metrics: [] },
+        ],
+    })
+    const confirmed = run(ID(8), {
+        status: 'cancelled',
+        report: stopped,
+        failure: { code: 'cancelledByUser', message: 'The run was cancelled.' },
+    })
+    assert.equal(
+        model.outcomeText(confirmed),
+        'Cancelled, the agent confirmed that the run stopped (1 of 2 tests completed)',
+    )
+    const unconfirmed = run(ID(9), {
+        status: 'cancelled',
+        report: null,
+        failure: {
+            code: 'cancelUnconfirmed',
+            message: 'The cancellation was requested but the agent never confirmed it.',
+        },
+    })
+    assert.equal(model.outcomeText(unconfirmed), 'The cancellation was requested but the agent never confirmed it.')
+    const queued = run(ID(10), {
+        status: 'cancelled',
+        report: null,
+        failure: { code: 'cancelledByUser', message: 'The run was cancelled.' },
+    })
+    assert.equal(model.outcomeText(queued), 'The run was cancelled.')
 })
 
 test('a finished run without numbers says that the agent delivers them with its next report', () => {
@@ -177,7 +216,8 @@ test('the confirmation states the time budget, the load of each test and what a 
     assert.ok(lines.some((line) => line.startsWith('CPU:')))
     assert.ok(lines.some((line) => line.startsWith('Disk:')))
     assert.ok(!lines.some((line) => line.startsWith('Memory:')))
-    assert.ok(lines.some((line) => /cancelled at once.*finishes a run it already started/.test(line)))
+    assert.ok(lines.some((line) => /cancelled at once.*stops a run it already started and confirms it/.test(line)))
+    assert.ok(lines.some((line) => /cancelled, unconfirmed, after 30 s/.test(line)))
 })
 
 test('the selection grows to the comparison limit and shrinks when a run is unticked', () => {

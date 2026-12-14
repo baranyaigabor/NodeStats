@@ -230,6 +230,15 @@ function bytesNote(bytes: number): string {
     return bytes > 0 ? `, about ${formatBytes(bytes)}` : ''
 }
 
+function freedNote(totals: Pick<CleanupTotals, 'reclaimedBytes' | 'reclaimedUnmeasured'>): string {
+    const { reclaimedBytes, reclaimedUnmeasured } = totals
+    if (reclaimedUnmeasured === 0) return reclaimedBytes > 0 ? `, ${formatBytes(reclaimedBytes)} freed` : ''
+    const unmeasured = `${reclaimedUnmeasured} not measured`
+    return reclaimedBytes > 0
+        ? `, at least ${formatBytes(reclaimedBytes)} freed (${unmeasured})`
+        : `, freed size not measured (${unmeasured})`
+}
+
 function dryRunHeadline(job: CleanupJob): string {
     switch (job.status) {
         case 'queued':
@@ -261,7 +270,7 @@ function executeHeadline(job: CleanupJob): string {
         case 'running':
             return 'Cleanup in progress.'
         case 'succeeded':
-            return `Cleanup finished: ${plural(job.totals.removed, 'item', 'items')} removed${bytesNote(job.totals.reclaimedBytes)} freed.`
+            return `Cleanup finished: ${plural(job.totals.removed, 'item', 'items')} removed${freedNote(job.totals)}.`
         case 'partial':
             return `Cleanup partly done: ${job.totals.removed} removed, ${job.totals.failed} failed.`
         case 'failed':
@@ -304,7 +313,10 @@ export function totalsLine(totals: CleanupTotals): string {
         [totals.pending, 'pending'],
     ]
     const lines = parts.filter(([count]) => count > 0).map(([count, text]) => `${count} ${text}`)
-    if (totals.reclaimedBytes > 0) lines.push(`${formatBytes(totals.reclaimedBytes)} freed`)
+    if (totals.reclaimedBytes > 0) {
+        const bound = totals.reclaimedUnmeasured > 0 ? 'at least ' : ''
+        lines.push(`${bound}${formatBytes(totals.reclaimedBytes)} freed`)
+    }
     return lines.length > 0 ? lines.join(' · ') : 'No results yet'
 }
 
@@ -336,11 +348,16 @@ export function itemText(item: Pick<CleanupJobItem, 'status' | 'message' | 'atte
 }
 
 /**
- * The bytes of an item: about what was freed once removed, otherwise the estimate. The agent states the freed bytes
- * of a whole job, so the figure of one item is its share and the total of the job is the exact number.
+ * The bytes of an item. A removed item shows what the agent measured without a mark, and a share of the job total
+ * or the estimate of the dry run with `~`. A removed item the agent could not measure falls back to the estimate.
  */
-export function itemBytesText(item: Pick<CleanupJobItem, 'status' | 'estimatedBytes' | 'reclaimedBytes'>): string {
-    if (item.status === 'removed' && item.reclaimedBytes !== null) return `~${formatBytes(item.reclaimedBytes)}`
+export function itemBytesText(
+    item: Pick<CleanupJobItem, 'status' | 'estimatedBytes' | 'reclaimedBytes' | 'reclaimedExact'>,
+): string {
+    if (item.status === 'removed' && item.reclaimedBytes !== null) {
+        const text = formatBytes(item.reclaimedBytes)
+        return item.reclaimedExact ? text : `~${text}`
+    }
     if (item.estimatedBytes !== null) return `~${formatBytes(item.estimatedBytes)}`
     return '—'
 }

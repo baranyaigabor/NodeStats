@@ -1,7 +1,11 @@
 //! The result an executor reports for one command.
 
-use super::wire::{MAX_ERROR_CODE_CHARS, MAX_ERROR_MESSAGE_CHARS, MAX_LOG_CHARS};
+use super::{
+    payload::CleanupReport,
+    wire::{MAX_ERROR_CODE_CHARS, MAX_ERROR_MESSAGE_CHARS, MAX_LOG_CHARS},
+};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// The final state of a command in the vocabulary of the protocol.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,17 +65,35 @@ impl Failure {
 }
 
 /// The payload a command may return besides its status.
+///
+/// `logs` is text, `benchmark` is the report of a benchmark run as the server's
+/// `BenchmarkRunReportSchema` and `cleanup` is the outcome of a cleanup per item.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Output {
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) logs: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) benchmark: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) cleanup: Option<CleanupReport>,
+}
+
+/// How far a result is shortened so that its frame fits the size limit of the protocol.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Squeeze {
+    /// The most characters of the log excerpt that stay.
+    pub(crate) log_chars: usize,
+    /// The most characters of every item message of a typed cleanup report that stay.
+    pub(crate) message_chars: usize,
+    /// Whether the typed payloads stay at all.
+    pub(crate) typed: bool,
 }
 
 /// What an executor reports for one command.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Outcome {
     pub(crate) status: ResultStatus,
-    pub(crate) output: Option<Output>,
+    pub(crate) output: Option<Box<Output>>,
     pub(crate) failure: Option<Failure>,
 }
 
@@ -88,11 +110,24 @@ impl Outcome {
     /// The command succeeded and returns a log excerpt, bounded to the protocol limit.
     pub(crate) fn succeeded_with_logs(logs: String) -> Self {
         Self {
-            output: Some(Output {
+            output: Some(Box::new(Output {
                 logs: Some(tail(&logs, MAX_LOG_CHARS)),
-            }),
+                ..Output::default()
+            })),
             ..Self::succeeded()
         }
+    }
+
+    /// The same outcome carrying the report of a benchmark run.
+    pub(crate) fn with_benchmark(mut self, report: Value) -> Self {
+        self.output.get_or_insert_with(Box::default).benchmark = Some(report);
+        self
+    }
+
+    /// The same outcome carrying the per item outcome of a cleanup.
+    pub(crate) fn with_cleanup(mut self, report: CleanupReport) -> Self {
+        self.output.get_or_insert_with(Box::default).cleanup = Some(report);
+        self
     }
 
     /// The command was attempted and failed with `code`.
@@ -137,6 +172,9 @@ impl Outcome {
         if let Some(logs) = self.output.as_mut().and_then(|output| output.logs.as_mut()) {
             *logs = tail(logs, MAX_LOG_CHARS);
         }
+        if let Some(output) = self.output.as_mut() {
+            output.cleanup = output.cleanup.take().map(CleanupReport::bounded);
+        }
         self
     }
 
@@ -150,6 +188,23 @@ impl Outcome {
     pub(crate) fn with_log_limit(mut self, max_chars: usize) -> Self {
         if let Some(logs) = self.output.as_mut().and_then(|output| output.logs.as_mut()) {
             *logs = tail(logs, max_chars);
+        }
+        self
+    }
+
+    /// The same outcome shortened as far as `squeeze` says.
+    pub(crate) fn squeezed(mut self, squeeze: Squeeze) -> Self {
+        self = self.with_log_limit(squeeze.log_chars);
+        if let Some(output) = self.output.as_mut() {
+            if squeeze.typed {
+                output.cleanup = output
+                    .cleanup
+                    .take()
+                    .map(|report| report.with_message_limit(squeeze.message_chars));
+            } else {
+                output.benchmark = None;
+                output.cleanup = None;
+            }
         }
         self
     }

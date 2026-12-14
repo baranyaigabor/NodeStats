@@ -306,6 +306,122 @@ try {
         assert.equal(await count(pool, 'SELECT count(*) FROM monitor_memory_subject WHERE node_id=$1', [nodeId]), 8)
     })
 
+    const hexWorkload = (number) => 'workload.docker.' + number.toString(16).padStart(12, '0')
+    const cappedHistory = (cap) => {
+        if (cap !== undefined) process.env.NODESTATS_ANOMALY_SUBJECTS_PER_NODE = String(cap)
+        const history = new MemoryHistory(new MemorySeriesStore({ pool }))
+        delete process.env.NODESTATS_ANOMALY_SUBJECTS_PER_NODE
+        return history
+    }
+    const storedSubjects = async (nodeId) =>
+        (
+            await pool.query('SELECT subject FROM monitor_memory_subject WHERE node_id=$1 ORDER BY subject', [nodeId])
+        ).rows.map(({ subject }) => subject)
+    const pointsOf = (nodeId, subject) =>
+        count(pool, 'SELECT count(*) FROM monitor_memory_point WHERE node_id=$1 AND subject=$2', [nodeId, subject])
+    const unseenFor = (nodeId, subject, interval) =>
+        pool.query(
+            'UPDATE monitor_memory_subject SET updated_at = now() - $3::interval WHERE node_id=$1 AND subject=$2',
+            [nodeId, subject, interval],
+        )
+
+    await pass('a leaking container gets a series among more than a hundred foreign workloads', async () => {
+        const user = 'crowded'
+        await createAccount(pool, user)
+        const nodeId = await createNode(pool, user)
+        const crowded = cappedHistory()
+        const foreign = Array.from({ length: 120 }, (_, index) => ({
+            id: hexWorkload(index + 1),
+            name: 'foreign-' + index,
+            bytes: () => (300 + index) * MIB,
+        }))
+        const leaker = { id: hexWorkload(0xfeed), name: 'leaker', bytes: (minute) => (20 + 10 * minute) * MIB }
+        await feed(crowded, nodeId, 0, 20, [...foreign, leaker])
+        assert.equal((await storedSubjects(nodeId)).length, 64)
+        assert.equal(await pointsOf(nodeId, leaker.id), 0)
+        await feed(crowded, nodeId, 21, 60, [...foreign, leaker])
+        const stored = await storedSubjects(nodeId)
+        assert.equal(stored.length, 64)
+        assert.ok(stored.includes(leaker.id), 'the leaking container is stored once it outgrows the smallest series')
+        assert.ok((await pointsOf(nodeId, leaker.id)) > 0)
+        assert.equal(stored.includes(hexWorkload(57)), false)
+        assert.equal(await pointsOf(nodeId, hexWorkload(57)), 0)
+        assert.ok(stored.includes(hexWorkload(120)))
+    })
+
+    await pass('a full node gives up its stalest series first and otherwise only to a larger newcomer', async () => {
+        const user = 'rotating'
+        await createAccount(pool, user)
+        const nodeId = await createNode(pool, user)
+        const rotating = cappedHistory(8)
+        const resident = Array.from({ length: 8 }, (_, index) => ({
+            id: hexWorkload(0x100 + index),
+            name: 'resident-' + index,
+            bytes: () => (100 + index) * MIB,
+        }))
+        const newcomer = (number, mib) => ({
+            id: hexWorkload(0x200 + number),
+            name: 'newcomer-' + number,
+            bytes: () => mib * MIB,
+        })
+        await feed(rotating, nodeId, 0, 2, resident)
+        const first = newcomer(1, 5)
+        await feed(rotating, nodeId, 3, 3, [first])
+        assert.equal((await storedSubjects(nodeId)).includes(first.id), false, 'recently seen series are not given up')
+        await unseenFor(nodeId, resident[3].id, '3 hours')
+        await unseenFor(nodeId, resident[5].id, '90 minutes')
+        await feed(rotating, nodeId, 4, 4, [first])
+        let stored = await storedSubjects(nodeId)
+        assert.ok(stored.includes(first.id))
+        assert.equal(stored.includes(resident[3].id), false, 'the series unseen for the longest time goes first')
+        assert.ok(stored.includes(resident[5].id))
+        assert.equal(await pointsOf(nodeId, resident[3].id), 0)
+        const second = newcomer(2, 6)
+        await feed(rotating, nodeId, 5, 5, [second])
+        stored = await storedSubjects(nodeId)
+        assert.ok(stored.includes(second.id))
+        assert.equal(stored.includes(resident[5].id), false)
+        const third = newcomer(3, 7)
+        await feed(rotating, nodeId, 6, 6, [third])
+        stored = await storedSubjects(nodeId)
+        assert.ok(stored.includes(third.id), 'with nothing stale the newcomer replaces the smallest series it outgrows')
+        assert.equal(stored.includes(first.id), false)
+        const smaller = newcomer(4, 1)
+        await feed(rotating, nodeId, 7, 7, [smaller])
+        stored = await storedSubjects(nodeId)
+        assert.equal(
+            stored.includes(smaller.id),
+            false,
+            'a newcomer that uses less than every stored series is dropped',
+        )
+        assert.equal(stored.length, 8)
+    })
+
+    await pass('workers that record one node at the same time never exceed the cap', async () => {
+        const user = 'parallel'
+        await createAccount(pool, user)
+        const nodeId = await createNode(pool, user)
+        const workers = [cappedHistory(8), cappedHistory(8), cappedHistory(8)]
+        for (let minute = 0; minute < 6; minute++) {
+            await Promise.all(
+                workers.map((worker, index) =>
+                    feed(
+                        worker,
+                        nodeId,
+                        minute,
+                        minute,
+                        Array.from({ length: 8 }, (_, slot) => ({
+                            id: hexWorkload(0x300 + index * 8 + slot),
+                            name: 'worker-' + index + '-' + slot,
+                            bytes: () => (10 + index * 100 + slot + minute * 5) * MIB,
+                        })),
+                    ),
+                ),
+            )
+        }
+        assert.ok((await storedSubjects(nodeId)).length <= 8)
+    })
+
     const user = 'owner'
     const stranger = 'stranger'
     await createAccount(pool, user)

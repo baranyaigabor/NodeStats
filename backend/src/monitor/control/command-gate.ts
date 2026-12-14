@@ -91,7 +91,9 @@ export function admitCommand(row: NodeControlRow | undefined, request: ControlCo
     const state = buildNodeControlState(row, now)
     const status = nodeCapabilityStatus(state, now)
     const capability = capabilityForCommand(request)
-    if (!status.effective[capability]) throw capabilityRefusal(status.reasons[capability] ?? 'unknown', capability)
+    if (capability !== null && !status.effective[capability]) {
+        throw capabilityRefusal(status.reasons[capability] ?? 'unknown', capability)
+    }
     if (needsControlChannel(request.kind) && !state.connected) throw offlineRefusal(OFFLINE_MESSAGES[request.kind])
     if (!state.connected && !state.lastSeenFresh) {
         throw offlineRefusal(OFFLINE_MESSAGES[request.kind])
