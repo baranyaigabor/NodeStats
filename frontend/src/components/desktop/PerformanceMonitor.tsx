@@ -139,7 +139,7 @@ export default function PerformanceMonitor({
     function update(next: Partial<OverlaySettings>) {
         const overlay = { ...settings, ...next }
         saveDesktopPreferences(user, { ...preferences, overlay })
-        if (running && platform?.configureOverlay)
+        if (platform?.configureOverlay)
             void platform
                 .configureOverlay(overlay)
                 .catch(() => toast.error('Could not update the Performance Monitor.'))
@@ -327,10 +327,14 @@ export default function PerformanceMonitor({
                             <Combobox
                                 label='Position'
                                 value={settings.position}
-                                options={overlayPositions.map((position) => ({
-                                    value: position,
-                                    label: label(position),
-                                }))}
+                                options={overlayPositions
+                                    .filter(
+                                        (position) => position !== 'above-taskbar' || platform?.platform === 'win32',
+                                    )
+                                    .map((position) => ({
+                                        value: position,
+                                        label: label(position),
+                                    }))}
                                 onChange={(position) => update({ position })}
                             />
                             <Combobox

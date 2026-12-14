@@ -222,6 +222,7 @@ function renderSettings({
             './ExternalLinks': externalLinks,
             './AlertSettings': { AlertSettings: () => null },
             './NotificationChannels': { NotificationChannels: (props) => jsx('NotificationChannels', props) },
+            './TrayControls': { TrayControls: () => null },
         },
         sharedEnv,
     ).default
