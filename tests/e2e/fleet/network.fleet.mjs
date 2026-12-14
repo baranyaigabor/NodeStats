@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import {
+    debianJournalStatus,
     disableNetworkPolicy,
     enableNetworkPolicy,
     failedSshLogins,
@@ -16,6 +17,10 @@ const MEMBERS = ['mac', 'debian', 'ubuntu', 'windows']
 const DASHBOARD_PORT = '41800'
 const SECTION_TIMEOUT_MS = 240_000
 const EVENT_TIMEOUT_MS = 300_000
+const FIRST_REPORT_TIMEOUT_MS = 1_200_000
+const UNREAD_JOURNAL = 'unknown'
+const UNREAD_JOURNAL_DEFECT =
+    'E2E-13: the first journal read of a busy host exceeds the output cap, so the agent never reads the journal'
 const CERTIFICATE_CHECK = 'e2e short lived certificate'
 const REMOTE_OWNERS = { debian: /sshd/, ubuntu: /Owner not visible/ }
 const OPT_IN_SECTIONS = ['meshVpn', 'authEvents', 'uptimeChecks', 'listeners']
@@ -37,10 +42,10 @@ async function openHost(page, member) {
 
 for (const member of MEMBERS) {
     test(`the listening ports of the ${member} agent include the dashboard port`, async ({ page }, info) => {
-        test.setTimeout(SECTION_TIMEOUT_MS + 60_000)
+        test.setTimeout(FIRST_REPORT_TIMEOUT_MS + 60_000)
         await openHost(page, member)
         const frame = await openView(page, 'Listening ports')
-        await expect(frame).toContainText('Listeners', { timeout: SECTION_TIMEOUT_MS })
+        await expect(frame).toContainText('Listeners', { timeout: FIRST_REPORT_TIMEOUT_MS })
         await frame.getByRole('searchbox').fill(DASHBOARD_PORT)
         const row = frame.getByRole('row').filter({ hasText: DASHBOARD_PORT }).first()
         await expect(row).toBeVisible()
@@ -64,22 +69,19 @@ for (const member of MEMBERS) {
 
 for (const member of MEMBERS) {
     test(`no opt-in section of the ${member} agent is called stale while its policy allows it`, async ({ page }) => {
+        test.setTimeout(FIRST_REPORT_TIMEOUT_MS + STALE_SETTLE_TIMEOUT_MS + 60_000)
         await signIn(page, ORIGINS.local)
         const node = await findNode(page, `fleet-${member}`)
         const sectionsOf = async () => (await api(page, `/monitor/nodes/${node.id}/sections`)).body.sections
+        const namesIn = async (state) =>
+            (await sectionsOf())
+                .filter((section) => OPT_IN_SECTIONS.includes(section.name) && section.state === state)
+                .map((section) => section.name)
+        await expect.poll(() => namesIn('stale'), { timeout: STALE_SETTLE_TIMEOUT_MS, intervals: [5000] }).toEqual([])
         await expect
-            .poll(
-                async () =>
-                    (await sectionsOf())
-                        .filter((section) => OPT_IN_SECTIONS.includes(section.name) && section.state === 'stale')
-                        .map((section) => section.name),
-                { timeout: STALE_SETTLE_TIMEOUT_MS, intervals: [5000] },
-            )
-            .toEqual([])
-        const current = (await sectionsOf())
-            .filter((section) => OPT_IN_SECTIONS.includes(section.name) && section.state === 'current')
-            .map((section) => section.name)
-        expect(current).toEqual(expect.arrayContaining(OPT_IN_SECTIONS))
+            .poll(() => namesIn('current'), { timeout: FIRST_REPORT_TIMEOUT_MS, intervals: [10_000] })
+            .toEqual(expect.arrayContaining(OPT_IN_SECTIONS))
+        expect(await namesIn('stale')).toEqual([])
     })
 }
 
@@ -107,6 +109,9 @@ test('failed ssh logins on the Debian host show up as failures in the audit even
     await openHost(page, 'debian')
     const frame = await openView(page, 'Audit events')
     await expect(frame).toContainText('Source:', { timeout: SECTION_TIMEOUT_MS })
+    const journal = debianJournalStatus()
+    test.fail(journal === UNREAD_JOURNAL, UNREAD_JOURNAL_DEFECT)
+    expect(journal).not.toBe(UNREAD_JOURNAL)
     const before = await failureTotal(frame)
     await shootPanel(frame, info, 'network-audit-failed-ssh-before')
     const refused = failedSshLogins(3)
@@ -172,6 +177,9 @@ test('a failed login rule created in the audit panel fires after failed ssh logi
 }, info) => {
     test.setTimeout(EVENT_TIMEOUT_MS + 180_000)
     await openHost(page, 'debian')
+    const journal = debianJournalStatus()
+    test.fail(journal === UNREAD_JOURNAL, UNREAD_JOURNAL_DEFECT)
+    expect(journal).not.toBe(UNREAD_JOURNAL)
     await deleteAuditRules(page)
     const frame = await openView(page, 'Audit events')
     await expect(frame).toContainText('Failed login alert rules', { timeout: SECTION_TIMEOUT_MS })

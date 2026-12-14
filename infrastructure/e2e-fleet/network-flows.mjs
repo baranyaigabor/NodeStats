@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { writeAgentConfig } from './agent-control.mjs'
 import { HOSTS, PORTS } from './config.mjs'
+import { sql } from './database.mjs'
 import { run } from './process-tools.mjs'
 
 const INVALID_USER = 'e2e-fleet-nouser'
@@ -118,4 +119,16 @@ export function failedSshLogins(attempts = 3) {
         rmSync(directory, { recursive: true, force: true })
     }
     return refused
+}
+
+/**
+ * Reads how the audit events section of the Debian agent says it reads the systemd journal, as the dashboard stored
+ * it. A journal that is `unknown` was never read, so the section has no events and no cursor to resume from.
+ *
+ * @returns {string} The journal status of the last delivery, or an empty string when none was delivered.
+ */
+export function debianJournalStatus() {
+    return sql(
+        `select coalesce(s.payload->'sourceStatus'->>'journal', '') from monitor_node_section s join monitor_node n on n.id = s.node_id where n.name = 'fleet-debian' and s.name = 'authEvents'`,
+    )
 }

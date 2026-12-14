@@ -1,7 +1,7 @@
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeTestFeed } from '../sign-test-feed.mjs'
-import { agentBinaryPath, ensureSigningKey } from './agent-build.mjs'
+import { agentBinaryPath, buildAgent, ensureSigningKey } from './agent-build.mjs'
 import { agentDirectory, agentStateDirectory, startAgent, stopAgent } from './agents.mjs'
 import { HOSTS, statePath } from './config.mjs'
 import { mustRun, ssh } from './process-tools.mjs'
@@ -57,13 +57,15 @@ export async function publishBrokenRelease(version) {
 }
 
 /**
- * Path of the built agent of a release for the update platform.
+ * Path of the built agent of a release for the update platform. A release that has not been built in this state
+ * directory yet is built from a copy of the sources that carries the version, so a clean checkout needs no extra step.
  *
  * @param {string} version Release version.
  * @returns {string} The binary path.
  */
 export function releaseBinary(version) {
-    return agentBinaryPath(FEED_ARTIFACT_PLATFORM, version)
+    const binary = agentBinaryPath(FEED_ARTIFACT_PLATFORM, version)
+    return existsSync(binary) ? binary : buildAgent(FEED_ARTIFACT_PLATFORM, version)
 }
 
 /**

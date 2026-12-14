@@ -17,17 +17,13 @@ function isoDay(offsetDays) {
 
 async function removeAllPeriods(page) {
     const form = page.getByRole('region', { name: 'Electricity price' })
-    const remove = form.getByRole('button', { name: 'Remove' }).first()
+    const removeButtons = form.getByRole('button', { name: 'Remove' })
     const confirm = form.getByRole('button', { name: 'Confirm removal' })
-    while (
-        await remove.waitFor({ timeout: 2000 }).then(
-            () => true,
-            () => false,
-        )
-    ) {
-        await remove.click()
+    await expect(form.getByText('No tariff set.').or(removeButtons.first())).toBeVisible()
+    for (let remaining = await removeButtons.count(); remaining > 0; remaining -= 1) {
+        await removeButtons.first().click()
         await confirm.click()
-        await expect(confirm).toBeHidden()
+        await expect(removeButtons).toHaveCount(remaining - 1)
     }
 }
 
