@@ -1,0 +1,11 @@
+apiVersion: v2
+name: nodestats-agent
+description: Runs one NodeStats agent per workload and enrolls it with a one-time token from a Secret.
+type: application
+version: 0.1.0
+appVersion: '0.2.5'
+kubeVersion: '>=1.25.0-0'
+keywords:
+    - nodestats
+    - monitoring
+home: https://github.com/baranyaigabor/NodeStats

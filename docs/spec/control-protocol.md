@@ -208,9 +208,11 @@ stream it, or reading failed. The server does not answer.
 | `processForceQuit` | `{ pid, started }` as in the Task Manager snapshot      | `processKill`                                          | 30 000      |
 | `workloadAction`   | `{ target, operation: "start" \| "stop" \| "restart" }` | `dockerControl` or `kubernetesControl` (by the target) | 60 000      |
 | `workloadLogs`     | `{ target, maxChars? }` (at most 12 000 characters)     | `logRead`                                              | 30 000      |
+| `selfUpdate`       | `{ channel?, version? }`, never a URL                   | `updater`                                              | 900 000     |
 
-`runBenchmark`, `selfUpdate` and `cleanup` are reserved in the schema and rejected by the server until their own work
-packages enable them. There is **no exec, shell or arbitrary command kind**, and `policy.remoteExec` must stay `false`.
+`runBenchmark` and `cleanup` are reserved in the schema and rejected by the server until their own work packages enable
+them. `selfUpdate` needs a connected agent (it is never offered over the HTTP fallback) and is described in
+`docs/spec/enrollment.md`. There is **no exec, shell or arbitrary command kind**, and `policy.remoteExec` must stay `false`.
 
 The agent must:
 
@@ -455,7 +457,7 @@ Refusals carry a stable `code` next to the `message`:
 | 403    | `CAPABILITY_READ_ONLY`, `CAPABILITY_MISSING`, `ENGINE_DENIED`, `NOT_SUPPORTED`   | The host does not allow the action                           |
 | 409    | `CAPABILITY_UNKNOWN`, `CAPABILITY_STALE`, `ENGINE_UNAVAILABLE`, `ENGINE_UNKNOWN` | The state of the host is unknown or temporarily unusable     |
 | 409    | `AGENT_OFFLINE`, `TARGET_UNAVAILABLE`, `COMMAND_IN_PROGRESS`                     | Offline host, vanished target, another command of the family |
-| 422    | `COMMAND_KIND_RESERVED`                                                          | `runBenchmark`, `selfUpdate` or `cleanup`                    |
+| 422    | `COMMAND_KIND_RESERVED`                                                          | `runBenchmark` or `cleanup`                                  |
 | 429    | `RATE_LIMITED`                                                                   | More than 8 active commands on the node                      |
 | 409    | `LOG_STREAM_UNSUPPORTED`                                                         | The agent does not implement `logStream.v1`                  |
 | 429    | `LOG_STREAM_LIMIT`                                                               | Too many log streams or browsers (account, node or stream)   |

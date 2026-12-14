@@ -23,7 +23,10 @@ import { Module } from '@nestjs/common'
 import { CacheModule } from '../cache/cache.module.js'
 import { ControlModule } from './control/control.module.js'
 import { LogsModule } from './log-streams/logs.module.js'
+import { EnrollmentController } from './enrollment/enrollment.controller.js'
+import { EnrollmentService } from './enrollment/enrollment.service.js'
 import { SectionsModule } from './sections/sections.module.js'
+import { UpdateJobModule } from './update-job/update-job.module.js'
 import { DatabaseModule } from '../database/database.module.js'
 import { RateLimitModule } from '../rate-limit/rate-limit.module.js'
 import { AuditModule } from './audit-events/audit.module.js'
@@ -49,6 +52,7 @@ import { SummaryFeedSource } from './summary-feed/summary-feed-source.js'
         SectionsModule,
         LogsModule,
         EnergyModule,
+        UpdateJobModule,
         DriftModule,
         AuditModule,
         UptimeModule,
@@ -56,6 +60,7 @@ import { SummaryFeedSource } from './summary-feed/summary-feed-source.js'
     ],
     controllers: [
         MonitorController,
+        EnrollmentController,
         MetricsExportController,
         PrometheusController,
         PrometheusAlertsController,
@@ -66,6 +71,7 @@ import { SummaryFeedSource } from './summary-feed/summary-feed-source.js'
     ],
     providers: [
         MonitorService,
+        EnrollmentService,
         RetentionService,
         PrometheusAlertsService,
         NotificationChannelsService,

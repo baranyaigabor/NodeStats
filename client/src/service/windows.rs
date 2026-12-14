@@ -68,6 +68,7 @@ pub fn control(action: Action) -> Result<()> {
         Action::Status => ("/Query", "Checking the NodeStats startup task"),
         Action::Start => ("/Run", "Starting NodeStats"),
         Action::Stop => ("/End", "Stopping NodeStats"),
+        Action::Restart => ("/Run", "Restarting NodeStats"),
     };
     let scheduler = system_tool("schtasks.exe")?;
     if matches!(action, Action::Status) {
@@ -76,9 +77,17 @@ pub fn control(action: Action) -> Result<()> {
             operation,
         );
     }
+    let stop_first = if matches!(action, Action::Restart) {
+        format!(
+            "& {} /End /TN NodeStats | Out-Null; ",
+            path_literal(&scheduler)?
+        )
+    } else {
+        String::new()
+    };
     elevate(
         &format!(
-            "& {} {verb} /TN NodeStats; exit $LASTEXITCODE",
+            "{stop_first}& {} {verb} /TN NodeStats; exit $LASTEXITCODE",
             path_literal(&scheduler)?
         ),
         operation,

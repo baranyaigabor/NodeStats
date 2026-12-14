@@ -110,8 +110,15 @@
     {
       "idx": 15,
       "version": "7",
-      "when": 1797213545342,
-      "tag": "0015_node_sections",
+      "when": 1797213608805,
+      "tag": "0015_agent_enrollment",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797214617506,
+      "tag": "0016_node_sections",
       "breakpoints": true
     }
   ]

@@ -387,6 +387,7 @@ pub fn control(manager: &Manager, action: Action) -> Result<()> {
         Action::Status => ("status", "Checking the NodeStats service"),
         Action::Start => ("start", "Starting NodeStats"),
         Action::Stop => ("stop", "Stopping NodeStats"),
+        Action::Restart => ("restart", "Restarting NodeStats"),
     };
     match manager {
         #[cfg(target_os = "macos")]
@@ -397,6 +398,10 @@ pub fn control(manager: &Manager, action: Action) -> Result<()> {
             }
             Action::Start => manage(LAUNCHCTL, &["bootstrap", "system", PLIST], true, operation),
             Action::Stop => manage(LAUNCHCTL, &["bootout", JOB], true, operation),
+            Action::Restart if installed(LAUNCHCTL, &["print", JOB])? => {
+                manage(LAUNCHCTL, &["kickstart", "-k", JOB], true, operation)
+            }
+            Action::Restart => manage(LAUNCHCTL, &["bootstrap", "system", PLIST], true, operation),
         },
         #[cfg(target_os = "linux")]
         Manager::Systemd => manage(

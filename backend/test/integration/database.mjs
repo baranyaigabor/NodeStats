@@ -46,6 +46,7 @@ try {
         'monitor_energy_hour',
         'monitor_energy_source',
         'monitor_energy_tariff',
+        'monitor_enrollment',
         'monitor_folder',
         'monitor_memory_point',
         'monitor_memory_subject',

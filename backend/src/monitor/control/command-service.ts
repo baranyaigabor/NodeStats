@@ -28,6 +28,7 @@ import { NodeControlStore } from './node-control-store.js'
 const IN_PROGRESS_MESSAGES = {
     process: 'A force quit is already in progress',
     workload: 'Another workload action is in progress on this host',
+    update: 'An update is already in progress on this host',
 } as const
 
 /** The slice of a node row the ingest hands over together with a sample. */
@@ -60,8 +61,9 @@ function supportedRequest(input: ControlCommandSubmit): ControlCommandRequest {
             return { kind: input.kind, args: input.args }
         case 'workloadLogs':
             return { kind: input.kind, args: input.args }
-        case 'runBenchmark':
         case 'selfUpdate':
+            return { kind: input.kind, args: input.args }
+        case 'runBenchmark':
         case 'cleanup':
             throw reservedKindRefusal(input.kind)
         default: {
