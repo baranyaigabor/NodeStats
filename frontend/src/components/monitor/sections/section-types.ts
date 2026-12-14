@@ -74,6 +74,12 @@ export interface SectionPanelDefinition {
     /** Control capability the panel needs. A host that explicitly lacks it shows the panel as permission missing. */
     readonly requiresCapability?: ControlCapability
     /**
+     * Whether the panel reads or changes data through the server API of a paired node. The local desktop machine is
+     * not a node of a server, so on it the frame says what the panel requires instead of the panel failing to reach
+     * a server.
+     */
+    readonly requiresServer?: boolean
+    /**
      * Decides whether the panel belongs on this node. A panel that does not apply is not drawn at all, not even
      * its frame, so a Linux server shows no Apple Silicon panel. The host asks only once the sections are read,
      * and a panel without this check always shows.
