@@ -20,6 +20,8 @@ export type GetNodeAuditSummary200State = {
     coverage: GetNodeAuditSummary200StateCoverage
     eventsStatus: GetNodeAuditSummary200StateEventsStatus
     /** @nullable */
+    eventsReason: string | null
+    /** @nullable */
     journalStatus: GetNodeAuditSummary200StateJournalStatus
     /** @nullable */
     authlogStatus: GetNodeAuditSummary200StateAuthlogStatus

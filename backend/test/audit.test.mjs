@@ -187,6 +187,58 @@ test('a delivery that is not current keeps the stored event log status and takes
     assert.equal(mergeState(stored, denied, false).eventlogStatus, 'denied')
 })
 
+test('the state keeps the reason of an events status and reads none as null', () => {
+    const reasoned = readState(
+        section({
+            coverage: 'eventlog',
+            eventsStatus: 'unknown',
+            eventsReason: 'stateNotWritable',
+            sourceStatus: { eventlog: 'ok' },
+            events: [entry('2026-03-10T12:00:00Z', 3)],
+        }),
+    )
+    assert.deepEqual(
+        [reasoned.eventsStatus, reasoned.eventsReason, reasoned.eventlogStatus],
+        ['unknown', 'stateNotWritable', 'ok'],
+    )
+    const plain = readState(section({ coverage: 'eventlog', eventsStatus: 'ok', events: [] }))
+    assert.equal(plain.eventsReason, null)
+})
+
+test('a reason of a newer agent is kept and a malformed one is dropped without failing the section', () => {
+    const newer = readState(section({ eventsStatus: 'unknown', eventsReason: 'diskFull', events: [] }))
+    assert.deepEqual([newer.eventsStatus, newer.eventsReason], ['unknown', 'diskFull'])
+    for (const eventsReason of ['not a token', '1leading', 'x'.repeat(33), 7, null]) {
+        const dropped = readState(section({ eventsStatus: 'unknown', eventsReason, events: [] }))
+        assert.deepEqual([dropped.eventsStatus, dropped.eventsReason], ['unknown', null], String(eventsReason))
+    }
+})
+
+test('the reason always belongs to the status of the delivery that carries it', () => {
+    const stored = readState(
+        section({
+            coverage: 'eventlog',
+            eventsStatus: 'unknown',
+            eventsReason: 'stateNotWritable',
+            sourceStatus: { eventlog: 'ok' },
+            events: [],
+        }),
+    )
+    const recovered = readState(section({ coverage: 'eventlog', eventsStatus: 'ok', events: [] }))
+    assert.equal(mergeState(stored, recovered, true).eventsReason, null)
+    assert.equal(mergeState(stored, recovered, false).eventsReason, null)
+    const silent = readState(section({ status: 'stale', events: undefined }))
+    assert.equal(mergeState(stored, silent, false).eventsReason, null)
+    const reasoned = readState(
+        section({ status: 'stale', eventsStatus: 'stale', eventsReason: 'stateNotWritable', events: undefined }),
+    )
+    const merged = mergeState(recovered, reasoned, false)
+    assert.deepEqual(
+        [merged.eventsStatus, merged.eventsReason, merged.coverage],
+        ['stale', 'stateNotWritable', 'eventlog'],
+    )
+})
+
 const RULE_ID = '7b1f8a5e-3c4d-4e6f-8a9b-0c1d2e3f4a5b'
 const NODE_A = 'ae4cbd81-6f70-4192-9dce-3f4a5b6c7d8e'
 const NODE_B = 'bf5dce92-7081-4203-8edf-4a5b6c7d8e9f'
@@ -229,6 +281,7 @@ test('a source that cannot be read never fires or resolves a burst rule', () => 
         node({ eventsStatus: 'denied' }),
         node({ eventsStatus: 'stale' }),
         node({ eventsStatus: 'unsupported' }),
+        node({ eventsStatus: 'unknown' }),
         node({ coverage: 'none' }),
         node({ coverage: null }),
         node({ updatedAt: new Date(at - 1_801_000) }),

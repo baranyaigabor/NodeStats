@@ -22,6 +22,7 @@ import { resolveWindow, type TimeWindow } from '../event-support/time-window.js'
 type StateRecord = {
     coverage: AuditCoverage | null
     events_status: SectionStatus
+    events_reason: string | null
     journal_status: SectionStatus | null
     authlog_status: SectionStatus | null
     eventlog_status: SectionStatus | null
@@ -44,7 +45,6 @@ const WINDOW_RULE = { defaultDays: AUDIT_DEFAULT_RANGE_DAYS, maxDays: AUDIT_MAX_
 const MS_PER_SECOND = 1000
 
 /** Row filter shared by the audit queries: node, half-open time window, and the optional kind and service. */
-/** Row filter shared by the audit queries: node, half-open time window, and the optional kind and service. */
 const COUNTER_FILTER = `node_id = $1 AND bucket_start >= $2 AND bucket_start < $3
                AND ($4::text IS NULL OR kind = $4::text) AND ($5::text IS NULL OR service = $5::text)`
 
@@ -58,6 +58,7 @@ function toState(record: StateRecord, now: Date): AuditState {
     return {
         coverage: record.coverage,
         eventsStatus: record.events_status,
+        eventsReason: record.events_reason,
         journalStatus: record.journal_status,
         authlogStatus: record.authlog_status,
         eventlogStatus: record.eventlog_status,
@@ -156,9 +157,9 @@ export class AuditReadService {
 
     private async state(nodeId: string, now: Date): Promise<AuditState | null> {
         const { rows } = await this.database.pool.query<StateRecord>(
-            `SELECT coverage, events_status, journal_status, authlog_status, eventlog_status, unifiedlog_status,
-                    last_ok_at, bucket_seconds, events_dropped, sessions_status, sessions_source, sessions_total,
-                    sessions_remote, updated_at
+            `SELECT coverage, events_status, events_reason, journal_status, authlog_status, eventlog_status,
+                    unifiedlog_status, last_ok_at, bucket_seconds, events_dropped, sessions_status, sessions_source,
+                    sessions_total, sessions_remote, updated_at
              FROM monitor_audit_state WHERE node_id = $1`,
             [nodeId],
         )
