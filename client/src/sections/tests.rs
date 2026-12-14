@@ -629,7 +629,7 @@ fn the_standard_sections_depend_on_the_entry_point() {
     );
     for name in hardware::section_names() {
         assert!(with.contains(&name), "{name}");
-        assert!(!without.contains(&name), "{name}");
+        assert!(without.contains(&name), "{name}");
     }
 }
 

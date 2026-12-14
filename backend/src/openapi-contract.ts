@@ -19,6 +19,7 @@ import { AlertSettingsService } from './monitor/alerts/alert-settings.service.js
 import { AlertsController } from './monitor/alerts/alerts.controller.js'
 import { AuditController } from './monitor/audit-events/audit.controller.js'
 import { AuditReadService } from './monitor/audit-events/audit-read.service.js'
+import { AuditRulesService } from './monitor/audit-events/audit-rules.service.js'
 import { auditOperations } from './monitor/audit-events/audit-openapi.js'
 import { DriftController } from './monitor/drift/drift.controller.js'
 import { DriftReadService } from './monitor/drift/drift-read.service.js'
@@ -187,6 +188,7 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         TariffService,
         DriftReadService,
         AuditReadService,
+        AuditRulesService,
         UptimeReadService,
         UptimeRulesService,
         ServiceMapReadService,

@@ -160,22 +160,26 @@ fixtures behind the same hooks, so a panel can be built and tested before the ho
 </SectionTransportProvider>
 ```
 
-## Response shape assumed from the section API
+## Response shape of the section API
 
-The server endpoint (`GET /monitor/nodes/:id/sections` and `/sections/:name`) is not part of the integration
-branch yet, so the client reads it tolerantly in one place, `lib/monitor/sections/section-wire.ts`:
+The server endpoints `GET /api/monitor/nodes/:id/sections` and `/sections/:name` are read through the generated
+client (`listNodeSections`, `getNodeSection`, documented in `docs/spec/sections.md`). The answer is still read
+tolerantly in one place, `lib/monitor/sections/section-wire.ts`:
 
-- The list is an array, `{ sections: [...] }` or `{ sections: { name: {...} } }`, at most 64 entries.
-- A single section is `{ section: {...} }` or the bare section.
-- A section has an optional `freshness` or `status` of `current` (`ok`), `stale`, `unknown`, `denied` or
-  `unsupported`, and optional `tier`, `collectedAt`, `receivedAt`, `intervalMs`, `partial` and `payload`. The
-  payload fields may also sit flat beside the metadata, as the agent sends them.
+- The list is `{ sections: [...] }`, at most 64 entries. A single section is the bare section. The readers also
+  accept an array and `{ section: {...} }`, which the local collector may hand over.
+- A section has `name`, `state` (`current`, `stale`, `unknown`, `denied` or `unsupported`, computed by the server on
+  every read), `reportedStatus`, `validation`, `partial`, `sectionVersion` and optional `tier`, `collectedAt`,
+  `receivedAt`, `intervalMs` and `payload`. `freshness` and `status` (`ok` reads as `current`) are accepted in place
+  of `state`, for the sections of the local collector. The payload fields may also sit flat beside the metadata, as
+  the agent sends them. The transport fields (`reportedStatus`, `validation`, `sectionVersion`) never end up in the
+  payload.
 - A field that does not parse is dropped and the rest of the section is kept. A section without data never
   carries a payload, whatever the response contains.
-- HTTP 404 reads as "never reported". Other failures are errors that the poller retries with backoff.
+- A section the node never reported is an `unknown` answer of the server. HTTP 404 means the node is not known to
+  the account and also reads as "never reported". Other failures are errors that the poller retries with backoff.
 
-When the endpoint lands, adapt `section-wire.ts` and `section-http.ts` (or switch to the generated client). Panels
-and hooks do not change.
+When the response shape changes, adapt `section-wire.ts` and `section-http.ts`. Panels and hooks do not change.
 
 ## Palette jumps
 

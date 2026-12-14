@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { UptimeCheckResultSchema } from '@fullstack-starter/shared'
+import {
+    AUDIT_ALERT_RULE_PREFIX,
+    UPTIME_ALERT_RULE_PREFIX,
+    UptimeCheckResultSchema,
+    alertMuteApplies,
+    alertMuteRuleSchema,
+    alertRuleFamily,
+    ruleTemplateFamily,
+} from '@fullstack-starter/shared'
 import { wireCheck } from './support/uptime-wire.mjs'
 import {
     certificateDaysLeft,
@@ -208,4 +216,46 @@ test('rule targets carry the stable key, the label and the pending window of the
     assert.equal(uptimeTarget(tls, check).params.forDurationMs, 0)
     assert.equal(uptimeTarget(tls, check).ruleName, 'TLS certificate · api')
     assert.equal(uptimeTargets([tls, down, other], [check, facts({ id: 'check-2', name: 'db' })]).length, 3)
+})
+
+const RULE_ID = '7b1f8a5e-3c4d-4e6f-8a9b-0c1d2e3f4a5b'
+const OTHER_RULE_ID = '8c2a9b6f-4d5e-4f70-9bac-1d2e3f4a5b6c'
+const CHECK_ID = '9d3bac70-5e6f-4081-8cbd-2e3f4a5b6c7d'
+const NODE_ID = 'ae4cbd81-6f70-4192-9dce-3f4a5b6c7d8e'
+
+test('a snooze of one template rule covers every target of that rule and nothing else', () => {
+    const family = `${UPTIME_ALERT_RULE_PREFIX}${RULE_ID}`
+    assert.equal(ruleTemplateFamily(`${family}:${CHECK_ID}`), family)
+    assert.equal(alertRuleFamily(`${family}:${CHECK_ID}`), family)
+    assert.equal(
+        alertRuleFamily(`${AUDIT_ALERT_RULE_PREFIX}${RULE_ID}:${NODE_ID}`),
+        `${AUDIT_ALERT_RULE_PREFIX}${RULE_ID}`,
+    )
+    assert.equal(alertMuteRuleSchema.safeParse(family).success, true)
+    assert.equal(alertMuteRuleSchema.safeParse(`${AUDIT_ALERT_RULE_PREFIX}${RULE_ID}`).success, true)
+    const until = NOW + DAY
+    const mute = { scope: { kind: 'rule', rule: family }, mutedUntil: until }
+    const target = (rule) => ({ nodeId: NODE_ID, rule })
+    assert.equal(alertMuteApplies(mute, target(`${family}:${CHECK_ID}`), NOW), true)
+    assert.equal(alertMuteApplies(mute, target(`${family}:${NODE_ID}`), NOW), true)
+    assert.equal(alertMuteApplies(mute, target(`${UPTIME_ALERT_RULE_PREFIX}${OTHER_RULE_ID}:${CHECK_ID}`), NOW), false)
+    assert.equal(alertMuteApplies(mute, target('cpu'), NOW), false)
+    assert.equal(alertMuteApplies({ ...mute, mutedUntil: NOW }, target(`${family}:${CHECK_ID}`), NOW), false)
+})
+
+test('only well formed template rule keys name a family', () => {
+    for (const bad of [
+        'uptime:',
+        'uptime:not-a-uuid',
+        `uptime:${RULE_ID.toUpperCase()}`,
+        `uptime:${RULE_ID}:${CHECK_ID}`,
+        `other:${RULE_ID}`,
+        `${UPTIME_ALERT_RULE_PREFIX}${RULE_ID} `,
+    ])
+        assert.equal(alertMuteRuleSchema.safeParse(bad).success, false, bad)
+    assert.equal(ruleTemplateFamily('uptime:broken'), null)
+    assert.equal(ruleTemplateFamily(`uptime:${RULE_ID}`), null)
+    assert.equal(alertRuleFamily('uptime:broken'), 'uptime:broken')
+    assert.equal(alertRuleFamily('cpu'), 'cpu')
+    assert.equal(alertRuleFamily('restart:workload.docker.abc'), 'restarts')
 })

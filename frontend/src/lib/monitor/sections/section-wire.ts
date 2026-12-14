@@ -1,8 +1,9 @@
 /**
  * Tolerant readers of the section API responses. Every field except the name is optional and a value the
  * client does not understand is dropped instead of failing the whole response, so one malformed section never
- * hides the others. The readers accept the section either as `{ payload }` next to its metadata or flat, with
- * the payload fields beside the metadata as the agent sends them.
+ * hides the others. The server names the read state `state`; `freshness` and `status` are read as well, for the
+ * sections of the local collector. The readers accept the section either as `{ payload }` next to its metadata
+ * or flat, with the payload fields beside the metadata as the agent sends them.
  * @module
  */
 import { z } from 'zod'
@@ -15,6 +16,10 @@ const WIRE_FRESHNESS = ['current', 'ok', 'stale', 'unknown', 'denied', 'unsuppor
 
 const META_KEYS: ReadonlySet<string> = new Set([
     'name',
+    'state',
+    'reportedStatus',
+    'validation',
+    'sectionVersion',
     'freshness',
     'status',
     'tier',
@@ -31,6 +36,7 @@ const timestamp = z.iso.datetime({ offset: true })
 
 const EnvelopeSchema = z.looseObject({
     name: tolerant(z.string().regex(SECTION_NAME_PATTERN)),
+    state: tolerant(z.enum(WIRE_FRESHNESS)),
     freshness: tolerant(z.enum(WIRE_FRESHNESS)),
     status: tolerant(z.enum(WIRE_FRESHNESS)),
     tier: tolerant(SectionTierSchema),
@@ -44,7 +50,7 @@ const EnvelopeSchema = z.looseObject({
 type Envelope = z.infer<typeof EnvelopeSchema>
 
 function wireFreshness(envelope: Envelope): SectionState {
-    const wire = envelope.freshness ?? envelope.status ?? 'unknown'
+    const wire = envelope.state ?? envelope.freshness ?? envelope.status ?? 'unknown'
     return wire === 'ok' ? 'current' : wire
 }
 

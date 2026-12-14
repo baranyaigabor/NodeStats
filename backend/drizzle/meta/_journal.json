@@ -120,6 +120,13 @@
       "when": 1797214617506,
       "tag": "0016_node_sections",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797215610717,
+      "tag": "0017_audit_burst_rules",
+      "breakpoints": true
     }
   ]
 }

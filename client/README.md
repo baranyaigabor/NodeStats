@@ -161,7 +161,7 @@ The built-in providers use the same hook. S.M.A.R.T. reports `denied` when every
 
 `capabilities` (`src/capabilities.rs`) and `processSample` (`src/process_sample.rs`) are built on this API. A desktop-local agent writes the sections as top-level fields of its envelope beside `sample`, so `capabilities` keeps its place there.
 
-The hardware sections `appleSilicon` (Fast tier, macOS on Apple Silicon only), `gpuDetails` (Medium, partial) and `power` (Medium) live in `src/hardware/`. They report batteries, GPU adapters with per-process GPU memory and the Apple chip power domains, each with a per-source state. A Network UPS Tools server is read only when `[nut]` in the configuration file or `NODESTATS_NUT_HOST` names it. The fields, units, sign conventions and status semantics are in `docs/spec/sections/hardware.md`.
+The hardware sections `appleSilicon` (Fast tier, macOS on Apple Silicon only), `gpuDetails` (Medium, partial) and `power` (Medium) live in `src/hardware/`. A host agent and a desktop-local agent both report them. They report batteries, GPU adapters with per-process GPU memory and the Apple chip power domains, each with a per-source state. A Network UPS Tools server is read only when `[nut]` in the configuration file or `NODESTATS_NUT_HOST` names it. The fields, units, sign conventions and status semantics are in `docs/spec/sections/hardware.md`.
 
 ## Capability policy
 
