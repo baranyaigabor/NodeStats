@@ -1,6 +1,7 @@
 use super::Operation;
 use crate::{
     platform::probe_runtime,
+    policy::{Authority, Capability},
     workloads::{output, tool},
 };
 use serde_json::Value;
@@ -77,7 +78,22 @@ impl Engine {
         }
     }
 
-    pub(super) fn execute(self, operation: Operation) -> Option<Vec<u8>> {
+    fn capability(self) -> Capability {
+        match self {
+            Self::DockerDesktop | Self::DockerService => Capability::DockerControl,
+            Self::K3s => Capability::KubernetesControl,
+        }
+    }
+
+    /// Starts, stops or restarts the engine after authorizing the capability once more.
+    ///
+    /// The engine is deliberately not probed for reachability here. A stopped engine has to stay
+    /// startable, and [`Engine::running`] already refuses an engine whose state is unknown.
+    pub(super) fn execute(self, operation: Operation, authority: &Authority) -> Option<Vec<u8>> {
+        if let Err(denial) = authority.authorize(self.capability(), None, None) {
+            eprintln!("Engine command refused: {denial}.");
+            return None;
+        }
         self.running()?;
         let verb = operation.verb()?;
         let timeout = Duration::from_secs(38);

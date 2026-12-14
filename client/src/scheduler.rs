@@ -1,0 +1,273 @@
+//! Tiered sampling: every provider collects on its own thread and cadence into a timestamped slot.
+//!
+//! - The fast tier is about one second and never waits for a slower provider.
+//! - The medium tier is 5 to 15 seconds and carries background processes, workloads and engines.
+//! - The slow tier is 5 to 15 minutes and carries S.M.A.R.T., inventory and probes.
+//!
+//! A provider that blocks only delays its own slot. Readers always get the latest value with its
+//! original `collectedAt`, flagged `stale` once it is older than the freshness window of its tier.
+//! Ticks sit on a fixed grid, so a stuck provider never causes a burst of catch-up collections.
+//!
+//! New providers implement [`Provider`] and are added with [`Scheduler::register`].
+
+mod clock;
+mod control;
+mod pacer;
+mod slot;
+mod tier;
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+pub(crate) use clock::ManualClock;
+pub(crate) use clock::{Clock, SystemClock};
+pub(crate) use slot::{Reading, SectionReport, Status};
+pub(crate) use tier::Tier;
+
+use std::{
+    panic::{self, AssertUnwindSafe},
+    sync::Arc,
+    thread,
+    time::Duration,
+};
+
+use crate::config::Sampling;
+use control::Control;
+use pacer::Pacer;
+use slot::Slot;
+
+/// What a provider learns about the tick that is being collected.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Context {
+    /// The cadence of the tier at the time of the collection.
+    pub(crate) interval: Duration,
+}
+
+/// A source of one section of a sample.
+pub(crate) trait Provider: Send + 'static {
+    /// The collected value, shared with every reader without copying.
+    type Output: Send + Sync + 'static;
+
+    /// Collects one value. May block; only this provider's own slot waits for it.
+    fn collect(&mut self, context: &Context) -> Self::Output;
+}
+
+/// Static facts about a provider.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Registration {
+    /// A stable section name, also used as the thread name.
+    pub(crate) name: &'static str,
+    /// The cadence family of the provider.
+    pub(crate) tier: Tier,
+    /// Whether the section is a bounded sample rather than the complete state.
+    pub(crate) partial: bool,
+}
+
+impl Registration {
+    /// A complete section.
+    pub(crate) const fn new(name: &'static str, tier: Tier) -> Self {
+        Self {
+            name,
+            tier,
+            partial: false,
+        }
+    }
+
+    /// Marks the section as a bounded sample.
+    pub(crate) const fn partial(mut self) -> Self {
+        self.partial = true;
+        self
+    }
+}
+
+/// The read side of one registered provider.
+pub(crate) struct Handle<T> {
+    registration: Registration,
+    slot: Arc<Slot<T>>,
+    control: Arc<Control>,
+    clock: Arc<dyn Clock>,
+}
+
+impl<T> Clone for Handle<T> {
+    fn clone(&self) -> Self {
+        Self {
+            registration: self.registration,
+            slot: Arc::clone(&self.slot),
+            control: Arc::clone(&self.control),
+            clock: Arc::clone(&self.clock),
+        }
+    }
+}
+
+impl<T> Handle<T> {
+    /// The section name.
+    pub(crate) fn name(&self) -> &'static str {
+        self.registration.name
+    }
+
+    /// The latest value with its status, never blocking on the provider.
+    pub(crate) fn read(&self) -> Reading<T> {
+        self.slot.read(
+            self.registration.tier,
+            self.registration.partial,
+            self.control.interval(self.registration.tier),
+            self.clock.now(),
+        )
+    }
+}
+
+/// Owns the cadences and the worker threads of every provider.
+///
+/// Clones share one set of workers. The workers stop after the last clone is dropped.
+#[derive(Clone)]
+pub(crate) struct Scheduler {
+    shared: Arc<Shared>,
+}
+
+struct Shared {
+    control: Arc<Control>,
+    clock: Arc<dyn Clock>,
+}
+
+impl Drop for Shared {
+    fn drop(&mut self) {
+        self.control.stop();
+    }
+}
+
+impl Scheduler {
+    /// A scheduler on the system clock with the configured medium and slow cadences.
+    pub(crate) fn new(fast: Duration, sampling: &Sampling) -> Self {
+        let intervals = [fast, sampling.medium, sampling.slow];
+        let control = Control::new(intervals, Control::default_bounds());
+        Self::with_parts(Arc::new(SystemClock), control)
+    }
+
+    /// A scheduler on the given clock, so tests decide how old a collection is.
+    #[cfg(test)]
+    pub(crate) fn with_clock(clock: Arc<dyn Clock>, fast: Duration, sampling: &Sampling) -> Self {
+        let intervals = [fast, sampling.medium, sampling.slow];
+        Self::with_parts(clock, Control::new(intervals, Control::default_bounds()))
+    }
+
+    fn with_parts(clock: Arc<dyn Clock>, control: Control) -> Self {
+        Self {
+            shared: Arc::new(Shared {
+                control: Arc::new(control),
+                clock,
+            }),
+        }
+    }
+
+    /// The current cadence of a tier.
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) fn interval(&self, tier: Tier) -> Duration {
+        self.shared.control.interval(tier)
+    }
+
+    /// Changes the cadence of a tier. Every worker of the tier re-paces immediately.
+    pub(crate) fn set_interval(&self, tier: Tier, interval: Duration) {
+        self.shared.control.set_interval(tier, interval);
+    }
+
+    /// Starts a worker thread for the provider and returns the handle that reads its slot.
+    ///
+    /// When the thread cannot be started the handle stays `unknown` and the failure is logged.
+    pub(crate) fn register<P: Provider>(
+        &self,
+        registration: Registration,
+        provider: P,
+    ) -> Handle<P::Output> {
+        let slot = Arc::new(Slot::default());
+        let worker = Worker::new(
+            registration,
+            provider,
+            Arc::clone(&slot),
+            Arc::clone(&self.shared.control),
+            Arc::clone(&self.shared.clock),
+        );
+        let spawned = thread::Builder::new()
+            .name(format!("nodestats-{}", registration.name))
+            .spawn(move || worker.run());
+        if let Err(error) = spawned {
+            eprintln!("cannot start the {} sampler: {error}", registration.name);
+        }
+        Handle {
+            registration,
+            slot,
+            control: Arc::clone(&self.shared.control),
+            clock: Arc::clone(&self.shared.clock),
+        }
+    }
+}
+
+struct Worker<P: Provider> {
+    registration: Registration,
+    provider: P,
+    slot: Arc<Slot<P::Output>>,
+    control: Arc<Control>,
+    clock: Arc<dyn Clock>,
+    pacer: Pacer,
+    panic_reported: bool,
+}
+
+impl<P: Provider> Worker<P> {
+    fn new(
+        registration: Registration,
+        provider: P,
+        slot: Arc<Slot<P::Output>>,
+        control: Arc<Control>,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
+        let pacer = Pacer::new(clock.now());
+        Self {
+            registration,
+            provider,
+            slot,
+            control,
+            clock,
+            pacer,
+            panic_reported: false,
+        }
+    }
+
+    fn run(mut self) {
+        while !self.control.is_stopped() {
+            let seen = self.control.generation();
+            let wait = self.step();
+            self.control.wait(seen, wait);
+        }
+    }
+
+    /// Collects when due and returns how long to wait for the next tick.
+    fn step(&mut self) -> Duration {
+        let tier = self.registration.tier;
+        let interval = self.control.interval(tier);
+        if self.pacer.is_due(self.clock.now()) {
+            self.collect(Context { interval });
+            self.pacer.finish(interval, self.clock.now());
+        } else {
+            self.pacer.retune(interval, self.clock.now());
+        }
+        self.pacer.until_due(self.clock.now())
+    }
+
+    fn collect(&mut self, context: Context) {
+        let collected = panic::catch_unwind(AssertUnwindSafe(|| self.provider.collect(&context)));
+        match collected {
+            Ok(value) => self.slot.store(value, self.clock.now(), self.clock.wall()),
+            Err(_) => self.report_panic(),
+        }
+    }
+
+    fn report_panic(&mut self) {
+        if !self.panic_reported {
+            self.panic_reported = true;
+            eprintln!(
+                "the {} sampler failed; keeping its last value",
+                self.registration.name
+            );
+        }
+    }
+}

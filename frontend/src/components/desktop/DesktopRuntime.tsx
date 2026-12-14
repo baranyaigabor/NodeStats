@@ -1,7 +1,9 @@
 'use client'
 
 import { useEffect, useEffectEvent, useMemo, useRef, type ReactNode } from 'react'
+import { useAlertDelivery, useLatest, useServerPreferenceSync } from './alert-delivery'
 import { firingRules, observeForPreview, recordAlerts, useAlertInbox } from './alert-inbox'
+import { splitBySource } from './alert-routing'
 import {
     createAlertMonitor,
     type AlertPreferences,
@@ -109,7 +111,11 @@ function DesktopRuntimeActive() {
     const favoriteKey = JSON.stringify(favorites)
     const pinKey = JSON.stringify(pinnedNodes)
     const overlayKey = JSON.stringify(preferences.overlay)
-    const alertKey = JSON.stringify(alerts)
+    const { mutes, ...evaluationRules } = alerts
+    const alertKey = JSON.stringify(evaluationRules)
+    const { serverEvaluation } = useAlertDelivery(user)
+    const latestAlerts = useLatest({ mutes, serverEvaluation })
+    useServerPreferenceSync(user, alerts)
     const evaluators = useMemo(
         () => ({
             local: createAlertMonitor((host) => firingRules(user, host)),
@@ -302,12 +308,18 @@ function DesktopRuntimeActive() {
                 at,
             )
             if (!transitions.length) return
-            void recordAlerts(user, transitions, rules).then((notifications) => {
-                if (signal.aborted || !notifications.length) return
-                void platform
-                    .notifyAlerts?.(user, notifications)
-                    .catch(() => toast.error('Could not deliver a desktop alert.'))
-            })
+            void recordAlerts(user, transitions, { ...rules, mutes: latestAlerts.current.mutes }).then(
+                (notifications) => {
+                    if (signal.aborted || !notifications.length) return
+                    const { local, server } = splitBySource(user, latestAlerts.current.serverEvaluation, notifications)
+                    const report = (alerts: typeof notifications, options?: { channels: boolean }) =>
+                        void platform
+                            .notifyAlerts?.(user, alerts, options)
+                            .catch(() => toast.error('Could not deliver a desktop alert.'))
+                    if (local.length) report(local)
+                    if (server.length) report(server, { channels: false })
+                },
+            )
         }
 
         const publish = (state: Pick<TrayState, 'phase' | 'nodes'>) => {
@@ -476,6 +488,7 @@ function DesktopRuntimeActive() {
         localRefreshIntervalMs,
         pairedLocalId,
         evaluators,
+        latestAlerts,
     ])
 
     const nodeContext = useEffectEvent((nodeId: string) => {

@@ -38,6 +38,10 @@ export default tseslint.config(
         },
     },
     {
+        files: ['desktop/test/update.test.cjs'],
+        rules: { '@typescript-eslint/no-require-imports': 'off' },
+    },
+    {
         files: ['**/*.mjs'],
         rules: {
             '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],

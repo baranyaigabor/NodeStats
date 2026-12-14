@@ -1,12 +1,15 @@
 export const prometheusAlertIntervalMs = 30_000
 export const prometheusAlertLimit = 12
 
+export type PrometheusAlertNoData = 'keep' | 'resolve' | 'fire'
+
 export type PrometheusAlertRule = {
     name: string
     expression: string
     comparison: 'above' | 'below'
     threshold: number
     durationSeconds: number
+    noData?: PrometheusAlertNoData
 }
 
 export type PrometheusAlertState = 'waiting' | 'normal' | 'pending' | 'firing' | 'no-data' | 'error'
@@ -33,6 +36,7 @@ export const initialPrometheusAlertStatus: PrometheusAlertStatus = {
     lastFiredAt: null,
 }
 
+const noDataBehaviors = new Set<unknown>(['keep', 'resolve', 'fire'])
 const alertStates = new Set<PrometheusAlertState>(['waiting', 'normal', 'pending', 'firing', 'no-data', 'error'])
 const finiteOrNull = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : null)
 
@@ -59,7 +63,17 @@ export function parsePrometheusAlertRule(input: unknown): PrometheusAlertRule {
         durationSeconds > 86_400
     )
         throw new Error('Enter a whole number of seconds between 0 and 86,400.')
-    return { name, expression, comparison, threshold, durationSeconds }
+    const noData = body?.noData
+    if (noData !== undefined && noData !== null && !noDataBehaviors.has(noData))
+        throw new Error('Choose keep, resolve or fire for missing data.')
+    return {
+        name,
+        expression,
+        comparison,
+        threshold,
+        durationSeconds,
+        ...(noData ? { noData: noData as PrometheusAlertNoData } : {}),
+    }
 }
 
 export function parsePrometheusAlertStatus(input: unknown): PrometheusAlertStatus {

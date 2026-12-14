@@ -21,6 +21,21 @@ type Extra = keyof typeof extraUnits
 type Metric = keyof typeof labels
 type NodeStatus = 'Live' | 'Offline' | 'Paired'
 type Phase = 'loading' | 'error' | 'ready'
+
+const MILLISECONDS_PER_MINUTE = 60_000
+export const LOCAL_ALERT_MUTE_LIMIT = 64
+export const LOCAL_ALERT_QUICK_SNOOZE_MS = 60 * MILLISECONDS_PER_MINUTE
+export const LOCAL_ALERT_MAX_SNOOZE_MS = 30 * 24 * 60 * MILLISECONDS_PER_MINUTE
+const localMuteNodeId = /^[a-z0-9_-]{1,128}$/i
+const localMuteRule = /^[a-z0-9:_.-]{1,160}$/i
+
+/** Target of a local snooze: every alert, one node or one rule family. */
+export type LocalAlertMuteScope =
+    { kind: 'account' } | { kind: 'node'; nodeId: string } | { kind: 'rule'; rule: string }
+
+/** Snooze kept in the local alert preferences. `mutedUntil` is an ISO 8601 UTC timestamp. */
+export type LocalAlertMute = { scope: LocalAlertMuteScope; mutedUntil: string }
+
 export const alertDefaults = {
     offline: true,
     cpu: true,
@@ -44,6 +59,7 @@ export const alertDefaults = {
     quietEnd: '',
     maintenanceStart: '',
     maintenanceEnd: '',
+    mutes: [] as LocalAlertMute[],
 }
 export type AlertPreferences = typeof alertDefaults
 type SavedAlertPreferences = Partial<AlertPreferences> & { overload?: boolean }
@@ -81,9 +97,135 @@ export function normalizeAlertPreferences(raw?: SavedAlertPreferences): AlertPre
         quietEnd: time(raw?.quietEnd),
         maintenanceStart: date(raw?.maintenanceStart),
         maintenanceEnd: date(raw?.maintenanceEnd),
+        mutes: normalizeLocalMutes(raw?.mutes),
     }
 }
-export function alertMuted(rules: AlertPreferences, at: number) {
+
+function normalizeLocalScope(raw: unknown): LocalAlertMuteScope | undefined {
+    const scope = raw as { kind?: unknown; nodeId?: unknown; rule?: unknown } | null | undefined
+    if (scope?.kind === 'account') return { kind: 'account' }
+    if (scope?.kind === 'node' && typeof scope.nodeId === 'string' && localMuteNodeId.test(scope.nodeId))
+        return { kind: 'node', nodeId: scope.nodeId }
+    if (scope?.kind === 'rule' && typeof scope.rule === 'string' && localMuteRule.test(scope.rule))
+        return { kind: 'rule', rule: scope.rule }
+    return undefined
+}
+
+/**
+ * Builds the key that identifies the target of a local snooze so that one scope owns one entry.
+ * @param scope Snooze scope.
+ */
+export function localAlertMuteKey(scope: LocalAlertMuteScope): string {
+    switch (scope.kind) {
+        case 'account':
+            return 'account'
+        case 'node':
+            return 'node:' + scope.nodeId.toLowerCase()
+        case 'rule':
+            return 'rule:' + scope.rule
+        default: {
+            const unreachable: never = scope
+            return unreachable
+        }
+    }
+}
+
+function normalizeLocalMutes(raw: unknown): LocalAlertMute[] {
+    if (!Array.isArray(raw)) return []
+    const byScope = new Map<string, LocalAlertMute>()
+    for (const entry of raw.slice(0, LOCAL_ALERT_MUTE_LIMIT)) {
+        const scope = normalizeLocalScope(entry?.scope)
+        const until = typeof entry?.mutedUntil === 'string' ? Date.parse(entry.mutedUntil) : NaN
+        if (scope && Number.isFinite(until))
+            byScope.set(localAlertMuteKey(scope), { scope, mutedUntil: new Date(until).toISOString() })
+    }
+    return [...byScope.values()]
+}
+
+function localMuteApplies(mute: LocalAlertMute, target: { id: string; rule: string }, at: number): boolean {
+    if (Date.parse(mute.mutedUntil) <= at) return false
+    switch (mute.scope.kind) {
+        case 'account':
+            return true
+        case 'node':
+            return mute.scope.nodeId.toLowerCase() === target.id.toLowerCase()
+        case 'rule':
+            return mute.scope.rule === (target.rule.startsWith('restart:') ? 'restarts' : target.rule)
+        default: {
+            const unreachable: never = mute.scope
+            return unreachable
+        }
+    }
+}
+
+/**
+ * Lists the local snoozes that are still in force.
+ * @param rules Alert preferences.
+ * @param now Epoch milliseconds.
+ */
+export function activeLocalMutes(rules: AlertPreferences, now: number): LocalAlertMute[] {
+    return rules.mutes.filter((mute) => Date.parse(mute.mutedUntil) > now)
+}
+
+/**
+ * Sets the exact end of a local snooze. Expired entries are dropped, the end is capped at 30 days and a past end
+ * clears the snooze. At most 64 entries are kept, the ones that end last.
+ * @param rules Alert preferences.
+ * @param scope Target of the snooze.
+ * @param mutedUntil Epoch milliseconds the snooze ends.
+ * @param now Epoch milliseconds.
+ */
+export function snoozeLocalAlerts(
+    rules: AlertPreferences,
+    scope: LocalAlertMuteScope,
+    mutedUntil: number,
+    now: number,
+): AlertPreferences {
+    const key = localAlertMuteKey(scope)
+    const kept = activeLocalMutes(rules, now).filter((mute) => localAlertMuteKey(mute.scope) !== key)
+    if (mutedUntil <= now) return { ...rules, mutes: kept }
+    const end = Math.min(mutedUntil, now + LOCAL_ALERT_MAX_SNOOZE_MS)
+    const mutes = [...kept, { scope, mutedUntil: new Date(end).toISOString() }]
+        .sort((a, b) => Date.parse(b.mutedUntil) - Date.parse(a.mutedUntil))
+        .slice(0, LOCAL_ALERT_MUTE_LIMIT)
+    return { ...rules, mutes }
+}
+
+/**
+ * Snoozes for one hour from now without ever shortening a snooze that already lasts longer.
+ * @param rules Alert preferences.
+ * @param scope Target of the snooze.
+ * @param now Epoch milliseconds.
+ */
+export function quickSnoozeLocalAlerts(
+    rules: AlertPreferences,
+    scope: LocalAlertMuteScope,
+    now: number,
+): AlertPreferences {
+    const key = localAlertMuteKey(scope)
+    const current = activeLocalMutes(rules, now).find((mute) => localAlertMuteKey(mute.scope) === key)
+    const until = Math.max(now + LOCAL_ALERT_QUICK_SNOOZE_MS, current ? Date.parse(current.mutedUntil) : 0)
+    return snoozeLocalAlerts(rules, scope, until, now)
+}
+
+/**
+ * Removes the local snooze of a scope.
+ * @param rules Alert preferences.
+ * @param scope Target of the snooze.
+ */
+export function clearLocalAlertMute(rules: AlertPreferences, scope: LocalAlertMuteScope): AlertPreferences {
+    const key = localAlertMuteKey(scope)
+    return { ...rules, mutes: rules.mutes.filter((mute) => localAlertMuteKey(mute.scope) !== key) }
+}
+
+/**
+ * Tells whether alerts are muted by maintenance, quiet hours or, when a target is given, a snooze.
+ * @param rules Alert preferences.
+ * @param at Epoch milliseconds of the alert.
+ * @param target Node id and rule key of the alert to test against the snoozes.
+ */
+export function alertMuted(rules: AlertPreferences, at: number, target?: { id: string; rule: string }) {
+    if (target && rules.mutes.some((mute) => localMuteApplies(mute, target, at))) return true
     if (Date.parse(rules.maintenanceStart) <= at && at < Date.parse(rules.maintenanceEnd)) return true
     const { quietStart, quietEnd } = rules
     if (!quietStart || !quietEnd || quietStart === quietEnd) return false
