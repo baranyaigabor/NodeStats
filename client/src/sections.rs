@@ -13,7 +13,7 @@
 
 use crate::{
     capabilities::CapabilitiesSection,
-    engines,
+    engines, host,
     policy::PolicyHandle,
     process_sample::ProcessSampler,
     scheduler::{
@@ -471,10 +471,12 @@ pub(crate) fn standard(
     if process_sample {
         log_registration(sections.register(scheduler, ProcessSampler::new(Arc::clone(policy))));
     }
+    host::register(&mut sections, scheduler);
     sections
 }
 
-fn log_registration(result: Result<(), RegisterError>) {
+/// Reports a provider that the registry refused, so one bad provider never stops the others.
+pub(crate) fn log_registration(result: Result<(), RegisterError>) {
     if let Err(error) = result {
         eprintln!("cannot register a section: {error}");
     }
