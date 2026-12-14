@@ -1,0 +1,72 @@
+/**
+ * Types of the panel registry: what a package declares to plug a telemetry view into the host detail, and what
+ * its panel component receives.
+ * @module
+ */
+import type { ComponentType } from 'react'
+import type { ControlCapability } from '@fullstack-starter/shared'
+import type { NodeSection, SectionObservation } from '@/lib/monitor/sections/section-model'
+import type { Group } from '../data'
+import type { WorkloadTarget } from '../workload-hierarchy'
+
+/**
+ * Where a panel is shown.
+ * - `node`: a panel of the host overview.
+ * - `workload`: a panel of the detail of a selected workload.
+ * - `view`: a dedicated top level view with its own tab in the host navigation.
+ */
+export const SECTION_PLACEMENTS = ['node', 'workload', 'view'] as const
+
+/** One placement of a panel. */
+export type SectionPlacement = (typeof SECTION_PLACEMENTS)[number]
+
+/** Props every registered panel component receives. */
+export interface SectionPanelProps {
+    /** Node the panel belongs to. */
+    readonly nodeId: string
+    /** Latest value of every section the panel declared, keyed by name. A section that never reported is `unknown`. */
+    readonly sections: Readonly<Record<string, NodeSection>>
+    /** Facts about the last read, to judge how old the sections are with `freshnessAt`. */
+    readonly observation?: SectionObservation
+    /** Time of this render in epoch milliseconds. It ticks, so ages stay correct without a new read. */
+    readonly nowMs: number
+    /** Refresh interval of the visible node. */
+    readonly refreshIntervalMs: number
+    /** Whether the workspace is visible. A panel that polls on its own stops while it is `false`. */
+    readonly active: boolean
+    /** Selected workload, for the `workload` placement. */
+    readonly workload?: WorkloadTarget
+}
+
+/** What the lazy loader of a panel resolves to. */
+export interface SectionPanelModule {
+    readonly default: ComponentType<SectionPanelProps>
+}
+
+/** Declaration of one panel. A package registers it with `definePanel` and one line in `panels.ts`. */
+export interface SectionPanelDefinition {
+    /** Stable kebab case identifier, unique in the registry. It also names the tab of a `view` panel. */
+    readonly id: string
+    /** Title of the panel. */
+    readonly title: string
+    /** Navigation group of the node detail the panel belongs to. It orders the panels. */
+    readonly group: Group
+    /** Where the panel is shown. */
+    readonly placement: SectionPlacement
+    /** Sections the panel reads, one to eight camel case names. */
+    readonly sectionNames: readonly string[]
+    /** Sort key inside the group, lower first. Defaults to `DEFAULT_PANEL_ORDER`. */
+    readonly order?: number
+    /** Control capability the panel needs. A host that explicitly lacks it shows the panel as permission missing. */
+    readonly requiresCapability?: ControlCapability
+    /** Loads the component on demand, for example `() => import('./MemoryPanel')`. */
+    readonly component: () => Promise<SectionPanelModule>
+}
+
+/**
+ * Declares a panel and keeps its type exact.
+ * @param definition Declaration of the panel.
+ */
+export function definePanel(definition: SectionPanelDefinition): SectionPanelDefinition {
+    return definition
+}
