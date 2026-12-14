@@ -2,6 +2,8 @@ import { expect } from '@playwright/test'
 import { readAccount } from './bed.mjs'
 import { knownMessageIds, readSignInCode } from './mail.mjs'
 
+const WORKSPACE_URL = /\/user\/[^/?#]+/
+
 /**
  * Signs the throw-away account in through the login form of the given origin, including the emailed code.
  *
@@ -20,5 +22,6 @@ export async function signIn(page, origin) {
     await expect(firstDigit).toBeEnabled()
     await firstDigit.fill(await readSignInCode(email, known))
     await page.getByRole('button', { name: 'Verify and log in' }).click()
-    await expect(page).not.toHaveURL(/\/login/)
+    await expect(page).toHaveURL(WORKSPACE_URL)
+    await page.waitForLoadState('load')
 }

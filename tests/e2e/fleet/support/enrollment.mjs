@@ -24,8 +24,9 @@ function enrollmentPanel(page, tab) {
 export async function revokeInstallCommand(page, tab) {
     const panel = enrollmentPanel(page, tab)
     const command = panel.locator('.dl-terminal-body code')
+    const generated = panel.locator('.dl-terminal')
     await expect(async () => {
-        if ((await command.count()) > 0) await panel.getByRole('button', { name: 'Revoke' }).click()
+        if ((await command.count()) > 0) await generated.getByRole('button', { name: 'Revoke' }).click()
         await expect(command).toHaveCount(0, { timeout: 2000 })
     }).toPass()
 }
