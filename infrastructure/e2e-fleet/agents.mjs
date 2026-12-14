@@ -9,6 +9,7 @@ const POWERSHELL_SETUP_LINE = /setup \}$/
 const AGENT_FLAGS = ['--allow-task-management', '--allow-workload-management']
 const WINDOWS_EXECUTABLE = 'nodestats-agent.exe'
 const TUNNEL_TIMEOUT_MS = 30_000
+const WINDOWS_REMOVE_ATTEMPTS = 15
 
 /** Names of the hosts the fleet runs on. */
 export const MEMBERS = Object.keys(HOSTS)
@@ -278,7 +279,11 @@ export async function removeAgent(member) {
         return
     }
     if (member === 'windows') {
-        run('ssh', ['-o', 'BatchMode=yes', HOSTS.windows.ssh, `Remove-Item -Recurse -Force ${HOSTS.windows.directory}`])
+        const directory = HOSTS.windows.directory
+        const script = `for ($attempt = 0; $attempt -lt ${WINDOWS_REMOVE_ATTEMPTS} -and (Test-Path ${directory}); $attempt++) { Remove-Item -Recurse -Force ${directory} -ErrorAction SilentlyContinue; if (Test-Path ${directory}) { Start-Sleep -Seconds 1 } }; if (Test-Path ${directory}) { exit 1 }`
+        const result = run('ssh', ['-o', 'BatchMode=yes', HOSTS.windows.ssh, script])
+        if (result.status !== 0)
+            throw new Error(`Cannot remove ${directory} on windows: ${result.stderr}${result.stdout}`)
         return
     }
     ssh(HOSTS[member].ssh, `rm -rf ${remoteDirectory(member)}`)
