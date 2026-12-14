@@ -10,7 +10,7 @@ import {
     type ScannedNode,
 } from './energy-store.js'
 import { maxGapMs, type IntegrationBaseline } from './energy-integrator.js'
-import { expectedUntil, leadingGapMs, replayStream } from './energy-replay.js'
+import { expectedUntil, leadingGapMs, replayStream, type Replay } from './energy-replay.js'
 import { HourBook } from './hour-book.js'
 import { parsePowerMetrics, resolveSource, sourceKindOfUnit } from './power-source.js'
 
@@ -51,6 +51,36 @@ function baselineOf(cursor: EnergyCursor): IntegrationBaseline {
     return cursor.value === null ? null : { atMs: cursor.atMs, value: cursor.value }
 }
 
+interface PassStart {
+    cursor: EnergyCursor
+    fresh: boolean
+}
+
+async function beginPass(client: PoolClient, node: ScannedNode, upToMs: number): Promise<PassStart | null> {
+    const stored = await readCursor(client, node.id)
+    if (stored) return { cursor: stored, fresh: false }
+    const started = await startCursor(client, node, upToMs)
+    return started ? { cursor: started, fresh: true } : null
+}
+
+async function persistPass(
+    client: PoolClient,
+    cursor: EnergyCursor,
+    replay: Replay,
+    expectedMs: number,
+): Promise<void> {
+    const book = new HourBook()
+    book.addSlices(replay.slices)
+    book.addExpected(cursor.expectedUntilMs, expectedMs)
+    await addHours(client, cursor.nodeId, book.entries())
+    await saveCursor(client, {
+        ...cursor,
+        atMs: replay.baseline?.atMs ?? Math.max(cursor.atMs, (replay.tierEndMs ?? 0) - 1),
+        value: replay.baseline?.value ?? null,
+        expectedUntilMs: expectedMs,
+    })
+}
+
 /**
  * Accounts the readings that arrived since the last pass for one node, in its own transaction scope.
  *
@@ -67,20 +97,19 @@ function baselineOf(cursor: EnergyCursor): IntegrationBaseline {
 export async function trackNode(client: PoolClient, node: ScannedNode, nowMs: number): Promise<boolean> {
     if (!(await tryLockNode(client, node.id))) return false
     const upToMs = nowMs - PROCESSING_LAG_MS
-    const stored = await readCursor(client, node.id)
-    const started = stored ?? (await startCursor(client, node, upToMs))
-    if (!started) return false
+    const start = await beginPass(client, node, upToMs)
+    if (!start) return false
     const cadenceMs = Math.max(MIN_SAMPLE_SPACING_MS, node.refreshIntervalMs ?? DEFAULT_REFRESH_INTERVAL_MS)
     const gapMs = maxGapMs(node.refreshIntervalMs, DEFAULT_REFRESH_INTERVAL_MS)
     const rows = await readStream(client, {
         nodeId: node.id,
-        key: started.sourceKey,
-        afterMs: started.atMs,
+        key: start.cursor.sourceKey,
+        afterMs: start.cursor.atMs,
         toMs: upToMs,
-        includeTiers: started.kind === 'power',
+        includeTiers: start.cursor.kind === 'power',
         limit: STREAM_LIMIT,
     })
-    const cursor = stored ? started : withLeadingEdge(started, leadingGapMs(rows[0], cadenceMs))
+    const cursor = start.fresh ? withLeadingEdge(start.cursor, leadingGapMs(rows[0], cadenceMs)) : start.cursor
     const replay = replayStream({ kind: cursor.kind, baseline: baselineOf(cursor), rows, cadenceMs, gapMs })
     const exhausted = rows.length < STREAM_LIMIT
     const expectedMs = expectedUntil({
@@ -91,15 +120,6 @@ export async function trackNode(client: PoolClient, node: ScannedNode, nowMs: nu
         upToMs,
         gapMs,
     })
-    const book = new HourBook()
-    book.addSlices(replay.slices)
-    book.addExpected(cursor.expectedUntilMs, expectedMs)
-    await addHours(client, node.id, book.entries())
-    await saveCursor(client, {
-        ...cursor,
-        atMs: replay.baseline?.atMs ?? Math.max(cursor.atMs, (replay.tierEndMs ?? 0) - 1),
-        value: replay.baseline?.value ?? null,
-        expectedUntilMs: expectedMs,
-    })
+    await persistPass(client, cursor, replay, expectedMs)
     return !exhausted
 }
