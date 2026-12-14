@@ -58,6 +58,7 @@ const EnergyCost = dynamic(() => import('./EnergyCost'))
 import { useAlertInbox } from '@/components/desktop/alert-inbox'
 import { useStorageViewPalette, useWorkspacePalette } from '@/components/palette/palette-hooks'
 import { useMemoryGrowthPalette } from './anomaly/useMemoryGrowthPalette'
+import { parseDriftHostEvents } from './drift-events'
 import { operationEvent, sampleEvents, workspaceHostEventHistory, type HostEventHistory } from './host-events'
 import { timeRangeBounds } from './timeRange'
 import { useWorkspaceVisibility } from './useWorkspaceVisibility'
@@ -490,6 +491,14 @@ function NodeView({
         },
         [eventHistory, node.id],
     )
+    useEffect(() => {
+        if (!active || isLocal) return
+        const controller = new AbortController()
+        monitor<unknown>('/nodes/' + node.id + '/drift', 'GET', undefined, controller.signal)
+            .then((body) => eventHistory.record(node.id, ...parseDriftHostEvents(body)))
+            .catch(() => undefined)
+        return () => controller.abort()
+    }, [active, isLocal, eventHistory, node.id])
     function zoomToEvent(start: number, end: number, from: number, to: number) {
         const duration = to - from
         const context = Math.max(15_000, Math.min(120_000, duration / 2))
