@@ -136,7 +136,7 @@ The top bar shows the readings chosen in **Desktop settings** (CPU, GPU, RAM,
 Net, Watt and Temp). Percent readings use the warning color from 85% and the critical color from 90%.
 Temperature uses them from 80 °C and 90 °C. Watt and network rates keep the
 neutral color. A red dot in the header marks alerts that are firing on this
-device, and an offline node reads `Offline · 5m ago` from its last report.
+device or on your account, and an offline node reads `Offline · 5m ago` from its last report.
 
 The footer holds the Mini HUD switch, which turns the Performance Monitor HUD on
 and off like the tray menu does, and a pin list. Pin up to three nodes per
@@ -146,9 +146,23 @@ of a deleted node are removed, and pins of an offline node stay. Settings saved
 with the single featured node migrate to the pin list once and keep working
 with older versions.
 
-**Snooze 1h** is disabled for now with a tooltip. The panel only sends a typed
-`SnoozeAction` through a `SnoozeEndpoint`, and no alert endpoint accepts it
-yet, so the button cannot pretend to snooze.
+**Snooze 1h** in the footer snoozes the alerts of the node whose card is open
+for one hour, or all alerts when no card is open. The same action exists as **Snooze alerts for 1 hour** in
+the tray menu and in the command palette (**Resume alerts** ends it). Each snooze
+is saved on this device and, when server evaluation is on, on the account
+through `POST /monitor/alerts/mutes/quick`, so the server stops delivering the
+same incidents. The panel confirms the result for a few seconds, or says why the
+snooze was not saved. This machine before pairing only gets a device snooze.
+
+### Live updates
+
+While you are signed in the workspace follows `GET /monitor/summary-feed`, a
+Server-Sent Events stream of your node summaries and firing alerts, instead of
+polling every few seconds. If the stream is unavailable, refused or interrupted
+the panel falls back to the summary API without any visible change, and it asks
+for a fresh snapshot whenever it reconnects. The red dot in the panel header also
+shows alerts that the server evaluates for your account. The protocol, limits and
+fallbacks are in `docs/spec/tray-feed.md`.
 
 ### Performance Monitor HUD
 
@@ -188,7 +202,8 @@ taskbar, tray host or display.
 4. Close the workspace window, then click a node name. The workspace opens on that node. Repeat with another route open.
 5. Stop a paired node. Its row reads `Offline · Xm ago`. Delete a pinned node from the account and reopen the panel. The pin is gone.
 6. Pin three nodes and check that a fourth cannot be pinned. Toggle **Mini HUD** and confirm that the HUD follows the tray menu.
-7. Check that **Snooze 1h** is disabled and explains why.
+7. Click **Snooze 1h** with a card open and again with all cards closed. A notice confirms each result, and **Resume alerts** in the command palette ends the snooze.
+8. Keep the workspace network log open. After the first snapshot there is one open `summary-feed` request and no repeated `tree` request. Turn the network off for a minute: the panel keeps its nodes, then recovers with a fresh snapshot.
 
 **macOS**
 
@@ -204,9 +219,9 @@ taskbar, tray host or display.
 2. Click the icon with the taskbar at the bottom, left, right and top. The panel opens next to the icon, above the taskbar.
 3. Move the taskbar to a secondary display and enable auto-hide. The panel still opens fully on screen.
 4. Sign out. The bars clear and the tooltip reads only NodeStats. With no new snapshot for two minutes, a badge marks the readings as stale.
-5. Show the HUD from the tray menu and choose **Above taskbar**. Move the taskbar and check that the HUD follows.
-6. Relaunch the app. The HUD returns with the same position.
-7. Click through the HUD onto a window below it. The click reaches the window.
+5. Show the HUD from the tray menu and choose **Above taskbar**. Move the taskbar to each edge and to a secondary display. The HUD follows and never sits under the taskbar. Drag a window to the secondary display with the HUD target and check that the HUD joins it.
+6. Relaunch the app. The HUD returns with the same position. Hide it from the tray menu, relaunch again, and check that it stays off.
+7. Click through the HUD onto a window below it. The click reaches the window. With the HUD in front of a full screen window, **Hide Performance Monitor** in the tray menu still removes it.
 
 **Linux**
 
