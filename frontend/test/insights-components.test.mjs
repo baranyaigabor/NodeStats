@@ -441,6 +441,30 @@ test('a current service map draws its nodes as selectable elements and says that
     assert.match(html, /aria-label="Fit the whole graph"/)
 })
 
+const manyNodes = (count) =>
+    Array.from({ length: count }, (_, index) => ({
+        id: `docker/local/_/container/worker-${String(index).padStart(3, '0')}`,
+        kind: 'container',
+        name: `worker-${String(index).padStart(3, '0')}`,
+        engine: 'docker',
+    }))
+
+test('a map of many nodes offers a finder and a small one does not', () => {
+    const large = render(ServiceMap, mapSections({ engines: MAP_ENGINE_OK, nodes: manyNodes(40), edges: [] }))
+    assert.match(large, /role="search"/)
+    assert.match(large, /Find a node/)
+    assert.match(large, /Find one of 40 nodes/)
+    assert.doesNotMatch(render(ServiceMap, mapSections(GRAPH)), /Find a node/)
+    assert.doesNotMatch(
+        render(ServiceMap, mapSections({ engines: MAP_ENGINE_OK, nodes: manyNodes(11), edges: [] })),
+        /Find a node/,
+    )
+    assert.match(
+        render(ServiceMap, mapSections({ engines: MAP_ENGINE_OK, nodes: manyNodes(12), edges: [] })),
+        /Find one of 12 nodes/,
+    )
+})
+
 test('on the local machine the service map is the report of the agent and no stored map is awaited', () => {
     const output = rendered(ServiceMap, mapSections(GRAPH), { local: true })
     assert.match(output, /The server keeps no map of this machine/)

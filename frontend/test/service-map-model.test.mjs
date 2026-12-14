@@ -103,6 +103,33 @@ test('fitting shows the whole layout centered and never enlarges it beyond its n
     assert.deepEqual(viewport.fitViewport({ width: 0, height: 0 }, view), { x: 0, y: 0, scale: 1 })
 })
 
+test('a graph that fits at a readable size starts fitted and a larger one starts readable at its top left corner', () => {
+    const view = { width: 960, height: 520 }
+    const small = { width: 560, height: 300 }
+    assert.deepEqual(viewport.initialViewport(small, view), viewport.fitViewport(small, view))
+    const strip = { width: 912, height: 7260 }
+    assert.ok(viewport.fitViewport(strip, view).scale < viewport.MIN_READABLE_SCALE)
+    const started = viewport.initialViewport(strip, view)
+    assert.equal(started.scale, viewport.MIN_READABLE_SCALE)
+    assert.equal(started.y, 24)
+    assert.ok(started.x >= 24)
+    const wide = viewport.initialViewport({ width: 9600, height: 5200 }, view)
+    assert.deepEqual([wide.scale, wide.x, wide.y], [viewport.MIN_READABLE_SCALE, 24, 24])
+    assert.deepEqual(viewport.initialViewport({ width: 0, height: 0 }, view), { x: 0, y: 0, scale: 1 })
+})
+
+test('revealing a node zooms in to a readable size, keeps a larger zoom and puts the node in the middle', () => {
+    const view = { width: 960, height: 520 }
+    const target = { x: 1000, y: 4000, width: 176, height: 44 }
+    const far = viewport.revealViewport({ x: 0, y: 0, scale: viewport.MIN_SCALE }, target, view)
+    assert.equal(far.scale, viewport.MIN_READABLE_SCALE)
+    assert.equal(viewport.isVisible(far, target, view), true)
+    assert.equal(far.x + (target.x + target.width / 2) * far.scale, view.width / 2)
+    const close = viewport.revealViewport({ x: 0, y: 0, scale: 1.5 }, target, view)
+    assert.equal(close.scale, 1.5)
+    assert.equal(viewport.isVisible(close, target, view), true)
+})
+
 test('zooming keeps the point under the pointer fixed and stays within the scale limits', () => {
     const start = { x: 10, y: 20, scale: 1 }
     const focus = { x: 300, y: 200 }
@@ -451,4 +478,36 @@ test('an external node reads as the class of the endpoints it stands for and nev
     assert.equal(model.nodeTitle(external), 'External linkLocal')
     assert.equal(model.nodeTitle({ ...external, name: 'public' }), 'External public')
     assert.equal(model.nodeTitle(node('docker/local/_/container/web', { kind: 'container' })), 'web')
+})
+
+const placedNodes = (nodes) => layoutModule.layoutGraph(nodes, []).nodes
+const FLEET = [
+    node('docker/local/_/container/web-1', { kind: 'container', name: 'web-1', engine: 'docker' }),
+    node('docker/local/_/container/web-2', { kind: 'container', name: 'web-2', engine: 'docker' }),
+    node('docker/local/_/container/db', { kind: 'container', name: 'database', engine: 'docker' }),
+    node('k8s/prod/shop/service/web', { kind: 'service', name: 'web', namespace: 'shop' }),
+    node('k8s/prod/shop/pod/api-7d9', { kind: 'pod', name: 'api-7d9', namespace: 'shop' }),
+]
+
+test('finding nodes needs every word, reads name, kind, namespace and id, and ranks a name that starts with the first word before the others', () => {
+    const nodes = placedNodes(FLEET)
+    const ids = (query, limit = 10) => model.findNodes(nodes, query, limit).matches.map(({ node: found }) => found.id)
+    assert.deepEqual(ids('web'), [
+        'k8s/prod/shop/service/web',
+        'docker/local/_/container/web-1',
+        'docker/local/_/container/web-2',
+    ])
+    assert.deepEqual(ids('shop'), ['k8s/prod/shop/pod/api-7d9', 'k8s/prod/shop/service/web'])
+    assert.deepEqual(ids('shop pod'), ['k8s/prod/shop/pod/api-7d9'])
+    assert.deepEqual(ids('  WEB  docker '), ['docker/local/_/container/web-1', 'docker/local/_/container/web-2'])
+    assert.deepEqual(ids('base'), ['docker/local/_/container/db'])
+    assert.deepEqual(ids('nothing like this'), [])
+    assert.deepEqual(model.findNodes(nodes, '   ', 10), { matches: [], total: 0 })
+})
+
+test('a search that matches more nodes than the limit still counts every match', () => {
+    const nodes = placedNodes(FLEET)
+    const found = model.findNodes(nodes, 'web', 2)
+    assert.equal(found.matches.length, 2)
+    assert.equal(found.total, 3)
 })

@@ -215,3 +215,41 @@
         grid-template-columns: minmax(0, 1fr);
     }
 }
+.map-finder {
+    display: grid;
+    gap: 6px;
+}
+.map-finder .insight-field {
+    max-width: 420px;
+}
+.map-finder-results {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.map-finder-results button {
+    display: grid;
+    gap: 1px;
+    max-width: 260px;
+    padding: 5px 10px;
+    border: 1px solid #404144;
+    border-radius: 6px;
+    background: #26272a;
+    color: #e4e5e8;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+    text-align: left;
+}
+.map-finder-results button:hover {
+    background: #313236;
+}
+.map-finder-results button:focus-visible {
+    border-color: #8b8d92;
+    box-shadow: 0 0 0 2px rgba(255, 130, 72, 0.35);
+}
+.map-finder-results span {
+    color: #9c9da0;
+}

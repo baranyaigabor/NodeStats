@@ -17,13 +17,16 @@ import {
     type TrafficPart,
 } from './map-model'
 import { ARROW_DIRECTIONS, firstNodeId, neighborInDirection } from './map-navigation'
+import NodeFinder, { FINDER_MIN_NODES } from './NodeFinder'
 import {
     PAN_STEP,
     ZOOM_STEP,
     centerOn,
     fitViewport,
+    initialViewport,
     isVisible,
     panBy,
+    revealViewport,
     zoomAt,
     type ViewPoint,
     type ViewSize,
@@ -168,7 +171,8 @@ function Controls({
  * `+`, `-` and `0` to zoom and fit. Configured and observed edges look different, a number appears on an edge only
  * when a measured source reported it, and a comparison marks the nodes and edges that are new.
  * The component keeps its own view, so the parent gives it a `key` that changes with the size of the layout and a
- * new graph starts fitted.
+ * new graph starts fitted. A graph too large to be fitted at a readable size starts at that size with its top left
+ * corner in view, and a graph of many nodes comes with a finder that brings a node into view.
  * @param props.layout Layout to draw.
  * @param props.selectedId Node whose details are open.
  * @param props.onSelect Called with the node to open, or `undefined` to close.
@@ -189,7 +193,7 @@ export default function ServiceMapGraph({
     lastKnown: boolean
 }) {
     const content = useMemo(() => ({ width: layout.width, height: layout.height }), [layout.width, layout.height])
-    const [viewport, setViewport] = useState<Viewport>(() => fitViewport(content, VIEW))
+    const [viewport, setViewport] = useState<Viewport>(() => initialViewport(content, VIEW))
     const [focusId, setFocusId] = useState<string | undefined>(() => selectedId ?? firstNodeId(layout))
     const [seenSelectedId, setSeenSelectedId] = useState(selectedId)
     const svgRef = useRef<SVGSVGElement>(null)
@@ -222,6 +226,13 @@ export default function ServiceMapGraph({
         },
         [layout],
     )
+
+    const find = (placed: PlacedNode) => {
+        const box = { x: placed.x, y: placed.y, width: NODE_WIDTH, height: NODE_HEIGHT }
+        setFocusId(placed.node.id)
+        setViewport((current) => revealViewport(current, box, VIEW))
+        onSelect(placed.node.id)
+    }
 
     if (selectedId !== seenSelectedId) {
         setSeenSelectedId(selectedId)
@@ -274,58 +285,61 @@ export default function ServiceMapGraph({
     }
 
     return (
-        <div
-            className='map-canvas'
-            data-last-known={lastKnown || undefined}
-            role='group'
-            aria-label='Service map graph. Arrow keys move between nodes, Enter opens details, plus and minus zoom.'
-            onKeyDown={onKeyDown}
-        >
-            <svg
-                ref={svgRef}
-                viewBox={`0 0 ${VIEW.width} ${VIEW.height}`}
-                role='presentation'
-                onPointerDown={onPointerDown}
-                onPointerMove={onPointerMove}
-                onPointerUp={endDrag}
-                onPointerCancel={endDrag}
+        <>
+            {layout.nodes.length >= FINDER_MIN_NODES && <NodeFinder nodes={layout.nodes} onFind={find} />}
+            <div
+                className='map-canvas'
+                data-last-known={lastKnown || undefined}
+                role='group'
+                aria-label='Service map graph. Arrow keys move between nodes, Enter opens details, plus and minus zoom.'
+                onKeyDown={onKeyDown}
             >
-                <defs>
-                    <marker
-                        id='map-arrow'
-                        viewBox='0 0 10 10'
-                        refX='9'
-                        refY='5'
-                        markerWidth='7'
-                        markerHeight='7'
-                        orient='auto'
-                    >
-                        <path d='M0 0 L10 5 L0 10 z' />
-                    </marker>
-                </defs>
-                <rect className='map-background' width={VIEW.width} height={VIEW.height} />
-                <g transform={`translate(${viewport.x} ${viewport.y}) scale(${viewport.scale})`}>
-                    {layout.edges.map((placed) => (
-                        <EdgeView key={placed.key} placed={placed} emphasis={emphasis} overlay={overlay} />
-                    ))}
-                    {layout.nodes.map((placed) => (
-                        <NodeView
-                            key={placed.node.id}
-                            placed={placed}
-                            selected={placed.node.id === selectedId}
-                            focusable={placed.node.id === focusId}
-                            emphasis={emphasis}
-                            overlay={overlay}
-                            onSelect={onSelect}
-                        />
-                    ))}
-                </g>
-            </svg>
-            <Controls
-                onZoom={zoom}
-                onFit={() => setViewport(fitViewport(content, VIEW))}
-                onReset={() => setViewport(RESET_VIEWPORT)}
-            />
-        </div>
+                <svg
+                    ref={svgRef}
+                    viewBox={`0 0 ${VIEW.width} ${VIEW.height}`}
+                    role='presentation'
+                    onPointerDown={onPointerDown}
+                    onPointerMove={onPointerMove}
+                    onPointerUp={endDrag}
+                    onPointerCancel={endDrag}
+                >
+                    <defs>
+                        <marker
+                            id='map-arrow'
+                            viewBox='0 0 10 10'
+                            refX='9'
+                            refY='5'
+                            markerWidth='7'
+                            markerHeight='7'
+                            orient='auto'
+                        >
+                            <path d='M0 0 L10 5 L0 10 z' />
+                        </marker>
+                    </defs>
+                    <rect className='map-background' width={VIEW.width} height={VIEW.height} />
+                    <g transform={`translate(${viewport.x} ${viewport.y}) scale(${viewport.scale})`}>
+                        {layout.edges.map((placed) => (
+                            <EdgeView key={placed.key} placed={placed} emphasis={emphasis} overlay={overlay} />
+                        ))}
+                        {layout.nodes.map((placed) => (
+                            <NodeView
+                                key={placed.node.id}
+                                placed={placed}
+                                selected={placed.node.id === selectedId}
+                                focusable={placed.node.id === focusId}
+                                emphasis={emphasis}
+                                overlay={overlay}
+                                onSelect={onSelect}
+                            />
+                        ))}
+                    </g>
+                </svg>
+                <Controls
+                    onZoom={zoom}
+                    onFit={() => setViewport(fitViewport(content, VIEW))}
+                    onReset={() => setViewport(RESET_VIEWPORT)}
+                />
+            </div>
+        </>
     )
 }
