@@ -385,7 +385,7 @@ test('Sidebar omits PerformanceMonitor, overlay-launcher, and side-actions when 
         '@fullstack-starter/shared': {
             MONITOR_REFRESH_DEFAULT_MS: 2000,
             MONITOR_REFRESH_LOCAL_DEFAULT_MS: 1000,
-            MonitorTaskPlatformSchema: { safeParse: () => ({ success: false }) },
+            supportsTaskManager: () => false,
         },
         './NodeContextMenu': {
             __esModule: true,
@@ -514,7 +514,7 @@ test('Sidebar wraps editable folders in FolderContextMenu and omits it on Ungrou
         '@fullstack-starter/shared': {
             MONITOR_REFRESH_DEFAULT_MS: 2000,
             MONITOR_REFRESH_LOCAL_DEFAULT_MS: 1000,
-            MonitorTaskPlatformSchema: { safeParse: () => ({ success: false }) },
+            supportsTaskManager: () => false,
         },
         './NodeContextMenu': {
             __esModule: true,
@@ -868,7 +868,7 @@ test('parseRefreshSecondsInput, online timeout scaling, NodeContextMenu, Sidebar
         MONITOR_REFRESH_LOCAL_DEFAULT_MS: 1_000,
         formatRefreshInterval: (ms) => `${Number((ms / 1000).toFixed(2))}s`,
         nodeOnlineTimeoutMs: (ms) => Math.max(16_000, (ms ?? 2_000) * 3 + 6_000),
-        MonitorTaskPlatformSchema: { safeParse: () => ({ success: false }) },
+        supportsTaskManager: () => false,
     }
     const dataModule = compileModule('../src/components/monitor/data.ts', {
         '@/lib/api/errors': {},
