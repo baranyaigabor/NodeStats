@@ -12,7 +12,6 @@ import {
     Post,
 } from '@nestjs/common'
 import { Session, type UserSession } from '@thallesp/nestjs-better-auth'
-import { monitorRangeLimit } from '@fullstack-starter/shared'
 import { z } from 'zod'
 import { RateLimitService } from '../rate-limit/rate-limit.service.js'
 
@@ -25,6 +24,7 @@ export const prometheusQuerySchema = z
     .strict()
 
 const metadataLimit = 200
+const prometheusRangeLimitSeconds = 30 * 86_400
 export const prometheusMetadataSchema = z
     .object({
         label: z.enum(['__name__', 'instance', 'service', 'job']),
@@ -82,7 +82,7 @@ export class PrometheusController {
         const parsed = prometheusMetadataSchema.safeParse(input)
         if (!parsed.success) throw new BadRequestException('Enter a supported Prometheus label and a valid time range.')
         const { label, metric, start, end } = parsed.data
-        if (end <= start || end - start > monitorRangeLimit * 1000)
+        if (end <= start || end - start > prometheusRangeLimitSeconds * 1000)
             throw new BadRequestException('Choose a valid time range of up to 30 days.')
         const quota = await this.rateLimit.consume('monitor:prometheus:metadata:' + session.user.id, 30)
         if (!quota.allowed) throw new HttpException('Prometheus metadata rate limit exceeded.', 429)
@@ -131,7 +131,7 @@ export class PrometheusController {
         if (!parsed.success)
             throw new BadRequestException('Enter a PromQL expression of up to 2,048 characters and a valid time range.')
         const { expression, start, end } = parsed.data
-        if (end <= start || end - start > monitorRangeLimit * 1000)
+        if (end <= start || end - start > prometheusRangeLimitSeconds * 1000)
             throw new BadRequestException('Choose a valid time range of up to 30 days.')
         const quota = await this.rateLimit.consume('monitor:prometheus:' + session.user.id, 15)
         if (!quota.allowed) throw new HttpException('Prometheus query rate limit exceeded.', 429)
