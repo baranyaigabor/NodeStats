@@ -20,9 +20,10 @@ try {
     $lock = Join-Path $state 'agent.lock'
     $access = Join-Path $state 'cloudflare-access.json'
     $config = Join-Path $state 'config.toml'
+    $auditMarker = Join-Path $state 'audit-log-access'
     $statusRoot = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'NodeStats'
     $status = Join-Path $statusRoot 'status'
-    foreach ($path in @($root, $agent, $state, $identity, $lock, $access, $config, $statusRoot, $status)) {
+    foreach ($path in @($root, $agent, $state, $identity, $lock, $access, $config, $auditMarker, $statusRoot, $status)) {
         Assert-RegularPath $path
     }
 
@@ -60,6 +61,8 @@ try {
         $eventLogReaders = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-573')
         try {
             Add-LocalGroupMember -SID $eventLogReaders -Member 'S-1-5-19' -ErrorAction Stop
+            New-Item -ItemType File -Path $auditMarker -Force | Out-Null
+            Set-Access $auditMarker @("${admins}:F", "${system}:F", "${service}:R")
         } catch {
             if ($_.FullyQualifiedErrorId -notlike 'MemberExists*') { throw }
         }
