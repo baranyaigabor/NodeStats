@@ -6,7 +6,7 @@ use crate::{
     scheduler::{Clock, ManualClock},
 };
 use serde_json::json;
-use std::{fs, sync::mpsc, thread};
+use std::{fs, sync::Mutex, sync::mpsc, thread};
 
 const FAST: Duration = Duration::from_secs(1);
 const NEARLY_FAST: Duration = Duration::from_millis(1001);
@@ -44,6 +44,7 @@ struct Script {
     partial: bool,
     delivery: Delivery,
     outcomes: mpsc::Receiver<Option<Value>>,
+    availability: Arc<Mutex<Availability>>,
 }
 
 impl SectionProvider for Script {
@@ -63,6 +64,10 @@ impl SectionProvider for Script {
         self.delivery
     }
 
+    fn availability(&self) -> Availability {
+        *self.availability.lock().unwrap()
+    }
+
     fn collect(&mut self, _context: &Context) -> Option<Value> {
         self.outcomes.recv().ok().flatten()
     }
@@ -80,6 +85,7 @@ fn script(
         partial,
         delivery,
         outcomes,
+        availability: Arc::new(Mutex::new(Availability::Available)),
     };
     (provider, sender)
 }
@@ -89,6 +95,7 @@ struct Harness {
     scheduler: Scheduler,
     registry: Sections,
     outcomes: mpsc::Sender<Option<Value>>,
+    availability: Arc<Mutex<Availability>>,
     rounds: u32,
 }
 
@@ -97,6 +104,7 @@ impl Harness {
         let clock = ManualClock::new();
         let scheduler = Scheduler::with_clock(clock.clone(), FAST, &Sampling::default());
         let (provider, outcomes) = script(name, delivery, partial);
+        let availability = Arc::clone(&provider.availability);
         let mut registry = Sections::new();
         registry.register(&scheduler, provider).unwrap();
         Self {
@@ -104,8 +112,13 @@ impl Harness {
             scheduler,
             registry,
             outcomes,
+            availability,
             rounds: 0,
         }
+    }
+
+    fn set_availability(&self, availability: Availability) {
+        *self.availability.lock().unwrap() = availability;
     }
 
     fn collected_at(&self) -> Option<OffsetDateTime> {
@@ -148,6 +161,7 @@ fn stamp(collected_at: i64, digest: Option<Digest>) -> Stamp {
         index: 0,
         collected_at: Some(at(collected_at)),
         digest,
+        status: Status::Ok,
     }
 }
 
@@ -260,20 +274,20 @@ fn the_fingerprint_ignores_only_the_listed_fields() {
 fn an_unconfirmed_section_is_due_every_time_and_a_confirmed_one_only_when_newer() {
     let mut ledger = Ledger::new(Delivery::PerCollection);
     let now = Instant::now();
-    assert!(ledger.due(Some(at(0)), None, now));
-    assert!(ledger.due(Some(at(0)), None, now));
+    assert!(ledger.due(Some(at(0)), None, Status::Ok, now));
+    assert!(ledger.due(Some(at(0)), None, Status::Ok, now));
     ledger.confirm(&stamp(0, None), now);
-    assert!(!ledger.due(Some(at(0)), None, now));
-    assert!(ledger.due(Some(at(10)), None, now));
+    assert!(!ledger.due(Some(at(0)), None, Status::Ok, now));
+    assert!(ledger.due(Some(at(10)), None, Status::Ok, now));
 }
 
 #[test]
 fn an_always_section_is_due_before_and_after_confirmation() {
     let mut ledger = Ledger::new(Delivery::Always);
     let now = Instant::now();
-    assert!(ledger.due(Some(at(0)), None, now));
+    assert!(ledger.due(Some(at(0)), None, Status::Ok, now));
     ledger.confirm(&stamp(0, None), now);
-    assert!(ledger.due(Some(at(0)), None, now));
+    assert!(ledger.due(Some(at(0)), None, Status::Ok, now));
 }
 
 #[test]
@@ -285,25 +299,47 @@ fn an_on_change_section_is_due_at_startup_on_change_and_after_the_refresh_period
     });
     let start = Instant::now();
     let first = fingerprint(json!({"a": 1}));
-    assert!(ledger.due(Some(at(0)), Some(&first), start), "startup");
+    let changed = fingerprint(json!({"a": 2}));
+    let due =
+        |ledger: &Ledger, collected: i64, digest: &Digest, status: Status, waited: Duration| {
+            ledger.due(Some(at(collected)), Some(digest), status, start + waited)
+        };
+    let none = Duration::ZERO;
+    assert!(due(&ledger, 0, &first, Status::Ok, none), "startup");
     assert!(
-        ledger.due(Some(at(1)), Some(&first), start),
+        due(&ledger, 1, &first, Status::Ok, none),
         "retried until confirmed"
     );
     ledger.confirm(&stamp(0, Some(first)), start);
-    assert!(!ledger.due(Some(at(30)), Some(&first), start + Duration::from_secs(30)));
-    let changed = fingerprint(json!({"a": 2}));
-    assert!(ledger.due(
-        Some(at(31)),
-        Some(&changed),
-        start + Duration::from_secs(31)
+    assert!(!due(
+        &ledger,
+        30,
+        &first,
+        Status::Ok,
+        Duration::from_secs(30)
     ));
-    assert!(!ledger.due(
-        Some(at(3599)),
-        Some(&first),
-        start + refresh - Duration::from_secs(1)
+    assert!(due(
+        &ledger,
+        31,
+        &changed,
+        Status::Ok,
+        Duration::from_secs(31)
     ));
-    assert!(ledger.due(Some(at(3600)), Some(&first), start + refresh));
+    assert!(due(
+        &ledger,
+        32,
+        &first,
+        Status::Denied,
+        Duration::from_secs(32)
+    ));
+    assert!(!due(
+        &ledger,
+        3599,
+        &first,
+        Status::Ok,
+        refresh - Duration::from_secs(1)
+    ));
+    assert!(due(&ledger, 3600, &first, Status::Ok, refresh));
 }
 
 #[test]
@@ -359,6 +395,64 @@ fn a_provider_that_returns_nothing_leaves_its_section_out() {
     assert!(harness.pending().is_some());
     harness.collect(None);
     assert!(harness.pending().is_none());
+}
+
+#[test]
+fn a_denied_or_unsupported_section_is_sent_as_metadata_even_without_a_payload() {
+    for (availability, status) in [
+        (Availability::Denied, "denied"),
+        (Availability::Unsupported, "unsupported"),
+    ] {
+        for delivery in [Delivery::PerCollection, Delivery::Always] {
+            let mut harness = Harness::new("inventory", delivery, false);
+            harness.set_availability(availability);
+            harness.collect(None);
+            assert_eq!(
+                harness.pending().unwrap(),
+                json!({
+                    "tier": "fast",
+                    "status": status,
+                    "collectedAt": "1970-01-01T00:00:00Z",
+                    "intervalMs": 1000
+                })
+            );
+        }
+    }
+}
+
+#[test]
+fn a_blocked_section_is_confirmed_like_any_other_and_not_repeated_per_collection() {
+    let mut harness = Harness::new("inventory", Delivery::PerCollection, false);
+    harness.set_availability(Availability::Denied);
+    harness.collect(None);
+    assert!(harness.pending().is_some());
+    harness.confirm();
+    assert!(harness.pending().is_none());
+    harness.collect(None);
+    assert_eq!(harness.pending().unwrap()["status"], "denied");
+}
+
+#[test]
+fn an_on_change_section_is_sent_again_when_only_its_status_changes() {
+    let delivery = Delivery::OnChange {
+        ignore: &[],
+        refresh: Duration::from_secs(3600),
+    };
+    let mut harness = Harness::new("inventory", delivery, false);
+    harness.collect(Some(json!({"hosts": 3})));
+    assert_eq!(harness.pending().unwrap()["status"], "ok");
+    harness.confirm();
+    harness.collect(Some(json!({"hosts": 3})));
+    assert!(harness.pending().is_none(), "nothing changed");
+    harness.set_availability(Availability::Denied);
+    harness.collect(Some(json!({"hosts": 3})));
+    let denied = harness.pending().unwrap();
+    assert_eq!(denied["status"], "denied");
+    assert_eq!(denied["hosts"], 3);
+    harness.confirm();
+    harness.set_availability(Availability::Available);
+    harness.collect(Some(json!({"hosts": 3})));
+    assert_eq!(harness.pending().unwrap()["status"], "ok");
 }
 
 #[test]

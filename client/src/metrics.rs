@@ -176,8 +176,9 @@ impl Collector {
                 Devices::new(workload),
             ),
             extended: crate::platform::Extras::new(scheduler, interactive, desktop, !workload),
-            smart: ((desktop || smart) && !workload)
-                .then(|| scheduler.register(Registration::new("smart", Tier::Slow), Smart)),
+            smart: ((desktop || smart) && !workload).then(|| {
+                scheduler.register(Registration::new("smart", Tier::Slow), Smart::default())
+            }),
             discovery,
             interval,
             workload,
