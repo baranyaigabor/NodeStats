@@ -121,3 +121,44 @@ test('an https check with a short lived certificate is reported down and gets a 
         for (const rule of body.rules ?? []) await api(page, `/monitor/uptime/rules/${rule.id}`, { method: 'DELETE' })
     }
 })
+
+async function deleteAuditRules(page) {
+    const { body } = await api(page, '/monitor/audit/rules')
+    for (const rule of body.rules ?? body ?? [])
+        await api(page, `/monitor/audit/rules/${rule.id}`, { method: 'DELETE' })
+}
+
+test('a failed login rule created in the audit panel fires after failed ssh logins on the Debian host', async ({
+    page,
+}, info) => {
+    test.setTimeout(EVENT_TIMEOUT_MS + 180_000)
+    await openHost(page, 'debian')
+    await deleteAuditRules(page)
+    const frame = await openView(page, 'Audit events')
+    await expect(frame).toContainText('Failed login alert rules', { timeout: SECTION_TIMEOUT_MS })
+    await frame.getByRole('button', { name: 'Add failed login rule' }).click()
+    const form = frame.getByRole('form', { name: 'New failed login rule' })
+    await form.getByLabel('Failed events (threshold)').fill('3')
+    await form.getByLabel('Window in minutes').fill('5')
+    await form.getByLabel('Covers').selectOption({ label: 'This node' })
+    await form.getByRole('group', { name: 'Count these events' }).getByLabel('Invalid user').check()
+    await shootPanel(frame, info, 'audit-rule-form')
+    const since = sql('select now()')
+    await form.getByRole('button', { name: 'Create rule' }).click()
+    const rules = frame.getByRole('list', { name: 'Failed login rules' })
+    await expect(rules).toContainText('Enabled')
+    await shootPanel(frame, info, 'audit-rule-created')
+    const node = await findNode(page, 'fleet-debian')
+    try {
+        expect(failedSshLogins(4)).toBe(4)
+        await expect(async () => {
+            const events = sql(
+                `select transition from monitor_alert_event where rule_key like 'auth:%' and node_id = '${node.id}' and transition = 'firing' and occurred_at > '${since}'`,
+            )
+            expect(events).toContain('firing')
+        }).toPass({ timeout: EVENT_TIMEOUT_MS, intervals: [15_000] })
+        await shoot(page, info, 'audit-rule-alert')
+    } finally {
+        await deleteAuditRules(page)
+    }
+})

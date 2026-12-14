@@ -43,8 +43,12 @@ export async function openOverview(page) {
     await expect(tab).toHaveAttribute('aria-pressed', 'true')
 }
 
+const TALL_PANEL_MARGIN_PX = 200
+const HIDE_STICKY_CHROME = 'header, aside { visibility: hidden !important }'
+
 /**
- * Saves a screenshot of one panel frame as evidence.
+ * Saves a screenshot of one panel frame as evidence. A panel taller than the window is captured whole by growing
+ * the window for the shot, and the sticky header and sidebar are hidden so they do not cover the panel.
  *
  * @param {import('@playwright/test').Locator} frame The panel frame.
  * @param {import('@playwright/test').TestInfo} info Test info, used for the project name.
@@ -52,8 +56,22 @@ export async function openOverview(page) {
  * @returns {Promise<void>} Resolves when the file is written.
  */
 export async function shootPanel(frame, info, name) {
+    const page = frame.page()
+    const original = page.viewportSize()
     await frame.scrollIntoViewIfNeeded()
-    await frame.screenshot({ path: join(evidenceDirectory(info.project.name), `${name}.png`) })
+    const box = await frame.boundingBox()
+    const grown = box && original && box.height + TALL_PANEL_MARGIN_PX > original.height
+    if (grown)
+        await page.setViewportSize({ width: original.width, height: Math.ceil(box.height) + TALL_PANEL_MARGIN_PX })
+    try {
+        await frame.scrollIntoViewIfNeeded()
+        await frame.screenshot({
+            path: join(evidenceDirectory(info.project.name), `${name}.png`),
+            style: HIDE_STICKY_CHROME,
+        })
+    } finally {
+        if (grown) await page.setViewportSize(original)
+    }
 }
 
 /**
