@@ -458,13 +458,27 @@ fn a_new_provider_plugs_in_with_one_registration_as_the_readme_describes() {
 fn the_standard_sections_depend_on_the_entry_point() {
     let scheduler = Scheduler::new(FAST, &Sampling::default());
     let (_dir, handle) = policy::testing::handle(EntryPoint::Host, Flags::default());
+    let network: &[&str] = if cfg!(target_os = "linux") {
+        &[
+            "listeners",
+            "meshVpn",
+            "authEvents",
+            "uptimeChecks",
+            "inventory",
+        ]
+    } else {
+        &["listeners", "meshVpn", "uptimeChecks", "inventory"]
+    };
+    let expected = |leading: &[&'static str]| -> Vec<&'static str> {
+        leading.iter().chain(network).copied().collect()
+    };
     assert_eq!(
         standard(&scheduler, &handle, false).names(),
-        ["capabilities"]
+        expected(&["capabilities"])
     );
     assert_eq!(
         standard(&scheduler, &handle, true).names(),
-        ["capabilities", "processSample"]
+        expected(&["capabilities", "processSample"])
     );
 }
 

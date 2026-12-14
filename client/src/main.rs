@@ -1,3 +1,5 @@
+#[cfg(any(target_os = "linux", test))]
+mod auth_events;
 mod capabilities;
 mod config;
 mod devices;
@@ -23,8 +25,10 @@ mod sections;
 mod service;
 mod smart;
 mod status;
+mod system_inventory;
 mod tasks;
 mod update;
+mod uptime_checks;
 #[cfg(target_os = "windows")]
 mod windows;
 mod workload_control;

@@ -445,6 +445,23 @@ pub(crate) fn standard(
     if process_sample {
         log_registration(sections.register(scheduler, ProcessSampler::new(Arc::clone(policy))));
     }
+    log_registration(sections.register(
+        scheduler,
+        crate::listeners::Listeners::new(Arc::clone(policy)),
+    ));
+    log_registration(
+        sections.register(scheduler, crate::mesh_vpn::MeshVpn::new(Arc::clone(policy))),
+    );
+    #[cfg(target_os = "linux")]
+    log_registration(sections.register(
+        scheduler,
+        crate::auth_events::AuthEvents::new(Arc::clone(policy)),
+    ));
+    log_registration(sections.register(
+        scheduler,
+        crate::uptime_checks::UptimeChecks::new(Arc::clone(policy)),
+    ));
+    log_registration(sections.register(scheduler, crate::system_inventory::SystemInventory::new()));
     sections
 }
 
