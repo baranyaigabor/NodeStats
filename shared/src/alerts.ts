@@ -28,11 +28,23 @@ export const MEMORY_GROWTH_ALERT_RULE_PREFIX = 'memory_growth:'
 /** Rule family a rule-scoped mute uses to cover every memory growth incident. */
 export const MEMORY_GROWTH_ALERT_RULE_FAMILY = 'memory_growth'
 
+/** Prefix of rule keys of the uptime rule templates. A key is `uptime:<rule id>:<check id>`. */
+export const UPTIME_ALERT_RULE_PREFIX = 'uptime:'
+
+/** Prefix of rule keys of the failed authentication rule templates. A key is `auth:<rule id>:<node id>`. */
+export const AUDIT_ALERT_RULE_PREFIX = 'auth:'
+
+const UUID_PATTERN = '[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}'
+const TEMPLATE_RULE_PREFIXES = `(?:${UPTIME_ALERT_RULE_PREFIX}|${AUDIT_ALERT_RULE_PREFIX})`
+const templateRuleKey = new RegExp(`^(${TEMPLATE_RULE_PREFIXES}${UUID_PATTERN}):${UUID_PATTERN}$`)
+const templateRuleFamilyKey = new RegExp(`^${TEMPLATE_RULE_PREFIXES}${UUID_PATTERN}$`)
+
 export const alertRuleKeySchema = z.union([serverHostAlertRuleSchema, z.string().regex(prometheusRuleKey)])
 export const alertMuteRuleSchema = z.union([
     alertRuleKeySchema,
     z.literal(RESTART_ALERT_RULE_FAMILY),
     z.literal(MEMORY_GROWTH_ALERT_RULE_FAMILY),
+    z.string().regex(templateRuleFamilyKey),
 ])
 export type AlertRuleKey = z.infer<typeof alertRuleKeySchema>
 
@@ -57,11 +69,23 @@ export const ALERT_MAX_SNOOZE_MINUTES = 30 * 24 * 60
 export const ALERT_MUTE_LIMIT = 64
 
 /**
+ * Reads the rule family of a rule template incident. One template rule watches many targets (checks or nodes), and a
+ * snooze of the rule silences all of them.
+ * @param rule Rule key such as `uptime:<rule id>:<check id>`.
+ * @returns The key of the rule, such as `uptime:<rule id>`, or null when the key is not a template rule key.
+ */
+export function ruleTemplateFamily(rule: string): string | null {
+    return templateRuleKey.exec(rule)?.[1] ?? null
+}
+
+/**
  * Maps any rule key to the family a rule-scoped mute targets.
- * @param rule Rule key such as `cpu`, `prometheus:<id>` or `restart:workload.docker.abc`.
+ * @param rule Rule key such as `cpu`, `prometheus:<id>`, `restart:workload.docker.abc` or `uptime:<rule id>:<check id>`.
  */
 export function alertRuleFamily(rule: string): string {
     if (rule.startsWith('restart:')) return RESTART_ALERT_RULE_FAMILY
+    const template = ruleTemplateFamily(rule)
+    if (template !== null) return template
     return isServerOnlyRule(rule) ? MEMORY_GROWTH_ALERT_RULE_FAMILY : rule
 }
 
