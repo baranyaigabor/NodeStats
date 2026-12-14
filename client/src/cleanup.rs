@@ -31,7 +31,7 @@ use crate::{
         Access, DockerEngine, Engine, EngineAccess, KubeEngine, LOCAL_CLUSTER, Link, NO_NAMESPACE,
         object_id,
     },
-    scheduler::{Context, Tier},
+    scheduler::{Availability, Context, Tier},
     sections::{Delivery, SectionProvider},
     workloads::{output, tool},
 };
@@ -179,6 +179,7 @@ fn read_kubernetes(engine: &KubeEngine) -> Result<KubeObjects, Access> {
 /// Collects the section on the slow tier.
 #[derive(Default)]
 pub(crate) struct CleanupInventory {
+    availability: Availability,
     docker: Link<DockerEngine>,
     kubernetes: Link<KubeEngine>,
 }
@@ -223,7 +224,13 @@ impl SectionProvider for CleanupInventory {
         }
     }
 
+    fn availability(&self) -> Availability {
+        self.availability
+    }
+
     fn collect(&mut self, _context: &Context) -> Option<Value> {
-        serde_json::to_value(build(&self.read())).ok()
+        let report = build(&self.read());
+        self.availability = report.engines.availability();
+        serde_json::to_value(report).ok()
     }
 }

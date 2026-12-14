@@ -15,6 +15,62 @@ fn only_a_final_answer_proves_that_a_missing_object_does_not_exist() {
     assert!(!engines.is_conclusive());
 }
 
+fn availability_of(docker: Access, kubernetes: Access) -> Availability {
+    EngineAccess { docker, kubernetes }.availability()
+}
+
+#[test]
+fn a_readable_engine_makes_the_section_available_whatever_the_other_one_says() {
+    for other in [
+        Access::Available,
+        Access::Denied,
+        Access::Unavailable,
+        Access::Unsupported,
+        Access::Unknown,
+    ] {
+        assert_eq!(
+            availability_of(Access::Available, other),
+            Availability::Available
+        );
+        assert_eq!(
+            availability_of(other, Access::Available),
+            Availability::Available
+        );
+    }
+}
+
+#[test]
+fn a_permission_failure_without_a_readable_engine_is_denied() {
+    assert_eq!(
+        availability_of(Access::Denied, Access::Unavailable),
+        Availability::Denied
+    );
+    assert_eq!(
+        availability_of(Access::Unknown, Access::Denied),
+        Availability::Denied
+    );
+}
+
+#[test]
+fn engines_that_cannot_provide_anything_make_the_section_unsupported() {
+    assert_eq!(
+        availability_of(Access::Unsupported, Access::Unsupported),
+        Availability::Unsupported
+    );
+}
+
+#[test]
+fn absent_or_unknown_engines_keep_the_section_available_with_its_states() {
+    assert_eq!(
+        availability_of(Access::Unavailable, Access::Unavailable),
+        Availability::Available
+    );
+    assert_eq!(
+        availability_of(Access::Unknown, Access::Unsupported),
+        Availability::Available
+    );
+}
+
 #[test]
 fn engine_states_map_to_the_wire_vocabulary() {
     assert_eq!(Access::from(EngineState::Denied), Access::Denied);

@@ -19,7 +19,7 @@ mod tests;
 
 use crate::{
     engine_access::{Access, DockerEngine, EngineAccess, KubeEngine, Link, Listing},
-    scheduler::{Context, Tier},
+    scheduler::{Availability, Context, Tier},
     sections::{Delivery, SectionProvider},
 };
 use model::{Edge, Graph, Node};
@@ -134,6 +134,7 @@ fn read_kubernetes(engine: &KubeEngine) -> Result<KubeTopology, Access> {
 /// Collects the section on the slow tier.
 #[derive(Default)]
 pub(crate) struct ServiceMap {
+    availability: Availability,
     docker: Link<DockerEngine>,
     kubernetes: Link<KubeEngine>,
 }
@@ -174,7 +175,13 @@ impl SectionProvider for ServiceMap {
         }
     }
 
+    fn availability(&self) -> Availability {
+        self.availability
+    }
+
     fn collect(&mut self, _context: &Context) -> Option<Value> {
-        serde_json::to_value(build(&self.read())).ok()
+        let report = build(&self.read());
+        self.availability = report.engines.availability();
+        serde_json::to_value(report).ok()
     }
 }

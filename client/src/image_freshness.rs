@@ -18,7 +18,7 @@ mod tests;
 use crate::{
     engine_access::{Access, DockerEngine, EngineAccess, KubeEngine, Link, bounded},
     policy::PolicyHandle,
-    scheduler::{Context, Tier},
+    scheduler::{Availability, Context, Tier},
     sections::{Delivery, SectionProvider},
 };
 use cache::{Cache, Entry};
@@ -227,6 +227,7 @@ pub(crate) struct ImageFreshness {
     cache: Cache,
     docker: Link<DockerEngine>,
     kubernetes: Link<KubeEngine>,
+    availability: Availability,
 }
 
 impl ImageFreshness {
@@ -242,6 +243,7 @@ impl ImageFreshness {
             cache: Cache::default(),
             docker: Link::default(),
             kubernetes: Link::default(),
+            availability: Availability::default(),
         }
     }
 
@@ -326,6 +328,10 @@ impl SectionProvider for ImageFreshness {
         }
     }
 
+    fn availability(&self) -> Availability {
+        self.availability
+    }
+
     fn collect(&mut self, _context: &Context) -> Option<Value> {
         let check = self.policy.sampling().registry_check;
         if !check.enabled {
@@ -335,6 +341,7 @@ impl SectionProvider for ImageFreshness {
         let started = Instant::now();
         let interval = check.interval();
         let observed = self.observe();
+        self.availability = observed.engines.availability();
         let candidates = candidates::group(observed.running);
         let keys: BTreeSet<String> = candidates
             .iter()

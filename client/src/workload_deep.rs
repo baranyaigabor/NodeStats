@@ -20,7 +20,7 @@ mod tests;
 
 use crate::{
     engine_access::{Access, DockerEngine, EngineAccess, KubeEngine, Link, Listing},
-    scheduler::{Context, Tier},
+    scheduler::{Availability, Context, Tier},
     sections::{Delivery, SectionProvider},
 };
 use model::{ClaimState, ContainerState};
@@ -157,6 +157,7 @@ fn read_kubernetes(engine: &KubeEngine) -> Result<KubeSnapshot, Access> {
 /// Collects the section on the medium tier.
 #[derive(Default)]
 pub(crate) struct WorkloadDeep {
+    availability: Availability,
     docker: Link<DockerEngine>,
     kubernetes: Link<KubeEngine>,
 }
@@ -197,7 +198,13 @@ impl SectionProvider for WorkloadDeep {
         }
     }
 
+    fn availability(&self) -> Availability {
+        self.availability
+    }
+
     fn collect(&mut self, _context: &Context) -> Option<Value> {
-        serde_json::to_value(build(&self.read())).ok()
+        let report = build(&self.read());
+        self.availability = report.engines.availability();
+        serde_json::to_value(report).ok()
     }
 }

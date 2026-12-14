@@ -9,6 +9,7 @@
 use crate::{
     engines::{EngineState, endpoint_state},
     platform::probe_with_status,
+    scheduler::Availability,
     workloads::{docker_endpoint, local_kube_target, output, tool},
 };
 use serde::Serialize;
@@ -90,6 +91,24 @@ impl EngineAccess {
     /// Whether every engine was read or is absent, so a missing object means it does not exist.
     pub(crate) fn is_conclusive(&self) -> bool {
         self.docker.is_conclusive() && self.kubernetes.is_conclusive()
+    }
+
+    /// What the section registry should say about the source as a whole.
+    ///
+    /// A readable engine makes the section available. Without one, a permission failure makes it
+    /// `denied` and engines that cannot provide anything make it `unsupported`. Absent, stopped or
+    /// unknown engines leave it available, because the payload names each engine's state.
+    pub(crate) fn availability(&self) -> Availability {
+        let engines = [self.docker, self.kubernetes];
+        if engines.contains(&Access::Available) {
+            Availability::Available
+        } else if engines.contains(&Access::Denied) {
+            Availability::Denied
+        } else if engines.iter().all(|access| *access == Access::Unsupported) {
+            Availability::Unsupported
+        } else {
+            Availability::Available
+        }
     }
 }
 
