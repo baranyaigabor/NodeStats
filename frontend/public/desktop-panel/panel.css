@@ -103,6 +103,15 @@
         opacity: 0;
     }
 }
+.panel-suspended .panel-ambient {
+    display: none;
+}
+.panel-suspended *,
+.panel-suspended *::before,
+.panel-suspended *::after {
+    animation: none !important;
+    transition: none !important;
+}
 @media (prefers-reduced-motion: reduce) {
     .panel-orb,
     .panel-scanline {
