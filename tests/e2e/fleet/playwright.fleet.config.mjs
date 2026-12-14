@@ -5,6 +5,7 @@ import { locateChromium } from './support/browsers.mjs'
 import { ORIGINS } from './support/bed.mjs'
 
 const evidence = process.env.E2E_FLEET_EVIDENCE ?? join(homedir(), '.cache', 'nodestats-e2e-fleet', 'evidence')
+const resultsFile = process.env.E2E_FLEET_RESULTS ?? 'results.json'
 
 export default defineConfig({
     testDir: '.',
@@ -16,7 +17,7 @@ export default defineConfig({
     timeout: 120_000,
     expect: { timeout: 15_000 },
     outputDir: join(evidence, 'playwright'),
-    reporter: [['list'], ['json', { outputFile: join(evidence, 'results.json') }]],
+    reporter: [['list'], ['json', { outputFile: join(evidence, resultsFile) }]],
     use: {
         baseURL: ORIGINS.local,
         trace: 'retain-on-failure',

@@ -21,9 +21,7 @@ function mentions(edge, name) {
     return `${edge.from} ${edge.to}`.includes(name)
 }
 
-test('the service map of the Mac draws the Docker test set with its configured dependencies', async ({
-    page,
-}, info) => {
+test('the service map of the Mac draws the Docker test set with the members of its network', async ({ page }, info) => {
     await openMac(page)
     const node = await findNode(page, 'fleet-mac')
     const { body } = await api(page, `/monitor/nodes/${node.id}/service-map`)
@@ -34,10 +32,13 @@ test('the service map of the Mac draws the Docker test set with its configured d
             name,
         ).toBe(true)
     }
-    for (const dependency of ['e2e-fleet-cache', 'e2e-fleet-web']) {
-        const edge = edges.find((entry) => mentions(entry, 'e2e-fleet-api') && mentions(entry, dependency))
-        expect(edge, `api depends on ${dependency}`).toBeDefined()
+    for (const member of ['e2e-fleet-api', 'e2e-fleet-cache', 'e2e-fleet-web', 'e2e-fleet-leak']) {
+        const edge = edges.find(
+            (entry) => entry.from.endsWith('/network/e2e-fleet-net') && entry.to.endsWith(`/${member}`),
+        )
+        expect(edge, `${member} is a member of the test network`).toBeDefined()
         expect(edge.type).toBe('configured')
+        expect(edge.relation).toBe('member')
     }
     const frame = await openView(page, 'Service map')
     await expect(frame).toContainText('Configured edges')
