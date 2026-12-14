@@ -73,6 +73,40 @@ Environment variables use the `NODESTATS_` prefix and upper-case key names.
 
 The backend stores the latest capabilities per node, returns them with the node tree, and rejects or ignores any command whose capability is absent from the last report or whose report is older than 3 × the heartbeat window (stale). The agent re-checks the policy, the target and the freshness again before executing.
 
+## Sample tier metadata and process sample
+
+Optional top-level sample fields written by the agent scheduler (WP1):
+
+```json
+{
+    "sections": {
+        "workloads": { "tier": "medium", "status": "ok", "collectedAt": "2026-01-01T00:00:00+00:00", "intervalMs": 10000 },
+        "smart": { "tier": "slow", "status": "stale", "collectedAt": "2026-01-01T00:00:00+00:00", "intervalMs": 300000 }
+    },
+    "processSample": {
+        "tier": "medium",
+        "status": "ok",
+        "collectedAt": "2026-01-01T00:00:00+00:00",
+        "partial": true,
+        "intervalMs": 10000,
+        "limit": 25,
+        "processes": []
+    }
+}
+```
+
+- `sections.<name>` carries `tier` (`fast`, `medium`, `slow`), `status`, `collectedAt` (absent when `unknown`), `partial` (only when `true`) and `intervalMs`. A stale value keeps its original `collectedAt`.
+- `processSample` is a partial snapshot (top N by CPU), never a diff. The server must never infer that a process exited from its absence. The full on-demand Task Manager list stays a separate path.
+- Packages that add telemetry add a named section through the agent section provider API and the backend section sink (see "Adding a sample section").
+
+## Adding a sample section
+
+Filled in by the control-plane (backend) and agent packages. The rules every section follows: optional, `status` and `collectedAt` metadata, absent section means no change (never a deletion), partial sections set `partial: true`.
+
+## Status cache location
+
+`nodestats status --json` reads the cache the running agent writes. A system service writes it to a world-readable location so any user can query it: `/run/nodestats/status.json` (Linux), `/var/run/nodestats/status.json` (macOS), `%ProgramData%\NodeStats\status\status.json` (Windows). The file never contains secrets and is replaced atomically. A user-level agent keeps writing to its state directory. The command checks the state directory first and then the system location.
+
 ## Control channel
 
 Owned by the backend control-plane work package. Its wire protocol is documented in `docs/spec/control-protocol.md`, which that package creates and keeps current. The agent keeps the existing HTTP ingest-response command path as a fallback.

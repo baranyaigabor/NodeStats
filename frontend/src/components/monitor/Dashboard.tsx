@@ -50,6 +50,7 @@ import HostEvents from './HostEvents'
 import type { MetricEventGap } from './event-presentation'
 const StorageView = dynamic(() => import('./StorageView'))
 import { useAlertInbox } from '@/components/desktop/alert-inbox'
+import { useStorageViewPalette, useWorkspacePalette } from '@/components/palette/palette-hooks'
 import { operationEvent, sampleEvents, workspaceHostEventHistory, type HostEventHistory } from './host-events'
 import { timeRangeBounds } from './timeRange'
 import { useWorkspaceVisibility } from './useWorkspaceVisibility'
@@ -380,6 +381,14 @@ function NodeView({
 
     const isLocal = Boolean(local)
     const showTaskControl = supportsTaskManager(node, isLocal)
+    useStorageViewPalette({
+        nodeId: node.id,
+        nodeName: node.name,
+        local: isLocal,
+        folderName,
+        available: canShowStorage,
+        open: openNodeStorage,
+    })
     const graph = useRef<HTMLDivElement>(null)
     const configuredRefreshMs =
         node.refreshIntervalMs !== undefined ? node.refreshIntervalMs : remoteSample?.refreshIntervalMs
@@ -1237,6 +1246,26 @@ export default function Dashboard() {
         }
         setEditor((previous) => ({ value: e, open: true, key: (previous?.key ?? 0) + 1 }))
     }
+    useWorkspacePalette({
+        account: user ?? null,
+        machine,
+        remoteNodes,
+        folders: visibleTree?.folders ?? [],
+        localWorkloadControl: preferences.workloadManagement,
+        localTaskControl: preferences.taskManagement,
+        navigation: {
+            openNode: (id) => select(id),
+            openNodeView: (id, view) => select(id, undefined, undefined, view),
+            openWorkload: (id, item) => select(id, item),
+            runWorkloadAction: (id, item, operation) => select(id, item, operation),
+            openTaskManager: openTaskManagerWindow,
+            openFleet: () => {
+                saveLocation(node?.id, 'fleet')
+                setFleetOpen(true)
+            },
+            connectNode: () => edit({ kind: 'pair' }),
+        },
+    })
     if (!user && !isDesktop)
         return (
             <div className='loading-pane' role='status'>
