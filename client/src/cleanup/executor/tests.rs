@@ -131,6 +131,71 @@ fn the_freed_bytes_come_from_the_total_line_of_a_build_cache_prune() {
     assert_eq!(freed_bytes(""), None);
 }
 
+fn listed(kind: ResourceKind, instance: &str) -> Resource {
+    Resource {
+        id: "id".to_owned(),
+        kind,
+        engine: "docker",
+        name: "name".to_owned(),
+        instance: instance.to_owned(),
+        estimated_bytes: Some(1),
+        in_use: false,
+        executable: true,
+    }
+}
+
+#[test]
+fn the_freed_size_is_only_stated_when_the_removal_was_confirmed() {
+    assert_eq!(reclaimed(Some(25), Some(9), Some(true)), Some(25));
+    assert_eq!(
+        reclaimed(Some(25), None, None),
+        Some(25),
+        "the total of Docker needs no listing"
+    );
+    assert_eq!(reclaimed(None, Some(9), Some(true)), Some(9));
+    assert_eq!(
+        reclaimed(None, Some(9), Some(false)),
+        Some(0),
+        "an object that is still held freed nothing"
+    );
+    assert_eq!(reclaimed(None, None, Some(true)), None);
+    assert_eq!(
+        reclaimed(None, Some(9), None),
+        None,
+        "an unreadable listing never turns the estimate into a measurement"
+    );
+}
+
+#[test]
+fn an_image_is_the_same_object_under_another_tag_or_as_a_dangling_layer() {
+    let item = selection(ResourceKind::Image, "web:1", IMAGE_ID);
+    assert!(is_same_object(
+        &listed(ResourceKind::Image, IMAGE_ID),
+        &item
+    ));
+    assert!(is_same_object(
+        &listed(ResourceKind::DanglingLayer, IMAGE_ID),
+        &item
+    ));
+    assert!(!is_same_object(
+        &listed(ResourceKind::Image, "sha256:other"),
+        &item
+    ));
+    assert!(!is_same_object(
+        &listed(ResourceKind::StoppedContainer, IMAGE_ID),
+        &item
+    ));
+    let volume = selection(ResourceKind::Volume, "data", "data");
+    assert!(is_same_object(
+        &listed(ResourceKind::Volume, "data"),
+        &volume
+    ));
+    assert!(!is_same_object(
+        &listed(ResourceKind::Image, "data"),
+        &volume
+    ));
+}
+
 mod real_docker {
     use super::*;
     use crate::cleanup::engine::{Request, Status, run};

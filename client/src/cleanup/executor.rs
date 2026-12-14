@@ -4,6 +4,13 @@
 //! image, volume or container that is in use, and the engine reports that as a skipped item. There
 //! is no general prune. Every target is validated before it becomes a command argument, so a name
 //! can never be read as an option.
+//!
+//! What a removal freed is measured, never assumed. Docker prints the total of a build cache prune
+//! itself. For the other kinds the size Docker reported for the object right before the removal
+//! counts only when a fresh listing right after it no longer holds the object. An image that only
+//! lost one of several tags is still held and freed nothing. When the listing after the removal
+//! cannot be read the freed size stays unknown instead of being guessed. Docker prints sizes with
+//! four significant digits, so a measured size is that precise.
 
 use super::{
     docker::{self, parse_size},
@@ -110,6 +117,33 @@ fn freed_bytes(output: &str) -> Option<u64> {
         .and_then(parse_size)
 }
 
+const fn holds_image_layers(kind: ResourceKind) -> bool {
+    match kind {
+        ResourceKind::Image | ResourceKind::DanglingLayer => true,
+        ResourceKind::Volume
+        | ResourceKind::BuildCache
+        | ResourceKind::StoppedContainer
+        | ResourceKind::UnusedClaim
+        | ResourceKind::FinishedPod
+        | ResourceKind::SystemLog => false,
+    }
+}
+
+fn is_same_object(resource: &Resource, item: &Selection) -> bool {
+    resource.instance == item.instance
+        && (resource.kind == item.kind
+            || (holds_image_layers(resource.kind) && holds_image_layers(item.kind)))
+}
+
+fn reclaimed(printed: Option<u64>, expected: Option<u64>, gone: Option<bool>) -> Option<u64> {
+    match (printed, gone) {
+        (Some(total), _) => Some(total),
+        (None, Some(true)) => expected,
+        (None, Some(false)) => Some(0),
+        (None, None) => None,
+    }
+}
+
 /// Removes Docker objects of the local daemon.
 pub(crate) struct DockerExecutor {
     engine: DockerEngine,
@@ -138,6 +172,18 @@ impl DockerExecutor {
         }
         Ok(self.snapshot.as_ref().and_then(|snapshot| snapshot.get(id)))
     }
+
+    /// Whether a fresh listing no longer holds the object, or `None` when it cannot be read. The
+    /// listing stays the snapshot of the next item, which needs a read after this removal anyway.
+    fn is_gone(&mut self, item: &Selection) -> Option<bool> {
+        self.current(&item.id).ok()?;
+        let snapshot = self.snapshot.as_ref()?;
+        Some(
+            !snapshot
+                .values()
+                .any(|resource| is_same_object(resource, item)),
+        )
+    }
 }
 
 impl CleanupExecutor for DockerExecutor {
@@ -156,7 +202,7 @@ impl CleanupExecutor for DockerExecutor {
 
     fn remove(&mut self, item: &Selection) -> Result<Option<u64>, ExecError> {
         let args = removal_arguments(item)?;
-        let estimated = self
+        let expected = self
             .current(&item.id)?
             .and_then(|resource| resource.estimated_bytes);
         self.snapshot = None;
@@ -165,7 +211,11 @@ impl CleanupExecutor for DockerExecutor {
             .engine
             .run_heavy(&parts)
             .map_err(|_| failed("Docker refused or did not finish the removal", true))?;
-        Ok(freed_bytes(&output).or(estimated))
+        Ok(reclaimed(
+            freed_bytes(&output),
+            expected,
+            self.is_gone(item),
+        ))
     }
 }
 
