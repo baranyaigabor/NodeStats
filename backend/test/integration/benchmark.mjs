@@ -132,15 +132,16 @@ try {
         let first
 
         await pass(
-            'a started run is delivered over the control channel with a bounded budget and its run id',
+            'a started run is delivered over the control channel with flat arguments, its run id and the agent budget',
             async () => {
                 const settings = { cases: ['cpu', 'disk'], threads: 4 }
-                first = await startRun(node, { settings, maxDurationMs: 30_000 })
+                first = await startRun(node, { settings })
                 assert.equal(first.status, 'queued')
+                assert.equal(first.maxDurationMs, 120_000)
                 assert.deepEqual(first.requestedSettings, settings)
                 const command = await nextRun(agent)
-                assert.deepEqual(command.args, { runId: first.id, maxDurationMs: 30_000, settings })
-                assert.equal(command.timeoutMs, 90_000)
+                assert.deepEqual(command.args, { runId: first.id, ...settings })
+                assert.equal(command.timeoutMs, 180_000)
                 agent.ack(command.id, 'accepted')
                 agent.ack(command.id, 'running')
                 await harness.untilState(command.id, 'running')
@@ -154,7 +155,7 @@ try {
         )
 
         await pass('repeating a request with the same run id is a no-op', async () => {
-            const again = await startRun(node, { runId: first.id, maxDurationMs: 30_000 })
+            const again = await startRun(node, { runId: first.id })
             assert.equal(again.id, first.id)
             assert.equal(again.status, 'running')
             assert.equal((await commandsOf(node.nodeId)).length, 1)
@@ -193,6 +194,81 @@ try {
             assert.equal(done.leaseUntil, null)
             assert.equal((await service.history(user, node.nodeId)).runs[0].id, first.id)
         })
+
+        await pass(
+            'a result without numbers finishes the run and the benchmark section delivers them later',
+            async () => {
+                const slow = await harness.pair(user)
+                const slowAgent = await connectAgent(slow)
+                const run = await startRun(slow)
+                const command = await nextRun(slowAgent)
+                slowAgent.ack(command.id, 'running')
+                slowAgent.result(command.id, 'succeeded')
+                await harness.untilState(command.id, 'succeeded')
+                const finished = await service.get(user, slow.nodeId, run.id)
+                assert.equal(finished.status, 'succeeded')
+                assert.equal(finished.report, null)
+                assert.equal(finished.failure, null)
+                assert.equal(finished.leaseUntil, null)
+                await settle(new Date(Date.now() + 600_000))
+                assert.equal((await service.get(user, slow.nodeId, run.id)).status, 'succeeded')
+                await harness.report(slow, { benchmark: { version: 1, lastResult: report(run.id) } })
+                const delivered = await service.get(user, slow.nodeId, run.id)
+                assert.equal(delivered.status, 'succeeded')
+                assert.equal(delivered.testVersion, '1')
+                assert.equal(delivered.report.cases[0].metrics[0].value, 120.5)
+                await harness.report(slow, {
+                    benchmark: { version: 1, lastResult: report(run.id, { testVersion: '9' }) },
+                })
+                assert.equal((await service.get(user, slow.nodeId, run.id)).testVersion, '1')
+            },
+        )
+
+        await pass('a run the agent ends by its own time budget fails with the budget as the reason', async () => {
+            const bounded = await harness.pair(user)
+            const boundedAgent = await connectAgent(bounded)
+            const run = await startRun(bounded)
+            const command = await nextRun(boundedAgent)
+            boundedAgent.ack(command.id, 'running')
+            boundedAgent.result(command.id, 'failed', {
+                error: { code: 'benchmarkCancelled', message: 'The run was stopped' },
+            })
+            await harness.untilState(command.id, 'failed')
+            const stored = await service.get(user, bounded.nodeId, run.id)
+            assert.equal(stored.status, 'failed')
+            assert.equal(stored.failure.code, 'timeBudget')
+            assert.equal(stored.failure.message, 'The run was stopped')
+        })
+
+        await pass(
+            'an agent that cannot stop a run leaves the cancellation unconfirmed and still delivers the numbers',
+            async () => {
+                const stubborn = await harness.pair(user)
+                const stubbornAgent = await connectAgent(stubborn)
+                const run = await startRun(stubborn)
+                const command = await nextRun(stubbornAgent)
+                stubbornAgent.ack(command.id, 'running')
+                await harness.untilState(command.id, 'running')
+                await settle()
+                const asked = await service.cancel(user, stubborn.nodeId, run.id)
+                assert.equal(asked.cancelRequested, true)
+                const stop = await stubbornAgent.next((message) => message.kind === 'cancelBenchmark')
+                stubbornAgent.result(stop.id, 'unavailable', {
+                    error: { code: 'notSupported', message: 'Not supported' },
+                })
+                await harness.untilState(stop.id, 'failed')
+                await settle()
+                assert.equal((await service.get(user, stubborn.nodeId, run.id)).status, 'running')
+                await settle(new Date(Date.now() + 31_000))
+                const unconfirmed = await service.get(user, stubborn.nodeId, run.id)
+                assert.equal(unconfirmed.status, 'cancelled')
+                assert.equal(unconfirmed.failure.code, 'cancelUnconfirmed')
+                stubbornAgent.result(command.id, 'succeeded')
+                await harness.untilState(command.id, 'succeeded')
+                await harness.report(stubborn, { benchmark: { version: 1, lastResult: report(run.id) } })
+                assert.equal((await service.get(user, stubborn.nodeId, run.id)).status, 'succeeded')
+            },
+        )
 
         await pass('a full disk is reported by the agent and kept with its reason in the history', async () => {
             const run = await startRun(node, { settings: { cases: ['disk'] } })
@@ -352,7 +428,7 @@ try {
         await pass('a silent agent times the run out and a late result corrects it once', async () => {
             const quiet = await harness.pair(user)
             const quietAgent = await connectAgent(quiet)
-            const run = await startRun(quiet, { maxDurationMs: 10_000 })
+            const run = await startRun(quiet)
             const command = await nextRun(quietAgent)
             quietAgent.ack(command.id, 'running')
             await harness.untilState(command.id, 'running')

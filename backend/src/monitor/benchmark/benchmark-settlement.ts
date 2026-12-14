@@ -71,6 +71,7 @@ export class BenchmarkSettlement implements CommandOutputHandler, OnModuleInit, 
             startedAt: record.startedAt,
             ackedAt: record.ackedAt,
             finishedAt: record.finishedAt,
+            reportRejected: output?.benchmark !== undefined,
         }
         await this.apply(client, run, settleFromCommand(run, command, now))
     }

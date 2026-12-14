@@ -53,6 +53,7 @@ export type RunCommand = {
     startedAt: Date | null
     ackedAt: Date | null
     finishedAt: Date | null
+    reportRejected: boolean
 }
 
 const ACTIVE: readonly BenchmarkRunState[] = ['queued', 'running']
@@ -89,8 +90,12 @@ export function isActive(status: BenchmarkRunState): boolean {
     return ACTIVE.includes(status)
 }
 
-/** True when a report that arrives late may still replace the failure of a final run. */
-export function canCorrect(run: Pick<BenchmarkRunRecord, 'status' | 'failure'>): boolean {
+/**
+ * True when a report that arrives late may still complete a final run: the failure of a run that was settled
+ * for lack of news, and a finished run whose numbers the agent has not delivered yet.
+ */
+export function canCorrect(run: Pick<BenchmarkRunRecord, 'status' | 'failure' | 'report'>): boolean {
+    if (run.status === 'succeeded') return run.report === null
     return (
         (run.status === 'failed' || run.status === 'cancelled') &&
         run.failure !== null &&
@@ -169,7 +174,9 @@ function settledByCommand(run: BenchmarkRunRecord, command: RunCommand, now: Dat
         case 'running':
             return run.status === 'queued' ? started(run, command, now) : null
         case 'succeeded':
-            return ended('failed', 'invalidReport', at)
+            return command.reportRejected
+                ? ended('failed', 'invalidReport', at)
+                : finishedWithoutNumbers(run, command, at)
         case 'expired':
             return ended('expired', 'commandExpired', at)
         case 'cancelled':
@@ -179,7 +186,7 @@ function settledByCommand(run: BenchmarkRunRecord, command: RunCommand, now: Dat
                 at,
             )
         case 'failed':
-            return failedByCommand(command, at)
+            return failedByCommand(run, command, at)
         default: {
             const unreachable: never = command.state
             return unreachable
@@ -192,9 +199,27 @@ function started(run: BenchmarkRunRecord, command: RunCommand, now: Date): RunPa
     return { status: 'running', startedAt, leaseUntil: leaseFor(startedAt, run.maxDurationMs) }
 }
 
-function failedByCommand(command: RunCommand, at: Date): RunPatch {
-    if (command.failureCode === 'commandExpired') return ended('expired', 'commandExpired', at)
-    return ended('failed', command.failureCode ?? DEFAULT_FAILURE_CODE, at, command.errorMessage)
+function finishedWithoutNumbers(run: BenchmarkRunRecord, command: RunCommand, at: Date): RunPatch {
+    return {
+        status: 'succeeded',
+        failure: null,
+        startedAt: run.startedAt ?? command.startedAt ?? command.ackedAt ?? at,
+        finishedAt: at,
+        leaseUntil: null,
+    }
+}
+
+function failedByCommand(run: BenchmarkRunRecord, command: RunCommand, at: Date): RunPatch {
+    switch (command.failureCode) {
+        case 'commandExpired':
+            return ended('expired', 'commandExpired', at)
+        case 'benchmarkCancelled':
+            return run.cancelRequestedAt === null
+                ? ended('failed', 'timeBudget', at, command.errorMessage)
+                : ended('cancelled', 'cancelledByUser', at, command.errorMessage)
+        default:
+            return ended('failed', command.failureCode ?? DEFAULT_FAILURE_CODE, at, command.errorMessage)
+    }
 }
 
 /**

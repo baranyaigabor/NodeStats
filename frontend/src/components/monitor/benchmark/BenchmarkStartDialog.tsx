@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { BENCHMARK_CASES, BENCHMARK_DEFAULT_DURATION_MS, type BenchmarkCase } from '@fullstack-starter/shared'
+import { BENCHMARK_CASES, BENCHMARK_RUN_BUDGET_MS, type BenchmarkCase } from '@fullstack-starter/shared'
 import {
     AlertDialog,
     AlertDialogAction,
@@ -13,15 +13,14 @@ import {
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { formatDuration } from '../operation-format'
-import { DURATION_CHOICES, loadStatement } from './benchmark-model'
+import { loadStatement } from './benchmark-model'
 
 /** What the user confirmed. */
-export type BenchmarkChoice = { maxDurationMs: number; cases: BenchmarkCase[] }
+export type BenchmarkChoice = { cases: BenchmarkCase[] }
 
 const CASE_LABELS: Record<BenchmarkCase, string> = { cpu: 'CPU', memory: 'Memory', disk: 'Disk' }
 
 function StartForm({ nodeName, onConfirm }: { nodeName: string; onConfirm: (choice: BenchmarkChoice) => void }) {
-    const [maxDurationMs, setMaxDurationMs] = useState<number>(BENCHMARK_DEFAULT_DURATION_MS)
     const [cases, setCases] = useState<BenchmarkCase[]>([...BENCHMARK_CASES])
     const chosen = BENCHMARK_CASES.filter((name) => cases.includes(name))
     const toggle = (name: BenchmarkCase) =>
@@ -51,36 +50,19 @@ function StartForm({ nodeName, onConfirm }: { nodeName: string; onConfirm: (choi
                         ))}
                     </div>
                 </fieldset>
-                <label className='grid gap-1.5'>
-                    <span className='font-medium text-foreground'>Time budget</span>
-                    <select
-                        value={maxDurationMs}
-                        onChange={(event) => setMaxDurationMs(Number(event.target.value))}
-                        className='h-8 rounded-lg border border-[#33353e] bg-[#1d1f25] px-2 text-xs'
-                    >
-                        {DURATION_CHOICES.map((choice) => (
-                            <option key={choice.ms} value={choice.ms}>
-                                {choice.label}
-                            </option>
-                        ))}
-                    </select>
-                </label>
                 <ul
                     aria-label='What the benchmark does'
                     className='grid gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-amber-100'
                 >
-                    {loadStatement(nodeName, chosen, maxDurationMs).map((line) => (
+                    {loadStatement(nodeName, chosen).map((line) => (
                         <li key={line}>{line}</li>
                     ))}
                 </ul>
             </div>
             <AlertDialogFooter>
                 <AlertDialogCancel>Not now</AlertDialogCancel>
-                <AlertDialogAction
-                    disabled={chosen.length === 0}
-                    onClick={() => onConfirm({ maxDurationMs, cases: chosen })}
-                >
-                    Start for up to {formatDuration(maxDurationMs)}
+                <AlertDialogAction disabled={chosen.length === 0} onClick={() => onConfirm({ cases: chosen })}>
+                    Start for up to {formatDuration(BENCHMARK_RUN_BUDGET_MS)}
                 </AlertDialogAction>
             </AlertDialogFooter>
         </>
@@ -88,7 +70,7 @@ function StartForm({ nodeName, onConfirm }: { nodeName: string; onConfirm: (choi
 }
 
 /**
- * Asks the user to confirm a benchmark run: which tests, how long, and what load the run puts on the host.
+ * Asks the user to confirm a benchmark run: which tests, the longest it can take, and what load the run puts on the host.
  * Nothing starts before the confirm button is pressed.
  * @param open Whether the dialog is shown.
  * @param nodeName Display name of the host.

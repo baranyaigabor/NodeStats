@@ -35,7 +35,7 @@ export default function BenchmarkPanel({ nodeId, nodeName, capabilities, active 
     const disabled = !gate.enabled || benchmark.activeRun !== undefined || benchmark.busy
 
     function start(choice: BenchmarkChoice) {
-        void benchmark.start({ maxDurationMs: choice.maxDurationMs, settings: { cases: choice.cases } })
+        void benchmark.start({ settings: { cases: choice.cases } })
     }
 
     return (

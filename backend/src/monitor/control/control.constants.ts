@@ -1,6 +1,6 @@
 import {
     BENCHMARK_LEASE_GRACE_MS,
-    BENCHMARK_MAX_DURATION_MS,
+    BENCHMARK_RUN_BUDGET_MS,
     CLEANUP_EXECUTION_TIMEOUT_MS,
     CONTROL_HEARTBEAT_INTERVAL_MS,
     CONTROL_HEARTBEAT_TIMEOUT_FACTOR,
@@ -27,16 +27,14 @@ export const COMMAND_EXECUTION_TIMEOUT_MS: Record<SupportedCommandKind, number> 
     workloadAction: 60_000,
     workloadLogs: 30_000,
     selfUpdate: 900_000,
-    runBenchmark: BENCHMARK_MAX_DURATION_MS + BENCHMARK_LEASE_GRACE_MS,
+    runBenchmark: BENCHMARK_RUN_BUDGET_MS + BENCHMARK_LEASE_GRACE_MS,
     cancelBenchmark: 15_000,
     cleanup: CLEANUP_EXECUTION_TIMEOUT_MS,
 }
 
-/** Time an agent gets for one command after delivery. Kinds with a budget in their arguments derive it from there. */
-export function executionTimeoutMs(request: ControlCommandRequest): number {
-    return request.kind === 'runBenchmark'
-        ? request.args.maxDurationMs + BENCHMARK_LEASE_GRACE_MS
-        : COMMAND_EXECUTION_TIMEOUT_MS[request.kind]
+/** Time an agent gets for one command after delivery. */
+export function executionTimeoutMs(request: Pick<ControlCommandRequest, 'kind'>): number {
+    return COMMAND_EXECUTION_TIMEOUT_MS[request.kind]
 }
 
 /** How long finished commands stay available before they are purged. */

@@ -9,12 +9,11 @@ import {
     type BenchmarkCase,
 } from './sections/workloads.js'
 
-/** Shortest and longest wall clock budget a remote run may ask for. */
-export const BENCHMARK_MIN_DURATION_MS = 10_000
-export const BENCHMARK_MAX_DURATION_MS = 600_000
-
-/** Budget used when the request does not name one, equal to the default limit of the agent. */
-export const BENCHMARK_DEFAULT_DURATION_MS = 120_000
+/**
+ * Time the agent lets one run last. The agent stops every run at this limit itself and a command cannot change
+ * it, so the server uses it as the budget of every run.
+ */
+export const BENCHMARK_RUN_BUDGET_MS = 120_000
 
 /** Time after the budget that an agent gets to deliver the report before the run counts as lost. */
 export const BENCHMARK_LEASE_GRACE_MS = 60_000
@@ -53,11 +52,9 @@ function diskSettingsAreAligned(settings: { diskBytes?: number; blockBytes?: num
     return settings.diskBytes === undefined || (settings.diskBytes >= block && settings.diskBytes % block === 0)
 }
 
-/**
- * What a run does. Every field is optional in a request: the agent fills in its standard test for the host.
- * The bounds are the limits of the agent, which refuses settings outside them.
- */
-export const BenchmarkRequestSettingsSchema = z
+const ALIGNMENT_MESSAGE = 'The disk size must be a multiple of the block size and the block size a multiple of 4096'
+
+const requestSettings = z
     .object({
         cases: z
             .array(BenchmarkCaseSchema)
@@ -72,10 +69,12 @@ export const BenchmarkRequestSettingsSchema = z
         randomReads: z.number().int().min(0).max(100_000),
     })
     .partial()
-    .refine(
-        diskSettingsAreAligned,
-        'The disk size must be a multiple of the block size and the block size a multiple of 4096',
-    )
+
+/**
+ * What a run does. Every field is optional in a request: the agent fills in its standard test for the host.
+ * The bounds are the limits of the agent, which refuses settings outside them.
+ */
+export const BenchmarkRequestSettingsSchema = requestSettings.refine(diskSettingsAreAligned, ALIGNMENT_MESSAGE)
 export type BenchmarkRequestSettings = z.infer<typeof BenchmarkRequestSettingsSchema>
 
 /** The effective settings a report states. Tolerant of a missing field, the agent normally sends all of them. */
@@ -86,14 +85,14 @@ export type BenchmarkReportedSettings = z.infer<typeof BenchmarkReportedSettings
 export const BenchmarkRunReportSchema = AgentBenchmarkReportSchema.extend({ settings: BenchmarkReportedSettingsSchema })
 export type BenchmarkRunReport = z.infer<typeof BenchmarkRunReportSchema>
 
-/** Arguments of the `runBenchmark` command. The server supplies the run id, repeating it is a no-op. */
+/**
+ * Arguments of the `runBenchmark` command, flat as the agent reads them. The server supplies the run id and the
+ * agent never measures a run id twice. The time budget is no argument: the agent bounds every run itself.
+ */
 export const RunBenchmarkArgsSchema = z
-    .object({
-        runId: z.uuid(),
-        maxDurationMs: z.number().int().min(BENCHMARK_MIN_DURATION_MS).max(BENCHMARK_MAX_DURATION_MS),
-        settings: BenchmarkRequestSettingsSchema.optional(),
-    })
+    .object({ runId: z.uuid(), ...requestSettings.shape })
     .strict()
+    .refine(diskSettingsAreAligned, ALIGNMENT_MESSAGE)
 
 /** Arguments of the `cancelBenchmark` command. */
 export const CancelBenchmarkArgsSchema = z.object({ runId: z.uuid() }).strict()
@@ -102,7 +101,6 @@ export const CancelBenchmarkArgsSchema = z.object({ runId: z.uuid() }).strict()
 export const BenchmarkStartInputSchema = z
     .object({
         runId: z.uuid().optional(),
-        maxDurationMs: RunBenchmarkArgsSchema.shape.maxDurationMs.optional(),
         settings: BenchmarkRequestSettingsSchema.optional(),
     })
     .strict()

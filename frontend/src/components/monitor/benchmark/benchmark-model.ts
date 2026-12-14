@@ -1,5 +1,7 @@
 import {
+    BENCHMARK_CANCEL_GRACE_MS,
     BENCHMARK_COMPARE_MAX_RUNS,
+    BENCHMARK_RUN_BUDGET_MS,
     type BenchmarkCase,
     type BenchmarkComparison,
     type BenchmarkIoMode,
@@ -9,14 +11,6 @@ import {
     type BenchmarkReportedSettings,
 } from '@fullstack-starter/shared'
 import { formatBytes, formatDuration } from '../operation-format'
-
-/** Time budgets the start dialog offers. */
-export const DURATION_CHOICES = [
-    { ms: 60_000, label: '1 minute' },
-    { ms: 120_000, label: '2 minutes' },
-    { ms: 300_000, label: '5 minutes' },
-    { ms: 600_000, label: '10 minutes' },
-] as const
 
 /** Time between two reads of the history while a run is queued or running. */
 export const ACTIVE_POLL_MS = 2_000
@@ -105,7 +99,11 @@ export function formatMetric(value: number, unit: string): string {
  */
 export function runProgress(run: BenchmarkRun, nowMs: number): RunProgress {
     if (run.cancelRequested) {
-        return { phase: 'cancelling', fraction: null, label: 'Cancelling: waiting for the agent to stop' }
+        return {
+            phase: 'cancelling',
+            fraction: null,
+            label: `Stop requested: the agent ends the run it started within ${formatDuration(BENCHMARK_RUN_BUDGET_MS)}`,
+        }
     }
     if (run.status !== 'running' || !run.startedAt) {
         return { phase: 'queued', fraction: null, label: 'Waiting for the agent to pick the run up' }
@@ -119,10 +117,17 @@ export function runProgress(run: BenchmarkRun, nowMs: number): RunProgress {
     }
 }
 
+function unreportedText(status: BenchmarkRunState): string {
+    if (isRunActive(status)) return 'In progress'
+    return status === 'succeeded'
+        ? 'Finished, the numbers follow with the next report of the agent'
+        : 'No result reported'
+}
+
 /** One line on how a finished run ended: its failure reason or how many tests passed. */
 export function outcomeText(run: BenchmarkRun): string {
     if (run.failure) return run.failure.message
-    if (!run.report) return isRunActive(run.status) ? 'In progress' : 'No result reported'
+    if (!run.report) return unreportedText(run.status)
     const ok = run.report.cases.filter((result) => result.status === 'ok').length
     return `${ok} of ${run.report.cases.length} tests completed`
 }
@@ -164,17 +169,16 @@ export function ioModeLabel(run: BenchmarkRun): string | null {
 
 /**
  * The lines the confirmation dialog states before a run starts: how long it may take, what load it puts on
- * the host and that it can be cancelled.
+ * the host and what stopping it means.
  * @param nodeName Display name of the host.
  * @param cases The tests that will run.
- * @param maxDurationMs The time budget.
  */
-export function loadStatement(nodeName: string, cases: readonly BenchmarkCase[], maxDurationMs: number): string[] {
+export function loadStatement(nodeName: string, cases: readonly BenchmarkCase[]): string[] {
     return [
-        `This starts a benchmark on ${nodeName} that runs for at most ${formatDuration(maxDurationMs)}.`,
+        `This starts a benchmark on ${nodeName} that runs for at most ${formatDuration(BENCHMARK_RUN_BUDGET_MS)}.`,
         ...cases.map((name) => CASE_LOAD[name]),
         'Other workloads on the host may slow down while it runs, so the figures are not a measure of idle capacity.',
-        'You can cancel it at any time. A cancelled run stays in the history with whatever it measured before it stopped.',
+        `A run that has not started yet is cancelled at once. The agent finishes a run it already started, so after ${formatDuration(BENCHMARK_CANCEL_GRACE_MS)} the run is marked cancelled and what it measures is kept if the agent reports it.`,
     ]
 }
 

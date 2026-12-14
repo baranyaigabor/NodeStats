@@ -40,6 +40,7 @@ const command = (state, overrides = {}) => ({
     startedAt: null,
     ackedAt: null,
     finishedAt: null,
+    reportRejected: false,
     ...overrides,
 })
 
@@ -125,7 +126,8 @@ test('commands that ended without a report map to the reason of the failure', ()
         [command('expired'), 'expired', 'commandExpired'],
         [command('cancelled', { failureCode: 'capabilityMissing' }), 'cancelled', 'capabilityRevoked'],
         [command('cancelled', { failureCode: 'cancelledByUser' }), 'cancelled', 'cancelledByUser'],
-        [command('succeeded'), 'failed', 'invalidReport'],
+        [command('succeeded', { reportRejected: true }), 'failed', 'invalidReport'],
+        [command('failed', { failureCode: 'benchmarkCancelled', errorMessage: 'Stopped' }), 'failed', 'timeBudget'],
     ]
     for (const [state, status, code] of cases) {
         const patch = settleFromCommand(running, state, after(10_000))
@@ -187,7 +189,44 @@ test('only failures caused by missing news can be corrected by a late report', (
         assert.equal(canCorrect(failed(code)), false, code)
         assert.equal(settleFromReport(failed(code), report(), after(30_000)), null, code)
     }
-    assert.equal(canCorrect(run({ status: 'succeeded' })), false)
+    assert.equal(canCorrect(run({ status: 'succeeded', report: report() })), false)
+})
+
+test('a command that succeeded without numbers finishes the run and the section report completes it later', () => {
+    const running = run({ status: 'running', startedAt: after(1000), leaseUntil: after(200_000) })
+    const patch = settleFromCommand(running, command('succeeded', { finishedAt: after(20_000) }), after(21_000))
+    assert.equal(patch.status, 'succeeded')
+    assert.equal(patch.failure, null)
+    assert.equal(patch.leaseUntil, null)
+    assert.deepEqual(patch.finishedAt, after(20_000))
+    const finished = merged(running, patch)
+    assert.equal(canCorrect(finished), true)
+    const completed = settleFromReport(finished, report(), after(400_000))
+    assert.equal(completed.status, 'succeeded')
+    assert.equal(completed.report.runId, RUN)
+    assert.equal(settleFromReport(merged(finished, completed), report(), after(500_000)), null)
+})
+
+test('a run that was never seen running takes the start of its command when it succeeds', () => {
+    const patch = settleFromCommand(
+        run(),
+        command('succeeded', { startedAt: after(2000), finishedAt: after(9000) }),
+        after(10_000),
+    )
+    assert.equal(patch.status, 'succeeded')
+    assert.deepEqual(patch.startedAt, after(2000))
+})
+
+test('a stop request on a run the agent ends by its own budget settles as cancelled', () => {
+    const asked = run({
+        status: 'running',
+        startedAt: after(0),
+        leaseUntil: after(200_000),
+        cancelRequestedAt: after(5000),
+    })
+    const patch = settleFromCommand(asked, command('failed', { failureCode: 'benchmarkCancelled' }), after(60_000))
+    assert.equal(patch.status, 'cancelled')
+    assert.equal(patch.failure.code, 'cancelledByUser')
 })
 
 test('a cancellation is noted once and only on active runs', () => {

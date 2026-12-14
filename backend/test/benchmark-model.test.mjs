@@ -59,21 +59,33 @@ const run = (id, nodeId, nodeName, overrides = {}) => {
     }
 }
 
-test('start input is strict and takes only an optional run id, budget and settings', () => {
+test('start input is strict and takes only an optional run id and settings', () => {
     assert.equal(BenchmarkStartInputSchema.safeParse({}).success, true)
-    assert.equal(BenchmarkStartInputSchema.safeParse({ runId: RUN_A, maxDurationMs: 60_000 }).success, true)
-    assert.equal(BenchmarkStartInputSchema.safeParse({ maxDurationMs: 5_000 }).success, false)
-    assert.equal(BenchmarkStartInputSchema.safeParse({ maxDurationMs: 700_000 }).success, false)
+    assert.equal(BenchmarkStartInputSchema.safeParse({ runId: RUN_A }).success, true)
+    assert.equal(BenchmarkStartInputSchema.safeParse({ maxDurationMs: 60_000 }).success, false)
     assert.equal(BenchmarkStartInputSchema.safeParse({ command: 'rm -rf /' }).success, false)
     assert.equal(BenchmarkStartInputSchema.safeParse({ settings: { cases: ['cpu', 'cpu'] } }).success, false)
     assert.equal(BenchmarkStartInputSchema.safeParse({ settings: { cases: [] } }).success, false)
     assert.equal(BenchmarkStartInputSchema.safeParse({ settings: { cases: ['network'] } }).success, false)
 })
 
-test('the command arguments carry the run id and a bounded budget', () => {
-    assert.equal(RunBenchmarkArgsSchema.safeParse({ runId: RUN_A, maxDurationMs: 30_000 }).success, true)
-    assert.equal(RunBenchmarkArgsSchema.safeParse({ maxDurationMs: 30_000 }).success, false)
-    assert.equal(RunBenchmarkArgsSchema.safeParse({ runId: RUN_A, maxDurationMs: 30_000, shell: 'x' }).success, false)
+test('the command arguments are flat as the agent reads them and carry no budget', () => {
+    assert.equal(RunBenchmarkArgsSchema.safeParse({ runId: RUN_A }).success, true)
+    assert.equal(
+        RunBenchmarkArgsSchema.safeParse({
+            runId: RUN_A,
+            cases: ['cpu', 'disk'],
+            threads: 2,
+            diskBytes: 8_388_608,
+            blockBytes: 8192,
+        }).success,
+        true,
+    )
+    assert.equal(RunBenchmarkArgsSchema.safeParse({ cases: ['cpu'] }).success, false)
+    assert.equal(RunBenchmarkArgsSchema.safeParse({ runId: RUN_A, maxDurationMs: 30_000 }).success, false)
+    assert.equal(RunBenchmarkArgsSchema.safeParse({ runId: RUN_A, settings: {} }).success, false)
+    assert.equal(RunBenchmarkArgsSchema.safeParse({ runId: RUN_A, shell: 'x' }).success, false)
+    assert.equal(RunBenchmarkArgsSchema.safeParse({ runId: RUN_A, diskBytes: 5000, blockBytes: 4096 }).success, false)
 })
 
 const AGENT_SETTINGS = {

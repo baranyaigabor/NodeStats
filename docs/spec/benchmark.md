@@ -9,28 +9,28 @@ command and report contract below; the control channel that carries it is specif
 ## Principles
 
 - **Explicit opt-in.** A benchmark loads the host on purpose. It only ever starts from an explicit request of the user, after
-  a confirmation dialog that states the time budget, the load of every selected test and that the run can be cancelled. There
+  a confirmation dialog that states the longest the run can take, the load of every selected test and what a cancel does. There
   is no schedule, no automatic run and no run on first connect.
 - **Capability gated.** The host decides. A run is dispatched only when the effective `benchmark` capability of the node is on
   (default off in the local policy of the agent). A refusal carries the exact reason from the capability gate
   (`CAPABILITY_MISSING`, `CAPABILITY_READ_ONLY`, `NOT_SUPPORTED`, `CAPABILITY_UNKNOWN`, `CAPABILITY_STALE`, `AGENT_OFFLINE`) and
   stores nothing. The UI keeps the start button visible but disabled, with the reason next to it.
-- **Bounded.** One run per node, a few per account, a hard time budget, a lease and a bounded history.
+- **Bounded.** One run per node, a few per account, a fixed time budget that the agent enforces itself, a lease and a bounded history.
 - **Comparable only like for like.** Results are compared per `testVersion`. Other versions are listed as not comparable and
   never merged.
 
 ## Limits
 
-| Limit                                   | Value                                  | Constant                                  |
-| --------------------------------------- | -------------------------------------- | ----------------------------------------- |
-| Queued or running runs per node         | 1                                      | `BENCHMARK_IN_PROGRESS` (409)             |
-| Queued or running runs per account      | 2                                      | `BENCHMARK_ACTIVE_RUNS_PER_ACCOUNT`       |
-| Time budget of a run                    | 10 s to 600 s, default 120 s           | `BENCHMARK_{MIN,MAX,DEFAULT}_DURATION_MS` |
-| Time to deliver the report after budget | 60 s (the lease)                       | `BENCHMARK_LEASE_GRACE_MS`                |
-| Time to confirm a cancellation          | 30 s                                   | `BENCHMARK_CANCEL_GRACE_MS`               |
-| Time a queued run may wait for dispatch | 120 s                                  | `BENCHMARK_DISPATCH_GRACE_MS`             |
-| Runs kept per node                      | 100 (oldest finished ones are trimmed) | `BENCHMARK_HISTORY_PER_NODE`              |
-| Runs in one comparison                  | 12                                     | `BENCHMARK_COMPARE_MAX_RUNS`              |
+| Limit                                   | Value                                  | Constant                            |
+| --------------------------------------- | -------------------------------------- | ----------------------------------- |
+| Queued or running runs per node         | 1                                      | `BENCHMARK_IN_PROGRESS` (409)       |
+| Queued or running runs per account      | 2                                      | `BENCHMARK_ACTIVE_RUNS_PER_ACCOUNT` |
+| Time budget of a run                    | 120 s, enforced by the agent           | `BENCHMARK_RUN_BUDGET_MS`           |
+| Time to confirm the result after budget | 60 s (the lease and the command)       | `BENCHMARK_LEASE_GRACE_MS`          |
+| Time to confirm a cancellation          | 30 s                                   | `BENCHMARK_CANCEL_GRACE_MS`         |
+| Time a queued run may wait for dispatch | 120 s                                  | `BENCHMARK_DISPATCH_GRACE_MS`       |
+| Runs kept per node                      | 100 (oldest finished ones are trimmed) | `BENCHMARK_HISTORY_PER_NODE`        |
+| Runs in one comparison                  | 12                                     | `BENCHMARK_COMPARE_MAX_RUNS`        |
 
 ## Run lifecycle
 
@@ -41,20 +41,28 @@ A run is created `queued` by the start request and ends in exactly one final sta
 | ----------- | ----------------------------------------------------------------------------------------- |
 | `queued`    | Stored and handed to the control channel. The agent has not acknowledged the command yet. |
 | `running`   | The agent acknowledged or started the command. `leaseUntil = startedAt + budget + 60 s`.  |
-| `succeeded` | A report with status `completed` arrived.                                                 |
+| `succeeded` | A report with status `completed` arrived, or the agent answered the command `succeeded`.  |
 | `failed`    | The run produced no result. `failure.code` and `failure.message` say why.                 |
 | `cancelled` | The user cancelled it, or the command was cancelled before delivery.                      |
 | `expired`   | The command expired before the agent picked it up.                                        |
 
 A run settles from three sources, all through the same lifecycle:
 
-1. the `output.benchmark` report that arrives with the command result, in the same transaction as the result;
-2. the `benchmark` sample section of a later sample (`lastResult`), which settles a run whose result frame was lost;
+1. the optional `output.benchmark` report of the command result, in the same transaction as the result (the agent of this
+   repository does not send it: its result frame carries no numbers);
+2. the `benchmark` sample section (`lastResult`), which is how the numbers of a run reach the server. The agent delivers the
+   section on change, in its slow tier (every 5 to 15 minutes by default), so the numbers can arrive minutes after the run;
 3. the state of the command on a periodic pass (every 2 s): a lost dispatch, an expired command, a failed or cancelled command,
-   an agent restart, a missing report, a lease that ran out and a cancellation the agent never confirmed.
+   an agent restart, a lease that ran out and a cancellation the agent never confirmed.
 
-A final run only changes again through a late report, and only when it ended for lack of news (`timeout`, `leaseExpired`,
-`agentRestarted`, `cancelUnconfirmed`, `invalidReport`). A report for another run id changes nothing.
+A command the agent answers `succeeded` without a report finishes the run as `succeeded` with `report: null` at once, because
+the agent said so. The section report then completes it (`testVersion`, settings, figures) and the run becomes comparable. A
+run that never gets its numbers (a newer run replaced the single `lastResult` before it was delivered) stays `succeeded`
+without figures and is skipped by the comparison. A report that arrives inside the result but does not parse settles the run
+`failed` with `invalidReport`.
+
+A final run that failed only changes again through a late report, and only when it ended for lack of news (`timeout`,
+`leaseExpired`, `agentRestarted`, `cancelUnconfirmed`, `invalidReport`). A report for another run id changes nothing.
 
 ### Failure codes
 
@@ -81,9 +89,13 @@ with `benchmarkFailed` and the reason is shown in the history row.
 ### Cancel
 
 `POST .../cancel` marks the run (`cancelRequestedAt`). A run no agent holds yet is cancelled at once (the queued command is
-cancelled and the run settles `cancelled`). A delivered run gets a `cancelBenchmark` command; the run stays `running` and the
-UI shows "Cancelling…" until the agent reports a `cancelled` report. If the agent does not confirm within 30 s the server
-settles the run as `cancelled` with `cancelUnconfirmed`. Cancelling a finished run changes nothing.
+cancelled and the run settles `cancelled`). A delivered run gets a `cancelBenchmark` command and the run stays `running`. The
+agent of this repository has no such command: it answers `notSupported` and finishes the run it started, which its own
+120 s budget ends. If the agent does not confirm the cancellation within 30 s the server settles the run as `cancelled` with
+`cancelUnconfirmed`, and the numbers the agent delivers later still complete it (a `succeeded` run with figures). A command that
+fails with `benchmarkCancelled` settles `cancelled` when the user asked to stop, and otherwise `failed` with `timeBudget`.
+Cancelling a finished run changes nothing. The UI says all of this: "Stop requested: the agent ends the run it started within
+2 min".
 
 ### Restart handling
 
@@ -102,13 +114,13 @@ also holds. The agent must treat a repeated `runId` the same way (see the agent 
 
 All routes are account scoped. A run of another account is `404`.
 
-| Route                                                  | Purpose                                                                        |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------ |
-| `GET  /api/monitor/nodes/:id/benchmarks`               | History of the node, newest first.                                             |
-| `POST /api/monitor/nodes/:id/benchmarks`               | Start a run. Body `{ runId?, maxDurationMs?, settings? }`. `202` with the run. |
-| `GET  /api/monitor/nodes/:id/benchmarks/:runId`        | One run.                                                                       |
-| `POST /api/monitor/nodes/:id/benchmarks/:runId/cancel` | Ask a run to stop. `202` with the run.                                         |
-| `GET  /api/monitor/benchmarks/compare?runIds=a,b`      | Compare runs of the account, within a node or across nodes.                    |
+| Route                                                  | Purpose                                                        |
+| ------------------------------------------------------ | -------------------------------------------------------------- |
+| `GET  /api/monitor/nodes/:id/benchmarks`               | History of the node, newest first.                             |
+| `POST /api/monitor/nodes/:id/benchmarks`               | Start a run. Body `{ runId?, settings? }`. `202` with the run. |
+| `GET  /api/monitor/nodes/:id/benchmarks/:runId`        | One run.                                                       |
+| `POST /api/monitor/nodes/:id/benchmarks/:runId/cancel` | Ask a run to stop. `202` with the run.                         |
+| `GET  /api/monitor/benchmarks/compare?runIds=a,b`      | Compare runs of the account, within a node or across nodes.    |
 
 Refusals: `409 BENCHMARK_IN_PROGRESS`, `429 BENCHMARK_LIMIT`, `403`/`409` capability codes, `404` unknown node or run, `400` for
 a body that does not match the schema. `settings` is validated and every field is optional and bounded (`cases` from `cpu`, `memory`, `disk`, `cpuIterations`,
@@ -132,10 +144,14 @@ The agent side is specified in `docs/spec/sections/workloads.md` (`benchmark`) a
 
 Commands (see `docs/spec/control-protocol.md` for the envelope, acknowledgement and result frames):
 
-| Kind              | `args`                                | Notes                                                                                              |
-| ----------------- | ------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `runBenchmark`    | `{ runId, maxDurationMs, settings? }` | Unknown keys are refused. Runs only when the local policy allows `benchmark`.                      |
-| `cancelBenchmark` | `{ runId }`                           | Must be tolerated for a run that is unknown or has just started: answer `succeeded`, not an error. |
+| Kind              | `args`                                                                                             | Notes                                                                                                                              |
+| ----------------- | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `runBenchmark`    | `{ runId, cases?, threads?, cpuIterations?, memoryBytes?, diskBytes?, blockBytes?, randomReads? }` | Flat, unknown keys are refused (`invalidArguments`). Runs only when the local policy allows `benchmark`. `timeoutMs` is 180 000.   |
+| `cancelBenchmark` | `{ runId }`                                                                                        | Not implemented by the agent, which answers `unavailable` / `notSupported`. An agent that implements it should answer `succeeded`. |
+
+The agent answers a run with `succeeded` (numbers only in the `benchmark` section), `failed` with `benchmarkFailed`,
+`benchmarkCancelled` (its own 120 s ceiling or a shutdown) or `benchmarkStorage`, `unavailable` with `benchmarkBusy` (another
+run holds the lock) or `notSupported` (a container agent), or `denied`. The result of a command never carries the figures.
 
 The agent:
 

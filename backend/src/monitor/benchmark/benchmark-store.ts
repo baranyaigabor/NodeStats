@@ -94,6 +94,7 @@ function toCommand(row: CommandColumns): RunCommand | null {
         startedAt: row.command_started_at,
         ackedAt: row.command_acked_at,
         finishedAt: row.command_finished_at,
+        reportRejected: false,
     }
 }
 

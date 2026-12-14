@@ -113,6 +113,7 @@ test('a queued run has no fraction and a cancelled one says it is stopping', () 
     )
     assert.equal(cancelling.phase, 'cancelling')
     assert.equal(cancelling.fraction, null)
+    assert.match(cancelling.label, /agent ends the run it started within 2 min/)
 })
 
 test('a failed run shows its reason and a successful one how many tests completed', () => {
@@ -125,6 +126,12 @@ test('a failed run shows its reason and a successful one how many tests complete
     assert.equal(model.outcomeText(run(ID(2))), '2 of 2 tests completed')
     assert.equal(model.outcomeText(pending(ID(3))), 'In progress')
     assert.equal(model.outcomeText(run(ID(4), { status: 'cancelled', report: null })), 'No result reported')
+})
+
+test('a finished run without numbers says that the agent delivers them with its next report', () => {
+    const finished = run(ID(5), { status: 'succeeded', report: null })
+    assert.match(model.outcomeText(finished), /^Finished, the numbers follow/)
+    assert.equal(model.canCompare(finished), false)
 })
 
 test('the headline figures take the first metric of each completed test', () => {
@@ -158,13 +165,13 @@ test('settings and the disk I/O mode are visible in plain words', () => {
     assert.equal(model.ioModeLabel(run(ID(3), { report: report(ID(3), { cases: [] }) })), null)
 })
 
-test('the confirmation states the time budget, the load of each test and that it can be cancelled', () => {
-    const lines = model.loadStatement('Build box', ['cpu', 'disk'], 300_000)
-    assert.match(lines[0], /on Build box that runs for at most 5 min/)
+test('the confirmation states the time budget, the load of each test and what a cancel does', () => {
+    const lines = model.loadStatement('Build box', ['cpu', 'disk'])
+    assert.match(lines[0], /on Build box that runs for at most 2 min/)
     assert.ok(lines.some((line) => line.startsWith('CPU:')))
     assert.ok(lines.some((line) => line.startsWith('Disk:')))
     assert.ok(!lines.some((line) => line.startsWith('Memory:')))
-    assert.ok(lines.some((line) => /cancel/.test(line)))
+    assert.ok(lines.some((line) => /cancelled at once.*finishes a run it already started/.test(line)))
 })
 
 test('the selection grows to the comparison limit and shrinks when a run is unticked', () => {

@@ -208,15 +208,15 @@ stream it, or reading failed. The server does not answer.
 }
 ```
 
-| `kind`             | `args`                                                  | Capability                                             | `timeoutMs`              |
-| ------------------ | ------------------------------------------------------- | ------------------------------------------------------ | ------------------------ |
-| `processForceQuit` | `{ pid, started }` as in the Task Manager snapshot      | `processKill`                                          | 30 000                   |
-| `workloadAction`   | `{ target, operation: "start" \| "stop" \| "restart" }` | `dockerControl` or `kubernetesControl` (by the target) | 60 000                   |
-| `workloadLogs`     | `{ target, maxChars? }` (at most 12 000 characters)     | `logRead`                                              | 30 000                   |
-| `selfUpdate`       | `{ channel?, version? }`, never a URL                   | `updater`                                              | 900 000                  |
-| `runBenchmark`     | `{ runId, maxDurationMs, settings? }`                   | `benchmark`                                            | `maxDurationMs` + 60 000 |
-| `cancelBenchmark`  | `{ runId }`                                             | `benchmark`                                            | 15 000                   |
-| `cleanup`          | `{ jobId, dryRun, items[] }`                            | `cleanup`                                              | 300 000                  |
+| `kind`             | `args`                                                  | Capability                                             | `timeoutMs` |
+| ------------------ | ------------------------------------------------------- | ------------------------------------------------------ | ----------- |
+| `processForceQuit` | `{ pid, started }` as in the Task Manager snapshot      | `processKill`                                          | 30 000      |
+| `workloadAction`   | `{ target, operation: "start" \| "stop" \| "restart" }` | `dockerControl` or `kubernetesControl` (by the target) | 60 000      |
+| `workloadLogs`     | `{ target, maxChars? }` (at most 12 000 characters)     | `logRead`                                              | 30 000      |
+| `selfUpdate`       | `{ channel?, version? }`, never a URL                   | `updater`                                              | 900 000     |
+| `runBenchmark`     | `{ runId, cases?, threads?, … }`, flat                  | `benchmark`                                            | 180 000     |
+| `cancelBenchmark`  | `{ runId }`                                             | `benchmark`                                            | 15 000      |
+| `cleanup`          | `{ jobId, dryRun, items[] }`                            | `cleanup`                                              | 300 000     |
 
 `runBenchmark` and `cancelBenchmark` are queued only by the benchmark endpoints (`docs/spec/benchmark.md`) and `cleanup`
 only by the cleanup endpoints (`docs/spec/cleanup.md`), which apply their own limits; the generic command endpoint refuses

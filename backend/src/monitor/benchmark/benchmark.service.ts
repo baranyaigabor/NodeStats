@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { ConflictException, HttpException, HttpStatus, Injectable, NotFoundException } from '@nestjs/common'
 import {
     BENCHMARK_ACTIVE_RUNS_PER_ACCOUNT,
-    BENCHMARK_DEFAULT_DURATION_MS,
+    BENCHMARK_RUN_BUDGET_MS,
     compareBenchmarkRuns,
     type BenchmarkComparison,
     type BenchmarkHistory,
@@ -44,7 +44,6 @@ export class BenchmarkService {
      */
     async start(userId: string, nodeId: string, input: BenchmarkStartInput): Promise<BenchmarkRun> {
         const runId = input.runId ?? randomUUID()
-        const maxDurationMs = input.maxDurationMs ?? BENCHMARK_DEFAULT_DURATION_MS
         const settings = input.settings ?? {}
         const { record, created } = await this.store.transaction(async (client) => {
             await this.store.lockAccount(client, userId)
@@ -68,14 +67,14 @@ export class BenchmarkService {
                 userId,
                 nodeId,
                 requestedSettings: settings,
-                maxDurationMs,
+                maxDurationMs: BENCHMARK_RUN_BUDGET_MS,
                 createdAt: new Date(),
             })
         })
         if (!created) return toBenchmarkRun(record)
         const request: ControlCommandRequest = {
             kind: 'runBenchmark',
-            args: { runId, maxDurationMs, ...(input.settings ? { settings } : {}) },
+            args: { runId, ...settings },
         }
         try {
             await this.commands.dispatch(userId, nodeId, request, runId)
