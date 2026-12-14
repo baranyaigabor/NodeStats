@@ -208,6 +208,39 @@ pub(crate) fn short_id(id: &str) -> String {
     id.trim_start_matches("sha256:").chars().take(12).collect()
 }
 
+const COMPOSE_PROJECT_LABEL: &str = "com.docker.compose.project";
+
+/// The stable logical identity of a Docker container and the runtime id of its current instance.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DockerIdentity {
+    /// `docker/local/<compose project or _>/container/<name>`: survives a recreated container.
+    pub id: String,
+    /// The container name without the leading slash.
+    pub name: String,
+    /// The short runtime id, which changes when the container is recreated.
+    pub instance: String,
+}
+
+impl DockerIdentity {
+    /// Reads the identity of an inspect document. Returns `None` without an id or a name.
+    pub(crate) fn of(inspect: &Value) -> Option<Self> {
+        let instance = short_id(inspect["Id"].as_str()?);
+        let name = inspect["Name"].as_str()?.trim_start_matches('/');
+        if instance.is_empty() || name.is_empty() {
+            return None;
+        }
+        let project = inspect["Config"]["Labels"][COMPOSE_PROJECT_LABEL]
+            .as_str()
+            .filter(|project| !project.is_empty())
+            .unwrap_or(NO_NAMESPACE);
+        Some(Self {
+            id: object_id(Engine::Docker, LOCAL_CLUSTER, project, "container", name),
+            name: name.to_owned(),
+            instance,
+        })
+    }
+}
+
 /// How long a connection result is reused before the engine is probed again.
 const LINK_TTL: Duration = Duration::from_secs(60);
 

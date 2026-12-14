@@ -19,6 +19,7 @@ mod process_sample;
 mod scheduler;
 mod sections;
 mod service;
+mod service_map;
 mod smart;
 mod status;
 mod tasks;

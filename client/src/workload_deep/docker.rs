@@ -1,34 +1,23 @@
 //! Exit and restart details from `docker inspect` documents.
 
 use super::model::{ContainerState, Exit, MAX_MESSAGE_CHARS, MAX_NAME_CHARS, RunState};
-use crate::engine_access::{
-    Engine, LOCAL_CLUSTER, NO_NAMESPACE, bounded, bounded_tail, object_id, short_id, timestamp,
-};
+use crate::engine_access::{DockerIdentity, Engine, bounded, bounded_tail, timestamp};
 use serde_json::Value;
 
-const COMPOSE_PROJECT_LABEL: &str = "com.docker.compose.project";
 const REASON_OOM: &str = "OOMKilled";
 const REASON_ERROR: &str = "Error";
 const REASON_COMPLETED: &str = "Completed";
 
 /// Reads one container. Returns `None` for a document without an id or a name.
 pub(super) fn container(inspect: &Value) -> Option<ContainerState> {
-    let instance = short_id(inspect["Id"].as_str()?);
-    let name = inspect["Name"].as_str()?.trim_start_matches('/');
-    if instance.is_empty() || name.is_empty() {
-        return None;
-    }
-    let project = inspect["Config"]["Labels"][COMPOSE_PROJECT_LABEL]
-        .as_str()
-        .filter(|project| !project.is_empty())
-        .unwrap_or(NO_NAMESPACE);
+    let identity = DockerIdentity::of(inspect)?;
     let state = &inspect["State"];
     Some(ContainerState {
-        id: object_id(Engine::Docker, LOCAL_CLUSTER, project, "container", name),
+        id: identity.id,
         engine: Engine::Docker.name(),
         namespace: None,
-        name: bounded(name, MAX_NAME_CHARS),
-        instance,
+        name: bounded(&identity.name, MAX_NAME_CHARS),
+        instance: identity.instance,
         state: run_state(state["Status"].as_str()),
         restart_count: inspect["RestartCount"]
             .as_u64()
