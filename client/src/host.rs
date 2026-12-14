@@ -11,10 +11,12 @@ use crate::{
 };
 
 pub(crate) mod cpu_topology;
+pub(crate) mod failed_services;
 pub(crate) mod os_limits;
 
 /// Registers every host section. Each provider decides for itself whether the platform supports it.
 pub(crate) fn register(sections: &mut Sections, scheduler: &Scheduler) {
     log_registration(sections.register(scheduler, cpu_topology::CpuTopology));
     log_registration(sections.register(scheduler, os_limits::OsLimits));
+    log_registration(sections.register(scheduler, failed_services::FailedServices::new()));
 }
