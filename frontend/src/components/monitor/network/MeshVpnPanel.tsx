@@ -164,15 +164,16 @@ function AdapterView({ adapter, nowMs }: { adapter: MeshAdapterReading; nowMs: n
  * freshness of the handshake and, when measured, the latency. A missing client, a refused read and a stale result
  * are shown as what they are. The inventory is opt-in, so a host that has it switched off gets the setting to
  * change. No key, endpoint or address is ever part of the data.
- * @param props.sections The `meshVpn` and `capabilities` sections of the node.
+ * @param props.sections The `meshVpn` section of the node.
+ * @param props.capabilities Capability view of the node, which tells the `allow_vpn_inventory` policy flag apart from a host that never reported.
  * @param props.nowMs Time of this render, for the ages.
  */
-export default function MeshVpnPanel({ sections, nowMs }: SectionPanelProps) {
+export default function MeshVpnPanel({ sections, nowMs, capabilities }: SectionPanelProps) {
     const reading = readMeshVpn(sections.meshVpn)
     const gap = explainMissingSection({
         section: sections.meshVpn,
         capability: 'vpnInventory',
-        flag: readPolicyFlag(sections.capabilities, 'vpnInventory'),
+        flag: readPolicyFlag(capabilities, 'vpnInventory'),
         subject: 'VPN inventory',
         deniedHint: 'The agent is not allowed to read the VPN clients of this host. Run it with the access they need.',
         unsupportedHint: 'No supported VPN client (WireGuard or Tailscale) is available on this host.',

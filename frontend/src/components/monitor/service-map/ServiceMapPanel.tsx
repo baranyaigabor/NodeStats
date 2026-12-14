@@ -226,20 +226,21 @@ function NoGraph({ map }: { map: NodeServiceMap }) {
  * topology. The canonical graph comes from the server. When the server cannot be read, the live report of the agent
  * is drawn instead. The local desktop machine is not a node of a server, so there the live report is all there is:
  * nothing is read from the server and no comparison is offered.
- * @param props.sections The `serviceMap` and `capabilities` sections of the node.
+ * @param props.sections The `serviceMap` section of the node.
+ * @param props.capabilities Capability view of the node, which tells the traffic summary policy flag apart from a host that never reported.
  * @param props.nodeId Node the panel belongs to.
  * @param props.nowMs Time of this render, for the ages.
  * @param props.active Whether the workspace is visible, the server data is read only then.
  * @param props.local Whether the node is the local desktop machine.
  */
-export default function ServiceMapPanel({ sections, nodeId, nowMs, active, local }: SectionPanelProps) {
+export default function ServiceMapPanel({ sections, nodeId, nowMs, active, local, capabilities }: SectionPanelProps) {
     const stored = useNodeResource(['service-map', nodeId], (signal) => readServiceMap(nodeId, signal), {
         enabled: active && !local,
     })
     const live = useMemo(() => readServiceMapSection(sections.serviceMap), [sections.serviceMap])
     const map = stored.value ?? live
     const traffic = useMemo(() => (map ? readTraffic(map) : undefined), [map])
-    const flag = readPolicyFlag(sections.capabilities, 'trafficSummary')
+    const flag = readPolicyFlag(capabilities, 'trafficSummary')
     return (
         <div className='insight-stack'>
             {stored.status === 'error' && (

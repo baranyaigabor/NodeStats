@@ -39,11 +39,12 @@ const text = (html) =>
         .replace(/<[^>]+>/g, ' ')
         .replace(/\s+/g, ' ')
         .trim()
-const render = (Component, sections, overrides = {}) =>
+const render = (Component, { capabilities, ...sections }, overrides = {}) =>
     renderToStaticMarkup(
         createElement(Component, {
             nodeId: 'node-1',
             sections,
+            capabilities,
             nowMs: SAMPLE_TIME,
             refreshIntervalMs: 10_000,
             active: true,
@@ -52,7 +53,17 @@ const render = (Component, sections, overrides = {}) =>
     )
 const rendered = (Component, sections, overrides) => text(render(Component, sections, overrides))
 const missing = (name, freshness) => section(name, undefined, { freshness })
-const policy = (flags) => section('capabilities', { policy: flags })
+const OPT_IN_FLAGS = ['networkInventory', 'vpnInventory', 'auditEvents', 'trafficSummary']
+const policy = (flags) => ({
+    state: 'current',
+    connected: true,
+    effective: Object.fromEntries(OPT_IN_FLAGS.map((flag) => [flag, flags[flag] === true])),
+    reasons: Object.fromEntries(
+        OPT_IN_FLAGS.map((flag) => [flag, flags[flag] === false ? 'capabilityMissing' : 'notSupported']).filter(
+            ([flag]) => flags[flag] !== true,
+        ),
+    ),
+})
 
 test('listening ports show the partial example with owners, exposure, the reason and the unlisted rest', () => {
     const output = rendered(Listeners, {
