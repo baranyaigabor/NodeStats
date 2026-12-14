@@ -40,36 +40,47 @@ const text = (max: number) => z.string().trim().min(1).max(max)
 const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
 const unavailableFields = lenient(z.array(text(64)).max(64))
 
-/** One physical disk of the inventory. The identifier is a serial, WWN or another stable id, never a device node. */
+/**
+ * One physical disk of the inventory. The identifier is a hash of the serial or the WWN, never a device node. A disk
+ * without an identifier cannot be followed and is skipped when the facts are listed.
+ */
 export const InventoryDiskSchema = z.object({
-    id: text(128),
+    id: lenient(text(128)),
     model: lenient(text(128)),
     sizeBytes: lenient(count),
 })
 
-/** One container engine and its version. */
-export const InventoryEngineSchema = z.object({ name: text(32), version: text(64) })
+/** One container engine and its version. The agent names the engine and says whether it saw the daemon or the client. */
+export const InventoryEngineSchema = z.object({ name: text(32), version: lenient(text(64)) })
 
 /**
- * Host inventory of the `inventory` section. Every field is optional. `complete` is true only when every field was
- * collected, so a missing field of a partial inventory never means that the thing was removed.
+ * Host inventory of the `inventory` section as the agent sends it (`docs/spec/sections/network.md`). Every field is
+ * optional. `uncollected` names the fields that could not be collected this time, so a missing field of a partial
+ * inventory never means that the thing was removed. A disk or an engine that does not fit its schema becomes `null`
+ * instead of rejecting the whole section.
  */
 export const InventorySectionSchema = withSectionMeta(
     z.object({
         inventoryVersion: lenient(z.number().int().min(1).max(1000)),
         complete: lenient(z.boolean()),
-        unavailable: unavailableFields,
-        os: lenient(z.object({ name: lenient(text(128)), version: lenient(text(128)) })),
-        kernel: lenient(z.object({ version: lenient(text(128)) })),
+        uncollected: unavailableFields,
+        os: lenient(
+            z.object({
+                name: lenient(text(128)),
+                version: lenient(text(128)),
+                kernel: lenient(text(128)),
+                architecture: lenient(text(64)),
+            }),
+        ),
         cpu: lenient(
             z.object({ model: lenient(text(160)), logicalCount: lenient(count), physicalCount: lenient(count) }),
         ),
-        memory: lenient(z.object({ physicalBytes: lenient(count) })),
-        disks: z.array(InventoryDiskSchema).max(256).optional(),
-        engines: z.array(InventoryEngineSchema).max(16).optional(),
+        memory: lenient(z.object({ totalBytes: lenient(count) })),
+        disks: z.array(InventoryDiskSchema.nullable().catch(null)).max(256).optional(),
+        containerEngines: z.array(InventoryEngineSchema.nullable().catch(null)).max(16).optional(),
     }),
 )
-export type InventorySection = z.infer<typeof InventorySectionSchema>
+export type InventorySectionInput = z.infer<typeof InventorySectionSchema>
 
 /** One container of a Kubernetes deployment or of a container engine with its image reference. */
 export const WorkloadImageSchema = z.object({

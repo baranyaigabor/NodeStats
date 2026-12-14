@@ -27,6 +27,7 @@ import {
     ingest,
     openDatabase,
 } from './events-harness.mjs'
+import { wireCheck } from '../support/uptime-wire.mjs'
 
 const { pool, warnings } = await openDatabase()
 const suffix = randomUUID().slice(0, 8)
@@ -41,18 +42,19 @@ const registry = createRegistry(new UptimeChecksSink(new UptimeStore()))
 
 const T0 = Date.now()
 const iso = (ms) => new Date(ms).toISOString()
-const result = (at, overrides = {}) => ({
-    name: 'api',
-    kind: 'http',
-    target: 'https://deploy:hunter2@api.example.com/health?token=abc',
-    up: true,
-    checkedAt: iso(at),
-    latencyMs: 40,
-    httpStatus: 200,
-    certNotAfter: iso(at + 90 * DAY),
-    intervalSeconds: 60,
-    ...overrides,
-})
+const result = (at, overrides = {}) =>
+    wireCheck({
+        name: 'api',
+        kind: 'http',
+        target: 'https://deploy:hunter2@api.example.com/health?token=abc',
+        up: true,
+        checkedAt: iso(at),
+        latencyMs: 40,
+        httpStatus: 200,
+        certNotAfter: iso(at + 90 * DAY),
+        intervalSeconds: 60,
+        ...overrides,
+    })
 const report = (node, at, ...checks) =>
     ingest(pool, registry, node, { uptimeChecks: { status: 'ok', checks } }, new Date(at))
 const checkRow = async (node, name = 'api') =>

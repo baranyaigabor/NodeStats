@@ -1,9 +1,7 @@
 import { z } from 'zod'
 import { alertNoDataBehaviorSchema } from './alerts.js'
 import { withSectionMeta } from './monitor-sections.js'
-
-/** Kinds of probes an agent runs. */
-export const UPTIME_CHECK_KINDS = ['http', 'tcp'] as const
+import { UPTIME_CHECK_KINDS } from './sections/network.js'
 
 /** States of a check. `unknown` means that no result is known yet. */
 export const UPTIME_STATES = ['up', 'down', 'unknown'] as const
@@ -78,17 +76,28 @@ export type UptimeRuleKind = z.infer<typeof UptimeRuleKindSchema>
 const lenient = <Schema extends z.ZodType>(schema: Schema) => schema.optional().catch(undefined)
 const timestamp = z.iso.datetime({ offset: true })
 
-/** The result of one check as the agent reports it. The check name is the identity inside a node. */
+/** The certificate facts of a result as the agent reports them in `tls`. */
+export const UptimeTlsResultSchema = z.object({
+    error: lenient(z.string().max(1024)),
+    notAfter: lenient(timestamp),
+})
+
+/**
+ * The result of one check as the agent reports it (`uptimeChecks.checks[]` of `docs/spec/sections/network.md`). The check
+ * name is the identity inside a node. `state` is the judgment of the agent after its failure threshold, `lastProbeOk` and
+ * the other probe settings are not needed to judge a check and stay unread. A missing `checkedAt` falls back to the
+ * collection time of the section.
+ */
 export const UptimeCheckResultSchema = z.object({
     name: z.string().trim().min(1).max(64),
     kind: lenient(UptimeCheckKindSchema),
-    target: lenient(z.string().trim().min(1).max(512)),
-    up: z.boolean(),
-    checkedAt: timestamp,
+    target: lenient(z.string().trim().min(1).max(2048)),
+    state: UptimeStateSchema,
+    checkedAt: lenient(timestamp),
     latencyMs: lenient(z.number().int().min(0).max(600_000)),
     httpStatus: lenient(z.number().int().min(100).max(599)),
-    tlsError: lenient(z.string().max(1024)),
-    certNotAfter: lenient(timestamp),
+    error: lenient(z.string().max(1024)),
+    tls: lenient(UptimeTlsResultSchema),
     intervalSeconds: lenient(z.number().int().min(1).max(UPTIME_STALE_MAX_SECONDS)),
     consecutiveFailures: lenient(z.number().int().min(0).max(1_000_000)),
 })
@@ -101,7 +110,7 @@ export type UptimeCheckResult = z.infer<typeof UptimeCheckResultSchema>
 export const UptimeChecksSectionSchema = withSectionMeta(
     z.object({ checks: z.array(z.unknown()).max(UPTIME_MAX_CHECKS_PER_NODE).optional() }),
 )
-export type UptimeChecksSection = z.infer<typeof UptimeChecksSectionSchema>
+export type UptimeChecksSectionInput = z.infer<typeof UptimeChecksSectionSchema>
 
 /** Latest state of one check. */
 export const UptimeCheckSchema = z.object({
@@ -122,7 +131,7 @@ export const UptimeCheckSchema = z.object({
     consecutiveFailures: z.number().int().nonnegative(),
     stale: z.boolean(),
 })
-export type UptimeCheck = z.infer<typeof UptimeCheckSchema>
+export type UptimeCheckStatus = z.infer<typeof UptimeCheckSchema>
 
 /** The checks of one node. */
 export const NodeUptimeSchema = z.object({ checks: z.array(UptimeCheckSchema) })

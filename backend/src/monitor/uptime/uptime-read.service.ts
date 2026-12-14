@@ -5,7 +5,7 @@ import {
     UPTIME_TLS_DEFAULT_DAYS,
     type AccountUptime,
     type NodeUptime,
-    type UptimeCheck,
+    type UptimeCheckStatus,
     type UptimeCheckKind,
     type UptimeEvent,
     type UptimeEventKind,
@@ -62,7 +62,7 @@ const CHECK_COLUMNS = `c.id, c.node_id, n.name AS node_name, c.name, c.kind, c.t
     c.checked_at, c.latency_ms, c.http_status, c.tls_error, c.cert_not_after, c.consecutive_failures,
     c.stale_after_seconds`
 
-function toCheck(record: CheckRecord, now: Date): UptimeCheck {
+function toCheck(record: CheckRecord, now: Date): UptimeCheckStatus {
     return {
         id: record.id,
         nodeId: record.node_id,
@@ -83,7 +83,7 @@ function toCheck(record: CheckRecord, now: Date): UptimeCheck {
     }
 }
 
-function summarize(checks: readonly UptimeCheck[]): UptimeSummary {
+function summarize(checks: readonly UptimeCheckStatus[]): UptimeSummary {
     return {
         up: checks.filter((check) => !check.stale && check.state === 'up').length,
         down: checks.filter((check) => !check.stale && check.state === 'down').length,

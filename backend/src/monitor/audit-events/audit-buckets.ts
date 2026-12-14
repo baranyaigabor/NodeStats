@@ -2,7 +2,7 @@ import {
     AUDIT_RETENTION_DAYS,
     AuthEventEntrySchema,
     type AuditCoverage,
-    type AuthEventsSection,
+    type AuthEventsSectionInput,
     type SectionStatus,
 } from '@fullstack-starter/shared'
 
@@ -52,7 +52,7 @@ function keyOf(row: AuditBucketRow): string {
  * @param section Validated section.
  * @param receivedAt Server receive time.
  */
-export function readBuckets(section: AuthEventsSection, receivedAt: Date): AuditBuckets {
+export function readBuckets(section: AuthEventsSectionInput, receivedAt: Date): AuditBuckets {
     const bucketSeconds = section.bucketSeconds ?? DEFAULT_BUCKET_SECONDS
     const width = bucketSeconds * MS_PER_SECOND
     const oldest = receivedAt.getTime() - AUDIT_RETENTION_DAYS * MS_PER_DAY
@@ -83,7 +83,7 @@ export function readBuckets(section: AuthEventsSection, receivedAt: Date): Audit
  * who opted in to sources never reach this point, because the section schema does not declare them.
  * @param section Validated section.
  */
-export function readState(section: AuthEventsSection): AuditStateRow {
+export function readState(section: AuthEventsSectionInput): AuditStateRow {
     const remote = section.sessions?.items?.filter((item) => item.remote === true).length
     return {
         coverage: section.coverage ?? null,
