@@ -1472,6 +1472,99 @@ fn a_cleanup_reports_what_it_removed_over_the_channel() {
     );
 }
 
+struct OwnVolume(String);
+
+impl OwnVolume {
+    fn docker(args: &[&str]) -> bool {
+        std::process::Command::new("docker")
+            .args(args)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+
+    fn with_data(megabytes: u64) -> Self {
+        let name = format!("ns-wp16c-{}-blob", std::process::id());
+        let image = std::env::var("NODESTATS_TEST_DOCKER_IMAGE")
+            .unwrap_or_else(|_| String::from("node:22.23.2-alpine"));
+        let volume = Self(name.clone());
+        assert!(Self::docker(&[
+            "volume",
+            "create",
+            "--label",
+            "nodestats.wp16c=control",
+            &name
+        ]));
+        assert!(Self::docker(&[
+            "run",
+            "--rm",
+            "--pull",
+            "never",
+            "-v",
+            &format!("{name}:/data"),
+            &image,
+            "sh",
+            "-c",
+            &format!("head -c {} /dev/zero > /data/blob", megabytes * 1_000_000),
+        ]));
+        volume
+    }
+
+    fn exists(&self) -> bool {
+        Self::docker(&["volume", "inspect", &self.0])
+    }
+}
+
+impl Drop for OwnVolume {
+    fn drop(&mut self) {
+        Self::docker(&["volume", "rm", "-f", &self.0]);
+    }
+}
+
+#[test]
+#[ignore = "creates a labeled volume on the local Docker daemon and removes it again"]
+fn a_real_docker_cleanup_states_the_measured_size_over_the_channel() {
+    let volume = OwnVolume::with_data(3);
+    let name = volume.0.clone();
+    let server = FakeServer::start();
+    let (_dir, gate) = granted_gate("allow_cleanup = true\nallow_workload_management = true\n");
+    let executor = Arc::new(Cleanup::new(gate, DockerCleaner));
+    let _running = start_channel(&server, vec![executor]);
+    server.connected();
+    server.frame("hello");
+    let args = |dry_run: bool| {
+        json!({
+            "items": [{
+                "id": format!("docker/local/_/volume/{name}"),
+                "kind": "volume",
+                "name": name,
+                "instance": name,
+            }],
+            "dryRun": dry_run,
+        })
+    };
+
+    let dry = answer_to(&server, 1, "cleanup", &args(true));
+    assert_eq!(dry["status"], "succeeded", "{dry}");
+    assert_eq!(
+        dry["output"]["cleanup"]["results"][0]["status"],
+        "wouldRemove"
+    );
+    assert!(volume.exists(), "a dry run removes nothing");
+
+    let done = answer_to(&server, 2, "cleanup", &args(false));
+    assert_eq!(done["status"], "succeeded", "{done}");
+    let result = &done["output"]["cleanup"]["results"][0];
+    assert_eq!(result["status"], "removed");
+    let freed = result["reclaimedBytes"].as_u64().expect("a measured size");
+    assert!(
+        (2_900_000..=3_100_000).contains(&freed),
+        "the volume held 3 MB: {freed}"
+    );
+    assert!(!volume.exists());
+}
+
 #[test]
 fn a_cleanup_is_refused_by_effective_capability_and_malformed_selections_are_failed() {
     let server = FakeServer::start();

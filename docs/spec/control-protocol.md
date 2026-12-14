@@ -133,8 +133,10 @@ The newest `reportedAt` wins; older reports are ignored. Queued commands are re-
 which replaces the timeout.
 
 `output` may also carry `benchmark` (the report of a `runBenchmark` command) or `cleanup` (the outcome of a `cleanup`
-command); the agent of this repository sends neither and reports a cleanup as text in `output.logs` instead. The server does
-not interpret them here: the domain of the command kind validates and stores its part inside the
+command); the agent of this repository sends both: the report of every `runBenchmark` that measured (also a cancelled or failed
+run) and the per item outcome of every `cleanup` that ran (the text report stays in `output.logs` as a fallback). A result that
+does not fit the frame shrinks its log excerpt, then the item messages of the cleanup outcome and last the typed parts. The
+server does not interpret them here: the domain of the command kind validates and stores its part inside the
 transaction that stores the result, and a malformed part never loses the command result. The whole frame still has to fit
 65 536 bytes.
 
