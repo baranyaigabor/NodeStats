@@ -239,10 +239,14 @@ fn a_running_job_with_an_old_failure_status_is_not_reported() {
 }
 
 const SERVICES: &str = r#"[
-  {"name":"Backup","displayName":"Backup Agent","exitCode":1,"specificExitCode":0},
-  {"name":"Delayed","displayName":"Delayed Start","exitCode":1077,"specificExitCode":0},
-  {"name":"Custom","displayName":"","exitCode":1066,"specificExitCode":42},
-  {"name":"Clean","displayName":"Clean","exitCode":0,"specificExitCode":0}
+  {"name":"Backup","displayName":"Backup Agent","exitCode":1,"specificExitCode":0,"triggerStart":false},
+  {"name":"Delayed","displayName":"Delayed Start","exitCode":1077,"specificExitCode":0,"triggerStart":false},
+  {"name":"Custom","displayName":"","exitCode":1066,"specificExitCode":42,"triggerStart":false},
+  {"name":"SelfStopped","displayName":"Self Stopped","exitCode":1066,"specificExitCode":0,"triggerStart":false},
+  {"name":"Rebooted","displayName":"Needs Reboot","exitCode":3010,"specificExitCode":0},
+  {"name":"OnDemand","displayName":"Starts On Demand","exitCode":1,"specificExitCode":0,"triggerStart":true},
+  {"name":"OnDemandNever","displayName":"Never Started","exitCode":1077,"specificExitCode":0,"triggerStart":true},
+  {"name":"Clean","displayName":"Clean","exitCode":0,"specificExitCode":0,"triggerStart":false}
 ]"#;
 
 #[test]
@@ -254,12 +258,45 @@ fn windows_services_report_abnormal_exits_only() {
         json!({
             "manager": "windowsServices",
             "total": 2,
+            "excluded": {"triggerStart": 2, "benignExitCode": 3},
             "units": [
                 {"name": "Backup", "displayName": "Backup Agent", "state": "failed", "result": "exit-code", "exitCode": 1},
                 {"name": "Custom", "state": "failed", "result": "exit-code", "exitCode": 42}
             ]
         })
     );
+}
+
+#[test]
+fn a_service_that_starts_on_demand_is_counted_and_never_listed() {
+    let text = r#"[{"name":"W32Time","exitCode":1,"triggerStart":true}]"#;
+    let parsed = windows_services::parse(text).unwrap();
+    assert!(parsed.units.is_empty());
+    assert_eq!(
+        (
+            parsed.excluded.trigger_start,
+            parsed.excluded.benign_exit_code
+        ),
+        (1, 0)
+    );
+}
+
+#[test]
+fn a_service_chosen_exit_code_of_zero_is_a_normal_stop() {
+    let text = r#"[{"name":"Quiet","exitCode":1066,"specificExitCode":0}]"#;
+    let parsed = windows_services::parse(text).unwrap();
+    assert!(parsed.units.is_empty());
+    assert_eq!(parsed.excluded.benign_exit_code, 1);
+}
+
+#[test]
+fn a_report_without_exclusions_omits_the_counts() {
+    let value = serde_json::to_value(
+        windows_services::assemble(r#"[{"name":"Backup","exitCode":5}]"#).unwrap(),
+    )
+    .unwrap();
+    assert!(value.get("excluded").is_none());
+    assert_eq!(value["units"][0]["exitCode"], 5);
 }
 
 #[test]

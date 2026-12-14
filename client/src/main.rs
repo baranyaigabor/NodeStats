@@ -4,6 +4,7 @@ mod benchmark;
 mod capabilities;
 mod cleanup;
 mod config;
+mod control;
 mod devices;
 mod disk_activity;
 mod engine_access;
@@ -677,6 +678,28 @@ impl ReportingSample {
         }
     }
 
+    fn workload_inventory(&self) -> Vec<serde_json::Value> {
+        match self {
+            Self::Native(sample) => sample
+                .metrics
+                .iter()
+                .filter(|metric| control::is_inventory_key(&metric.key))
+                .filter_map(|metric| serde_json::to_value(metric).ok())
+                .collect(),
+            Self::Desktop(value) => value["metrics"]
+                .as_array()
+                .map_or(&[][..], Vec::as_slice)
+                .iter()
+                .filter(|metric| {
+                    metric["key"]
+                        .as_str()
+                        .is_some_and(control::is_inventory_key)
+                })
+                .cloned()
+                .collect(),
+        }
+    }
+
     fn attach(&mut self, sections: BTreeMap<&'static str, serde_json::Value>) {
         match self {
             Self::Native(sample) => sample.extensions.extend(sections),
@@ -732,6 +755,26 @@ impl Upload<'_> {
 
 const COMMAND_STATE_MAX_AGE: Duration = Duration::from_secs(5);
 const LOCAL_STATE_MAX_AGE: Duration = Duration::from_secs(60);
+
+fn control_settings(
+    identity: &Identity,
+    access: Option<&AccessCredentials>,
+    host: bool,
+    state_dir: &Path,
+) -> control::Settings {
+    control::Settings {
+        server: identity.server.clone(),
+        token: identity.token.clone(),
+        access: access
+            .filter(|credentials| credentials.server == identity.server)
+            .map(|credentials| control::AccessCredentials {
+                client_id: credentials.client_id.clone(),
+                client_secret: credentials.client_secret.clone(),
+            }),
+        host,
+        state_dir: state_dir.to_path_buf(),
+    }
+}
 
 fn env_lookup(name: &str) -> Option<String> {
     env::var(name).ok()
@@ -861,7 +904,12 @@ fn run(options: RunOptions) -> Result<()> {
     });
     let host = matches!(platform_name(), "linux" | "macos" | "windows")
         && workload_name(workload_for_tasks).is_none();
-    let mut registry = sections::standard(&scheduler, &policy, host);
+    let (mut registry, engines) = sections::standard_with_engines(&scheduler, &policy, host);
+    let control = control::ControlChannel::start(
+        control_settings(&identity, access.as_ref(), host, &dir),
+        Arc::clone(&policy),
+        engines,
+    );
     let status_cache = status::StatusWriter::new(dir.clone(), true);
     let mut status_cache = if managed {
         status_cache.with_system_copy(status::system_status_directory())
@@ -917,6 +965,9 @@ fn run(options: RunOptions) -> Result<()> {
         };
         let mut pending = registry.pending(Instant::now());
         sample.attach(pending.take_sections());
+        if let Some(control) = &control {
+            control.publish_inventory(sample.workload_inventory());
+        }
         status_cache.publish(&sample.status_snapshot(interval));
         let manage_workloads = host && policy.allows(Capability::WorkloadManagement);
         sync_task_sharing(
@@ -988,12 +1039,21 @@ fn run(options: RunOptions) -> Result<()> {
                         workload_result = None;
                         let authority =
                             Authority::system(&policy, request_at.elapsed(), COMMAND_STATE_MAX_AGE);
+                        let handled = |id: &str| {
+                            control
+                                .as_ref()
+                                .is_some_and(|control| control.has_handled(id))
+                        };
+                        let task = body.task.filter(|task| !handled(&task.id));
+                        let workload_command = body
+                            .workload_command
+                            .filter(|command| !handled(command.id()));
                         if let (Some(manager), Some(processes), Some(task)) =
-                            (&tasks, &task_processes, body.task)
+                            (&tasks, &task_processes, task)
                         {
                             task_result = Some(manager.force_quit(task, processes, &authority));
                         }
-                        if manage_workloads && let Some(command) = body.workload_command {
+                        if manage_workloads && let Some(command) = workload_command {
                             workload_result = Some(
                                 match command_sample
                                     .as_ref()

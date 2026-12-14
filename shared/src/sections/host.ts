@@ -131,6 +131,17 @@ export const FailedServicesPayloadSchema = z.object({
     /** Failures found, including those that did not fit the bounded list. */
     total: count,
     truncated: z.boolean().optional(),
+    /**
+     * Candidates that were left out on purpose and are not part of `total`. Absent means nothing was left out.
+     * `triggerStart` counts services the manager starts on demand, `benignExitCode` services that stopped with
+     * an exit code documented as a success.
+     */
+    excluded: z
+        .object({
+            triggerStart: count.optional(),
+            benignExitCode: count.optional(),
+        })
+        .optional(),
     units: z.array(FailedServiceUnitSchema),
 })
 
