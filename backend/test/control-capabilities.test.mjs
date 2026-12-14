@@ -1,0 +1,214 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { capabilityReport } from './support/control-client.mjs'
+import { admitCommand } from '../dist/monitor/control/command-gate.js'
+import { deliveryDenial } from '../dist/monitor/control/delivery-policy.js'
+import {
+    buildNodeControlState,
+    exposeCapabilities,
+    nodeCapabilityStatus,
+    parseStoredCapabilities,
+} from '../dist/monitor/control/node-control-state.js'
+
+const now = Date.parse('2026-03-01T12:00:00.000Z')
+const minutesAgo = (minutes) => new Date(now - minutes * 60_000)
+const target = 'workload.docker.012345abcdef'
+const process = { pid: 42, started: '100', name: 'Example', cpu: 1, memory: 1, canQuit: true }
+
+const row = (overrides = {}) => ({
+    id: '22222222-2222-4222-8222-222222222222',
+    user_id: 'user',
+    platform: 'linux',
+    workload: null,
+    task_state: null,
+    metrics: [],
+    refresh_interval_ms: 2000,
+    last_seen: new Date(now - 1000),
+    capabilities: null,
+    capabilities_seen_at: null,
+    control_seen_at: null,
+    ...overrides,
+})
+const reported = (report, seenMinutesAgo = 1) => ({
+    capabilities: report,
+    capabilities_seen_at: minutesAgo(seenMinutesAgo),
+})
+const statusOf = (columns) => nodeCapabilityStatus(buildNodeControlState(row(columns), now), now)
+const refusal = (fn) => {
+    try {
+        fn()
+    } catch (error) {
+        return { status: error.getStatus(), ...error.getResponse() }
+    }
+    return undefined
+}
+const forceQuit = { kind: 'processForceQuit', args: { pid: 42, started: '100' } }
+const dockerStart = { kind: 'workloadAction', args: { target, operation: 'start' } }
+const dockerLogs = { kind: 'workloadLogs', args: { target } }
+const dockerMetrics = [
+    { key: target + '.present', scope: 'Docker service', composeProject: 'app', composeService: 'web', value: 1 },
+    { key: target + '.control', value: 1 },
+]
+const withTasks = { at: now - 500, processes: [process], control: { at: now - 500 } }
+
+test('an agent that never reported capabilities keeps the behavior of the original endpoints', () => {
+    const unknown = statusOf(row())
+    assert.equal(unknown.state, 'unknown')
+    assert.equal(unknown.effective.processKill, false)
+    assert.equal(unknown.reasons.processKill, 'unknown')
+
+    const legacy = statusOf(row({ task_state: withTasks }))
+    assert.equal(legacy.state, 'legacy')
+    assert.equal(legacy.effective.processKill, true)
+    assert.equal(legacy.effective.dockerControl, true)
+    assert.equal(legacy.effective.benchmark, false)
+    assert.equal(legacy.reasons.benchmark, 'notSupported')
+    assert.equal(legacy.readOnly, undefined)
+
+    const staleSnapshot = statusOf(row({ task_state: { ...withTasks, at: now - 60_000, control: undefined } }))
+    assert.equal(staleSnapshot.state, 'unknown')
+})
+
+test('a current report enables exactly what policy, engines and the read-only switch allow', () => {
+    const status = statusOf(reported(capabilityReport({ policy: { benchmark: false } })))
+    assert.equal(status.state, 'current')
+    assert.deepEqual(
+        [status.effective.processKill, status.effective.dockerControl, status.effective.logRead],
+        [true, true, true],
+    )
+    assert.equal(status.effective.benchmark, false)
+    assert.equal(status.reasons.benchmark, 'capabilityMissing')
+    assert.equal(status.agentVersion, '9.9.9-test')
+})
+
+test('read-only mode blocks every write capability but still allows reading logs', () => {
+    const status = statusOf(reported(capabilityReport({ readOnly: true })))
+    for (const capability of ['processKill', 'dockerControl', 'kubernetesControl']) {
+        assert.equal(status.effective[capability], false)
+        assert.equal(status.reasons[capability], 'readOnly')
+    }
+    assert.equal(status.effective.logRead, true)
+    assert.equal(status.readOnly, true)
+})
+
+test('engine problems are reported separately from missing permissions', () => {
+    const status = statusOf(
+        reported(capabilityReport({ engines: { docker: 'unavailable', kubernetes: 'denied', processes: 'unknown' } })),
+    )
+    assert.equal(status.reasons.dockerControl, 'engineUnavailable')
+    assert.equal(status.reasons.kubernetesControl, 'engineDenied')
+    assert.equal(status.reasons.processKill, 'engineUnknown')
+    assert.equal(status.reasons.logRead, 'engineDenied')
+})
+
+test('the server never trusts the effective flags of the agent over its own computation', () => {
+    const lying = capabilityReport({ readOnly: true, effective: { processKill: true, dockerControl: true } })
+    assert.equal(statusOf(reported(lying)).effective.processKill, false)
+    const strict = capabilityReport({ effective: { processKill: false } })
+    assert.equal(statusOf(reported(strict)).effective.processKill, false)
+})
+
+test('a report that is older than three report intervals turns stale and blocks everything', () => {
+    const fresh = statusOf(reported(capabilityReport(), 179))
+    assert.equal(fresh.state, 'current')
+    const stale = statusOf(reported(capabilityReport(), 181))
+    assert.equal(stale.state, 'stale')
+    assert.deepEqual(Object.values(stale.effective), Array(7).fill(false))
+    assert.equal(stale.reasons.processKill, 'stale')
+})
+
+test('the connection flag follows the presence stamp', () => {
+    assert.equal(statusOf(row()).connected, false)
+    assert.equal(statusOf(row({ control_seen_at: new Date(now - 30_000) })).connected, true)
+    assert.equal(statusOf(row({ control_seen_at: new Date(now - 120_000) })).connected, false)
+})
+
+test('an unparsable stored report counts as no report', () => {
+    assert.equal(parseStoredCapabilities({ version: 2 }), null)
+    assert.equal(parseStoredCapabilities(null), null)
+    assert.equal(parseStoredCapabilities(capabilityReport()).version, 1)
+})
+
+test('submitting a command is refused with the most precise reason', () => {
+    const ready = (overrides) => row({ task_state: withTasks, metrics: dockerMetrics, ...overrides })
+    assert.equal(admitCommand(ready(), forceQuit, now), 'Example')
+    assert.equal(admitCommand(ready(), dockerLogs, now), '')
+
+    const notFound = refusal(() => admitCommand(undefined, forceQuit, now))
+    assert.deepEqual([notFound.status, notFound.message], [404, 'Task Manager is unavailable for this node'])
+    assert.equal(refusal(() => admitCommand(row({ platform: 'docker' }), dockerStart, now)).status, 404)
+    assert.equal(refusal(() => admitCommand(row({ workload: 'docker' }), forceQuit, now)).status, 404)
+
+    const offline = refusal(() => admitCommand(row(), forceQuit, now))
+    assert.deepEqual(
+        [offline.status, offline.code, offline.message],
+        [409, 'CAPABILITY_UNKNOWN', 'Task Manager is offline or disabled'],
+    )
+
+    const readOnly = refusal(() => admitCommand(ready(reported(capabilityReport({ readOnly: true }))), forceQuit, now))
+    assert.deepEqual([readOnly.status, readOnly.code], [403, 'CAPABILITY_READ_ONLY'])
+    const missing = refusal(() =>
+        admitCommand(ready(reported(capabilityReport({ policy: { processKill: false } }))), forceQuit, now),
+    )
+    assert.deepEqual([missing.status, missing.code], [403, 'CAPABILITY_MISSING'])
+    const engine = refusal(() =>
+        admitCommand(ready(reported(capabilityReport({ engines: { docker: 'unavailable' } }))), dockerStart, now),
+    )
+    assert.deepEqual([engine.status, engine.code], [409, 'ENGINE_UNAVAILABLE'])
+    const stale = refusal(() => admitCommand(ready(reported(capabilityReport(), 200)), forceQuit, now))
+    assert.deepEqual([stale.status, stale.code], [409, 'CAPABILITY_STALE'])
+    assert.equal(admitCommand(ready(reported(capabilityReport({ readOnly: true }))), dockerLogs, now), '')
+})
+
+test('unreachable nodes and vanished targets are refused after the capability gate', () => {
+    const base = { task_state: withTasks, metrics: dockerMetrics }
+    const offline = reported(capabilityReport())
+    const quiet = { ...offline, ...base, last_seen: new Date(now - 600_000) }
+    assert.equal(refusal(() => admitCommand(row(quiet), dockerStart, now)).code, 'AGENT_OFFLINE')
+    const connected = row({ ...quiet, control_seen_at: new Date(now - 1000) })
+    assert.equal(admitCommand(connected, dockerStart, now), '')
+    const gone = refusal(() =>
+        admitCommand(row({ ...offline, ...base }), { ...forceQuit, args: { pid: 43, started: '1' } }, now),
+    )
+    assert.deepEqual([gone.status, gone.code], [409, 'TARGET_UNAVAILABLE'])
+    const missingTarget = refusal(() =>
+        admitCommand(row({ ...offline, task_state: withTasks, metrics: [] }), dockerStart, now),
+    )
+    assert.equal(missingTarget.code, 'TARGET_UNAVAILABLE')
+})
+
+test('queued commands are cancelled only when a current report denies them', () => {
+    const denying = statusOf(reported(capabilityReport({ readOnly: true })))
+    assert.equal(deliveryDenial(denying, forceQuit), 'readOnly')
+    assert.equal(deliveryDenial(denying, dockerLogs), undefined)
+    assert.equal(deliveryDenial(statusOf(reported(capabilityReport())), forceQuit), undefined)
+    assert.equal(deliveryDenial(statusOf(reported(capabilityReport(), 500)), forceQuit), 'stale')
+    assert.equal(deliveryDenial(statusOf(row({ task_state: withTasks })), forceQuit), undefined)
+    assert.equal(deliveryDenial(statusOf(row()), forceQuit), undefined)
+})
+
+test('the node tree exposes capabilities only for nodes that reported them', () => {
+    const treeNode = (columns) => ({
+        id: 'node',
+        refreshIntervalMs: 2000,
+        lastSeen: new Date(now - 1000).toISOString(),
+        capabilityReport: null,
+        capabilitiesSeenAt: null,
+        controlSeenAt: null,
+        ...columns,
+    })
+    const plain = exposeCapabilities(treeNode(), now)
+    assert.deepEqual(Object.keys(plain).toSorted(), ['id', 'lastSeen', 'refreshIntervalMs'])
+    const exposed = exposeCapabilities(
+        treeNode({
+            capabilityReport: capabilityReport({ readOnly: true }),
+            capabilitiesSeenAt: minutesAgo(1).toISOString(),
+            controlSeenAt: new Date(now - 5000).toISOString(),
+        }),
+        now,
+    )
+    assert.equal(exposed.capabilities.state, 'current')
+    assert.equal(exposed.capabilities.connected, true)
+    assert.equal(exposed.capabilities.effective.processKill, false)
+    assert.equal('capabilityReport' in exposed, false)
+})
