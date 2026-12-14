@@ -41,6 +41,10 @@ jobs:
           sh -n packaging/package.sh
           sh -n packaging/package-linux-portable.sh
           sh -n packaging/package-windows.sh
+          bash -n packaging/publish-repos.sh
+          bash -n packaging/release-checks.sh
+      - name: Check release metadata consistency
+        run: packaging/release-checks.sh version
       - name: Check Ruby formula syntax
         run: |
           ruby -c packaging/homebrew/nodestats.rb

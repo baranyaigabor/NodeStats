@@ -6,10 +6,33 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
 
 jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify the release version
+        id: version
+        env:
+          TAG_NAME: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          version=$(packaging/release-checks.sh version "$TAG_NAME")
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: verify
     strategy:
       fail-fast: false
       matrix:
@@ -37,6 +60,9 @@ jobs:
             target: aarch64-pc-windows-msvc
             platform: windows-arm64
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -60,10 +86,23 @@ jobs:
           fi
           cargo build --locked --release --target "${{ matrix.target }}"
 
+      - name: Smoke test the release binary
+        shell: bash
+        run: |
+          binary="target/${{ matrix.target }}/release/nodestats"
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            binary="${binary}.exe"
+          fi
+          reported=$("$binary" --version)
+          if [ "$reported" != "nodestats ${VERSION}" ]; then
+            echo "::error title=Binary version mismatch::the binary reports '${reported}' but the release is ${VERSION}"
+            exit 1
+          fi
+          echo "$reported"
+
       - name: Stage release artifacts
         shell: bash
         run: |
-          VERSION=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' Cargo.toml | head -n 1)
           mkdir -p dist
           if [ "${{ runner.os }}" = "Windows" ]; then
             cp "target/${{ matrix.target }}/release/nodestats.exe" "dist/nodestats-${VERSION}-${{ matrix.platform }}.exe"
@@ -91,11 +130,17 @@ jobs:
         with:
           name: release-${{ matrix.platform }}
           path: dist/*
+          if-no-files-found: error
 
   publish:
-    needs: build
+    needs: [verify, build]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -104,91 +149,114 @@ jobs:
           merge-multiple: true
           path: dist
 
+      - name: Verify the release assets
+        run: packaging/release-checks.sh assets "$VERSION" dist
+
       - name: Generate SHA256SUMS
         working-directory: dist
         run: |
-          VERSION=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' ../Cargo.toml | head -n 1)
-          sha256sum * > "nodestats-${VERSION}-SHA256SUMS.txt"
+          sha256sum -- * > "nodestats-${VERSION}-SHA256SUMS.txt"
+          sha256sum --check --strict "nodestats-${VERSION}-SHA256SUMS.txt"
+
+      - name: Extract the release notes
+        run: packaging/release-checks.sh notes "$VERSION" > release-notes.md
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          body_path: release-notes.md
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: dist/*
 
   apt-rpm-pages:
-    needs: publish
+    needs: [verify, publish]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: write
+    concurrency:
+      group: apt-rpm-pages
+      cancel-in-progress: false
     steps:
-      - name: Check GPG signing key
-        id: gpg_check
-        env:
-          HAS_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY != '' }}
-        run: echo "enabled=${HAS_KEY}" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
-        if: steps.gpg_check.outputs.enabled == 'true'
-        with:
-          ref: gh-pages
-          fetch-depth: 0
-        continue-on-error: true
-      - uses: actions/download-artifact@v4
-        if: steps.gpg_check.outputs.enabled == 'true'
-        with:
-          pattern: release-linux-*
-          merge-multiple: true
-          path: incoming
-      - name: Import GPG key & build APT/RPM metadata
-        if: steps.gpg_check.outputs.enabled == 'true'
+
+      - name: Check the GPG signing key
+        id: signing
         env:
           APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
           APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
         run: |
-          set -euo pipefail
-          sudo apt-get update && sudo apt-get install -y dpkg-dev apt-utils createrepo-c rpm
-          echo "$APT_GPG_PRIVATE_KEY" | gpg --batch --import
-          KEY_ID=$(gpg --list-secret-keys --with-colons | awk -F: '/^sec/{print $5; exit}')
+          status=0
+          packaging/publish-repos.sh check || status=$?
+          case "$status" in
+            0)
+              echo "available=true" >> "$GITHUB_OUTPUT"
+              ;;
+            10)
+              echo "available=false" >> "$GITHUB_OUTPUT"
+              {
+                echo "### APT/RPM repositories skipped"
+                echo
+                echo "The GitHub Release and its assets are published. The signed APT and RPM repositories were not updated because the signing key is not usable; see the notice above and docs/DISTRIBUTION.md. Re-run this job after fixing the secrets."
+              } >> "$GITHUB_STEP_SUMMARY"
+              ;;
+            *)
+              exit "$status"
+              ;;
+          esac
 
-          mkdir -p pages/apt/pool/main pages/rpm/Packages
-          if [ -d apt ]; then cp -a apt/* pages/apt/; fi
-          if [ -d rpm ]; then cp -a rpm/* pages/rpm/; fi
-          cp incoming/*.deb pages/apt/pool/main/
-          cp incoming/*.rpm pages/rpm/Packages/
+      - uses: actions/download-artifact@v4
+        if: steps.signing.outputs.available == 'true'
+        with:
+          pattern: release-linux-*
+          merge-multiple: true
+          path: incoming
 
-          mkdir -p pages/apt/dists/stable/main/binary-amd64 pages/apt/dists/stable/main/binary-arm64
-          (
-            cd pages/apt
-            for arch in amd64 arm64; do
-              dpkg-scanpackages --arch "$arch" pool/main > "dists/stable/main/binary-$arch/Packages"
-              gzip -k -f "dists/stable/main/binary-$arch/Packages"
-            done
-            apt-ftparchive -o APT::FTPArchive::Release::Origin="NodeStats" \
-              -o APT::FTPArchive::Release::Suite="stable" \
-              -o APT::FTPArchive::Release::Codename="stable" \
-              -o APT::FTPArchive::Release::Architectures="amd64 arm64" \
-              -o APT::FTPArchive::Release::Components="main" \
-              release dists/stable > dists/stable/Release
-            gpg --batch --yes --passphrase "$APT_GPG_PASSPHRASE" --pinentry-mode loopback -abs -u "$KEY_ID" -o dists/stable/Release.gpg dists/stable/Release
-            gpg --batch --yes --passphrase "$APT_GPG_PASSPHRASE" --pinentry-mode loopback --clearsign -u "$KEY_ID" -o dists/stable/InRelease dists/stable/Release
-            gpg --armor --export "$KEY_ID" > gpg.key
-          )
+      - name: Install repository tooling
+        if: steps.signing.outputs.available == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dpkg-dev apt-utils createrepo-c rpm
 
-          (
-            cd pages/rpm
-            createrepo_c .
-            gpg --batch --yes --passphrase "$APT_GPG_PASSPHRASE" --pinentry-mode loopback --detach-sign --armor -u "$KEY_ID" repodata/repomd.xml
-            gpg --armor --export "$KEY_ID" > gpg.key
-          )
+      - name: Attach the gh-pages branch
+        if: steps.signing.outputs.available == 'true'
+        run: |
+          status=0
+          git ls-remote --exit-code --heads origin gh-pages > /dev/null || status=$?
+          case "$status" in
+            0)
+              git fetch --no-tags origin gh-pages
+              git worktree add --detach site FETCH_HEAD
+              ;;
+            2)
+              echo "::notice title=gh-pages created::The gh-pages branch does not exist yet; this run creates it. Enable GitHub Pages for the gh-pages branch so the repositories are served."
+              git worktree add --detach site
+              git -C site checkout --orphan gh-pages
+              git -C site rm -rfq .
+              ;;
+            *)
+              exit "$status"
+              ;;
+          esac
 
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git checkout --orphan gh-pages-tmp || true
-          rm -rf apt rpm
-          mv pages/apt pages/rpm .
-          rm -rf pages incoming
-          git add apt rpm
-          git commit -m "Publish APT/RPM packages for ${GITHUB_REF_NAME}"
-          git branch -f gh-pages HEAD
-          git push origin gh-pages --force
+      - name: Build the signed repositories
+        if: steps.signing.outputs.available == 'true'
+        env:
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+          APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
+        run: packaging/publish-repos.sh build incoming site
+
+      - name: Publish the repositories to gh-pages
+        if: steps.signing.outputs.available == 'true'
+        run: |
+          git -C site config user.name "github-actions[bot]"
+          git -C site config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C site add --all
+          if git -C site diff --cached --quiet; then
+            echo "The repositories are already up to date."
+            exit 0
+          fi
+          git -C site commit -m "Publish APT/RPM packages for ${GITHUB_REF_NAME}"
+          git -C site push origin HEAD:gh-pages
