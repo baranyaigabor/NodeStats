@@ -321,13 +321,13 @@ export class MonitorService {
                  'system', jsonb_path_query_first(metrics,'$[*] ? (@.key == "system.uptime" && @.unit == "s" && @.value.type() == "number")') - ARRAY['key','group','label','scope','reason']
               ) AS readings`
             : treeColumns
-        const inventory = `(WITH storage AS (
+        const inventory = `(WITH storage AS MATERIALIZED (
             SELECT coalesce(jsonb_object_agg(reading->>'key', reading->'value'), '{}'::jsonb) AS by_key
             FROM jsonb_array_elements(metrics) reading
             WHERE reading->>'key' ~ $4 AND reading->>'unit' = 'B'
               AND CASE WHEN jsonb_typeof(reading->'value') = 'number'
                        THEN (reading->>'value')::numeric >= 0 END
-        ), controls AS (
+        ), controls AS MATERIALIZED (
             SELECT coalesce(jsonb_object_agg(reading->>'key', true), '{}'::jsonb) AS by_key
             FROM jsonb_array_elements(metrics) reading
             WHERE reading->>'key' ~ $5 AND reading->'value' = '1'::jsonb
