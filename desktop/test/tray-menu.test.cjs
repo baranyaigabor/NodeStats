@@ -49,6 +49,7 @@ function handlerLog() {
             onOpenPanel: () => calls.push(['panel']),
             onToggleHud: () => calls.push(['toggle']),
             onSelectHudPosition: (position) => calls.push(['position', position]),
+            onSnooze: () => calls.push(['snooze']),
         },
     }
 }
@@ -148,6 +149,22 @@ test('the menu explains loading, error and empty states and offers login when si
     const signedOut = render({ signedIn: false, nodes: [] })
     assert.ok(signedOut.includes('Log in'))
     assert.equal(signedOut.includes('Account'), false)
+})
+
+test('the snooze entry follows availability in the Windows, Linux and macOS menus', () => {
+    const { calls, handlers } = handlerLog()
+    const snoozing = present({ snooze: { available: true } })
+    const template = buildContextMenuTemplate({ display: snoozing, readings: '', hud: hudOf(), handlers })
+    template.find((item) => item.label === 'Snooze alerts for 1 hour').click()
+    const idle = buildContextMenuTemplate({ display: present(), readings: '', hud: hudOf(), handlers })
+    assert.ok(!idle.some((item) => item.label === 'Snooze alerts for 1 hour'))
+    const mac = buildMacContextMenuTemplate({ hud: hudOf({ supported: false }), snoozeAvailable: true, handlers })
+    assert.deepEqual(
+        mac.map((item) => item.label ?? '---'),
+        ['Open Dashboard', '---', 'Snooze alerts for 1 hour', '---', 'Quit NodeStats'],
+    )
+    mac[2].click()
+    assert.deepEqual(calls, [['snooze'], ['snooze']])
 })
 
 test('the macOS right-click menu keeps its two entries and adds the Performance Monitor when available', () => {

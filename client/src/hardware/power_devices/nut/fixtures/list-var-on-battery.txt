@@ -1,0 +1,10 @@
+BEGIN LIST VAR rack
+VAR rack battery.charge "62"
+VAR rack battery.runtime "840"
+VAR rack battery.voltage "25.9"
+VAR rack input.voltage "0.0"
+VAR rack output.voltage "229.8"
+VAR rack ups.load "35"
+VAR rack ups.model "Smart-UPS 1500"
+VAR rack ups.status "OB DISCHRG"
+END LIST VAR rack

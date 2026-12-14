@@ -1,0 +1,43 @@
+{
+    "chip": {
+        "appleSilicon": true,
+        "family": "M5",
+        "name": "Apple M5 Pro",
+        "variant": "pro"
+    },
+    "energy": {
+        "ane": {
+            "status": "ok",
+            "watts": 0.0
+        },
+        "combinedWatts": 5.173,
+        "cpu": {
+            "status": "ok",
+            "watts": 5.12
+        },
+        "dram": {
+            "status": "ok",
+            "watts": 0.48
+        },
+        "gpu": {
+            "status": "ok",
+            "watts": 0.053
+        },
+        "windowMs": 1000
+    },
+    "memoryPressure": {
+        "freePercent": 50,
+        "level": "normal",
+        "swapEncrypted": true,
+        "swapTotalBytes": 2147483648,
+        "swapUsedBytes": 1073741824
+    },
+    "sources": {
+        "ioreport": {
+            "status": "ok"
+        },
+        "memoryPressure": {
+            "status": "ok"
+        }
+    }
+}

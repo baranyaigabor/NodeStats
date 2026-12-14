@@ -65,6 +65,10 @@ test('intent messages keep only the fields of a known kind', () => {
     })
     assert.deepEqual(normalizeIntent({ kind: 'hud', x: 1 }), { kind: 'hud' })
     assert.deepEqual(normalizeIntent({ kind: 'snooze', minutes: 9999 }), { kind: 'snooze' })
+    assert.deepEqual(normalizeIntent({ kind: 'snooze', nodeId: 'node-a' }), { kind: 'snooze', nodeId: 'node-a' })
+    assert.deepEqual(normalizeIntent({ kind: 'snooze', nodeId: null }), { kind: 'snooze' })
+    assert.equal(normalizeIntent({ kind: 'snooze', nodeId: '../etc' }), null)
+    assert.equal(normalizeIntent({ kind: 'snooze', nodeId: 7 }), null)
 })
 
 test('malformed intent messages are rejected', () => {
@@ -155,7 +159,7 @@ test('the snapshot keeps last seen, pins, active alerts and the snooze state wit
         account: 'user-1',
         pins: ['node-a', 'node-b', 'node-a', 'node-c', 'node-d'],
         activeAlerts: [{ nodeId: 'node-a', rule: 'cpu' }, { nodeId: 7 }],
-        snooze: { available: true },
+        snooze: { available: true, notice: { tone: 'info', text: 'Snoozed Alpha for 1 hour.' } },
         nodes: [
             { id: 'node-a', name: 'Alpha', status: 'Offline', lastSeen: '2026-01-01T11:55:00Z' },
             { id: 'node-b', name: 'Beta', lastSeen: 'whenever' },
@@ -163,7 +167,10 @@ test('the snapshot keeps last seen, pins, active alerts and the snooze state wit
     })
     assert.deepEqual(normalized.pins, ['node-a', 'node-b', 'node-c'])
     assert.deepEqual(normalized.activeAlerts, [{ nodeId: 'node-a', rule: 'cpu' }])
-    assert.deepEqual(normalized.snooze, { available: true })
+    assert.deepEqual(normalized.snooze, {
+        available: true,
+        notice: { tone: 'info', text: 'Snoozed Alpha for 1 hour.' },
+    })
     assert.deepEqual(
         normalized.nodes.map(({ lastSeen }) => lastSeen),
         ['2026-01-01T11:55:00Z', null],
@@ -174,7 +181,17 @@ test('a signed-out snapshot reports no active alerts and no snooze by default', 
     const normalized = normalizeSnapshot({ signedIn: false, activeAlerts: [{ nodeId: 'node-a', rule: 'cpu' }] })
     assert.deepEqual(normalized.activeAlerts, [])
     assert.deepEqual(normalized.pins, [])
-    assert.deepEqual(normalized.snooze, { available: false })
+    assert.deepEqual(normalized.snooze, { available: false, notice: undefined })
+})
+
+test('a snooze notice with an unknown tone, no text or control characters is cleaned or dropped', () => {
+    const notice = (value) =>
+        normalizeSnapshot({ signedIn: true, snooze: { available: true, notice: value } }).snooze.notice
+    assert.equal(notice({ tone: 'loud', text: 'x' }), undefined)
+    assert.equal(notice({ tone: 'info', text: '' }), undefined)
+    assert.equal(notice({ tone: 'info' }), undefined)
+    assert.deepEqual(notice({ tone: 'error', text: 'a\u0000b' + 'c'.repeat(400) }).text.length, 200)
+    assert.equal(notice({ tone: 'error', text: 'a\u0000b' }).text, 'a b')
 })
 
 test('node links carry the node and the owning account', () => {
@@ -387,15 +404,14 @@ test('kill and restart are forwarded for known nodes only and fail visibly witho
     }
 })
 
-test('pin and snooze intents are forwarded', async () => {
+test('pin intents are forwarded for listed nodes only', async () => {
     const recorder = intentRecorder()
     const fake = setup({ onIntent: recorder.onIntent })
     try {
         fake.tray.update(twoNodes())
         fake.tray.intent({ kind: 'pin', nodeId: 'node-b', pinned: true })
         fake.tray.intent({ kind: 'pin', nodeId: 'ghost', pinned: true })
-        fake.tray.intent({ kind: 'snooze' })
-        assert.deepEqual(recorder.intents, [{ kind: 'pin', nodeId: 'node-b', pinned: true }, { kind: 'snooze' }])
+        assert.deepEqual(recorder.intents, [{ kind: 'pin', nodeId: 'node-b', pinned: true }])
     } finally {
         fake.restore()
     }
@@ -425,6 +441,42 @@ test('the panel reports an unsupported Performance Monitor when no controller ex
         fake.tray.update(twoNodes())
         const window = await openPanel(fake)
         assert.deepEqual(channelPayloads(window, 'tray:state').at(-1)[1].hud, { supported: false, running: false })
+    } finally {
+        fake.restore()
+    }
+})
+
+test('snooze intents are forwarded only while snoozing is available and for listed nodes', async () => {
+    const recorder = intentRecorder()
+    const fake = setup({ onIntent: recorder.onIntent })
+    try {
+        fake.tray.update(twoNodes({ snooze: { available: false } }))
+        fake.tray.intent({ kind: 'snooze' })
+        assert.deepEqual(recorder.intents, [])
+        fake.tray.update(twoNodes({ snooze: { available: true } }))
+        fake.tray.intent({ kind: 'snooze' })
+        fake.tray.intent({ kind: 'snooze', nodeId: 'node-b' })
+        fake.tray.intent({ kind: 'snooze', nodeId: 'ghost' })
+        assert.deepEqual(recorder.intents, [{ kind: 'snooze' }, { kind: 'snooze', nodeId: 'node-b' }])
+    } finally {
+        fake.restore()
+    }
+})
+
+test('the snooze result is pushed to the open panel and the tray menu offers snoozing while it is available', async () => {
+    const fake = setup()
+    try {
+        fake.tray.update(twoNodes({ snooze: { available: true } }))
+        const window = await openPanel(fake)
+        fake.tray.update(
+            twoNodes({ snooze: { available: true, notice: { tone: 'info', text: 'Snoozed all alerts for 1 hour.' } } }),
+        )
+        const [, state] = channelPayloads(window, 'tray:state').at(-1)
+        assert.deepEqual(plain(state.snoozeNotice), { tone: 'info', text: 'Snoozed all alerts for 1 hour.' })
+        const labels = () => fake.menus.at(-1).template.map(({ label }) => label)
+        assert.ok(labels().includes('Snooze alerts for 1 hour'))
+        fake.tray.update(twoNodes({ snooze: { available: false } }))
+        assert.ok(!labels().includes('Snooze alerts for 1 hour'))
     } finally {
         fake.restore()
     }

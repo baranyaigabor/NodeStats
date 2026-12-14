@@ -1,8 +1,22 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- Electron main process module. */
 const { spawn, execFile } = require('node:child_process')
 const { existsSync } = require('node:fs')
+const { createFrameStatsStore, createLineReader } = require('./frame-metrics.cjs')
 
-const overlayMetrics = ['fps', 'cpu', 'gpu', 'memory', 'memoryUsed', 'network', 'temperature', 'power', 'displayHz']
+const overlayMetrics = [
+    'fps',
+    'cpu',
+    'gpu',
+    'memory',
+    'memoryUsed',
+    'network',
+    'temperature',
+    'power',
+    'displayHz',
+    'frametime',
+    'low1',
+    'low01',
+]
 const cornerPositions = ['top-left', 'top-right', 'bottom-left', 'bottom-right']
 const taskbarPosition = 'above-taskbar'
 const overlayPositionLabels = Object.freeze({
@@ -227,6 +241,9 @@ const metricLines = {
     },
     power: (metrics) => [line('power', 'PWR', primary('power', metrics), 'W', metrics)],
     displayHz: () => [line('displayHz', 'DISPLAY', undefined, 'Hz')],
+    frametime: () => [line('frametime', 'FRAME', undefined, 'ms')],
+    low1: () => [line('low1', '1% LOW', undefined, '')],
+    low01: () => [line('low01', '0.1% LOW', undefined, '')],
     network: (metrics) => {
         const { download, upload } = networkReadings(metrics)
         return [line('network', 'DL', download, 'B/s', metrics), line('network', 'UL', upload, 'B/s', metrics)]
@@ -276,6 +293,7 @@ function createOverlayManager({
     let staleTimer
     let queuedFrame
     let lastFrame
+    const frameStats = createFrameStatsStore()
 
     const status = () =>
         child
@@ -335,7 +353,7 @@ function createOverlayManager({
         error = undefined
         let running
         try {
-            running = spawnProcess(executable, [], { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true })
+            running = spawnProcess(executable, [], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
         } catch (cause) {
             error = 'Could not start Performance Monitor: ' + cause.message
             return status()
@@ -350,10 +368,18 @@ function createOverlayManager({
             if (running !== child) return
             child = undefined
             clearTimeout(staleTimer)
+            frameStats.clear()
             error = message
             publish(status())
         }
         running.stdin?.on('error', () => undefined)
+        frameStats.clear()
+        const readLines = createLineReader((message) => {
+            if (running === child) frameStats.accept(message)
+        })
+        running.stdout?.setEncoding?.('utf8')
+        running.stdout?.on('data', (chunk) => readLines(String(chunk)))
+        running.stdout?.on('error', () => undefined)
         running.once('error', (cause) => finish('Could not start Performance Monitor: ' + cause.message))
         running.once('close', () => finish('Performance Monitor stopped unexpectedly.'))
         if (settings.application) write({ type: 'application', application: settings.application })
@@ -387,6 +413,7 @@ function createOverlayManager({
         child = undefined
         error = undefined
         clearTimeout(staleTimer)
+        frameStats.clear()
         return new Promise((resolve) => {
             let fallback
             const done = () => {
@@ -427,6 +454,7 @@ function createOverlayManager({
         stop,
         configure,
         status,
+        frameMetrics: () => frameStats.metrics(),
         settings: () => ({ ...settings, metrics: [...settings.metrics] }),
         push(sample, metalFps) {
             latest = sample
@@ -437,6 +465,7 @@ function createOverlayManager({
             const running = child
             child = undefined
             clearTimeout(staleTimer)
+            frameStats.clear()
             running?.stdin?.end()
         },
     }

@@ -7,7 +7,9 @@ const { connectPanelIntents } = loadTs(new URL('../src/components/desktop/panel-
     '@fullstack-starter/shared/workspace-panel': workspacePanel,
 })
 
-function fixture({ snooze = { available: false, run: async () => undefined }, withVisibility = true } = {}) {
+const snoozed = { tone: 'info', text: 'Snoozed all alerts for 1 hour.' }
+
+function fixture({ snooze = { available: false, run: async () => snoozed }, withVisibility = true } = {}) {
     const log = []
     const listeners = {}
     const session = {
@@ -24,6 +26,7 @@ function fixture({ snooze = { available: false, run: async () => undefined }, wi
         restartTarget: async (...args) => (log.push(['restart', ...args]), { tone: 'info', text: 'restart' }),
         changePin: (...args) => log.push(['pin', ...args]),
         snooze,
+        reportSnooze: (notice) => log.push(['snooze-result', plain(notice)]),
     }
     const source = {
         onIntent(listener) {
@@ -76,24 +79,39 @@ test('pin intents change the pins without touching the session', () => {
     assert.deepEqual(log, [['pin', 'node-a', true]])
 })
 
-test('snooze is ignored while the endpoint is unavailable and runs the one hour action once it exists', async () => {
-    const unavailable = fixture()
-    unavailable.listeners.intent({ kind: 'snooze' })
-    assert.deepEqual(unavailable.log, [])
-
-    const requests = []
-    const available = fixture({
-        snooze: { available: true, run: async (action) => requests.push(plain(action)) },
-    })
-    available.listeners.intent({ kind: 'snooze' })
-    await settle()
-    assert.deepEqual(requests, [{ type: 'snooze', minutes: 60, source: 'quick-panel' }])
-})
-
-test('a failing snooze endpoint does not break the panel', async () => {
-    const { listeners } = fixture({ snooze: { available: true, run: () => Promise.reject(new Error('nope')) } })
+test('snooze is ignored while the endpoint is unavailable', async () => {
+    const { log, listeners } = fixture()
     listeners.intent({ kind: 'snooze' })
     await settle()
+    assert.deepEqual(log, [])
+})
+
+test('snooze runs the one hour action for the account or the chosen node and reports the result', async () => {
+    const requests = []
+    const { log, listeners } = fixture({
+        snooze: {
+            available: true,
+            run: async (action) => (requests.push(plain(action)), snoozed),
+        },
+    })
+    listeners.intent({ kind: 'snooze' })
+    listeners.intent({ kind: 'snooze', nodeId: 'node-a' })
+    await settle()
+    assert.deepEqual(requests, [
+        { type: 'snooze', minutes: 60, source: 'quick-panel' },
+        { type: 'snooze', minutes: 60, source: 'quick-panel', nodeId: 'node-a' },
+    ])
+    assert.deepEqual(log, [
+        ['snooze-result', snoozed],
+        ['snooze-result', snoozed],
+    ])
+})
+
+test('a failing snooze endpoint is reported as an error notice instead of breaking the panel', async () => {
+    const { log, listeners } = fixture({ snooze: { available: true, run: () => Promise.reject(new Error('nope')) } })
+    listeners.intent({ kind: 'snooze' })
+    await settle()
+    assert.deepEqual(log, [['snooze-result', { tone: 'error', text: 'Could not snooze alerts.' }]])
 })
 
 test('hiding the panel stops the session while showing it does not', () => {

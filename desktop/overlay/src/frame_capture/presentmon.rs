@@ -15,7 +15,7 @@ use windows_sys::Win32::System::JobObjects::{
 };
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
-use super::FrameRate;
+use super::{FrameRate, FrameReading};
 use crate::desktop_target::FrameTarget;
 use crate::presentmon_csv::{Displays, Fields};
 
@@ -119,19 +119,19 @@ impl Capture {
         })
     }
 
-    pub(super) fn sample(&mut self) -> Result<Option<FrameRate>, ()> {
+    pub(super) fn sample(&mut self) -> Result<FrameReading, ()> {
         if self.child.try_wait().map_err(|_| ())?.is_some() {
             return Err(());
         }
-        Ok(self
-            .displays
-            .lock()
-            .map_err(|_| ())?
-            .rate(Instant::now())
-            .map(|value| FrameRate {
+        let displays = self.displays.lock().map_err(|_| ())?;
+        let now = Instant::now();
+        Ok(FrameReading {
+            rate: displays.rate(now).map(|value| FrameRate {
                 value,
                 estimated: false,
-            }))
+            }),
+            stats: displays.stats(now),
+        })
     }
 }
 

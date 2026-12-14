@@ -33,8 +33,8 @@ Every provider collects on its own thread into a timestamped slot, so a slow too
 | Tier | Cadence | Providers |
 | --- | --- | --- |
 | Fast | The refresh interval the server sets, or the desktop local interval. The default is one to two seconds. | CPU and per-core load, RAM, network throughput, volumes and temperatures (`devices`), hardware sensors and power (`sensors`), NVIDIA boards (`gpu`) |
-| Medium | 10 seconds by default, 2 to 120 seconds | Workload discovery for Docker, Kubernetes, Multipass and libvirt (`workloads`), engine reachability for the capability report, the background process sample (`processSample` section) |
-| Slow | 5 minutes by default, 1 to 60 minutes | S.M.A.R.T. (`smart`) |
+| Medium | 10 seconds by default, 2 to 120 seconds | Workload discovery for Docker, Kubernetes, Multipass and libvirt (`workloads`), engine reachability for the capability report, the background process sample (`processSample` section), mesh VPN peers (`meshVpn`), login and audit events (`authEvents`, Linux), uptime checks (`uptimeChecks`) |
+| Slow | 5 minutes by default, 1 to 60 minutes | S.M.A.R.T. (`smart`), listening sockets (`listeners`), machine inventory (`inventory`) |
 
 - Ticks sit on a fixed grid. A provider that overruns skips the ticks it missed and never runs a burst of catch-up collections.
 - A value that is older than its freshness window keeps its original `collectedAt` and is reported with `status: "stale"`. It is dropped after ten times its cadence, and the section then reports `stale` without values. A provider that never finished reports `unknown`. A source the agent may not read reports `denied`, and a source the machine does not have reports `unsupported`. A real zero is a number and never one of these.
@@ -161,6 +161,8 @@ The built-in providers use the same hook. S.M.A.R.T. reports `denied` when every
 
 `capabilities` (`src/capabilities.rs`) and `processSample` (`src/process_sample.rs`) are built on this API. A desktop-local agent writes the sections as top-level fields of its envelope beside `sample`, so `capabilities` keeps its place there.
 
+The hardware sections `appleSilicon` (Fast tier, macOS on Apple Silicon only), `gpuDetails` (Medium, partial) and `power` (Medium) live in `src/hardware/`. They report batteries, GPU adapters with per-process GPU memory and the Apple chip power domains, each with a per-source state. A Network UPS Tools server is read only when `[nut]` in the configuration file or `NODESTATS_NUT_HOST` names it. The fields, units, sign conventions and status semantics are in `docs/spec/sections/hardware.md`.
+
 ## Capability policy
 
 One policy decides what the agent may do, whatever started it. Every capability is off in a host agent until you allow it. The desktop app on its own machine keeps the controls it always had.
@@ -187,6 +189,9 @@ allow_cleanup = false
 medium_interval_secs = 10
 slow_interval_secs = 300
 enable_smart = false
+allow_network_inventory = false
+allow_vpn_inventory = false
+allow_audit_events = false
 ```
 
 `allow_remote_exec` is reserved. It can never be enabled, and setting it to `true` fails closed like any other invalid configuration.
@@ -224,6 +229,55 @@ The channel delivers three commands: `processForceQuit`, `workloadAction` and `w
 On Windows a process can only be force quit by an agent that runs unelevated. An elevated agent reports the process engine as `denied` and refuses `processForceQuit` with `engineDenied`.
 
 Adding an executor means implementing `CommandExecutor` (`src/control/executor.rs`) for a kind, registering it in `standard_registry` (`src/control/mod.rs`) and deciding its capability through the shared `Gate`. The dispatcher, the ledger, the expiry check and the result encoding are generic.
+
+## Network, VPN, audit, uptime and inventory sections
+
+Five sections describe the network side of a machine. They are plain section providers, so an old server ignores them, a missing section means "no change" and never "gone", and each one carries `tier`, `status`, `collectedAt` and `intervalMs` like every other section. The field reference, units and privacy rules are in `docs/spec/sections/network.md`.
+
+| Section | Tier | Platforms | Enabled by |
+| --- | --- | --- | --- |
+| `listeners` | Slow | Linux, macOS, Windows | `allow_network_inventory = true` |
+| `meshVpn` | Medium | Linux, macOS, Windows | `allow_vpn_inventory = true` |
+| `authEvents` | Medium | Linux | `allow_audit_events = true` |
+| `uptimeChecks` | Medium | Linux, macOS, Windows | at least one `[[uptime.check]]` |
+| `inventory` | Slow | Linux, macOS, Windows | always on, metadata only |
+
+The three opt-in switches are capabilities (`networkInventory`, `vpnInventory`, `auditEvents`). They are off in a host agent until allowed, they are read capabilities that read-only mode does not revoke, and the sections stay silent and read nothing while they are off. `listeners` also needs no extra privilege: sockets of processes of other accounts are listed without owners and the section is marked `partial` with the reason.
+
+```toml
+allow_network_inventory = true
+allow_vpn_inventory = true
+allow_audit_events = true
+
+[vpn]
+wireguard = true
+tailscale = true
+tailscale_ping = false
+tailscale_ping_interval_secs = 300
+
+[audit]
+include_sources = false
+
+[[uptime.check]]
+name = "public site"
+kind = "http"
+target = "https://example.com/health"
+interval_s = 60
+timeout_s = 10
+expect_status = 200
+failure_threshold = 2
+
+[[uptime.check]]
+name = "database port"
+kind = "tcp"
+target = "10.0.0.5:5432"
+allow_private = true
+```
+
+- `[vpn]` switches each adapter. `tailscale_ping` runs `tailscale ping` against online peers on its own cadence (`tailscale_ping_interval_secs`, 60 to 3600 seconds) and is off by default. WireGuard keys, pre-shared keys, endpoints, Tailscale login names, addresses and authentication URLs are never read into the report; a peer is identified by a hash.
+- `authEvents` reads the journal with a cursor, or `auth.log` and `secure` by inode and offset when the journal is not readable, and persists the position in the state directory, so a restart or a log rotation neither loses nor repeats events. It reports counts per kind, service and five minute bucket. User names and source addresses are sent only with `audit.include_sources = true`. A journal the account may not read is reported as `denied`, never as "no events". On a systemd host add the account to `systemd-journal` or `adm`.
+- `[[uptime.check]]` entries are probed by at most four worker threads. `interval_s` is clamped to 10 seconds to 24 hours, `timeout_s` to 1 to 30 seconds, `failure_threshold` (default 2) to 1 to 10, and at most 32 checks run. A check turns `down` only after the threshold, so one lost probe does not flap it. Redirects are limited to three, and a redirect never leads to a private, loopback or link-local network unless the check's own target is private and `allow_private = true`. HTTPS checks validate the certificate chain against the public web roots and report `notAfter` and the days remaining even when validation fails. Credentials in a target are refused, and the query string is never reported. A check that cannot run is listed under `rejected` with the reason.
+- `inventory` is versioned (`inventoryVersion`), delivered at start and whenever it changes, and states `complete` and the list of `uncollected` fields. A partial inventory never means that something was removed. Disks are identified by a hash of the serial or WWN, never by a device node.
 
 ## Sensors
 
