@@ -827,6 +827,7 @@ export const monitorAuditState = pgTable('monitor_audit_state', {
     authlogStatus: text('authlog_status'),
     eventlogStatus: text('eventlog_status'),
     unifiedlogStatus: text('unifiedlog_status'),
+    eventsReason: text('events_reason'),
     lastOkAt: timestamp('last_ok_at', { withTimezone: true }),
     bucketSeconds: integer('bucket_seconds'),
     eventsDropped: integer('events_dropped').notNull().default(0),

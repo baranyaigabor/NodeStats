@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { alertNoDataBehaviorSchema } from './alerts.js'
 import { SectionStatusSchema, withSectionMeta } from './monitor-sections.js'
-import { AUTH_COVERAGES, AUTH_EVENT_KINDS, AUTH_EVENT_SERVICES } from './sections/network.js'
+import { AUTH_COVERAGES, AUTH_EVENT_KINDS, AUTH_EVENT_SERVICES, AUTH_EVENTS_REASONS } from './sections/network.js'
 
 /**
  * Where the authentication events of a node come from: the systemd journal or the auth log of Linux, the Windows
@@ -17,6 +17,13 @@ export const AUDIT_EVENT_KINDS = AUTH_EVENT_KINDS
 
 /** Services the agent names on an event: the process on Linux and macOS, the logon type on Windows. */
 export const AUDIT_EVENT_SERVICES = AUTH_EVENT_SERVICES
+
+/**
+ * Reasons the agent gives for an `eventsStatus` that is not the plain result of reading the source. `stateNotWritable`
+ * means that the agent could not save its reading position and counts, so its status is `unknown` or `stale` instead of
+ * `ok`. The server stores every other well-formed reason as it is, so a reason of a newer agent is kept.
+ */
+export const AUDIT_EVENTS_REASONS = AUTH_EVENTS_REASONS
 
 /** Time resolutions of an audit event list. */
 export const AUDIT_GRANULARITIES = ['bucket', 'hour', 'day'] as const
@@ -105,6 +112,7 @@ export const AuthEventsSectionSchema = withSectionMeta(
         version: lenient(z.number().int().min(1).max(1000)),
         coverage: lenient(AuditCoverageSchema),
         eventsStatus: lenient(SectionStatusSchema),
+        eventsReason: lenient(token),
         sourceStatus: lenient(
             z.object({
                 journal: lenient(SectionStatusSchema),
@@ -122,10 +130,15 @@ export const AuthEventsSectionSchema = withSectionMeta(
 )
 export type AuthEventsSection = z.infer<typeof AuthEventsSectionSchema>
 
-/** What the server knows about the audit sources of one node. */
+/**
+ * What the server knows about the audit sources of one node. `eventsReason` explains an `eventsStatus` that is not the
+ * plain result of reading the source (`stateNotWritable`). The counters of such a report are stored like any other, but
+ * the agent does not vouch for them and no rule evaluates a node whose status is not `ok`.
+ */
 export const AuditStateSchema = z.object({
     coverage: AuditCoverageSchema.nullable(),
     eventsStatus: SectionStatusSchema,
+    eventsReason: z.string().nullable(),
     journalStatus: SectionStatusSchema.nullable(),
     authlogStatus: SectionStatusSchema.nullable(),
     eventlogStatus: SectionStatusSchema.nullable(),

@@ -31,6 +31,7 @@ contextBridge.exposeInMainWorld('nodeStatsDesktop', {
     updateStatus: () => ipcRenderer.invoke('desktop:update-status'),
     copyWorkspaceLink: (url) => ipcRenderer.invoke('desktop:copy-workspace-link', url),
     saveMetricsExport: (name, text) => ipcRenderer.invoke('desktop:save-metrics-export', name, text),
+    saveSnapshotArchive: (name, data) => ipcRenderer.invoke('desktop:save-snapshot-archive', name, data),
     queryPrometheus: (url) => ipcRenderer.invoke('desktop:query-prometheus', url),
     prometheusAlerts: (request) => ipcRenderer.invoke('desktop:prometheus-alerts', request),
     downloadUpdate: () => ipcRenderer.invoke('desktop:download-update'),

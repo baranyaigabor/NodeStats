@@ -136,3 +136,28 @@ test('chart keys cover every trace and throttling reading, and values are format
     assert.equal(chart.formatFrameValue('fps', undefined), '—')
     assert.equal(chart.formatFrameValue('time', Number.NaN), '—')
 })
+
+test('an empty frame time chart explains which setting is missing, in the order a person can fix them', () => {
+    const hint = (overrides) =>
+        chart.frameCaptureHint({
+            platform: 'win32',
+            overlay: { running: true, supported: true },
+            metrics: ['cpu', 'low1'],
+            ...overrides,
+        })
+    assert.equal(hint({ overlay: { running: false, supported: true } }), 'Enable the HUD to record frame times.')
+    assert.equal(
+        hint({ overlay: { running: true, supported: true }, metrics: ['cpu', 'gpu'] }),
+        'Add FPS or Frame time to the HUD to record frame times.',
+    )
+    assert.equal(hint({}), 'Waiting for frames from the foreground application.')
+    for (const metric of ['fps', 'frametime', 'low1', 'low01']) assert.equal(hint({ metrics: [metric] }) !== null, true)
+    assert.match(hint({ overlay: { running: false, supported: false } }), /not available in this build/)
+})
+
+test('the frame capture hint stays silent where nothing can be done or the state is unknown', () => {
+    const base = { overlay: { running: false, supported: true }, metrics: [] }
+    assert.equal(chart.frameCaptureHint({ ...base, platform: 'darwin' }), null)
+    assert.equal(chart.frameCaptureHint({ ...base, platform: undefined }), null)
+    assert.equal(chart.frameCaptureHint({ ...base, platform: 'linux', overlay: undefined }), null)
+})

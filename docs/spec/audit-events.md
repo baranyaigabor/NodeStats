@@ -1,7 +1,7 @@
 # Authentication events
 
 This document specifies the audit events of a node (section 3.6). The wire contract lives in `shared/src/monitor-audit.ts`, the
-backend in `backend/src/monitor/audit-events/`. The tables are part of migration `0014_drift_audit_uptime_map`, the rules of `0017_audit_burst_rules` and the sources of Windows and macOS of `0018_audit_windows_macos_sources`.
+backend in `backend/src/monitor/audit-events/`. The tables are part of migration `0014_drift_audit_uptime_map`, the rules of `0017_audit_burst_rules`, the sources of Windows and macOS of `0018_audit_windows_macos_sources` and the reason of the status of `0020_audit_events_reason`.
 
 ## What is stored
 
@@ -28,9 +28,9 @@ The agent reports aggregated counters in the `authEvents` section, whose wire co
     | `system`, `other`             | Service logons of the system and everything else.                     |
 
 - `coverage` (`journal`, `authlog` of Linux, `eventlog` of Windows, `unifiedlog` of macOS, or `none`), `eventsStatus`,
-  `sourceStatus` (`journal`, `authlog`, `eventlog`, `unifiedlog`), `lastOkAt`, `bucketSeconds` (60 to 3600), `eventsDropped` and
+  `eventsReason` (a token, `stateNotWritable` today), `sourceStatus` (`journal`, `authlog`, `eventlog`, `unifiedlog`), `lastOkAt`, `bucketSeconds` (60 to 3600), `eventsDropped` and
   `sessions` (`status`, `source` (`loginctl`, `utmp`, `who` or `wts`), `total` and a list of which only the number of remote
-  sessions is read). A coverage or a source status that the server does not know is dropped, never the section.
+  sessions is read). A coverage or a source status that the server does not know is dropped, never the section. A reason that is not a well-formed token is dropped as well.
 
 Fields that identify people or hosts are not read. An agent whose administrator opted in to sources adds `users` and
 `addresses` to a counter and `user` and `remoteHost` to a session. The server never reads them, so it never stores them.
@@ -39,9 +39,11 @@ Fields that identify people or hosts are not read. An agent whose administrator 
 
 The agent reads the audit sources with the rights of the account it runs as, and reports a source it may not read as `denied`.
 On Windows the managed background agent runs as `NT AUTHORITY\LOCAL SERVICE`, which cannot read the Security log. The opt-in
-`nodestats setup --audit-log-access` adds that account to the `Event Log Readers` group, and the agent never changes a group on
-its own. `eventsReason: stateNotWritable` accompanies an `unknown` `eventsStatus` when the agent cannot save its reading position.
-See `docs/spec/sections/network.md` for the per platform details.
+`nodestats setup --audit-log-access` adds that account to the `Event Log Readers` group and records that in an `audit-log-access`
+marker in the state directory; `nodestats unregister-startup` revokes the membership only when the marker exists. The agent never
+changes a group on its own. `eventsReason: stateNotWritable` accompanies an `unknown` `eventsStatus` when the agent cannot save its reading position
+(for example a state directory that the account of the Windows service cannot write), and a `stale` one once the agent has read the
+source successfully before. See `docs/spec/sections/network.md` for the per platform details.
 
 ## Semantics
 
@@ -53,6 +55,15 @@ See `docs/spec/sections/network.md` for the per platform details.
 - **Denied is shown.** `denied`, `unsupported`, `stale` and `unknown` are returned as they are, together with `lastOkAt`. A
   Windows agent that runs with a restricted token and may not read the event log reports `coverage: none`, `eventsStatus: denied`
   and `sourceStatus.eventlog: denied`, which the state shows as `eventlogStatus: denied` and no counters.
+- **A reason belongs to its status.** `eventsReason` is stored with the `eventsStatus` of the same delivery and read back as
+  `state.eventsReason` (`null` when there is none). Every delivery replaces it, also one that is not current, so a reason never
+  outlives the status it explained and a delivery without a reason clears it. A reason that the server does not know is kept as
+  it is, so a reason of a newer agent reaches the client.
+- **Counters that the agent does not vouch for.** A delivery with `eventsStatus` `unknown` or `stale` and the reason
+  `stateNotWritable` is current, so its counters are stored like any other. Absolute counts only ever grow, so such a delivery can
+  never lower a total, but the agent could not save the position that makes a restart safe. The server therefore never evaluates
+  a rule on a node whose `eventsStatus` is not `ok` (the burst rule is `unknown` for it, see below), and a client shows the
+  counters of a node with a reason as unconfirmed.
 - **One state, four sources.** The state of a node has `journalStatus`, `authlogStatus`, `eventlogStatus` and `unifiedlogStatus`.
   An agent reads one source, so only that one is set, the others are `null`. A delivery that is not current keeps the stored
   status of a source it does not name.
@@ -126,6 +137,8 @@ and `backend/test/integration/events-http.mjs`.
 
 The real payloads of the agents are `docs/spec/sections/examples/authEvents.json` (Linux journal), `authEventsWindows.json`
 (event log), `authEventsMacos.json` (unified log) and `authEventsWindowsDenied.json` (a restricted token that may not read the
-event log), captured by the Windows and macOS runs of WP13b. `backend/test/section-examples.test.mjs` and
+event log), captured by the Windows and macOS runs of WP13b, and `authEventsWindowsStateNotWritable.json` (the event log of the
+Windows service whose state file cannot be written: `eventsStatus: unknown` with `eventsReason: stateNotWritable`, serde output of
+the agent code on its scripted `wevtutil` fixtures). `backend/test/section-examples.test.mjs` and
 `backend/test/integration/section-examples.mjs` read them through the sink into Postgres and check that the coverage, the source
 status and every counter arrive.

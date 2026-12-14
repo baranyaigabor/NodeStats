@@ -189,6 +189,27 @@ test('a Windows agent that may not read the event log is denied with its source 
     assert.equal(auditSourceIsReadable(facts, received.getTime()), false)
 })
 
+test('a Windows service that cannot save its state reports unknown with a reason and is never evaluated', () => {
+    const { raw, state, buckets, received } = readAuditExample('authEventsWindowsStateNotWritable.json')
+    assert.equal(authEventsSectionSchema.safeParse(raw).success, true)
+    assert.deepEqual(
+        [state.coverage, state.eventsStatus, state.eventsReason, state.eventlogStatus],
+        ['eventlog', 'unknown', 'stateNotWritable', 'ok'],
+    )
+    assert.equal(buckets.rejected, 0)
+    assert.equal(buckets.rows.length, raw.events.length)
+    const facts = {
+        nodeId: 'n',
+        nodeName: 'win',
+        coverage: state.coverage,
+        eventsStatus: state.eventsStatus,
+        updatedAt: received,
+    }
+    assert.equal(auditSourceIsReadable(facts, received.getTime()), false)
+    const sample = MonitorSampleSchema.parse({ at: raw.collectedAt, metrics: [METRIC], authEvents: raw })
+    assert.equal(sample.authEvents?.eventsReason, 'stateNotWritable')
+})
+
 const METRIC = { key: 'cpu.usage', label: 'CPU', unit: '%', value: 1, group: 'cpu' }
 const SINK_SCHEMAS = {
     authEvents: AuthEventsSectionSchema,

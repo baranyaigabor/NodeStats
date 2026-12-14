@@ -7,6 +7,7 @@ const { join } = require('node:path')
 const { createInterface } = require('node:readline')
 const { Worker } = require('node:worker_threads')
 const { openLocalHistory } = require('./local-history.cjs')
+const { createLocalSections } = require('./local-sections.cjs')
 
 const emptyTasks = { available: false, processes: [], job: null }
 const defaultIntervalMs = 1000
@@ -46,6 +47,7 @@ function createLocalCollector({
     let intervalMs = defaultIntervalMs
     let lastHistoryWriteAt = 0
     let sample = { at: null, metrics: [] }
+    const localSections = createLocalSections()
     const hostname = os.hostname()
     let node = { name: hostname, hostname, platform: process.platform, arch: process.arch }
     let status = 'stopped'
@@ -155,6 +157,7 @@ function createLocalCollector({
             if (event.sample) {
                 status = 'collecting'
                 forward(event.sample, event.metalFps)
+                localSections.accept(event)
                 sample = withExtraMetrics(event.sample)
                 if (shouldWriteHistory(sample)) {
                     const at = Date.parse(sample.at)
@@ -183,6 +186,7 @@ function createLocalCollector({
         if (enabled && !child) start()
         if (!enabled) {
             job = null
+            localSections.clear()
             child?.kill()
         }
     }
@@ -242,7 +246,8 @@ function createLocalCollector({
                     historyError = true
                 }
             }
-            return { node, sample, status }
+            const sections = localSections.snapshot()
+            return sections ? { node, sample, status, sections } : { node, sample, status }
         },
         series: readSeries,
         setWorkloadManagement(value) {
