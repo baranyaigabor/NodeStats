@@ -201,6 +201,7 @@ function renderSettings({
                     metrics: ['cpu'],
                     favorites: [],
                     pinnedNode: '',
+                    pinnedNodes: [],
                     shortcut: true,
                     alerts: { offline: true, overload: true, threshold: 90 },
                     hudSize: 'Standard',
@@ -223,6 +224,8 @@ function renderSettings({
             './AlertSettings': { AlertSettings: () => null },
             './NotificationChannels': { NotificationChannels: (props) => jsx('NotificationChannels', props) },
             './TrayControls': { TrayControls: () => null },
+            './panel-pins': { withPins: (preferences, pins) => ({ ...preferences, pinnedNodes: pins }) },
+            '@fullstack-starter/shared/workspace-panel': { featurePin: () => [] },
         },
         sharedEnv,
     ).default

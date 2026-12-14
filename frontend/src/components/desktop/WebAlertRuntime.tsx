@@ -46,7 +46,7 @@ export default function WebAlertRuntime({ user }: { user: string }) {
             intervalMs: () => intervalMs,
             read: (remoteSignal) =>
                 readPanelNodes({
-                    pinnedNode: '',
+                    pins: [],
                     favoriteIds: new Set<string>(),
                     groups: [],
                     alerts: rules,

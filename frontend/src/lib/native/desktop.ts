@@ -16,9 +16,12 @@ import {
 } from '@fullstack-starter/shared'
 import {
     alertDefaults,
+    migratePins,
     normalizeAlertPreferences,
+    type ActiveAlert,
     type AlertNode,
     type AlertTransition,
+    type PanelDetails,
 } from '@fullstack-starter/shared/workspace-panel'
 import type { PrometheusAlert, PrometheusAlertRequest } from '@fullstack-starter/shared/prometheus-alerts'
 import { isDesktop } from './platform'
@@ -34,6 +37,10 @@ export type TrayNode = {
     refreshIntervalMs?: number | null
     sampleAt: string | null
     status: 'Live' | 'Offline' | 'Paired'
+    /** Last time the node reported, used for the `Offline · Xm ago` text of the quick panel. */
+    lastSeen?: string | null
+    /** Whether the Task Manager can list and quit processes on this node. */
+    taskManager?: boolean
     values: Record<(typeof utilizationMetrics)[number], number | null>
     readings?: AlertNode['readings']
 }
@@ -126,7 +133,21 @@ export type TrayState = {
     phase?: 'loading' | 'ready' | 'error'
     nodes?: TrayNode[]
     metrics?: readonly TrayMetric[]
+    /** Ordered ids of the pinned nodes, at most three. */
+    pins?: readonly string[]
+    /** Alerts that are firing right now, supplied by an `ActiveAlertsSource`. */
+    activeAlerts?: readonly ActiveAlert[]
+    /** Whether the footer can snooze alerts. */
+    snooze?: { available: boolean }
 }
+
+/** Request sent by the quick panel that the workspace window has to carry out. */
+export type PanelIntent =
+    | { kind: 'details'; nodeId: string | null }
+    | { kind: 'kill'; nodeId: string; pid: number; started: string }
+    | { kind: 'restart'; nodeId: string; target: string }
+    | { kind: 'pin'; nodeId: string; pinned: boolean }
+    | { kind: 'snooze' }
 export type CollectorStatus = { account: string | null; nodeId?: string } & (
     | { status: 'stopped' | 'starting' | 'reporting' }
     | { status: 'pairing'; code: string }
@@ -219,6 +240,8 @@ interface DesktopPlatform {
     workspaceVisible?(): Promise<boolean>
     onWorkspaceVisible?(listener: (visible: boolean) => void): () => void
     onTrayPanelVisible?(listener: (visible: boolean) => void): () => void
+    onPanelIntent?(listener: (intent: PanelIntent) => void): () => void
+    publishPanelDetails?(details: PanelDetails): Promise<boolean>
     openQuickPanel?(): Promise<void>
     trayStatus?(): Promise<TrayStatus>
     localSnapshot(): Promise<LocalSnapshot>
@@ -252,6 +275,7 @@ const defaults = {
     hudSize: 'Standard' as (typeof hudSizes)[number],
     hudFontSize: 13 as (typeof hudFontSizes)[number],
     pinnedNode: '',
+    pinnedNodes: [] as string[],
     favorites: [] as string[],
     collectorPaused: false,
     localRefreshIntervalMs: null as number | null,
@@ -298,6 +322,7 @@ export function useDesktopPreferences(user?: string) {
             hudSize: hudSizes.find((size) => size === saved.hudSize) ?? defaults.hudSize,
             hudFontSize: hudFontSizes.find((size) => size === saved.hudFontSize) ?? defaults.hudFontSize,
             pinnedNode: typeof saved.pinnedNode === 'string' ? saved.pinnedNode : '',
+            pinnedNodes: migratePins(saved),
             favorites: Array.isArray(saved.favorites)
                 ? [...new Set(saved.favorites.filter((id) => typeof id === 'string'))]
                 : [],
