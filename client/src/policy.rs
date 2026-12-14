@@ -442,6 +442,11 @@ impl PolicyHandle {
         })
     }
 
+    /// The state directory the policy and the agent's own files live in, when there is one.
+    pub(crate) fn state_dir(&self) -> Option<&Path> {
+        self.state_dir.as_deref()
+    }
+
     /// The policy, re-read from disk when the cached copy is older than a couple of seconds.
     pub(crate) fn current(&self) -> Arc<Policy> {
         let mut cached = self.cached.lock().unwrap();
@@ -476,12 +481,6 @@ impl PolicyHandle {
             self.reload(&mut cached);
         }
         cached.nut.clone()
-    }
-
-    /// The agent state directory, when the entry point has one.
-    #[cfg(any(target_os = "linux", test))]
-    pub(crate) fn state_dir(&self) -> Option<&Path> {
-        self.state_dir.as_deref()
     }
 
     /// The policy, re-read from disk right now. Execution paths use this one.

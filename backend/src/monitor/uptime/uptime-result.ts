@@ -18,11 +18,15 @@ export type NormalizedResult = {
     checkedAt: Date
     latencyMs: number | null
     httpStatus: number | null
+    failure: string | null
     tlsError: string | null
     certNotAfter: Date | null
     consecutiveFailures: number
     staleAfterSeconds: number
 }
+
+/** The timing the section itself reports: its delivery interval and the time it was collected. */
+export type SectionTiming = { intervalMs?: number; collectedAt?: string }
 
 /** What the server remembers of a check before a new result. */
 export type StoredCheckState = {
@@ -39,6 +43,7 @@ const MS_PER_SECOND = 1000
 const MS_PER_DAY = 86_400_000
 const MAX_CLOCK_LAG_MS = 7 * MS_PER_DAY
 const TLS_ERROR_LIMIT = 256
+const FAILURE_LIMIT = 256
 const DETAIL_LIMIT = 300
 const NAME_LIMIT = 64
 const TARGET_LIMIT = 256
@@ -81,33 +86,42 @@ function effectiveTime(reported: Date, receivedAt: Date): Date {
     return new Date(Math.min(Math.max(reported.getTime(), earliest), receivedAt.getTime()))
 }
 
+function optionalText(value: string | undefined, limit: number): string | null {
+    const text = value === undefined ? '' : canonicalText(value, limit)
+    return text === '' ? null : text
+}
+
 /**
  * Cleans the result of one check. The agent time is kept to recognize a repeated result, the time that is shown never
- * lies in the future and never lags more than a week behind the receive time.
+ * lies in the future and never lags more than a week behind the receive time. A check whose state is `unknown` has not
+ * been judged yet and a result without any time cannot be ordered, so both yield `null` and change nothing.
  * @param result Validated result.
  * @param receivedAt Server receive time.
- * @param sectionIntervalMs Delivery interval of the section, when the section named one.
+ * @param timing Delivery interval and collection time of the section.
  */
 export function normalizeResult(
     result: UptimeCheckResult,
     receivedAt: Date,
-    sectionIntervalMs: number | undefined,
-): NormalizedResult {
-    const sourceAt = new Date(result.checkedAt)
-    const tlsError = result.tlsError === undefined ? '' : canonicalText(result.tlsError, TLS_ERROR_LIMIT)
+    timing: SectionTiming,
+): NormalizedResult | null {
+    const reportedAt = result.checkedAt ?? timing.collectedAt
+    if (result.state === 'unknown' || reportedAt === undefined) return null
+    const up = result.state === 'up'
+    const sourceAt = new Date(reportedAt)
     return {
         name: canonicalText(result.name, NAME_LIMIT),
         kind: result.kind ?? null,
         target: result.target === undefined ? null : safeTarget(result.target),
-        up: result.up,
+        up,
         sourceAt,
         checkedAt: effectiveTime(sourceAt, receivedAt),
         latencyMs: result.latencyMs ?? null,
         httpStatus: result.httpStatus ?? null,
-        tlsError: tlsError === '' ? null : tlsError,
-        certNotAfter: result.certNotAfter === undefined ? null : new Date(result.certNotAfter),
-        consecutiveFailures: result.consecutiveFailures ?? (result.up ? 0 : 1),
-        staleAfterSeconds: staleAfterSeconds(result.intervalSeconds, sectionIntervalMs),
+        failure: optionalText(result.error, FAILURE_LIMIT),
+        tlsError: optionalText(result.tls?.error, TLS_ERROR_LIMIT),
+        certNotAfter: result.tls?.notAfter === undefined ? null : new Date(result.tls.notAfter),
+        consecutiveFailures: result.consecutiveFailures ?? (up ? 0 : 1),
+        staleAfterSeconds: staleAfterSeconds(result.intervalSeconds, timing.intervalMs),
     }
 }
 
@@ -132,7 +146,7 @@ export function resultIsStale(checkedAt: Date, staleAfter: number, now: Date): b
 
 function downDetail(result: NormalizedResult): string | null {
     if (result.httpStatus !== null) return `HTTP ${result.httpStatus}`
-    return result.tlsError
+    return result.failure ?? result.tlsError
 }
 
 /**

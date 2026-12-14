@@ -277,7 +277,7 @@ allow_private = true
 - `[vpn]` switches each adapter. `tailscale_ping` runs `tailscale ping` against online peers on its own cadence (`tailscale_ping_interval_secs`, 60 to 3600 seconds) and is off by default. WireGuard keys, pre-shared keys, endpoints, Tailscale login names, addresses and authentication URLs are never read into the report; a peer is identified by a hash.
 - `authEvents` reads the journal with a cursor, or `auth.log` and `secure` by inode and offset when the journal is not readable, and persists the position in the state directory, so a restart or a log rotation neither loses nor repeats events. It reports counts per kind, service and five minute bucket. User names and source addresses are sent only with `audit.include_sources = true`. A journal the account may not read is reported as `denied`, never as "no events". On a systemd host add the account to `systemd-journal` or `adm`.
 - `[[uptime.check]]` entries are probed by at most four worker threads. `interval_s` is clamped to 10 seconds to 24 hours, `timeout_s` to 1 to 30 seconds, `failure_threshold` (default 2) to 1 to 10, and at most 32 checks run. A check turns `down` only after the threshold, so one lost probe does not flap it. Redirects are limited to three, and a redirect never leads to a private, loopback or link-local network unless the check's own target is private and `allow_private = true`. HTTPS checks validate the certificate chain against the public web roots and report `notAfter` and the days remaining even when validation fails. Credentials in a target are refused, and the query string is never reported. A check that cannot run is listed under `rejected` with the reason.
-- `inventory` is versioned (`inventoryVersion`), delivered at start and whenever it changes, and states `complete` and the list of `uncollected` fields. A partial inventory never means that something was removed. Disks are identified by a hash of the serial or WWN, never by a device node.
+- `inventory` is versioned (`inventoryVersion`), delivered at start and whenever it changes, and states `complete` and the list of `uncollected` fields. A partial inventory never means that something was removed. Disks are identified by a hash of the serial or WWN, never by a device node. Where the kernel gives no CPU brand string (ARM Linux, many virtual machines), the model comes from `lscpu`, then from the ARM core part numbers in `/proc/cpuinfo`, then from the firmware model and the device tree board name, and `cpu.model` is listed in `uncollected` only when all of them fail.
 
 ## Sensors
 
@@ -343,6 +343,22 @@ it can receive Start after a Stop.
 
 The operations use the host collector's existing runtime permissions. Lifecycle
 changes require confirmation in the workspace.
+
+## Deep workload sections and benchmark
+
+Besides the metrics, the agent sends five read-only workload sections on the medium and slow tiers: `workloadDeep` (container exits, waiting reasons, claim usage), `serviceMap` (configured Docker network and Kubernetes Service topology), `cleanupInventory` (what could be removed and how much it frees), `workloadInventory` (which image every workload runs) and `imageFreshness`. They read Docker and Kubernetes through the `docker` and `kubectl` tools with a timeout and an output cap, and a source the agent may not read is reported as `denied` instead of an empty list. The field reference is `docs/spec/sections/workloads.md`.
+
+`imageFreshness` is off by default because it asks image registries whether the tag of a running image moved. Turn it on in `config.toml`:
+
+```toml
+[registry_check]
+enabled = true
+interval_secs = 21600
+```
+
+The check is anonymous, HTTPS only, cached and limited to a few lookups per collection. A registry that asks for credentials leaves the image `unknown`.
+
+`nodestats benchmark run --json` runs a fixed processor, memory and disk benchmark once and prints the result. It is bounded in time, threads, memory and disk space, removes its scratch directory under `<state dir>/benchmark/` when it ends (a killed run is cleaned by the next one), and a repeated `--run-id` returns the stored result without measuring again. `nodestats benchmark compare BASE CANDIDATE` compares two stored results of the same test version. The `benchmark` section delivers the last result. Running a benchmark over the control channel needs the `benchmark` capability, and removing objects through the cleanup engine needs `cleanup` and `dockerControl`. Neither is wired to a control command yet.
 
 ## Task Manager
 

@@ -18,6 +18,7 @@ import {
     type NodeInfo,
     type Tree,
 } from './data'
+import NodeUpdate from './NodeUpdate'
 import type { Editor } from './Sidebar'
 
 export type EditorDoneResult = { nodeId?: string; deletedFolder?: { id: string; movedNodes: number } }
@@ -327,6 +328,7 @@ export default function EditorDialog({
                                       : 'Save changes'}
                         </button>
                     </form>
+                    {!refresh && node && <NodeUpdate node={node} />}
                     {refresh && node?.refreshIntervalMs != null && (
                         <div className='sheet-danger'>
                             <button

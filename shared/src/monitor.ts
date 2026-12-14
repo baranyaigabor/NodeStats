@@ -2,7 +2,8 @@ import { z } from 'zod'
 import { MonitorTaskPlatformSchema, MonitorTaskReportSchema } from './monitor-tasks.js'
 import { WorkloadReportSchema } from './monitor-workload-actions.js'
 import { NodeCapabilityStatusSchema } from './monitor-capabilities.js'
-import { SectionMetaMapSchema, sampleSectionFields } from './monitor-sections.js'
+import { SectionMetaMapSchema } from './monitor-sections.js'
+import { sampleSectionFields } from './sample-sections.js'
 
 const name = z.string().trim().min(1).max(160)
 export const MonitorIdentitySchema = z.object({

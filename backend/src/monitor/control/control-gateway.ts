@@ -1,7 +1,7 @@
 import type { IncomingMessage, Server } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { HttpAdapterHost } from '@nestjs/core'
-import { Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common'
+import { Injectable, Logger, Optional, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common'
 import { WebSocketServer, type WebSocket } from 'ws'
 import {
     CONTROL_MAX_MESSAGE_BYTES,
@@ -15,6 +15,7 @@ import { AgentSession } from './agent-session.js'
 import { AttemptLimiter } from './attempt-limiter.js'
 import { CommandDispatcher } from './command-dispatcher.js'
 import { ConnectionRegistry } from './connection-registry.js'
+import { LogStreamHub } from './log-stream-hub.js'
 import {
     ATTEMPT_WINDOW_MS,
     CONNECTION_RETRY_AFTER_SECONDS,
@@ -80,6 +81,7 @@ export class ControlGateway implements OnApplicationBootstrap, OnModuleDestroy {
         private readonly registry: ConnectionRegistry,
         private readonly reports: AgentReports,
         private readonly dispatcher: CommandDispatcher,
+        @Optional() private readonly logStreams?: LogStreamHub,
     ) {}
 
     onApplicationBootstrap(): void {
@@ -147,7 +149,10 @@ export class ControlGateway implements OnApplicationBootstrap, OnModuleDestroy {
 
     private open(socket: WebSocket, identity: NodeIdentity): void {
         const connection = new AgentConnection(socket, identity)
-        const session = new AgentSession(connection, this.reports, { onReady: (ready) => this.ready(ready) })
+        const session = new AgentSession(connection, this.reports, {
+            onReady: (ready) => this.ready(ready),
+            logs: this.logStreams,
+        })
         const helloTimer = setTimeout(() => {
             if (!session.isReady) connection.close(ControlCloseCode.helloTimeout, 'hello was not received in time')
         }, HELLO_TIMEOUT_MS).unref()
@@ -173,6 +178,7 @@ export class ControlGateway implements OnApplicationBootstrap, OnModuleDestroy {
 
     private async closed(connection: AgentConnection): Promise<void> {
         try {
+            this.logStreams?.closed(connection)
             if (!this.registry.detach(connection)) return
             if (connection.presenceStamp)
                 await this.nodes.clearPresence(connection.identity.nodeId, connection.presenceStamp)
