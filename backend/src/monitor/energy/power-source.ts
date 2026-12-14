@@ -1,4 +1,5 @@
 import type { EnergySource } from '@fullstack-starter/shared'
+import { z } from 'zod'
 import type { SourceKind } from './energy-integrator.js'
 
 /** The reading of a node's latest sample that source selection looks at. */
@@ -100,4 +101,47 @@ export function describeSource(metric: PowerMetric, selection: EnergySource['sel
         completeness: isHostTotal(metric) ? 'host' : 'partial',
         selection,
     }
+}
+
+const StoredMetricSchema = z.object({
+    key: z.string(),
+    label: z.string().nullable().optional(),
+    unit: z.string(),
+    group: z.string(),
+    scope: z.string().nullable().optional(),
+    value: z.number().nullable(),
+})
+
+/**
+ * Reads the power group of a node's stored latest metrics. Entries that do not look like metrics are dropped.
+ * @param stored The `metrics` JSON of the node row.
+ */
+export function parsePowerMetrics(stored: unknown): PowerMetric[] {
+    if (!Array.isArray(stored)) return []
+    return stored.flatMap((entry: unknown) => {
+        const parsed = StoredMetricSchema.safeParse(entry)
+        if (!parsed.success || parsed.data.group !== POWER_GROUP) return []
+        const { label, scope, ...rest } = parsed.data
+        return [{ ...rest, label: label ?? null, scope: scope ?? null }]
+    })
+}
+
+/** The metric a node's energy is accounted from and who chose it. */
+export interface ResolvedSource {
+    metric: PowerMetric
+    selection: EnergySource['selection']
+}
+
+/**
+ * Applies the source rule: the owner's override wins and is never replaced silently, otherwise the automatic choice.
+ * @param metrics Power group readings of the latest sample.
+ * @param overrideKey Metric key the owner designated, or `null`.
+ */
+export function resolveSource(metrics: readonly PowerMetric[], overrideKey: string | null): ResolvedSource | null {
+    if (overrideKey !== null) {
+        const metric = findSelectableSource(metrics, overrideKey)
+        return metric ? { metric, selection: 'manual' } : null
+    }
+    const metric = chooseAutomaticSource(metrics)
+    return metric ? { metric, selection: 'automatic' } : null
 }

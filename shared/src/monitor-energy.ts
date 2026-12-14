@@ -11,7 +11,7 @@ export const ENERGY_MAX_PRICE_PER_KWH = 1_000_000
 export const ENERGY_MIN_PRICE_PER_KWH = 0.000001
 
 /** Most periods one energy response contains. */
-export const ENERGY_MAX_PERIODS = 400
+export const ENERGY_MAX_PERIODS = 410
 
 /** Longest window in days that is accepted with day granularity. */
 export const ENERGY_MAX_DAY_RANGE_DAYS = 400
@@ -116,6 +116,9 @@ export const EnergySourceSchema = z.object({
 /** Request body that overrides the source, or clears the override with `null`. */
 export const EnergySourceInputSchema = z.object({ key: MonitorMetricSchema.shape.key.nullable() })
 
+/** The source in effect after an override change, or `null` when the node reports no usable power reading. */
+export const EnergySourceResponseSchema = z.object({ source: EnergySourceSchema.nullable() })
+
 /** Energy, coverage and cost of a window. Cost covers the priced part of the energy only. */
 export const EnergyTotalsSchema = z.object({
     energyWh: z.number().nonnegative(),
@@ -155,6 +158,7 @@ export type EnergyTariff = z.infer<typeof EnergyTariffSchema>
 export type EnergyGranularity = z.infer<typeof EnergyGranularitySchema>
 export type EnergyQuery = z.infer<typeof EnergyQuerySchema>
 export type EnergySource = z.infer<typeof EnergySourceSchema>
+export type EnergySourceResponse = z.infer<typeof EnergySourceResponseSchema>
 export type EnergyTotals = z.infer<typeof EnergyTotalsSchema>
 export type EnergyPeriod = z.infer<typeof EnergyPeriodSchema>
 export type NodeEnergy = z.infer<typeof NodeEnergySchema>
