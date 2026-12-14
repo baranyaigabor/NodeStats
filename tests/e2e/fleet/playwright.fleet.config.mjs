@@ -9,6 +9,7 @@ const evidence = process.env.E2E_FLEET_EVIDENCE ?? join(homedir(), '.cache', 'no
 export default defineConfig({
     testDir: '.',
     testMatch: '**/*.fleet.mjs',
+    globalSetup: './support/ensure-bed.mjs',
     fullyParallel: false,
     workers: 1,
     retries: 0,

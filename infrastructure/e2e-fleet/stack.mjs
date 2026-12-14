@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, rmSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { DOCKER, PORTS, PUBLIC_ORIGINS, REPOSITORY_ROOT, STATE_DIRECTORY, localOrigin, statePath } from './config.mjs'
 import { mustRun, run, startService, stopService, waitFor } from './process-tools.mjs'
@@ -129,8 +129,11 @@ export function backendEnvironment() {
 }
 
 function buildBackend() {
-    mustRun('pnpm', ['build:shared'], { cwd: REPOSITORY_ROOT })
-    mustRun('pnpm', ['--filter', '@fullstack-starter/backend', 'build'], { cwd: REPOSITORY_ROOT })
+    const built = existsSync(join(REPOSITORY_ROOT, 'backend', 'dist', 'main.js'))
+    if (!(process.env.E2E_FLEET_SKIP_BUILD && built)) {
+        mustRun('pnpm', ['build:shared'], { cwd: REPOSITORY_ROOT })
+        mustRun('pnpm', ['--filter', '@fullstack-starter/backend', 'build'], { cwd: REPOSITORY_ROOT })
+    }
     mustRun('node', ['dist/database/migrate.js'], {
         cwd: join(REPOSITORY_ROOT, 'backend'),
         env: { ...process.env, ...backendEnvironment() },
@@ -150,6 +153,16 @@ function buildFrontend() {
     })
 }
 
+function standaloneDirectory() {
+    return join(REPOSITORY_ROOT, 'frontend', '.next', 'standalone', 'frontend')
+}
+
+function prepareStandaloneFrontend() {
+    const target = standaloneDirectory()
+    cpSync(join(REPOSITORY_ROOT, 'frontend', '.next', 'static'), join(target, '.next', 'static'), { recursive: true })
+    cpSync(join(REPOSITORY_ROOT, 'frontend', 'public'), join(target, 'public'), { recursive: true })
+}
+
 async function reachable(url) {
     const response = await fetch(url)
     return response.ok
@@ -157,6 +170,8 @@ async function reachable(url) {
 
 /**
  * Brings the whole stack up: Postgres, Redis, backend, frontend, the reverse proxy and the helper servers.
+ * Services that already run are left alone, so the call also repairs a stack of which a service died. With
+ * `E2E_FLEET_SKIP_BUILD` set, existing builds are reused.
  *
  * @returns {Promise<void>} Resolves when the dashboard answers through the proxy.
  */
@@ -176,9 +191,12 @@ export async function stackUp() {
         timeoutMs: HEALTH_TIMEOUT_MS,
         label: 'the backend health check',
     })
-    startService('frontend', 'pnpm', ['exec', 'next', 'start', '-p', String(PORTS.frontend), '-H', '127.0.0.1'], {
-        cwd: join(REPOSITORY_ROOT, 'frontend'),
+    prepareStandaloneFrontend()
+    startService('frontend', 'node', ['server.js'], {
+        cwd: standaloneDirectory(),
         env: {
+            PORT: String(PORTS.frontend),
+            HOSTNAME: '127.0.0.1',
             BACKEND_INTERNAL_URL: `http://127.0.0.1:${PORTS.backend}`,
             APP_URL: localOrigin(),
             NODE_ENV: 'production',
