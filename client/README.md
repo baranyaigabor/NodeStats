@@ -348,6 +348,12 @@ changes require confirmation in the workspace.
 
 Besides the metrics, the agent sends five read-only workload sections on the medium and slow tiers: `workloadDeep` (container exits, waiting reasons, claim usage), `serviceMap` (configured Docker network and Kubernetes Service topology), `cleanupInventory` (what could be removed and how much it frees), `workloadInventory` (which image every workload runs) and `imageFreshness`. They read Docker and Kubernetes through the `docker` and `kubectl` tools with a timeout and an output cap, and a source the agent may not read is reported as `denied` instead of an empty list. The field reference is `docs/spec/sections/workloads.md`.
 
+`serviceMap` also draws `observed` edges when the read capability `trafficSummary` is granted (`allow_traffic_summary = true` or `NODESTATS_ALLOW_TRAFFIC_SUMMARY=true`). It is off by default and nothing is read while it is off. On Linux the agent reads the established TCP connections in the network namespace of every running workload through `/proc/<pid>/net/tcp`, without extra privileges, and maps the addresses to the workloads of the same snapshot per network. An edge counts connections (never requests or bytes, because no attributable per-connection counter exists), the sample is a point in time, and what cannot be attributed is counted in `traffic` instead of being guessed. On macOS (`netstat`) and Windows (the native TCP table) the containers live in a virtual machine, so attribution is `unsupported` and only the connections of the machine are counted. The details are in `docs/spec/sections/workloads.md`.
+
+```toml
+allow_traffic_summary = true
+```
+
 `imageFreshness` is off by default because it asks image registries whether the tag of a running image moved. Turn it on in `config.toml`:
 
 ```toml
