@@ -63,9 +63,10 @@ test('a WireGuard adapter, a denied journal and a partial inventory use the shar
     assert.deepEqual(shared.authEventsSectionSchema.parse(denied), denied)
     const partial = { inventoryVersion: 1, complete: false, uncollected: ['cpu.model', 'disks'], containerEngines: [] }
     assert.deepEqual(shared.inventorySectionSchema.parse(partial), partial)
-    for (const status of shared.NETWORK_SOURCE_STATUSES) {
-        assert.equal(shared.networkSourceStatusSchema.parse(status), status)
+    for (const status of shared.SECTION_STATUSES) {
+        assert.equal(shared.inventorySectionSchema.parse({ status }).status, status)
     }
+    assert.equal(shared.inventorySectionSchema.parse({ status: 'maybe' }).status, 'unknown')
 })
 
 test('values outside the documented contract are rejected', () => {
@@ -90,7 +91,6 @@ test('values outside the documented contract are rejected', () => {
         [shared.uptimeChecksSectionSchema, { checks: [{ name: 'a', httpStatus: 42 }] }],
         [shared.inventorySectionSchema, { disks: [{ id: '/dev/sda' }] }],
         [shared.inventorySectionSchema, { cpu: { logicalCount: 0 } }],
-        [shared.inventorySectionSchema, { status: 'maybe' }],
     ]
     for (const [schema, payload] of bad) {
         assert.equal(schema.safeParse(payload).success, false, JSON.stringify(payload))

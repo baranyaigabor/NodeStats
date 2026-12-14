@@ -3,7 +3,14 @@ import type { AlertNoDataBehavior, AlertState } from '@fullstack-starter/shared'
 /** Kind of a single evaluation of one rule on one node. `hold` keeps a firing incident inside its hysteresis band. */
 export type ObservationKind = 'breached' | 'healthy' | 'hold' | 'unknown'
 
-export type AlertObservation = { kind: ObservationKind; at: number; value?: number | null; detail?: string }
+/** Result of one evaluation. `data` carries structured facts that travel with the event to webhook receivers. */
+export type AlertObservation = {
+    kind: ObservationKind
+    at: number
+    value?: number | null
+    detail?: string
+    data?: Record<string, unknown>
+}
 
 export type AlertRuleParams = {
     forDurationMs: number

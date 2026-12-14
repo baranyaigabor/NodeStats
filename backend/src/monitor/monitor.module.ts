@@ -6,6 +6,13 @@ import { AlertMutesService } from './alerts/alert-mutes.service.js'
 import { AlertOverviewService } from './alerts/alert-overview.service.js'
 import { AlertSettingsService } from './alerts/alert-settings.service.js'
 import { AlertsController } from './alerts/alerts.controller.js'
+import { AnomalyController } from './anomaly/anomaly.controller.js'
+import { AnomalyRulesService } from './anomaly/anomaly-rules.service.js'
+import { AnomalyService } from './anomaly/anomaly.service.js'
+import { MemoryAnalysis } from './anomaly/memory-analysis.js'
+import { MemoryGrowthDetector } from './anomaly/memory-growth-detector.js'
+import { MemoryHistory } from './anomaly/memory-history.js'
+import { MemorySeriesStore } from './anomaly/memory-series.store.js'
 import { NotificationChannelsController } from './notification-channels.controller.js'
 import { NotificationChannelsService } from './notification-channels.service.js'
 import { PrometheusAlertsController } from './prometheus-alerts.controller.js'
@@ -14,15 +21,17 @@ import { PrometheusController } from './prometheus.controller.js'
 import { MetricsExportController } from './metrics-export.controller.js'
 import { Module } from '@nestjs/common'
 import { CacheModule } from '../cache/cache.module.js'
-import { WorkloadLogCache } from './workload-log-cache.js'
+import { ControlModule } from './control/control.module.js'
+import { SectionsModule } from './sections/sections.module.js'
 import { DatabaseModule } from '../database/database.module.js'
 import { RateLimitModule } from '../rate-limit/rate-limit.module.js'
+import { EnergyModule } from './energy/energy.module.js'
 import { MonitorController } from './monitor.controller.js'
 import { MonitorService } from './monitor.service.js'
 import { RetentionService } from './retention.service.js'
 
 @Module({
-    imports: [DatabaseModule, RateLimitModule, CacheModule, MailModule],
+    imports: [DatabaseModule, RateLimitModule, CacheModule, MailModule, ControlModule, SectionsModule, EnergyModule],
     controllers: [
         MonitorController,
         MetricsExportController,
@@ -30,11 +39,11 @@ import { RetentionService } from './retention.service.js'
         PrometheusAlertsController,
         NotificationChannelsController,
         AlertsController,
+        AnomalyController,
     ],
     providers: [
         MonitorService,
         RetentionService,
-        WorkloadLogCache,
         PrometheusAlertsService,
         NotificationChannelsService,
         AlertEngine,
@@ -43,6 +52,12 @@ import { RetentionService } from './retention.service.js'
         AlertMutesService,
         AlertOverviewService,
         AlertSettingsService,
+        MemorySeriesStore,
+        MemoryHistory,
+        MemoryAnalysis,
+        AnomalyRulesService,
+        AnomalyService,
+        MemoryGrowthDetector,
     ],
 })
 export class MonitorModule {}

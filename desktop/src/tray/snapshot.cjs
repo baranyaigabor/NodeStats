@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- Electron main process module. */
-const { hudDimensions } = require('../workspace-panel.cjs')
+const { hudDimensions, normalizeActiveAlerts, normalizePins } = require('../workspace-panel.cjs')
 
 const utilization = ['cpu', 'gpu', 'memory']
 const extraUnits = { network: 'B/s', power: 'W', temperature: '°C', storage: '%', system: 's' }
@@ -12,6 +12,7 @@ const maxAlertThreshold = 100
 const nodeIdPattern = /^[a-z0-9_-]{1,128}$/i
 const maxNameLength = 160
 const maxAccountLength = 128
+const maxTimestampLength = 40
 const minRefreshIntervalMs = 10
 const maxRefreshIntervalMs = 60_000
 const nodeStatuses = ['Live', 'Offline', 'Paired']
@@ -25,6 +26,18 @@ const localNodeId = 'this-machine'
  */
 function percentOrNull(value) {
     return Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : null
+}
+
+/**
+ * Keeps a timestamp only when it parses as a date.
+ *
+ * @param {unknown} value Raw timestamp supplied by the renderer.
+ * @returns {string | null} The timestamp, or `null` when it is missing or malformed.
+ */
+function timestampOrNull(value) {
+    return typeof value === 'string' && value.length <= maxTimestampLength && Number.isFinite(Date.parse(value))
+        ? value
+        : null
 }
 
 /**
@@ -46,6 +59,7 @@ function normalizeNode(node) {
             favorite: node.favorite === true,
             refreshIntervalMs: validInterval ? node.refreshIntervalMs : null,
             sampleAt: typeof node.sampleAt === 'string' ? node.sampleAt : null,
+            lastSeen: timestampOrNull(node.lastSeen),
             status: nodeStatuses.includes(node.status) ? node.status : 'Offline',
             values: Object.fromEntries(utilization.map((key) => [key, percentOrNull(node.values?.[key])])),
             readings: Object.fromEntries(
@@ -87,6 +101,9 @@ function normalizeSnapshot(raw) {
         phase: ['loading', 'error'].includes(raw?.phase) ? raw.phase : 'ready',
         metrics: Array.isArray(raw?.metrics) ? [...new Set(raw.metrics.filter((group) => groups.includes(group)))] : [],
         nodes: raw?.signedIn === true ? nodes : nodes.filter(({ id }) => id === localNodeId),
+        pins: normalizePins(raw?.pins),
+        activeAlerts: raw?.signedIn === true ? normalizeActiveAlerts(raw?.activeAlerts) : [],
+        snooze: { available: raw?.snooze?.available === true },
     }
 }
 

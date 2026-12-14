@@ -13,10 +13,13 @@
 
 use crate::{
     capabilities::CapabilitiesSection,
-    engines,
+    engines, host,
     policy::PolicyHandle,
     process_sample::ProcessSampler,
-    scheduler::{Context, Handle, Provider, Reading, Registration, Scheduler, SectionReport, Tier},
+    scheduler::{
+        Availability, Context, Handle, Provider, Reading, Registration, Scheduler, SectionReport,
+        Status, Tier,
+    },
 };
 use ring::digest::{self, Digest};
 use serde_json::{Map, Value};
@@ -86,6 +89,14 @@ pub(crate) trait SectionProvider: Send + 'static {
     /// When the section goes into a sample. The default sends every collection once.
     fn delivery(&self) -> Delivery {
         Delivery::PerCollection
+    }
+
+    /// What the latest [`SectionProvider::collect`] found out about the source. Read right after
+    /// each collection. `Denied` and `Unsupported` make the section appear with the status
+    /// `denied` or `unsupported`, even when `collect` returned `None`, so the server can tell a
+    /// missing permission and a missing source from a value that is simply not there.
+    fn availability(&self) -> Availability {
+        Availability::Available
     }
 
     /// Collects the section. May block; only this provider's own slot waits for it.
@@ -214,12 +225,17 @@ impl<P: SectionProvider> Provider for Adapter<P> {
             }
         }
     }
+
+    fn availability(&self) -> Availability {
+        self.provider.availability()
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
 struct Confirmed {
     collected_at: Option<OffsetDateTime>,
     digest: Option<Digest>,
+    status: Status,
     at: Instant,
 }
 
@@ -238,11 +254,13 @@ impl Ledger {
         }
     }
 
-    /// Whether a collection made at `collected_at` with fingerprint `digest` has to be sent at `now`.
+    /// Whether a collection made at `collected_at` with fingerprint `digest` and `status` has to be
+    /// sent at `now`.
     pub(crate) fn due(
         &self,
         collected_at: Option<OffsetDateTime>,
         digest: Option<&Digest>,
+        status: Status,
         now: Instant,
     ) -> bool {
         let Some(confirmed) = &self.confirmed else {
@@ -254,7 +272,9 @@ impl Ledger {
             Delivery::OnChange { refresh, .. } => {
                 let changed = digest.map(AsRef::<[u8]>::as_ref)
                     != confirmed.digest.as_ref().map(AsRef::<[u8]>::as_ref);
-                changed || now.saturating_duration_since(confirmed.at) >= refresh
+                changed
+                    || status != confirmed.status
+                    || now.saturating_duration_since(confirmed.at) >= refresh
             }
         }
     }
@@ -264,6 +284,7 @@ impl Ledger {
         self.confirmed = Some(Confirmed {
             collected_at: stamp.collected_at,
             digest: stamp.digest,
+            status: stamp.status,
             at: now,
         });
     }
@@ -275,6 +296,7 @@ pub(crate) struct Stamp {
     index: usize,
     collected_at: Option<OffsetDateTime>,
     digest: Option<Digest>,
+    status: Status,
 }
 
 /// The sections that are due for one sample.
@@ -305,13 +327,16 @@ impl Entry {
         now: Instant,
     ) -> Option<(Value, Stamp)> {
         let collected_at = reading.report.collected_at;
+        let status = reading.report.status;
+        let blocked = matches!(status, Status::Denied | Status::Unsupported);
         let (object, digest) = match reading.value.as_deref() {
             Some(Some(prepared)) => (prepared.object.clone(), Some(prepared.digest)),
+            Some(None) if blocked => (Map::new(), None),
             Some(None) => return None,
             None if self.ledger.delivery == Delivery::Always => (Map::new(), None),
             None => return None,
         };
-        if !self.ledger.due(collected_at, digest.as_ref(), now) {
+        if !self.ledger.due(collected_at, digest.as_ref(), status, now) {
             return None;
         }
         Some((
@@ -320,6 +345,7 @@ impl Entry {
                 index,
                 collected_at,
                 digest,
+                status,
             },
         ))
     }
@@ -445,27 +471,13 @@ pub(crate) fn standard(
     if process_sample {
         log_registration(sections.register(scheduler, ProcessSampler::new(Arc::clone(policy))));
     }
-    log_registration(sections.register(
-        scheduler,
-        crate::listeners::Listeners::new(Arc::clone(policy)),
-    ));
-    log_registration(
-        sections.register(scheduler, crate::mesh_vpn::MeshVpn::new(Arc::clone(policy))),
-    );
-    #[cfg(target_os = "linux")]
-    log_registration(sections.register(
-        scheduler,
-        crate::auth_events::AuthEvents::new(Arc::clone(policy)),
-    ));
-    log_registration(sections.register(
-        scheduler,
-        crate::uptime_checks::UptimeChecks::new(Arc::clone(policy)),
-    ));
-    log_registration(sections.register(scheduler, crate::system_inventory::SystemInventory::new()));
+    host::register(&mut sections, scheduler, policy);
+    crate::network_sections::register(&mut sections, scheduler, policy);
     sections
 }
 
-fn log_registration(result: Result<(), RegisterError>) {
+/// Reports a provider that the registry refused, so one bad provider never stops the others.
+pub(crate) fn log_registration(result: Result<(), RegisterError>) {
     if let Err(error) = result {
         eprintln!("cannot register a section: {error}");
     }

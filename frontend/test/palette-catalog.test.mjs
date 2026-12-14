@@ -223,8 +223,21 @@ test('application pages follow the session: no profile when signed out, no downl
         buildAppViewEntries({ signedIn: true, desktop: false, workspaceHref: '/user/u1', navigate, ...overrides }).map(
             ({ id }) => id,
         )
-    assert.deepEqual(ids({}), ['view:workspace', 'view:prometheus', 'view:downloads', 'view:settings', 'view:profile'])
-    assert.deepEqual(ids({ desktop: true }), ['view:workspace', 'view:prometheus', 'view:settings', 'view:profile'])
+    assert.deepEqual(ids({}), [
+        'view:workspace',
+        'view:prometheus',
+        'view:compare',
+        'view:downloads',
+        'view:settings',
+        'view:profile',
+    ])
+    assert.deepEqual(ids({ desktop: true }), [
+        'view:workspace',
+        'view:prometheus',
+        'view:compare',
+        'view:settings',
+        'view:profile',
+    ])
     assert.deepEqual(ids({ signedIn: false, desktop: true }), ['view:workspace', 'view:prometheus', 'view:settings'])
     assert.deepEqual(ids({ signedIn: false }), ['view:downloads', 'view:settings'])
 })
@@ -238,5 +251,5 @@ test('application page entries navigate to their routes', () => {
         navigate: (href) => visited.push(href),
     })
     for (const entry of entries) entry.run()
-    assert.deepEqual(visited, ['/user/u1', '/prometheus', '/downloads', '/desktop', '/profile'])
+    assert.deepEqual(visited, ['/user/u1', '/prometheus', '/compare', '/downloads', '/desktop', '/profile'])
 })

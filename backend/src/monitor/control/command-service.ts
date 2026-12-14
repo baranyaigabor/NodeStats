@@ -1,0 +1,245 @@
+import { randomUUID } from 'node:crypto'
+import { Injectable, Optional } from '@nestjs/common'
+import type { PoolClient } from 'pg'
+import type {
+    ControlCommandRequest,
+    ControlCommandStatus,
+    ControlCommandSubmit,
+    MonitorSample,
+    MonitorTaskTarget,
+    NodeCapabilityStatus,
+    NodeControlStatus,
+    WorkloadActionInput,
+    WorkloadActions,
+} from '@fullstack-starter/shared'
+import { WorkloadLogCache } from '../workload-log-cache.js'
+import { CommandDispatcher } from './command-dispatcher.js'
+import { admitCommand } from './command-gate.js'
+import { settleAt } from './command-lifecycle.js'
+import { CommandStore } from './command-store.js'
+import { COMMAND_FAMILY_KINDS, commandFamily, type CommandRecord } from './command-types.js'
+import { MAX_ACTIVE_COMMANDS_PER_NODE, SWEEP_BATCH, commandTtlMs } from './control.constants.js'
+import { inProgressRefusal, missingRefusal, queueFullRefusal, reservedKindRefusal } from './capability-errors.js'
+import { HttpExchange, type ExchangeOutput } from './http-exchange.js'
+import { legacyTaskJob, legacyWorkloadJob, logExcerptVisible } from './legacy-projection.js'
+import { buildNodeControlState, nodeCapabilityStatus, type NodeControlRow } from './node-control-state.js'
+import { NodeControlStore } from './node-control-store.js'
+
+const IN_PROGRESS_MESSAGES = {
+    process: 'A force quit is already in progress',
+    workload: 'Another workload action is in progress on this host',
+} as const
+
+/** The slice of a node row the ingest hands over together with a sample. */
+export type SampleNode = Pick<
+    NodeControlRow,
+    | 'id'
+    | 'task_state'
+    | 'refresh_interval_ms'
+    | 'last_seen'
+    | 'capabilities'
+    | 'capabilities_seen_at'
+    | 'control_seen_at'
+>
+
+/** Everything the ingest hands over for one accepted sample. */
+export type SampleHandoff = {
+    node: SampleNode
+    sample: MonitorSample
+    taskReport: MonitorSample['tasks']
+    workloadReport: MonitorSample['workloadControl']
+    now: Date
+}
+
+function supportedRequest(input: ControlCommandSubmit): ControlCommandRequest {
+    switch (input.kind) {
+        case 'processForceQuit':
+            return { kind: input.kind, args: input.args }
+        case 'workloadAction':
+            return { kind: input.kind, args: input.args }
+        case 'workloadLogs':
+            return { kind: input.kind, args: input.args }
+        case 'runBenchmark':
+        case 'selfUpdate':
+        case 'cleanup':
+            throw reservedKindRefusal(input.kind)
+        default: {
+            const unreachable: never = input
+            return unreachable
+        }
+    }
+}
+
+function toStatus(record: CommandRecord, now: Date): ControlCommandStatus {
+    const command = settleAt(record, now)
+    return {
+        id: command.id,
+        nodeId: command.nodeId,
+        kind: command.kind,
+        state: command.state,
+        createdAt: command.createdAt.toISOString(),
+        expiresAt: command.expiresAt.toISOString(),
+        ...(command.finishedAt ? { finishedAt: command.finishedAt.toISOString() } : {}),
+        ...(command.failureCode ? { failureCode: command.failureCode } : {}),
+    }
+}
+
+/** Account facing command operations: submit, status, the capability view and the legacy job projections. */
+@Injectable()
+export class CommandService {
+    constructor(
+        private readonly store: CommandStore,
+        private readonly nodes: NodeControlStore,
+        private readonly dispatcher: CommandDispatcher,
+        private readonly exchange: HttpExchange,
+        @Optional() private readonly workloadLogs?: WorkloadLogCache,
+    ) {}
+
+    /**
+     * Queues one command for a node of the account. Idempotent per `requestId`: a repeated request returns the
+     * stored command, whatever state it reached, instead of queueing a second one.
+     */
+    async submit(userId: string, nodeId: string, input: ControlCommandSubmit): Promise<ControlCommandStatus> {
+        const request = supportedRequest(input)
+        const { record, created } = await this.store.transaction((client) =>
+            this.enqueue(client, userId, nodeId, request, input.requestId),
+        )
+        if (created) this.dispatcher.kick(nodeId)
+        return toStatus(record, new Date())
+    }
+
+    private async enqueue(
+        client: PoolClient,
+        userId: string,
+        nodeId: string,
+        request: ControlCommandRequest,
+        requestId?: string,
+    ): Promise<{ record: CommandRecord; created: boolean }> {
+        const node = await this.nodes.loadForUser(client, userId, nodeId, true)
+        const now = new Date()
+        const prior = node && requestId ? await this.store.findByRequestKey(client, nodeId, requestId) : undefined
+        if (prior) return { record: prior, created: false }
+        await this.store.sweepDue(client, now, SWEEP_BATCH, nodeId)
+        const label = admitCommand(node, request, now.getTime())
+        await this.assertRoom(client, nodeId, request)
+        return this.store.insert(client, {
+            id: randomUUID(),
+            userId,
+            nodeId,
+            label,
+            requestKey: requestId ?? null,
+            requestedBy: userId,
+            createdAt: now,
+            expiresAt: new Date(now.getTime() + commandTtlMs(node?.refresh_interval_ms)),
+            request,
+        })
+    }
+
+    private async assertRoom(client: PoolClient, nodeId: string, request: ControlCommandRequest): Promise<void> {
+        const family = commandFamily(request.kind)
+        if (await this.store.hasActive(client, nodeId, COMMAND_FAMILY_KINDS[family])) {
+            throw inProgressRefusal(IN_PROGRESS_MESSAGES[family])
+        }
+        if ((await this.store.activeCount(client, nodeId)) >= MAX_ACTIVE_COMMANDS_PER_NODE) throw queueFullRefusal()
+    }
+
+    /** Queues a force quit through the Task Manager endpoint. */
+    forceQuit(userId: string, nodeId: string, target: MonitorTaskTarget): Promise<ControlCommandStatus> {
+        return this.submit(userId, nodeId, { kind: 'processForceQuit', args: target })
+    }
+
+    /** Queues a workload action or log read through the workload endpoint. */
+    requestWorkload(userId: string, nodeId: string, input: WorkloadActionInput): Promise<ControlCommandStatus> {
+        const { target, operation } = input
+        return this.submit(
+            userId,
+            nodeId,
+            operation === 'logs'
+                ? { kind: 'workloadLogs', args: { target } }
+                : { kind: 'workloadAction', args: { target, operation } },
+        )
+    }
+
+    /** Public status of one command of the account's node. */
+    async status(userId: string, nodeId: string, commandId: string): Promise<ControlCommandStatus> {
+        const record = await this.store.findForUser(this.store.reader, userId, nodeId, commandId)
+        if (!record) throw missingRefusal('Command not found')
+        return toStatus(record, new Date())
+    }
+
+    /** Connection and capability view of one node of the account. */
+    async nodeStatus(userId: string, nodeId: string): Promise<NodeControlStatus> {
+        const row = await this.nodes.loadForUser(this.store.reader, userId, nodeId)
+        if (!row) throw missingRefusal('Node not found')
+        const now = Date.now()
+        const capabilities = nodeCapabilityStatus(buildNodeControlState(row, now), now)
+        return { connected: capabilities.connected, capabilities }
+    }
+
+    /** The capability view for the Task Manager and workload endpoints. Absent while nothing is known about the node. */
+    capabilityView(
+        row: Pick<
+            NodeControlRow,
+            | 'task_state'
+            | 'refresh_interval_ms'
+            | 'last_seen'
+            | 'capabilities'
+            | 'capabilities_seen_at'
+            | 'control_seen_at'
+        >,
+        now: number,
+    ): NodeCapabilityStatus | undefined {
+        const status = nodeCapabilityStatus(buildNodeControlState(row, now), now)
+        return status.state === 'unknown' ? undefined : status
+    }
+
+    /** The force quit job shown by the Task Manager endpoint. */
+    async taskJob(nodeId: string, now: number) {
+        const latest = await this.store.latestOfKinds(this.store.reader, nodeId, COMMAND_FAMILY_KINDS.process)
+        return legacyTaskJob(latest, now)
+    }
+
+    /** The workload job shown by the workload endpoint, with its log excerpt while that is still available. */
+    async workloadJob(nodeId: string, target: string, now: number): Promise<WorkloadActions['job']> {
+        const latest = await this.store.latestOfKinds(this.store.reader, nodeId, COMMAND_FAMILY_KINDS.workload)
+        const job = legacyWorkloadJob(latest, target, now)
+        if (!job || !latest) return null
+        const visible = logExcerptVisible(settleAt(latest, new Date(now)), now)
+        const logs = visible ? await this.workloadLogs?.get(job.id).catch(() => undefined) : undefined
+        return { ...job, logs }
+    }
+
+    /**
+     * Handles one accepted HTTP sample: takes the results the agent reports and hands queued commands back in
+     * the ingest response. Skips all command work for idle nodes. The capability report of the sample is stored
+     * by its section sink before, so the node row is read again when the sample carried one.
+     */
+    async handleSample(client: PoolClient, handoff: SampleHandoff): Promise<ExchangeOutput> {
+        const { node, sample, now } = handoff
+        const idle = !handoff.taskReport?.result && !handoff.workloadReport?.result
+        if (
+            idle &&
+            !(await this.store.hasActive(client, node.id, [
+                ...COMMAND_FAMILY_KINDS.process,
+                ...COMMAND_FAMILY_KINDS.workload,
+            ]))
+        ) {
+            return {}
+        }
+        const stored = sample.capabilities ? ((await this.nodes.load(client, node.id)) ?? node) : node
+        const state = buildNodeControlState(stored, now.getTime())
+        const output = await this.exchange.run(client, {
+            nodeId: node.id,
+            now,
+            taskReport: handoff.taskReport,
+            workloadReport: handoff.workloadReport,
+            metrics: sample.metrics,
+            capability: nodeCapabilityStatus(state, now.getTime()),
+            connected: state.connected,
+        })
+        if (output.logExcerpt) {
+            await this.workloadLogs?.put(output.logExcerpt.id, output.logExcerpt.logs).catch(() => undefined)
+        }
+        return output
+    }
+}

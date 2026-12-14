@@ -1,4 +1,5 @@
 import {
+    MEMORY_GROWTH_ALERT_RULE_FAMILY,
     alertDeliverySource,
     alertMuteRuleSchema,
     type AlertMute,
@@ -118,6 +119,7 @@ export const SNOOZE_RULE_LABELS: Readonly<Record<string, string>> = {
     upload: 'Network upload',
     download: 'Network download',
     restarts: 'Workload restarts',
+    [MEMORY_GROWTH_ALERT_RULE_FAMILY]: 'Sustained memory growth',
 }
 
 function snoozeLabel(scope: LocalAlertMuteScope, owner: SnoozeNode | undefined): string {

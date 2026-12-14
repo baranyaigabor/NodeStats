@@ -22,7 +22,7 @@ mod tests;
 use crate::{
     policy::{Capability, PolicyHandle},
     scheduler::{Context, Tier},
-    section_wire::SourceStatus,
+    section_wire::{SourceStatus, fit_entries},
     sections::{Delivery, SectionProvider},
 };
 use authlog::read_incremental;
@@ -352,29 +352,34 @@ impl AuthEvents {
             _ => {}
         }
         let inventory = self.sources.sessions.read();
-        let (buckets, dropped) = ledger.tally().newest(MAX_REPORTED_BUCKETS);
-        serde_json::to_value(Report {
-            version: SECTION_VERSION,
-            coverage: intake.coverage,
-            events_status: intake.status,
-            source_status: SourceStatuses {
-                journal: intake.journal,
-                authlog: intake.authlog,
-            },
-            last_ok_at: self
-                .last_ok
-                .filter(|_| intake.status == SourceStatus::Stale),
-            bucket_seconds: BUCKET_SECS,
-            window_seconds: WINDOW_SECS,
-            include_sources,
-            events: buckets
-                .into_iter()
-                .filter_map(|bucket| event_entry(bucket, include_sources))
-                .collect(),
-            events_dropped: dropped,
-            sessions: sessions_report(&inventory, include_sources),
+        let tally = ledger.tally();
+        let last_ok_at = self
+            .last_ok
+            .filter(|_| intake.status == SourceStatus::Stale);
+        fit_entries(MAX_REPORTED_BUCKETS, |limit| {
+            let (buckets, dropped) = tally.newest(limit);
+            serde_json::to_value(Report {
+                version: SECTION_VERSION,
+                coverage: intake.coverage,
+                events_status: intake.status,
+                source_status: SourceStatuses {
+                    journal: intake.journal,
+                    authlog: intake.authlog,
+                },
+                last_ok_at,
+                bucket_seconds: BUCKET_SECS,
+                window_seconds: WINDOW_SECS,
+                include_sources,
+                events: buckets
+                    .into_iter()
+                    .filter_map(|bucket| event_entry(bucket, include_sources))
+                    .collect(),
+                events_dropped: dropped,
+                sessions: sessions_report(&inventory, include_sources),
+            })
+            .ok()
         })
-        .ok()
+        .map(|(value, _)| value)
     }
 }
 

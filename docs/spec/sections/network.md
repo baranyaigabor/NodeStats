@@ -30,7 +30,7 @@ Five optional sample sections written by the agent (package WP13). They follow t
 
 ## Capabilities added to the capability report
 
-The `policy` object of the `capabilities` section gains three booleans: `networkInventory`, `vpnInventory` and `auditEvents`. They default to `false` in every host agent and are read capabilities, so read-only mode does not clear them. They are not part of `effective`. While a capability is `false` the agent does not read the data and does not emit the section, and a server must keep showing the last stored value as old, not as current. An older server ignores the three keys.
+The `policy` object of the `capabilities` section gains three booleans: `networkInventory`, `vpnInventory` and `auditEvents`. They default to `false` in every host agent and are read capabilities, so read-only mode does not clear them. They are not part of `effective`, and the server schema `AgentPolicySchema` drops them as unknown keys today; a server that wants to show them adds three optional flags there. While a capability is `false` the agent does not read the data and does not emit the section, and a server must keep showing the last stored value as old, not as current. An older server ignores the three keys.
 
 ## `listeners`
 

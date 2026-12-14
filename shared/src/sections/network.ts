@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { SECTION_META_SHAPE, SectionStatusSchema } from '../monitor-sections.js'
 
 const timestamp = z.iso.datetime({ offset: true })
 const count = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER)
@@ -20,18 +21,10 @@ export const NETWORK_SECTION_LIMITS = {
 } as const
 
 /** The state of one data source inside a section. A real zero is a number and never one of these. */
-export const NETWORK_SOURCE_STATUSES = ['ok', 'stale', 'unknown', 'denied', 'unsupported'] as const
-export const networkSourceStatusSchema = z.enum(NETWORK_SOURCE_STATUSES)
-export type NetworkSourceStatus = z.infer<typeof networkSourceStatusSchema>
+const statusSchema = SectionStatusSchema
 
-/** The metadata the agent registry stamps on every section. All of it is optional. */
-export const networkSectionMetaShape = {
-    tier: z.enum(['fast', 'medium', 'slow']).optional(),
-    status: networkSourceStatusSchema.optional(),
-    collectedAt: timestamp.optional(),
-    partial: z.boolean().optional(),
-    intervalMs: z.number().int().min(1).optional(),
-}
+/** Metadata the agent registry writes into every section. */
+const sectionMetadata = SECTION_META_SHAPE
 
 const shortText = z.string().max(64)
 const longText = z.string().max(160)
@@ -58,10 +51,10 @@ export const listenerSchema = z.object({
 })
 /** The `listeners` section: listening sockets and their owners, slow tier, opt-in `networkInventory`. */
 export const listenersSectionSchema = z.object({
-    ...networkSectionMetaShape,
+    ...sectionMetadata,
     version: z.number().int().min(1).optional(),
     platform: shortText.optional(),
-    availability: networkSourceStatusSchema.optional(),
+    availability: statusSchema.optional(),
     processRates: z.enum(['available', 'unavailable']).optional(),
     coverage: z.enum(['complete', 'partial']).optional(),
     partialReasons: z.array(z.enum(LISTENER_PARTIAL_REASONS)).max(LISTENER_PARTIAL_REASONS.length).optional(),
@@ -103,7 +96,7 @@ export const meshInterfaceSchema = z.object({
 })
 export const meshAdapterSchema = z.object({
     kind: z.enum(MESH_ADAPTER_KINDS),
-    status: networkSourceStatusSchema.optional(),
+    status: statusSchema.optional(),
     collectedAt: timestamp.optional(),
     backendState: z.enum(MESH_BACKEND_STATES).optional(),
     interfaces: z.array(meshInterfaceSchema).max(NETWORK_SECTION_LIMITS.meshInterfaces).optional(),
@@ -112,7 +105,7 @@ export const meshAdapterSchema = z.object({
 })
 /** The `meshVpn` section: WireGuard and Tailscale peers, medium tier, opt-in `vpnInventory`. */
 export const meshVpnSectionSchema = z.object({
-    ...networkSectionMetaShape,
+    ...sectionMetadata,
     version: z.number().int().min(1).optional(),
     adapters: z.array(meshAdapterSchema).max(NETWORK_SECTION_LIMITS.meshAdapters).optional(),
 })
@@ -148,21 +141,21 @@ export const authSessionSchema = z.object({
     remoteHost: z.string().max(128).optional(),
 })
 export const authSessionsSchema = z.object({
-    status: networkSourceStatusSchema.optional(),
+    status: statusSchema.optional(),
     source: z.enum(['loginctl', 'utmp']).optional(),
     total: count.optional(),
     items: z.array(authSessionSchema).max(NETWORK_SECTION_LIMITS.authSessions).optional(),
 })
 /** The `authEvents` section: login sessions and aggregated authentication events, Linux, opt-in `auditEvents`. */
 export const authEventsSectionSchema = z.object({
-    ...networkSectionMetaShape,
+    ...sectionMetadata,
     version: z.number().int().min(1).optional(),
     coverage: z.enum(AUTH_COVERAGES).optional(),
-    eventsStatus: networkSourceStatusSchema.optional(),
+    eventsStatus: statusSchema.optional(),
     sourceStatus: z
         .object({
-            journal: networkSourceStatusSchema.optional(),
-            authlog: networkSourceStatusSchema.optional(),
+            journal: statusSchema.optional(),
+            authlog: statusSchema.optional(),
         })
         .optional(),
     lastOkAt: timestamp.optional(),
@@ -207,7 +200,7 @@ export const uptimeRejectedSchema = z.object({
 })
 /** The `uptimeChecks` section: the state of the admin-configured probes, medium tier, present only with checks. */
 export const uptimeChecksSectionSchema = z.object({
-    ...networkSectionMetaShape,
+    ...sectionMetadata,
     version: z.number().int().min(1).optional(),
     checks: z.array(uptimeCheckSchema).max(NETWORK_SECTION_LIMITS.uptimeChecks).optional(),
     rejected: z.array(uptimeRejectedSchema).max(NETWORK_SECTION_LIMITS.uptimeChecks).optional(),
@@ -237,7 +230,7 @@ export const inventoryEngineSchema = z.object({
  * `complete: false` means some fields were not collected this time; it never means something was removed.
  */
 export const inventorySectionSchema = z.object({
-    ...networkSectionMetaShape,
+    ...sectionMetadata,
     inventoryVersion: z.number().int().min(1).optional(),
     complete: z.boolean().optional(),
     uncollected: z.array(shortText).max(NETWORK_SECTION_LIMITS.uncollected).optional(),

@@ -71,7 +71,14 @@ Environment variables use the `NODESTATS_` prefix and upper-case key names.
 
 ### Server exposure
 
-The backend stores the latest capabilities per node, returns them with the node tree, and rejects or ignores any command whose capability is absent from the last report or whose report is older than 3 × the heartbeat window (stale). The agent re-checks the policy, the target and the freshness again before executing.
+The backend validates the optional `capabilities` section of a sample (through its section sink, see "Adding a sample section") and the `capabilities` object of the control channel `hello` and `capabilities` messages, stores the latest report per node (an older `reportedAt` never replaces a newer one), and recomputes `effective` from `policy`, `engines` and `readOnly` instead of trusting the reported flags alone.
+
+- The node tree, `GET /nodes/:id/tasks`, `GET /nodes/:id/workload-actions` and `GET /nodes/:id/control` return an optional `capabilities` view: `state` (`current`, `stale`, `legacy`, `unknown`), `connected`, `readOnly`, `agentVersion`, `reportedAt`, `effective` and a `reasons` entry for every capability that is not effective.
+- `state: "stale"` means the last evidence is older than 3 × the hourly report interval (3 hours). `legacy` is an agent that never reported but still has a fresh Task Manager or workload snapshot; it keeps the behavior of the original endpoints. `unknown` is a node without any evidence.
+- `reasons` values: `unknown`, `stale`, `readOnly`, `capabilityMissing`, `engineUnavailable`, `engineDenied`, `engineUnknown`, `notSupported`. Refused commands carry the matching stable error `code` (for example `CAPABILITY_READ_ONLY`), see `docs/spec/control-protocol.md`.
+- A command is refused when its capability is not effective or the report is stale. A queued command is cancelled when a current report no longer allows it. `logRead` is not a write capability and stays available in read-only mode.
+
+The agent re-checks the policy, the target and the freshness again before executing.
 
 ## Sample tier metadata and process sample
 
@@ -80,7 +87,12 @@ Optional top-level sample fields written by the agent scheduler (WP1):
 ```json
 {
     "sections": {
-        "workloads": { "tier": "medium", "status": "ok", "collectedAt": "2026-01-01T00:00:00+00:00", "intervalMs": 10000 },
+        "workloads": {
+            "tier": "medium",
+            "status": "ok",
+            "collectedAt": "2026-01-01T00:00:00+00:00",
+            "intervalMs": 10000
+        },
         "smart": { "tier": "slow", "status": "stale", "collectedAt": "2026-01-01T00:00:00+00:00", "intervalMs": 300000 }
     },
     "processSample": {
@@ -101,7 +113,63 @@ Optional top-level sample fields written by the agent scheduler (WP1):
 
 ## Adding a sample section
 
-Filled in by the control-plane (backend) and agent packages. The rules every section follows: optional, `status` and `collectedAt` metadata, absent section means no change (never a deletion), partial sections set `partial: true`.
+A section is a named, optional, top-level JSON object of a sample. Payload fields and the metadata fields (`tier`, `status`, `collectedAt`, `partial`, `intervalMs`) sit side by side in the same flat object. `capabilities` and `processSample` are the first two sections. The agent side is described in `client/README.md` ("Adding a section provider"); this section is the server side.
+
+### Rules every section follows
+
+- The name is a camelCase ASCII identifier that matches `^[a-z][A-Za-z0-9]{0,31}$`, is unique and is not one of `at`, `metrics`, `sections`, `tasks`, `workloadControl`, `sample`, `metalFps`.
+- The section is a JSON object of at most 262 144 bytes serialized (`SECTION_MAX_BYTES`).
+- `status` is one of `ok`, `stale`, `unknown`, `denied`, `unsupported`. An unknown value reads as `unknown`. A section without `status` comes from an old agent and counts as `ok`.
+- **Absent means no change, never a deletion.** A sample without the section, an old agent that never sends it and a section whose `status` is not `ok` all leave the stored state exactly as it is. Stored state is only ever replaced by a fresh value (`status` `ok` or missing), see `sectionIsCurrent`. Removal needs an explicit payload, never an absence.
+- An agent reports a source it may not read as `denied` and a source the machine does not have as `unsupported`. Such a section goes out once with only its metadata, so its payload fields are missing. A sink that wants to record that state declares its payload fields optional and checks `meta.status`. Otherwise the section fails the payload validation and is skipped, which leaves the stored state unchanged as well.
+- A bounded section sets `partial: true`. The server never infers that something is gone because it is missing from a partial section.
+- Stored values are stamped with the server receive time, never with the agent clock, so a stored value that stops arriving ages out instead of staying current for ever.
+
+### Tolerant ingest
+
+The ingest schema is not strict, because an HTTP 400 would stop the agent and its metrics. Unknown top-level fields, unknown fields inside a section and unknown sections are accepted and ignored. A typed section that does not match its schema counts as absent. A section that is malformed, larger than `SECTION_MAX_BYTES` or rejected by its sink is skipped for that sample and never rejects the sample. A sink that throws is rolled back to its own savepoint, so the metrics and the other sections of the sample still commit. Each problem is logged at most once per minute per section and never contains payload data.
+
+### Server extension API
+
+1. **Typed schema (optional).** Add the payload schema to `SAMPLE_SECTION_SCHEMAS` in `shared/src/monitor-sections.ts` with `withSectionMeta(payloadSchema)`. `MonitorSampleSchema` composes every entry as a tolerant optional field, so the section is typed in `MonitorSample`. A section the backend handles alone needs no entry and passes through the sample untouched.
+2. **Sink.** Implement `SampleSectionSink` from `backend/src/monitor/sections/section-sink.ts`:
+
+```ts
+@Injectable()
+@SectionSink()
+export class UptimeSink implements SampleSectionSink<Uptime> {
+    readonly section = 'uptime'
+    readonly schema = UptimeSchema
+
+    constructor(private readonly store: UptimeStore) {}
+
+    async ingest({ client, node, receivedAt, payload, meta }: SampleSectionContext<Uptime>): Promise<void> {
+        if (!sectionIsCurrent(meta)) return
+        await this.store.record(client, node.id, payload, receivedAt)
+    }
+}
+```
+
+3. **Register.** Add the sink to the `providers` of `SectionsModule`. `@SectionSink()` marks it, and `SampleSectionDiscovery` registers every marked provider of the application in the `SampleSectionRegistry` at startup. Neither `monitor.service.ts` nor the ingest changes. A duplicate, reserved or invalid name fails the startup.
+
+The API in detail:
+
+| Item | Meaning |
+| --- | --- |
+| `SampleSectionSink<Payload>` | `section` (name), `schema` (zod validator of the payload fields) and `ingest(context)`. |
+| `SampleSectionContext<Payload>` | `client` (the locked ingest transaction), `node` (the `SampleNode` row slice), `sample` (the whole parsed sample), `receivedAt`, `payload` (validated, without metadata) and `meta` (`SectionMeta`). |
+| `@SectionSink()` | Class decorator that marks a provider for the discovery. |
+| `SampleSectionRegistry` | `register(sink)`, `sections()` and `ingest(input)`. Tests that build services by hand call `register` themselves. |
+| `sectionIsCurrent(meta)` | `true` for a missing or `ok` status. Replace stored state only then. |
+
+`ingest` runs once per accepted sample inside the transaction that holds the node row lock, after the metrics were stored, and only when the section is present, valid and within the size limit. Sinks run in an undefined order and must not depend on each other. A sink uses `client` for every query, bounds what it stores, scopes it by `node.id` and never logs payload data.
+
+### Built-in sections
+
+| Section | Sink | Stored in |
+| --- | --- | --- |
+| `capabilities` | `CapabilitiesSink` | `monitor_node.capabilities` (without metadata). An older `reportedAt` never replaces a newer one. |
+| `processSample` | `ProcessSampleSink` | `monitor_node.process_sample` and `process_sample_at`. `ProcessSampleStore.latest(userId, nodeId, now)` returns the latest partial snapshot of an account's node and treats one older than 5 minutes as absent, because revoked task sharing only shows as the section no longer arriving. |
 
 ## Status cache location
 
@@ -109,7 +177,7 @@ Filled in by the control-plane (backend) and agent packages. The rules every sec
 
 ## Control channel
 
-Owned by the backend control-plane work package. Its wire protocol is documented in `docs/spec/control-protocol.md`, which that package creates and keeps current. The agent keeps the existing HTTP ingest-response command path as a fallback.
+Owned by the backend control-plane work package. The server side (agent initiated WebSocket at `/api/monitor/control`, persistent command queue, deduplication, expiry and limits) is implemented. The versioned wire protocol, close codes, backoff and agent obligations are documented in `docs/spec/control-protocol.md`, which that package keeps current. The agent keeps the existing HTTP ingest-response command path as a fallback.
 
 ## Time series tiers
 
@@ -126,6 +194,31 @@ History responses (`GET /api/monitor/nodes/{id}/history` and `/history/batch`):
 - Bins are UTC aligned. `at` is the start of the bin, except that the first point of a window is reported at `from`. Rollup buckets are used only when they end inside the window; raw samples inside the window are always included.
 - All fields are optional on the wire. A client that ignores them keeps working, and a server that omits them is treated as before.
 
+## Energy and cost
+
+Owned by the energy cost work package. Types are in `shared/src/monitor-energy.ts`; storage and the worker are described in `docs/DATABASE.md`. All routes require a session and are scoped to the account; a node of another account answers `404`. Responses are `Cache-Control: no-store`. Every field is new, so older clients are unaffected.
+
+| Method and path                             | Purpose                                                                                 |
+| ------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `GET /api/monitor/energy/tariffs`           | `{ tariffs }`, ascending by `effectiveFrom`.                                            |
+| `POST /api/monitor/energy/tariffs`          | Adds a period, `201`. Body `{ effectiveFrom, currency, pricePerKwh, billingTimeZone }`. |
+| `PUT /api/monitor/energy/tariffs/{id}`      | Replaces the fields of a period.                                                        |
+| `DELETE /api/monitor/energy/tariffs/{id}`   | Removes a period, `{ ok: true }`.                                                       |
+| `GET /api/monitor/nodes/{id}/energy`        | `NodeEnergy`: `source`, `periods`, `total`, `currency`, `tariffSet`, `timeZone`.        |
+| `GET /api/monitor/energy`                   | `AccountEnergy`: the same fields summed over the account, plus `trackedNodes`.          |
+| `PUT /api/monitor/nodes/{id}/energy/source` | Body `{ key }` or `{ key: null }`; response `{ source }` with the source now in effect. |
+
+Query of both report routes: `granularity=day|month` (default `day`) and optionally `from` and `to` (ISO-8601 with offset, both or neither). Without bounds the window is the last 30 days or 12 months ending now. A day window may span at most 400 days, a month window 1,100 days, and a response holds at most 410 periods; larger windows answer `400`.
+
+Each period and the `total` carry:
+
+- `energyWh`, `coveredSeconds`, `expectedSeconds`, `coverage` (`null` before the first reading) and `partial`. `partial` is true when coverage is below 0.98 or unknown, so an incomplete figure is never presented as complete;
+- `cost` (`null` when nothing in the period could be priced), `unpricedEnergyWh` (energy before the first tariff period) and `estimatedFullCost`, a labelled extrapolation `cost / coverage` that is only present for a partial period with coverage of at least 0.1.
+
+Tariff validation: `currency` is an ISO 4217 code known to the runtime, `billingTimeZone` an IANA zone, `pricePerKwh` between 0.000001 and 1,000,000, and `(account, effectiveFrom)` is unique (`409`). Periods of one account must share currency and time zone (`409`). At most 50 periods exist per account (`409`).
+
+Power source: see `docs/DATABASE.md`. `source` is `{ key, label, unit, completeness, selection }`; `selection` is `automatic` or `manual` and `completeness` is `host` or `partial`. It is `null` for a node without a usable power reading, which then reports `coverage: null`. Setting a key the node does not report as a `W` or `Wh` power reading answers `400`.
+
 ## Alerts
 
 Owned by the alert engine work package; the full specification is `docs/spec/alerts.md`.
@@ -133,4 +226,13 @@ Owned by the alert engine work package; the full specification is `docs/spec/ale
 - Alert state is `ok`, `pending`, `firing`, `resolved` per account, rule and node. Missing data follows an explicit `keep`, `resolve` or `fire` policy per rule.
 - Mutes are stored as UTC `mutedUntil` with `account`, `node` and `rule` scope. Snooze affects delivery only; the incident state and the event are still recorded. An incident that fired during a snooze sends one reminder when the snooze ends and the incident is still firing.
 - Channels implement one provider contract: `discord`, `telegram`, `slack`, `email`, `ntfy`, `webhook` and a reserved `push` slot. The generic webhook body is versioned and signed with `X-NodeStats-Signature`.
-- Exactly one source delivers each incident: with server evaluation enabled the server delivers host and Prometheus rules, otherwise the device does. Restart rules stay on the device.
+- Exactly one source delivers each incident: with server evaluation enabled the server delivers host and Prometheus rules, otherwise the device does. Restart rules stay on the device. Memory growth rules are always delivered by the server.
+- An alert event and its webhook body may carry an optional `data` object with the structured facts of the rule (`kind` names the shape). A consumer must ignore unknown keys.
+
+## Memory history
+
+Owned by the memory anomaly work package; the full specification is `docs/spec/anomaly.md`.
+
+- The server keeps a bounded memory history per workload and per explicitly watched process, fed by the ingest path from the known `workload.*.memory.used` readings and from `processSample` (or the Task Manager list). Unknown readings are never stored and a missing process is never an exit.
+- A process series is keyed by the process start identifier (`started`), so a restart starts a new series.
+- Retention and caps are configuration: `NODESTATS_ANOMALY_RETENTION_HOURS`, `NODESTATS_ANOMALY_SAMPLE_SECONDS`, `NODESTATS_ANOMALY_MAX_POINTS` and `NODESTATS_ANOMALY_SUBJECTS_PER_NODE`.

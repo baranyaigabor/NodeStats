@@ -4,9 +4,11 @@ import { MetricsExportController } from '../../dist/monitor/metrics-export.contr
 import { MonitorService } from '../../dist/monitor/monitor.service.js'
 import { NodeQuota } from '../../dist/monitor/node-quota.js'
 import { RetentionService } from '../../dist/monitor/retention.service.js'
+import { createControlStack } from '../support/control-stack.mjs'
 
 export async function checkMonitoring(pool, user, otherUser) {
-    const monitor = new MonitorService({ pool }, new NodeQuota({ pool }))
+    const stack = createControlStack(pool)
+    const monitor = new MonitorService({ pool }, new NodeQuota({ pool }), stack.commands, stack.sections)
     const pairing = await monitor.start({ name: 'test node', platform: 'linux' })
     assert.equal((await monitor.poll(pairing.secret)).status, 'pending')
     const approvals = await Promise.allSettled([

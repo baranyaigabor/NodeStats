@@ -89,6 +89,34 @@ fn the_list_is_bounded_and_the_total_and_reason_stay_honest() {
 }
 
 #[test]
+fn a_report_larger_than_the_section_budget_loses_the_tail_and_says_so() {
+    let long_name = "n".repeat(MAX_NAME_CHARS);
+    let heavy: Vec<_> = (1..=MAX_LISTENERS as u32)
+        .map(|port| {
+            let mut entry = Listener::new(Protocol::Tcp, Ipv4Addr::UNSPECIFIED.into(), port as u16);
+            entry.owners = (0..MAX_OWNERS as u32)
+                .map(|pid| Owner::new(pid, u64::from(pid), &long_name))
+                .collect();
+            entry
+        })
+        .collect();
+    let section = render(Ok(finish(collected(heavy)))).unwrap();
+    let shown = section["listeners"].as_array().unwrap().len();
+    assert!(shown > 0 && shown < MAX_LISTENERS);
+    assert_eq!(section["total"], MAX_LISTENERS);
+    assert_eq!(section["coverage"], "partial");
+    assert!(
+        section["partialReasons"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("truncated"))
+    );
+    assert!(
+        serde_json::to_vec(&section).unwrap().len() <= crate::section_wire::SECTION_BUDGET_BYTES
+    );
+}
+
+#[test]
 fn a_complete_report_has_the_documented_shape() {
     let finished = finish(collected(vec![
         listener(22, Protocol::Tcp, "0.0.0.0", Some(7)),

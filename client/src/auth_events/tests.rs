@@ -935,6 +935,56 @@ mod scripted {
 }
 
 #[test]
+fn a_crowded_report_with_sources_loses_the_oldest_buckets_and_stays_within_the_budget() {
+    let config = "allow_audit_events = true\n[audit]\ninclude_sources = true\n";
+    let rig = Rig::new(config);
+    let stamp = |epoch: i64| {
+        OffsetDateTime::from_unix_timestamp(epoch)
+            .unwrap()
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap()
+            .replace('Z', "+00:00")
+    };
+    let messages = [
+        "Failed password for {user} from {address} port 22 ssh2",
+        "Invalid user {user} from {address} port 22",
+        "Accepted password for {user} from {address} port 22 ssh2",
+    ];
+    let mut text = String::new();
+    for bucket in 0..(WINDOW_SECS / BUCKET_SECS) {
+        for member in 0..8 {
+            for message in messages {
+                let message = message
+                    .replace("{user}", &format!("{}{member:02}", "u".repeat(32)))
+                    .replace("{address}", &format!("10.{}.{member}.1", bucket % 200));
+                text.push_str(&format!(
+                    "{} host sshd[1]: {message}\n",
+                    stamp(NOW_EPOCH - 60 - bucket * BUCKET_SECS)
+                ));
+            }
+        }
+    }
+    fs::write(rig.dir.path().join("auth.log"), text).unwrap();
+    let section = rig
+        .provider("journalctl", "auth.log")
+        .collect_at(now())
+        .unwrap();
+    let events = section["events"].as_array().unwrap();
+    let total = (WINDOW_SECS / BUCKET_SECS) as usize * messages.len();
+    assert!(!events.is_empty() && events.len() < total);
+    assert_eq!(
+        section["eventsDropped"].as_u64().unwrap() as usize + events.len(),
+        total
+    );
+    assert!(
+        serde_json::to_vec(&section).unwrap().len() <= crate::section_wire::SECTION_BUDGET_BYTES
+    );
+    let newest_start = (NOW_EPOCH - 60) - (NOW_EPOCH - 60) % BUCKET_SECS;
+    let reported = events.last().unwrap()["bucketStart"].as_str().unwrap();
+    assert_eq!(reported, stamp(newest_start).replace("+00:00", "Z"));
+}
+
+#[test]
 fn the_section_is_a_medium_on_change_section() {
     let rig = Rig::new("");
     let provider = rig.provider("journalctl", "auth.log");

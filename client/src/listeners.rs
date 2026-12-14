@@ -26,7 +26,7 @@ mod tests;
 use crate::{
     policy::{Capability, PolicyHandle},
     scheduler::{Context, Tier},
-    section_wire::{SourceStatus, bounded_text},
+    section_wire::{SourceStatus, bounded_text, fit_entries},
     sections::{Delivery, SectionProvider},
 };
 use serde::Serialize;
@@ -207,27 +207,39 @@ const fn process_rates() -> &'static str {
     }
 }
 
+fn render_found(collected: &Collected, shown: usize) -> Option<Value> {
+    let mut reasons = collected.reasons.clone();
+    if shown < collected.listeners.len() {
+        reasons.insert(PartialReason::Truncated);
+    }
+    serde_json::to_value(Report {
+        version: SECTION_VERSION,
+        platform: std::env::consts::OS,
+        availability: SourceStatus::Ok,
+        process_rates: process_rates(),
+        coverage: Some(if reasons.is_empty() {
+            "complete"
+        } else {
+            "partial"
+        }),
+        partial_reasons: reasons.into_iter().collect(),
+        total: Some(collected.listeners.len()),
+        listeners: Some(&collected.listeners[..shown]),
+    })
+    .ok()
+}
+
 /// Builds the section payload from a platform result.
+///
+/// The list is cut to [`MAX_LISTENERS`] and then to what fits the section size budget. Either cut
+/// is named in `partialReasons`, and `total` still counts every socket found.
 pub(crate) fn render(result: Result<Collected, Unavailable>) -> Option<Value> {
-    let report = match &result {
-        Ok(collected) => {
-            let shown = collected.listeners.len().min(MAX_LISTENERS);
-            Report {
-                version: SECTION_VERSION,
-                platform: std::env::consts::OS,
-                availability: SourceStatus::Ok,
-                process_rates: process_rates(),
-                coverage: Some(if collected.reasons.is_empty() {
-                    "complete"
-                } else {
-                    "partial"
-                }),
-                partial_reasons: collected.reasons.iter().copied().collect(),
-                total: Some(collected.listeners.len()),
-                listeners: Some(&collected.listeners[..shown]),
-            }
-        }
-        Err(Unavailable(status)) => Report {
+    match &result {
+        Ok(collected) => fit_entries(collected.listeners.len().min(MAX_LISTENERS), |shown| {
+            render_found(collected, shown)
+        })
+        .map(|(value, _)| value),
+        Err(Unavailable(status)) => serde_json::to_value(Report {
             version: SECTION_VERSION,
             platform: std::env::consts::OS,
             availability: *status,
@@ -236,9 +248,9 @@ pub(crate) fn render(result: Result<Collected, Unavailable>) -> Option<Value> {
             partial_reasons: Vec::new(),
             total: None,
             listeners: None,
-        },
-    };
-    serde_json::to_value(report).ok()
+        })
+        .ok(),
+    }
 }
 
 /// Reports the listening sockets while the policy grants `networkInventory`.

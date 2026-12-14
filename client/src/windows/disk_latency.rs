@@ -13,7 +13,7 @@ use windows_sys::Win32::System::Performance::*;
 type Cache = Arc<Mutex<Option<(Instant, Vec<Metric>)>>>;
 
 pub(crate) struct DiskLatency {
-    poll: mpsc::SyncSender<()>,
+    poll: mpsc::SyncSender<Duration>,
     cache: Cache,
 }
 
@@ -25,7 +25,8 @@ pub(crate) fn start() -> DiskLatency {
         let mut query = None;
         let mut history = History::default();
         let mut retry_at = Instant::now();
-        while requests.recv().is_ok() {
+        while let Ok(gap_limit) = requests.recv() {
+            history.set_gap_limit(gap_limit);
             let started = Instant::now();
             if query.is_none() && started >= retry_at {
                 query = Query::open();
@@ -48,7 +49,7 @@ impl DiskLatency {
     pub(crate) fn read(&self, max_age: Duration) -> Vec<Metric> {
         // Never queue a second query behind a blocked provider. The mutex only
         // protects completed results, and stale disk data expires independently.
-        let _ = self.poll.try_send(());
+        let _ = self.poll.try_send(max_age);
         self.cache
             .lock()
             .unwrap()
@@ -59,9 +60,20 @@ impl DiskLatency {
     }
 }
 
+/// What a counter of the query measures.
+#[derive(Clone, Copy)]
+enum Series {
+    /// The average service time of one direction.
+    Latency(&'static str),
+    /// The time weighted queue length, which PDH accumulates in time base ticks.
+    QueueAverage,
+    /// The queue length at the moment of the query.
+    InFlight,
+}
+
 struct Query {
     handle: PDH_HQUERY,
-    counters: Vec<(&'static str, PDH_HCOUNTER)>,
+    counters: Vec<(Series, PDH_HCOUNTER)>,
 }
 
 impl Drop for Query {
@@ -81,14 +93,28 @@ impl Query {
             handle,
             counters: Vec::new(),
         };
-        for (direction, path) in [
-            ("read", r"\PhysicalDisk(*)\Avg. Disk sec/Read"),
-            ("write", r"\PhysicalDisk(*)\Avg. Disk sec/Write"),
+        for (series, path) in [
+            (
+                Series::Latency("read"),
+                r"\PhysicalDisk(*)\Avg. Disk sec/Read",
+            ),
+            (
+                Series::Latency("write"),
+                r"\PhysicalDisk(*)\Avg. Disk sec/Write",
+            ),
+            (
+                Series::QueueAverage,
+                r"\PhysicalDisk(*)\Avg. Disk Queue Length",
+            ),
+            (
+                Series::InFlight,
+                r"\PhysicalDisk(*)\Current Disk Queue Length",
+            ),
         ] {
             let path: Vec<u16> = path.encode_utf16().chain([0]).collect();
             let mut counter = ptr::null_mut();
             if unsafe { PdhAddEnglishCounterW(handle, path.as_ptr(), 0, &mut counter) } == 0 {
-                query.counters.push((direction, counter));
+                query.counters.push((series, counter));
             }
         }
         (!query.counters.is_empty()).then_some(query)
@@ -98,14 +124,15 @@ impl Query {
         if unsafe { PdhCollectQueryData(self.handle) } != 0 {
             return false;
         }
-        for &(direction, counter) in &self.counters {
+        for &(series, counter) in &self.counters {
             let mut frequency = 0;
             let (mut bytes, mut count) = (0, 0);
             // Keep the wildcard unexpanded. The array API supplies all current
             // instances, including disks attached after the query was opened.
             unsafe {
-                if PdhGetCounterTimeBase(counter, &mut frequency) != 0
-                    || frequency <= 0
+                let timed = !matches!(series, Series::InFlight);
+                if (timed
+                    && (PdhGetCounterTimeBase(counter, &mut frequency) != 0 || frequency <= 0))
                     || PdhGetRawCounterArrayW(counter, &mut bytes, &mut count, ptr::null_mut())
                         != PDH_MORE_DATA
                     || bytes == 0
@@ -145,11 +172,31 @@ impl Query {
                     if name.is_empty() || name.eq_ignore_ascii_case("_Total") {
                         continue;
                     }
-                    if let (Ok(ticks), Ok(ops)) = (
-                        u64::try_from(row.FirstValue),
-                        u64::try_from(row.SecondValue),
-                    ) {
-                        snapshot.disk(&name, direction, ticks, ops, 1000. / frequency as f64);
+                    match series {
+                        Series::Latency(direction) => {
+                            if let (Ok(ticks), Ok(ops)) = (
+                                u64::try_from(row.FirstValue),
+                                u64::try_from(row.SecondValue),
+                            ) {
+                                snapshot.disk(
+                                    &name,
+                                    direction,
+                                    ticks,
+                                    ops,
+                                    1000. / frequency as f64,
+                                );
+                            }
+                        }
+                        Series::QueueAverage => {
+                            if let Ok(ticks) = u64::try_from(row.FirstValue) {
+                                snapshot.disk_queue(&name, ticks, 1. / frequency as f64);
+                            }
+                        }
+                        Series::InFlight => {
+                            if let Ok(count) = u64::try_from(row.FirstValue) {
+                                snapshot.disk_inflight(&name, count);
+                            }
+                        }
                     }
                 }
             }
