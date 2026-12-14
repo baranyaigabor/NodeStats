@@ -1,13 +1,13 @@
 import {
     AgentCapabilitiesSchema,
-    CONTROL_CAPABILITIES,
+    GATED_CAPABILITIES,
     MonitorTaskPlatformSchema,
     capabilitiesStale,
     capabilityDenial,
     type AgentCapabilities,
     type CapabilityDenialReason,
-    type ControlCapability,
     type EffectiveCapabilities,
+    type GatedCapability,
     type MonitorMetric,
     type MonitorTasks,
     type NodeCapabilityStatus,
@@ -43,8 +43,8 @@ export type NodeControlState = {
 }
 
 /** Capabilities that older agents expose implicitly through their Task Manager and workload reports. */
-const LEGACY_PROCESS_CAPABILITIES: readonly ControlCapability[] = ['processKill']
-const LEGACY_WORKLOAD_CAPABILITIES: readonly ControlCapability[] = ['dockerControl', 'kubernetesControl', 'logRead']
+const LEGACY_PROCESS_CAPABILITIES: readonly GatedCapability[] = ['processKill']
+const LEGACY_WORKLOAD_CAPABILITIES: readonly GatedCapability[] = ['dockerControl', 'kubernetesControl', 'logRead']
 
 /** True for hosts whose agent can run Task Manager and workload commands: native hosts, not workload inventories. */
 export const tasksSupported = (node: { platform: string; workload: string | null }): boolean =>
@@ -78,11 +78,11 @@ export function buildNodeControlState(
 }
 
 function everyCapability(
-    decide: (capability: ControlCapability) => CapabilityDenialReason | undefined,
+    decide: (capability: GatedCapability) => CapabilityDenialReason | undefined,
 ): Pick<NodeCapabilityStatus, 'effective' | 'reasons'> {
     const effective = {} as EffectiveCapabilities
     const reasons: NodeCapabilityStatus['reasons'] = {}
-    for (const capability of CONTROL_CAPABILITIES) {
+    for (const capability of GATED_CAPABILITIES) {
         const reason = decide(capability)
         effective[capability] = reason === undefined
         if (reason !== undefined) reasons[capability] = reason
@@ -90,7 +90,7 @@ function everyCapability(
     return { effective, reasons }
 }
 
-function legacyDenial(state: NodeControlState, capability: ControlCapability): CapabilityDenialReason | undefined {
+function legacyDenial(state: NodeControlState, capability: GatedCapability): CapabilityDenialReason | undefined {
     if (LEGACY_PROCESS_CAPABILITIES.includes(capability)) return state.taskSnapshotFresh ? undefined : 'unknown'
     if (LEGACY_WORKLOAD_CAPABILITIES.includes(capability)) return state.workloadControlFresh ? undefined : 'unknown'
     return 'notSupported'

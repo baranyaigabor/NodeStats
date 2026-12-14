@@ -91,6 +91,9 @@ export type StreamNodeSummaryFeed200 =
                       benchmark: boolean
                       updater: boolean
                       cleanup: boolean
+                      networkInventory?: boolean
+                      vpnInventory?: boolean
+                      auditEvents?: boolean
                   }
                   reasons: {
                       processKill?:
@@ -148,6 +151,33 @@ export type StreamNodeSummaryFeed200 =
                           | 'engineUnknown'
                           | 'notSupported'
                       cleanup?:
+                          | 'unknown'
+                          | 'stale'
+                          | 'readOnly'
+                          | 'capabilityMissing'
+                          | 'engineUnavailable'
+                          | 'engineDenied'
+                          | 'engineUnknown'
+                          | 'notSupported'
+                      networkInventory?:
+                          | 'unknown'
+                          | 'stale'
+                          | 'readOnly'
+                          | 'capabilityMissing'
+                          | 'engineUnavailable'
+                          | 'engineDenied'
+                          | 'engineUnknown'
+                          | 'notSupported'
+                      vpnInventory?:
+                          | 'unknown'
+                          | 'stale'
+                          | 'readOnly'
+                          | 'capabilityMissing'
+                          | 'engineUnavailable'
+                          | 'engineDenied'
+                          | 'engineUnknown'
+                          | 'notSupported'
+                      auditEvents?:
                           | 'unknown'
                           | 'stale'
                           | 'readOnly'
@@ -350,6 +380,9 @@ export type StreamNodeSummaryFeed200 =
                       benchmark: boolean
                       updater: boolean
                       cleanup: boolean
+                      networkInventory?: boolean
+                      vpnInventory?: boolean
+                      auditEvents?: boolean
                   }
                   reasons: {
                       processKill?:
@@ -407,6 +440,33 @@ export type StreamNodeSummaryFeed200 =
                           | 'engineUnknown'
                           | 'notSupported'
                       cleanup?:
+                          | 'unknown'
+                          | 'stale'
+                          | 'readOnly'
+                          | 'capabilityMissing'
+                          | 'engineUnavailable'
+                          | 'engineDenied'
+                          | 'engineUnknown'
+                          | 'notSupported'
+                      networkInventory?:
+                          | 'unknown'
+                          | 'stale'
+                          | 'readOnly'
+                          | 'capabilityMissing'
+                          | 'engineUnavailable'
+                          | 'engineDenied'
+                          | 'engineUnknown'
+                          | 'notSupported'
+                      vpnInventory?:
+                          | 'unknown'
+                          | 'stale'
+                          | 'readOnly'
+                          | 'capabilityMissing'
+                          | 'engineUnavailable'
+                          | 'engineDenied'
+                          | 'engineUnknown'
+                          | 'notSupported'
+                      auditEvents?:
                           | 'unknown'
                           | 'stale'
                           | 'readOnly'

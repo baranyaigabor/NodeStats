@@ -55,6 +55,7 @@ Reported by the agent in `MonitorSample.capabilities` on startup, on every polic
 - `effective` is the intersection of `policy`, `engines` and `readOnly`. The UI enables a control only from `effective`.
 - `readOnly: true` forces every write capability (`processKill`, `dockerControl`, `kubernetesControl`, `benchmark`, `updater`, `cleanup`, `remoteExec`) to `false` in `effective`. `logRead` stays allowed because it is read only.
 - `remoteExec` is reserved and must stay `false`; this specification adds no general remote shell.
+- `networkInventory`, `vpnInventory` and `auditEvents` are optional read capabilities of `policy` that switch the `listeners`, `meshVpn` and `authEvents` sections on (`docs/spec/sections/network.md`). They are not command kinds (`CONTROL_CAPABILITIES` is unchanged, `SECTION_CAPABILITIES` and `GATED_CAPABILITIES` are the new lists), read-only mode never clears them, and an absent key (an older agent) is `notSupported`, a `false` key is `capabilityMissing`. The server recomputes them into `effective` and `reasons` like the others, the agent's own `effective` only counts when it names them, and `capabilityGate()` accepts them.
 
 ### Policy sources and legacy mapping
 
