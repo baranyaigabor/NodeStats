@@ -122,17 +122,17 @@ Privacy: the target is reported without query string and fragment because they o
 
 What the machine is, not how it is doing. Slow tier, versioned, delivered at start and whenever the content changes, so nothing volatile is part of it.
 
-| Field              | Type              | Notes                                                                                                              |
-| ------------------ | ----------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `inventoryVersion` | integer           | Layout version, currently `1`. A drift log compares only inventories of the same version.                          |
-| `complete`         | boolean           | `false` when something could not be collected this time.                                                           |
-| `uncollected`      | array of strings  | The fields that could not be collected, for example `os.kernel`, `disks`, `disks.id` or `containerEngines.docker`. |
-| `host`             | object            | `hostname`, `agentVersion`.                                                                                        |
-| `os`               | object            | `name`, `version`, `kernel`, `architecture`.                                                                       |
-| `cpu`              | object            | `model`, `logicalCount`, `physicalCount`.                                                                          |
-| `memory`           | object            | `totalBytes` (installed physical RAM).                                                                             |
-| `disks`            | array, at most 64 | Absent when the disks could not be read.                                                                           |
-| `containerEngines` | array             | Installed engines, sorted by name, empty when none was found.                                                      |
+| Field              | Type              | Notes                                                                                                                                                                                                                                    |
+| ------------------ | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `inventoryVersion` | integer           | Layout version, currently `1`. A drift log compares only inventories of the same version.                                                                                                                                                |
+| `complete`         | boolean           | `false` when something could not be collected this time.                                                                                                                                                                                 |
+| `uncollected`      | array of strings  | The fields that could not be collected, for example `os.kernel`, `disks`, `disks.id` or `containerEngines.docker`.                                                                                                                       |
+| `host`             | object            | `hostname`, `agentVersion`.                                                                                                                                                                                                              |
+| `os`               | object            | `name`, `version`, `kernel`, `architecture`.                                                                                                                                                                                             |
+| `cpu`              | object            | `model`, `logicalCount`, `physicalCount`. `model` is the brand string, on Linux machines without one (ARM, many virtual machines) the name `lscpu` or the ARM core part numbers give, and in the last resort the firmware or board name. |
+| `memory`           | object            | `totalBytes` (installed physical RAM).                                                                                                                                                                                                   |
+| `disks`            | array, at most 64 | Absent when the disks could not be read.                                                                                                                                                                                                 |
+| `containerEngines` | array             | Installed engines, sorted by name, empty when none was found.                                                                                                                                                                            |
 
 A disk: `id` (the first 12 bytes of a SHA-256 over model and serial, or over the WWN, as lower-case hex; never a device node name such as `/dev/sda`), `idSource` (`serial` or `wwn`), `model`, `sizeBytes`. A disk without a serial or WWN has no `id` and `disks.id` is listed in `uncollected`.
 
