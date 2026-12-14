@@ -12,13 +12,21 @@ import { findNode } from './support/api.mjs'
 import { ORIGINS } from './support/bed.mjs'
 import { shoot } from './support/evidence.mjs'
 import { signIn } from './support/session.mjs'
-import { openManageDialog, reportedVersion, requestUpdate, waitForUpdateCapability } from './support/update.mjs'
+import {
+    latestUpdateJob,
+    openManageDialog,
+    reportedVersion,
+    requestUpdate,
+    waitForNoRunningUpdate,
+    waitForUpdateCapability,
+} from './support/update.mjs'
 import { showFleet } from './support/workspace.mjs'
 
 const INSTALLED_VERSION = '0.2.5'
 const NEW_VERSION = '0.2.6'
 const BROKEN_VERSION = '0.2.7'
 const UPDATE_TIMEOUT_MS = 240_000
+const SETTLE_WAIT_MS = 17 * 60_000
 const UPDATER_CONFIG = 'allow_updater = true'
 
 async function openFleet(page) {
@@ -42,11 +50,12 @@ test.describe('remote update of a managed agent', () => {
     })
 
     test('a signed release is installed from the manage dialog', async ({ page }, info) => {
-        test.setTimeout(UPDATE_TIMEOUT_MS * 2)
+        test.setTimeout(UPDATE_TIMEOUT_MS * 2 + SETTLE_WAIT_MS)
         await publishRelease(NEW_VERSION, releaseBinary(NEW_VERSION))
         await openFleet(page)
         const node = await findNode(page, 'fleet-ubuntu')
         await waitForUpdateCapability(page, node.id)
+        await waitForNoRunningUpdate(page, node.id)
         const panel = await openManageDialog(page, 'fleet-ubuntu')
         await expect(panel).toContainText(INSTALLED_VERSION)
         await shoot(page, info, 'update-panel-ready')
@@ -59,15 +68,21 @@ test.describe('remote update of a managed agent', () => {
     })
 
     test('a release that does not start is rolled back', async ({ page }, info) => {
-        test.setTimeout(UPDATE_TIMEOUT_MS * 2)
+        test.setTimeout(UPDATE_TIMEOUT_MS * 2 + SETTLE_WAIT_MS)
         await publishBrokenRelease(BROKEN_VERSION)
         await openFleet(page)
         const node = await findNode(page, 'fleet-ubuntu')
         await waitForUpdateCapability(page, node.id)
+        await waitForNoRunningUpdate(page, node.id)
+        const earlier = await latestUpdateJob(page, node.id)
         const panel = await openManageDialog(page, 'fleet-ubuntu')
         await requestUpdate(panel, BROKEN_VERSION)
+        await expect(panel.getByRole('status')).toContainText('Updating')
         await expect(panel.getByRole('status')).toContainText('Rolled back', { timeout: UPDATE_TIMEOUT_MS })
         await shoot(page, info, 'update-rolled-back')
+        const settled = await latestUpdateJob(page, node.id)
+        expect(settled.commandId).not.toBe(earlier?.commandId)
+        expect(settled.outcome).toBe('rolledBack')
         await expect.poll(() => reportedVersion(page, node.id), { timeout: UPDATE_TIMEOUT_MS }).toBe(INSTALLED_VERSION)
     })
 })
