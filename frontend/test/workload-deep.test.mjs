@@ -30,7 +30,7 @@ test('the deep section keeps the waiting reason and the last exit of a container
     assert.deepEqual([api.lastExit.code, api.lastExit.oomKilled, api.lastExit.reason], [137, true, 'OOMKilled'])
 })
 
-test('a section without data reads as undefined and a newer vocabulary is kept instead of failing', () => {
+test('a section without data reads as undefined and a newer vocabulary reads as unknown instead of failing', () => {
     assert.equal(sections.readWorkloadDeep(undefined), undefined)
     assert.equal(sections.readWorkloadDeep(section('workloadDeep', undefined, { freshness: 'denied' })), undefined)
     const reading = sections.readWorkloadDeep(
@@ -42,9 +42,10 @@ test('a section without data reads as undefined and a newer vocabulary is kept i
     )
     assert.equal(reading.engines.docker, 'unknown')
     assert.equal(reading.containers.length, 1)
-    assert.equal(reading.containers[0].state, 'hibernating')
+    assert.equal(reading.containers[0].state, 'unknown')
     assert.equal(reading.skipped, 2)
-    assert.equal(reading.claims[0].usage.state, 'resizing')
+    assert.equal(reading.claims[0].usage.state, 'unknown')
+    assert.equal(model.judgeClaim(reading.claims[0]).percent, undefined)
 })
 
 test('an out of memory kill is told apart from a plain crash loop by the exit and not by the waiting reason', () => {
