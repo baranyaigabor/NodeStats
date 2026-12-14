@@ -65,6 +65,7 @@ import {
     NativeWebHandoffResponseSchema,
     ProfileImageUploadResultSchema,
     PublicConfigSchema,
+    UpdateJobViewSchema,
     UpdateUserProfileBodySchema,
     UserProfileSchema,
 } from '@fullstack-starter/shared'
@@ -92,6 +93,8 @@ import { EnrollmentController } from './monitor/enrollment/enrollment.controller
 import { EnrollmentService } from './monitor/enrollment/enrollment.service.js'
 import { MonitorController } from './monitor/monitor.controller.js'
 import { MonitorService } from './monitor/monitor.service.js'
+import { UpdateJobController } from './monitor/update-job/update-job.controller.js'
+import { UpdateJobService } from './monitor/update-job/update-job.service.js'
 import { UserController } from './user/user.controller.js'
 import { UserService } from './user/user.service.js'
 import { VirusScannerService } from './virusscanner/virusscanner.service.js'
@@ -105,6 +108,7 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         MonitorController,
         ControlController,
         EnrollmentController,
+        UpdateJobController,
         MetricsExportController,
         PrometheusController,
         PrometheusAlertsController,
@@ -126,6 +130,7 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         MonitorService,
         CommandService,
         EnrollmentService,
+        UpdateJobService,
         RateLimitService,
         PrometheusAlertsService,
         NotificationChannelsService,
@@ -545,6 +550,11 @@ const operations: Record<
         'getNodeControl',
         'Read the control channel connection and the capabilities of a node',
         NodeControlStatusSchema,
+    ),
+    'get /api/monitor/nodes/{id}/update': monitorOperation(
+        'getNodeUpdate',
+        'Read the latest remote update of a node',
+        UpdateJobViewSchema,
     ),
     'patch /api/monitor/nodes/{id}': monitorOperation(
         'updateNode',

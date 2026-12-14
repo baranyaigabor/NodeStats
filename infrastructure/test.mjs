@@ -284,6 +284,7 @@ try {
                     'http',
                     'alerts',
                     'enrollment',
+                    'update-job',
                     ...(native ? ['native'] : []),
                 ])
                     await run(process.execPath, [`backend/test/integration/${name}.mjs`], { env: testEnv })

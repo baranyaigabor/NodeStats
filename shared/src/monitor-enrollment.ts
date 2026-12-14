@@ -118,6 +118,8 @@ export const UPDATE_FAILURE_CODES = [
     'updateDownloadInterrupted',
     'updateSwapFailed',
     'updateAlreadyCurrent',
+    'updateInProgress',
+    'updateInvalidArguments',
 ] as const
 
 export const UpdateFailureCodeSchema = z.enum(UPDATE_FAILURE_CODES)
@@ -139,10 +141,6 @@ export const UpdateJobStatusSchema = z.object({
     finishedAt: timestamp.optional(),
 })
 export type UpdateJobStatus = z.infer<typeof UpdateJobStatusSchema>
-
-/** Body of the request that starts an update job. */
-export const UpdateJobRequestSchema = SelfUpdateArgsSchema.extend({ requestId: z.uuid().optional() }).strict()
-export type UpdateJobRequest = z.infer<typeof UpdateJobRequestSchema>
 
 /** The latest update job of a node, or `null` when none ever ran. */
 export const UpdateJobViewSchema = z.object({ job: UpdateJobStatusSchema.nullable() })

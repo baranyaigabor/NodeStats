@@ -53,6 +53,7 @@ import type {
     GetNodeTasks200,
     GetNodeTree200,
     GetNodeTreeParams,
+    GetNodeUpdate200,
     GetPrometheusSource200,
     GetPublicConfig200,
     GetWorkloadActions200,
@@ -1038,6 +1039,23 @@ export const redeemNodeEnrollment = async (
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
         body: JSON.stringify(redeemNodeEnrollmentBody),
+    })
+}
+
+export const getGetNodeUpdateUrl = (id: string) => {
+    return `/api/monitor/nodes/${id}/update`
+}
+
+/**
+ * @summary Read the latest remote update of a node
+ */
+export const getNodeUpdate = async (
+    id: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetNodeUpdate200> => {
+    return generatedApiRequest<GetNodeUpdate200>(getGetNodeUpdateUrl(id), {
+        ...options,
+        method: 'GET',
     })
 }
 

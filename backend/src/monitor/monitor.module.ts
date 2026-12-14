@@ -18,6 +18,7 @@ import { ControlModule } from './control/control.module.js'
 import { EnrollmentController } from './enrollment/enrollment.controller.js'
 import { EnrollmentService } from './enrollment/enrollment.service.js'
 import { SectionsModule } from './sections/sections.module.js'
+import { UpdateJobModule } from './update-job/update-job.module.js'
 import { DatabaseModule } from '../database/database.module.js'
 import { RateLimitModule } from '../rate-limit/rate-limit.module.js'
 import { EnergyModule } from './energy/energy.module.js'
@@ -26,7 +27,16 @@ import { MonitorService } from './monitor.service.js'
 import { RetentionService } from './retention.service.js'
 
 @Module({
-    imports: [DatabaseModule, RateLimitModule, CacheModule, MailModule, ControlModule, SectionsModule, EnergyModule],
+    imports: [
+        DatabaseModule,
+        RateLimitModule,
+        CacheModule,
+        MailModule,
+        ControlModule,
+        SectionsModule,
+        EnergyModule,
+        UpdateJobModule,
+    ],
     controllers: [
         MonitorController,
         EnrollmentController,
