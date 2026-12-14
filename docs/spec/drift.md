@@ -78,3 +78,7 @@ opened node.
 
 `backend/test/drift.test.mjs` (pure diff and canonical facts), `backend/test/integration/drift.mjs` (Postgres: baseline,
 reorder, duplicate, partial snapshot, removal, restart, isolation, retention) and `frontend/test/drift-events.test.mjs`.
+
+The real agent payload `docs/spec/sections/examples/workloadInventory.json` (serde output of the agent code on its Docker and
+Kubernetes fixtures) is read as a whole snapshot by `backend/test/section-examples.test.mjs` and, through the registry into
+Postgres, by `backend/test/integration/section-examples.mjs`.

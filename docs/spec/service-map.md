@@ -68,3 +68,7 @@ All routes are bound to the signed-in account and answer `404` for a node of ano
 `backend/test/service-map.test.mjs` (canonical graph, hash, engine carry over, delivery planning, comparison),
 `backend/test/integration/service-map.mjs` (Postgres: restarted pod, overlapping addresses, empty traffic, denied delivery,
 snapshots and retention, comparison, isolation) and `backend/test/integration/events-http.mjs`.
+
+The real agent payload `docs/spec/sections/examples/serviceMap.json` (serde output of the agent code on its Docker and
+Kubernetes fixtures) is delivered whole by `backend/test/section-examples.test.mjs` and, through the registry into Postgres,
+by `backend/test/integration/section-examples.mjs`.

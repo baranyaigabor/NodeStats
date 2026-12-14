@@ -139,6 +139,36 @@ for (const name of ['authEvents', 'inventory', 'listeners', 'meshVpn', 'uptimeCh
 
 const plan = (payload) => planDelivery(null, ServiceMapSectionSchema.parse(payload), RECEIVED)
 
+test('the service map example of a real agent is delivered whole with every node and edge', () => {
+    const raw = example('serviceMap.json')
+    const delivery = plan(raw)
+    assert.equal(delivery.state, 'ok')
+    assert.equal(delivery.partial, false)
+    assert.equal(delivery.replacement.graph.nodes.length, raw.nodes.length)
+    assert.equal(delivery.replacement.graph.edges.length, raw.edges.length)
+    assert.equal(delivery.replacement.graph.trafficWindow, null)
+    assert.ok(delivery.replacement.graph.edges.every((edge) => edge.type === 'configured'))
+    assert.deepEqual(
+        delivery.engines.map((engine) => [engine.engine, engine.status]),
+        [
+            ['docker', 'ok'],
+            ['kubernetes', 'ok'],
+        ],
+    )
+})
+
+test('the workload inventory example of a real agent is a whole snapshot of both engines', () => {
+    const raw = example('workloadInventory.json')
+    const snapshot = workloadSnapshot(WorkloadInventorySectionSchema.parse(raw))
+    assert.equal(snapshot.complete, true)
+    assert.deepEqual([...snapshot.authoritative].sort(), ['docker', 'kubernetes'])
+    assert.equal(Object.keys(snapshot.facts).length, 20)
+    assert.equal(
+        snapshot.facts[factKey('docker', 'docker/ns-wp14-exit3', 'image')],
+        'docker.io/library/node:22.23.2-alpine',
+    )
+})
+
 test('the service map of a real agent becomes a configured graph without the extras of the agent', () => {
     const delivery = plan(serviceMapWire())
     assert.equal(delivery.state, 'ok')
