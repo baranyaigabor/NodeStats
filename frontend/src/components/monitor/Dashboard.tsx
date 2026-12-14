@@ -49,6 +49,7 @@ import MetricIcon from './MetricIcon'
 import HostEvents from './HostEvents'
 import type { MetricEventGap } from './event-presentation'
 const StorageView = dynamic(() => import('./StorageView'))
+const EnergyCost = dynamic(() => import('./EnergyCost'))
 import { useAlertInbox } from '@/components/desktop/alert-inbox'
 import { operationEvent, sampleEvents, workspaceHostEventHistory, type HostEventHistory } from './host-events'
 import { timeRangeBounds } from './timeRange'
@@ -735,6 +736,7 @@ function NodeView({
                             </div>
                         </section>
                     </div>
+                    {!isLocal && <EnergyCost nodeId={node.id} active={active} />}
                     {metric?.group === 'cpu' && cores.length > 0 && (
                         <section className='cores'>
                             <div className='overview-title'>
