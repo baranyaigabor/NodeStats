@@ -173,6 +173,28 @@ stored as `numeric(14,6)` and must be positive.
 - Tier buckets assume the node's current refresh interval when estimating how much of a bucket it reported.
 - Switching the source discards hours older than the tier retention, because they cannot be rebuilt.
 
+## Drift, audit events, uptime and service map
+
+Migration `0014_drift_audit_uptime_map` adds ten tables. All of them reference `monitor_node` and are deleted with the node. They
+are written by section sinks inside the locked ingest transaction of the node, so a replayed or reordered delivery never
+double counts.
+
+| Table                          | Holds                                                                                | Retention                                 |
+| ------------------------------ | ------------------------------------------------------------------------------------ | ----------------------------------------- |
+| `monitor_drift_state`          | Baseline facts per node and scope and whether the baseline is complete.              | Kept as long as the node.                 |
+| `monitor_drift_event`          | Recorded configuration changes (old and new value).                                  | 400 days and 5000 rows per node.          |
+| `monitor_audit_state`          | Coverage and source status of the authentication events of a node.                   | Kept as long as the node.                 |
+| `monitor_audit_bucket`         | Aggregated authentication counters per bucket, kind and service (`GREATEST` upsert). | 30 days.                                  |
+| `monitor_audit_rule`           | Failed authentication burst alert rule templates of an account.                      | 50 rules per account.                     |
+| `monitor_uptime_check`         | Latest state, certificate expiry and sanitized target of every check.                | Kept until the check disappears.          |
+| `monitor_uptime_result`        | Recent results of a check.                                                           | 14 days and 2000 rows per check.          |
+| `monitor_uptime_event`         | Down, recovered and certificate events of a check.                                   | 90 days and 500 rows per check.           |
+| `monitor_uptime_rule`          | TLS expiry and check down alert rule templates of an account.                        | 50 rules per account.                     |
+| `monitor_service_map`          | The latest service map graph of a node with its access state and engines.            | Overwritten by every graph delivery.      |
+| `monitor_service_map_snapshot` | Earlier topologies, added only when the topology changes.                            | 30 days and 20 per node, newest two kept. |
+
+The specifications are `docs/spec/drift.md`, `docs/spec/audit-events.md`, `docs/spec/uptime.md` and `docs/spec/service-map.md`.
+
 ## Backups and recovery
 
 ```bash

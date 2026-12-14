@@ -1,0 +1,33 @@
+{
+    "bucketSeconds": 300,
+    "collectedAt": "2026-12-14T02:51:27.1500694Z",
+    "coverage": "none",
+    "events": [],
+    "eventsDropped": 0,
+    "eventsStatus": "denied",
+    "includeSources": false,
+    "intervalMs": 10000,
+    "sessions": {
+        "items": [
+            {
+                "class": "user",
+                "id": "1",
+                "remote": false,
+                "service": "Console",
+                "startedAt": "2026-12-14T02:29:33Z",
+                "state": "active",
+                "type": "console"
+            }
+        ],
+        "source": "wts",
+        "status": "ok",
+        "total": 1
+    },
+    "sourceStatus": {
+        "eventlog": "denied"
+    },
+    "status": "ok",
+    "tier": "medium",
+    "version": 1,
+    "windowSeconds": 86400
+}

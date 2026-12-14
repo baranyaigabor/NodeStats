@@ -1,0 +1,67 @@
+[
+  {
+    "Id": "ee37eabc7c3faf0d1933a1bf2f6af1c6c7a75081d534b5ad0497eb06947024ae",
+    "Name": "ns-wp14-map-back",
+    "Driver": "bridge",
+    "Scope": "local",
+    "Internal": false,
+    "IPAM": {
+      "Driver": "default",
+      "Options": {},
+      "Config": [
+        {
+          "Subnet": "10.231.2.0/24",
+          "Gateway": "10.231.2.1"
+        }
+      ]
+    },
+    "Containers": {
+      "037b4730333fb7e9d8b86afaefacc3e06956c9803b5757714c60444529b26939": {
+        "Name": "ns-wp14-map-web",
+        "EndpointID": "1a1132ae4240b3a25de438971ea73158f0474e825637535f8eaae930d60a169b",
+        "MacAddress": "96:92:b6:72:e4:19",
+        "IPv4Address": "10.231.2.10/24",
+        "IPv6Address": ""
+      },
+      "e78bf2e2e3f76e5843e0e4d7361d6528b84168d987bbdd02f117a6bceb5d628f": {
+        "Name": "ns-wp14-map-api",
+        "EndpointID": "d8a8ea9821c7dc1522f781917ae3c3a62b4099fa918df58e8774128ca6907ff0",
+        "MacAddress": "72:31:9a:6e:d2:55",
+        "IPv4Address": "10.231.2.11/24",
+        "IPv6Address": ""
+      }
+    },
+    "Labels": {
+      "nodestats.wp14": "fixtures"
+    }
+  },
+  {
+    "Id": "0072708d6f814e017b79bae05ead24097dc500e67f24b354ff3804b396124e93",
+    "Name": "ns-wp14-map-front",
+    "Driver": "bridge",
+    "Scope": "local",
+    "Internal": false,
+    "IPAM": {
+      "Driver": "default",
+      "Options": {},
+      "Config": [
+        {
+          "Subnet": "10.231.1.0/24",
+          "Gateway": "10.231.1.1"
+        }
+      ]
+    },
+    "Containers": {
+      "037b4730333fb7e9d8b86afaefacc3e06956c9803b5757714c60444529b26939": {
+        "Name": "ns-wp14-map-web",
+        "EndpointID": "9c3f834f33903954e8abbbdfca8ba84c948d9f584dc5253add5727092560ccf1",
+        "MacAddress": "5a:f7:e6:b2:b8:78",
+        "IPv4Address": "10.231.1.10/24",
+        "IPv6Address": ""
+      }
+    },
+    "Labels": {
+      "nodestats.wp14": "fixtures"
+    }
+  }
+]

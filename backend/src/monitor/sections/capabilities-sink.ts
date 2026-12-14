@@ -3,12 +3,13 @@ import { AgentCapabilitiesSchema, sectionIsCurrent, type AgentCapabilities } fro
 import { NodeControlStore } from '../control/node-control-store.js'
 import { SectionSink, type SampleSectionContext, type SampleSectionSink } from './section-sink.js'
 
-/** Stores the capability report of the `capabilities` section. A report that is not current is ignored. */
+/** Stores the capability report of the `capabilities` section in the node row, where the control state reads it. */
 @Injectable()
 @SectionSink()
 export class CapabilitiesSink implements SampleSectionSink<AgentCapabilities> {
     readonly section = 'capabilities'
     readonly schema = AgentCapabilitiesSchema
+    readonly persist = false
 
     constructor(private readonly nodes: NodeControlStore) {}
 

@@ -31,3 +31,6 @@ apps/expo-app/.generated/
 
 client/target/
 .tmp/
+
+# Helm templates mix YAML with Go template actions.
+deploy/helm/**/templates/

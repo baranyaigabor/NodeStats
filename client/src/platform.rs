@@ -4,13 +4,14 @@ use crate::{
     metrics::Metric,
     scheduler::{Context, Handle, Provider, Registration, Scheduler, SectionReport, Tier},
 };
-#[cfg(target_os = "macos")]
-use std::time::Instant;
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::{
     io::{ErrorKind, Read},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
+    sync::mpsc::{self, Receiver},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use wait_timeout::ChildExt;
 
@@ -64,6 +65,9 @@ pub(crate) struct Probed {
 ///
 /// `accept_status` decides before the output is read, so a rejected run costs nothing. Accept every
 /// status to inspect the output of a failed run.
+///
+/// The whole run, including the wait for the output, takes at most `timeout`. On Unix a stalled
+/// utility is stopped together with the processes it started.
 pub(crate) fn probe_detailed(
     program: &str,
     args: &[&str],
@@ -71,12 +75,15 @@ pub(crate) fn probe_detailed(
     logs: bool,
     accept_status: impl FnOnce(i32) -> bool,
 ) -> Result<Probed, ProbeFailure> {
+    let deadline = Instant::now() + timeout;
     let mut command = Command::new(program);
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000); // CREATE_NO_WINDOW
     }
+    #[cfg(unix)]
+    command.process_group(0);
     let mut child = command
         .args(args)
         .stdin(Stdio::null())
@@ -88,22 +95,24 @@ pub(crate) fn probe_detailed(
             ErrorKind::PermissionDenied => ProbeFailure::Denied,
             _ => ProbeFailure::Failed,
         })?;
-    fn read(pipe: impl Read + Send + 'static) -> thread::JoinHandle<Option<Vec<u8>>> {
+    fn read(pipe: impl Read + Send + 'static) -> Receiver<Option<Vec<u8>>> {
+        let (sender, receiver) = mpsc::channel();
         thread::spawn(move || {
             let mut bytes = Vec::new();
-            pipe.take(4 * 1024 * 1024 + 1)
-                .read_to_end(&mut bytes)
-                .ok()?;
-            (bytes.len() <= 4 * 1024 * 1024).then_some(bytes)
-        })
+            let read = pipe.take(4 * 1024 * 1024 + 1).read_to_end(&mut bytes);
+            let _ = sender.send(
+                read.ok()
+                    .and_then(|_| (bytes.len() <= 4 * 1024 * 1024).then_some(bytes)),
+            );
+        });
+        receiver
     }
     let stdout = read(child.stdout.take().ok_or(ProbeFailure::Failed)?);
     let stderr = child.stderr.take().map(read);
     let status = match child.wait_timeout(timeout) {
         Ok(Some(s)) => s,
         _ => {
-            let _ = child.kill();
-            let _ = child.wait();
+            terminate(&mut child);
             return Err(ProbeFailure::Failed);
         }
     };
@@ -111,14 +120,39 @@ pub(crate) fn probe_detailed(
     if !accept_status(code) {
         return Err(ProbeFailure::Rejected(code));
     }
-    let mut output = stdout.join().ok().flatten().ok_or(ProbeFailure::Failed)?;
+    let mut output = collect(&stdout, deadline)?;
     if let Some(stderr) = stderr {
-        output.extend(stderr.join().ok().flatten().ok_or(ProbeFailure::Failed)?);
+        output.extend(collect(&stderr, deadline)?);
     }
     Ok(Probed {
         status: code,
         output,
     })
+}
+
+/// Waits for the output of a utility that has already exited, but no longer than the deadline.
+///
+/// A helper the utility left behind can keep the pipe open for as long as it lives. The wait ends at
+/// the deadline instead of stalling the provider; the reader thread ends with the helper.
+fn collect(output: &Receiver<Option<Vec<u8>>>, deadline: Instant) -> Result<Vec<u8>, ProbeFailure> {
+    match output.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        Ok(Some(bytes)) => Ok(bytes),
+        Ok(None) | Err(_) => Err(ProbeFailure::Failed),
+    }
+}
+
+/// Stops a stalled utility together with every process it started.
+///
+/// The utility has not been reaped yet, so its process group cannot belong to anything else. A helper
+/// that outlived it would otherwise keep the output pipe open and hold one reader thread and one
+/// descriptor for as long as it runs.
+fn terminate(child: &mut Child) {
+    #[cfg(unix)]
+    if let Ok(group) = i32::try_from(child.id()) {
+        unsafe { libc::killpg(group, libc::SIGKILL) };
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 #[derive(Clone, Default)]
@@ -479,5 +513,80 @@ mod tests {
             |status| status == 0,
         );
         assert_eq!(rejected.unwrap_err(), ProbeFailure::Rejected(4));
+    }
+
+    #[cfg(unix)]
+    fn helper_pid(file: &std::path::Path) -> Option<String> {
+        let pid = std::fs::read_to_string(file).ok()?.trim().to_owned();
+        (!pid.is_empty()).then_some(pid)
+    }
+
+    #[cfg(unix)]
+    fn is_running(pid: &str) -> bool {
+        let output = Command::new("ps")
+            .args(["-o", "stat=", "-p", pid])
+            .output()
+            .unwrap();
+        let state = String::from_utf8_lossy(&output.stdout);
+        !state.trim().is_empty() && !state.trim().starts_with('Z')
+    }
+
+    #[cfg(unix)]
+    fn stop_helper(pid: &str) {
+        let _ = Command::new("kill").args(["-KILL", pid]).status();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stalled_utility_is_stopped_together_with_its_helpers() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("helper.pid");
+        let probed = probe_detailed(
+            "/bin/sh",
+            &[
+                "-c",
+                "sleep 60 & echo $! > \"$1\"; wait",
+                "sh",
+                file.to_str().unwrap(),
+            ],
+            Duration::from_millis(600),
+            false,
+            |_| true,
+        );
+        assert_eq!(probed.unwrap_err(), ProbeFailure::Failed);
+        let pid = helper_pid(&file).expect("the helper started");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while is_running(&pid) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(50));
+        }
+        let survived = is_running(&pid);
+        stop_helper(&pid);
+        assert!(!survived, "the helper outlived the stalled utility");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_helper_that_keeps_the_output_open_cannot_stall_the_caller() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("helper.pid");
+        let started = Instant::now();
+        let probed = probe_detailed(
+            "/bin/sh",
+            &[
+                "-c",
+                "sleep 60 & echo $! > \"$1\"; exit 0",
+                "sh",
+                file.to_str().unwrap(),
+            ],
+            Duration::from_millis(600),
+            false,
+            |_| true,
+        );
+        let elapsed = started.elapsed();
+        if let Some(pid) = helper_pid(&file) {
+            stop_helper(&pid);
+        }
+        assert_eq!(probed.unwrap_err(), ProbeFailure::Failed);
+        assert!(elapsed < Duration::from_secs(10), "waited {elapsed:?}");
     }
 }

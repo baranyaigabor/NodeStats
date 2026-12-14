@@ -1,4 +1,5 @@
 import DownloadsHub, { type DesktopPlatform, type DownloadFile } from './DownloadsHub'
+import { EnrollmentsProvider } from './EnrollmentsContext'
 import { isDesktop } from '@/lib/native/platform'
 import { githubReleasesUrl, githubRepoUrl, siteUrl } from '@/lib/constants'
 import { collectorRelease, collectorVersion, publishedCliVersion } from '@/lib/collector-release'
@@ -74,7 +75,7 @@ const desktopPlatforms: DesktopPlatform[] = [
 export const metadata = { title: 'Downloads', alternates: { canonical: '/downloads' } }
 
 export default function DownloadsPage() {
-    return (
+    const hub = (
         <DownloadsHub
             isDesktop={isDesktop}
             releaseAvailable={releaseAvailable}
@@ -93,4 +94,5 @@ export default function DownloadsPage() {
             githubReleasesUrl={githubReleasesUrl}
         />
     )
+    return isDesktop ? hub : <EnrollmentsProvider>{hub}</EnrollmentsProvider>
 }

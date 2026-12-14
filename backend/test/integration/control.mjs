@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { ControlTestClient } from '../support/control-client.mjs'
 import { checkCapabilities } from './control-capability-checks.mjs'
+import { checkLogStreams } from './control-log-checks.mjs'
 import { checkSections } from './control-section-checks.mjs'
 import { ControlHarness, LOGS_TARGET, PROCESS_TARGET, RUNTIME_TARGET, refusal, until } from './control-harness.mjs'
 import { checkLimits } from './control-limit-checks.mjs'
@@ -124,7 +125,7 @@ async function checkDeduplicationAndRefusals(h) {
         h.stack.commands.submit(h.user, node.nodeId, { ...start, args: { ...start.args, operation: 'stop' } }),
     )
     assert.deepEqual([busy.status, busy.code], [409, 'COMMAND_IN_PROGRESS'])
-    for (const kind of ['runBenchmark', 'selfUpdate', 'cleanup']) {
+    for (const kind of ['runBenchmark', 'cleanup']) {
         const reserved = await refusal(h.stack.commands.submit(h.user, node.nodeId, { kind, args: {} }))
         assert.deepEqual([reserved.status, reserved.code], [422, 'COMMAND_KIND_RESERVED'])
     }
@@ -314,6 +315,7 @@ export async function checkControlChannel(pool, user, otherUser) {
         await checkTimeout(harness)
         await checkCapabilities(harness)
         await checkSections(harness)
+        await checkLogStreams(harness)
         await checkLimits(harness)
     } finally {
         await harness.shutdown()

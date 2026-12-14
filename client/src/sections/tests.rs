@@ -619,9 +619,34 @@ fn the_standard_sections_depend_on_the_entry_point() {
     assert!(!without.contains(&"processSample"));
     let with = standard(&scheduler, &handle, true).names();
     assert_eq!(with[..2], ["capabilities", "processSample"]);
+    for network in ["listeners", "meshVpn", "uptimeChecks", "inventory"] {
+        assert!(without.contains(&network), "{network}");
+    }
+    assert_eq!(
+        without.contains(&"authEvents"),
+        cfg!(any(target_os = "linux", windows, target_os = "macos")),
+        "authEvents has a source on Linux, Windows and macOS"
+    );
     for name in hardware::section_names() {
         assert!(with.contains(&name), "{name}");
-        assert!(!without.contains(&name), "{name}");
+        assert!(without.contains(&name), "{name}");
+    }
+}
+
+#[test]
+fn the_workload_sections_are_part_of_the_standard_sections() {
+    let scheduler = Scheduler::new(FAST, &Sampling::default());
+    let (_dir, handle) = policy::testing::handle(EntryPoint::Host, Flags::default());
+    let names = standard(&scheduler, &handle, false).names();
+    for section in [
+        "workloadDeep",
+        "imageFreshness",
+        "serviceMap",
+        "cleanupInventory",
+        "workloadInventory",
+        "benchmark",
+    ] {
+        assert!(names.contains(&section), "{section}");
     }
 }
 

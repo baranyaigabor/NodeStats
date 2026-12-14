@@ -13,4 +13,7 @@ export type GetNodeTree200NodesItemCapabilitiesEffective = {
     benchmark: boolean
     updater: boolean
     cleanup: boolean
+    networkInventory?: boolean
+    vpnInventory?: boolean
+    auditEvents?: boolean
 }

@@ -177,14 +177,16 @@ export class ControlTestClient {
      * @param {object} [options] Hello fields.
      * @param {object} [options.capabilities] A capability report.
      * @param {{ inflight?: string[], unconfirmed?: string[] }} [options.resume] Commands still held by the agent.
+     * @param {string[]} [options.features] Optional protocol features the agent implements, such as `logStream.v1`.
      * @returns {Promise<object>} The `welcome` message.
      */
-    async hello({ capabilities, resume } = {}) {
+    async hello({ capabilities, resume, features } = {}) {
         this.send({
             type: 'hello',
             agentVersion: '9.9.9-test',
             ...(capabilities ? { capabilities } : {}),
             ...(resume ? { resume } : {}),
+            ...(features ? { features } : {}),
         })
         return this.nextOfType('welcome')
     }
@@ -197,6 +199,28 @@ export class ControlTestClient {
     /** @param {string} commandId The finished command. @param {string} status The outcome. @param {object} [extra] Further result fields. */
     result(commandId, status, extra = {}) {
         this.send({ type: 'result', commandId, status, ...extra })
+    }
+
+    /**
+     * Sends lines of a log stream.
+     *
+     * @param {string} streamId The stream the server opened with `logSubscribe`.
+     * @param {object[]} records The lines.
+     * @param {{ count: number, source?: string }} [dropped] Lines the agent skipped before this chunk.
+     */
+    logChunk(streamId, records, dropped) {
+        this.send({ type: 'logChunk', streamId, records, ...(dropped ? { dropped } : {}) })
+    }
+
+    /**
+     * Ends a log stream from the agent side.
+     *
+     * @param {string} streamId The stream.
+     * @param {string} reason Why the agent ends it.
+     * @param {string} [message] A short explanation.
+     */
+    logEnd(streamId, reason, message) {
+        this.send({ type: 'logEnd', streamId, reason, ...(message ? { message } : {}) })
     }
 
     /** Resolves with the close code and reason once the server or the client closed the socket. */

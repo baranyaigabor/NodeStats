@@ -30,7 +30,13 @@ pub(crate) const SECTION: &str = "failedServices";
 /// The most units a report lists.
 pub(crate) const MAX_UNITS: usize = 100;
 const REFRESH: Duration = Duration::from_secs(3600);
-const COMMAND_TIMEOUT: Duration = Duration::from_secs(8);
+/// How long the service manager may take to answer before the answer counts as unknown. Starting
+/// PowerShell takes seconds on a cold machine and over ten seconds where it runs under emulation.
+const COMMAND_TIMEOUT: Duration = if cfg!(windows) {
+    Duration::from_secs(30)
+} else {
+    Duration::from_secs(8)
+};
 
 /// The service manager a report came from.
 #[allow(dead_code)]
@@ -80,6 +86,28 @@ pub(crate) fn since(seconds: i64) -> Option<String> {
         .ok()
 }
 
+/// How many candidates the report left out on purpose, so a consumer sees what was not counted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Excluded {
+    /// Services that the manager starts on demand, so a stopped one is not a failure.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub(crate) trigger_start: usize,
+    /// Services that stopped with an exit code that is documented as a success.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub(crate) benign_exit_code: usize,
+}
+
+impl Excluded {
+    fn is_empty(&self) -> bool {
+        self.trigger_start == 0 && self.benign_exit_code == 0
+    }
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
+}
+
 /// The payload of the section.
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -88,7 +116,18 @@ pub(crate) struct Report {
     total: usize,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     truncated: bool,
+    #[serde(skip_serializing_if = "Excluded::is_empty")]
+    excluded: Excluded,
     units: Vec<Unit>,
+}
+
+impl Report {
+    /// Adds the count of the candidates that were left out.
+    #[cfg(any(target_os = "windows", test))]
+    pub(crate) fn excluding(mut self, excluded: Excluded) -> Self {
+        self.excluded = excluded;
+        self
+    }
 }
 
 /// Orders the units, newest failure first and then by name, and keeps the first [`MAX_UNITS`].
@@ -104,6 +143,7 @@ pub(crate) fn report(manager: Manager, mut units: Vec<Unit>) -> Report {
         manager,
         total,
         truncated: total > MAX_UNITS,
+        excluded: Excluded::default(),
         units,
     }
 }

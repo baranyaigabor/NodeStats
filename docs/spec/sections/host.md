@@ -67,7 +67,7 @@ different things.
     },
     "fileDescriptors": {
         "state": "ok",
-        "system": { "used": 5120, "limit": 9223372036854775807, "unlimited": true },
+        "system": { "used": 5120, "unlimited": true },
         "processes": [{ "pid": 812, "name": "postgres", "used": 900, "limit": 1024, "percent": 87.89 }],
         "scanned": 214,
         "unreadable": 12
@@ -112,9 +112,12 @@ different things.
   `auto-restart` is `restarting`. A textual timestamp is only trusted in UTC.
 - launchd: the jobs of `launchctl list` with a non zero exit status. Apple's own jobs (`com.apple.*`), application jobs and
   status 0 or -15 (SIGTERM) are not reported.
-- Windows: automatic services in the state `Stopped` with an exit code other than 0 and 1077. A service specific exit code is
-  preferred over the generic 1066.
-- The list is newest first and holds at most 100 entries. `total` counts every failure and `truncated` says the list was cut.
+- Windows: automatic services in the state `Stopped` with an exit code other than 0. A service specific exit code is preferred over the
+  generic 1066, and a service that chose the code 0 stopped normally. Two groups are counted in `excluded` and never listed:
+  services with a start or stop trigger (the `TriggerInfo` registry key of the service exists, so the manager starts them on demand
+  and a stopped one is expected, `excluded.triggerStart`) and services that stopped with a code that is not a failure, 1077 (never
+  started since boot), 3010 and 3011 (success, reboot required), `excluded.benignExitCode`. `excluded` is absent when nothing was left out.
+- The list is newest first and holds at most 100 entries. `total` counts every failure, `excluded` candidates not included, and `truncated` says the list was cut.
   An unreadable manager is `denied`, a missing one `unsupported` and a failing command `unknown`.
 
 ## Memory breakdown (`memoryBreakdown`)
