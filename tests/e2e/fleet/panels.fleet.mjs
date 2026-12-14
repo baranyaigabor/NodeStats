@@ -96,10 +96,6 @@ test('a section that arrives on change is not called stale between two deliverie
 })
 
 test('the network panels do not list the capabilities section as never reported', async ({ page }) => {
-    test.fail(
-        true,
-        'DEFECT: the capabilities section is not persisted (persist = false), so the sections read API answers unknown and every panel that declares it shows "capabilities: Never reported"',
-    )
     await openHost(page, 'debian')
     const frame = panelFrame(page, 'VPN and mesh')
     await expect(frame).toBeVisible({ timeout: PANEL_TIMEOUT_MS })
