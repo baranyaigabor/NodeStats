@@ -11,6 +11,7 @@ mod metrics;
 mod network;
 mod platform;
 mod policy;
+mod scheduler;
 mod service;
 mod smart;
 mod tasks;
