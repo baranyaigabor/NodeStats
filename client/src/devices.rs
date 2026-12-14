@@ -123,22 +123,23 @@ impl Provider for Devices {
     type Output = Vec<Metric>;
 
     /// The first collection only primes the byte counters, so it reports usage but no throughput.
-    /// Collections closer than the refresh spacing repeat the previous rows, because refreshing the
-    /// volume list more often is costly and would make the throughput inconsistent.
+    /// Collections closer than the refresh spacing, measured from the end of the previous refresh,
+    /// repeat the previous rows, because refreshing the volume list more often is costly and would
+    /// make the throughput inconsistent.
     fn collect(&mut self, _context: &Context) -> Vec<Metric> {
-        let now = Instant::now();
         if self
             .previous
-            .is_some_and(|previous| now.duration_since(previous) < MIN_REFRESH_SPACING)
+            .is_some_and(|previous| previous.elapsed() < MIN_REFRESH_SPACING)
         {
             return self.latest.clone();
         }
-        let seconds = self
-            .previous
-            .map(|previous| now.duration_since(previous).as_secs_f64().max(0.001));
-        self.previous = Some(now);
         self.disks.refresh(true);
         self.temps.refresh(true);
+        let refreshed = Instant::now();
+        let seconds = self
+            .previous
+            .map(|previous| refreshed.duration_since(previous).as_secs_f64().max(0.001));
+        self.previous = Some(refreshed);
         let mut rows = self.volumes(seconds);
         rows.extend(self.temperatures());
         self.latest.clone_from(&rows);
