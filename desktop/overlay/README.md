@@ -91,7 +91,7 @@ Updates the displayed metric rows:
 
 ## Stdout Protocol (UTF-8 JSON Lines)
 
-The helper writes at most one statistics line per second on `stdout` while a frame source with real intervals is active. Every other output stays on `stderr`.
+The helper writes at most one statistics line per second on `stdout` while a frame source with real intervals is active. Consumers ignore any other line. The informational flags such as `--capabilities` print their own output and exit.
 
 ```json
 { "type": "frameStats", "generation": 3, "at": 1765712345678, "samples": 3600, "avgMs": 16.7, "p50Ms": 16.6, "p95Ms": 18.4, "p99Ms": 24.9, "avgFps": 59.9, "low1Fps": 41.2, "low01Fps": 33.0 }
