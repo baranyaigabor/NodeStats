@@ -10,10 +10,10 @@ import type {
 import { CommandStore } from './command-store.js'
 import { FailureCode, type CommandRecord } from './command-types.js'
 import {
-    COMMAND_EXECUTION_TIMEOUT_MS,
     HTTP_FALLBACK_AFTER_MS,
     MAX_ACTIVE_COMMANDS_PER_NODE,
     SWEEP_BATCH,
+    executionTimeoutMs,
 } from './control.constants.js'
 import { deliveryDenial } from './delivery-policy.js'
 import { eligibleWorkload } from '../workload-actions.js'
@@ -166,7 +166,7 @@ export class HttpExchange {
                 const event = { type: 'reject', at: now, code: FailureCode.targetUnavailable } as const
                 await this.store.apply(client, nodeId, command.id, event)
             } else if (plan === 'deliver') {
-                const timeoutMs = COMMAND_EXECUTION_TIMEOUT_MS[command.kind]
+                const timeoutMs = executionTimeoutMs(command)
                 const event = { type: 'deliver', at: now, channel: 'http', timeoutMs } as const
                 const outcome = await this.store.apply(client, nodeId, command.id, event)
                 if (outcome.outcome === 'applied') Object.assign(output, offered(command))

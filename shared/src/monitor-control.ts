@@ -126,7 +126,11 @@ export const ControlResultStatusSchema = z.enum(['succeeded', 'failed', 'unavail
 export type ControlResultStatus = z.infer<typeof ControlResultStatusSchema>
 
 const failure = z.object({ code: z.string().min(1).max(64), message: z.string().max(512) })
-const resultOutput = z.object({ logs: z.string().max(CONTROL_LOG_MAX_CHARS).optional() })
+const resultOutput = z.object({
+    logs: z.string().max(CONTROL_LOG_MAX_CHARS).optional(),
+    benchmark: z.unknown().optional(),
+    cleanup: z.unknown().optional(),
+})
 
 const resume = z.object({
     inflight: z.array(commandId).max(CONTROL_RESUME_MAX_INFLIGHT).default([]),

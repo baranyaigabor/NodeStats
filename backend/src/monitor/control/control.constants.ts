@@ -2,6 +2,7 @@ import {
     CONTROL_HEARTBEAT_INTERVAL_MS,
     CONTROL_HEARTBEAT_TIMEOUT_FACTOR,
     MONITOR_REFRESH_DEFAULT_MS,
+    type ControlCommandRequest,
     type SupportedCommandKind,
 } from '@fullstack-starter/shared'
 
@@ -22,6 +23,11 @@ export const COMMAND_EXECUTION_TIMEOUT_MS: Record<SupportedCommandKind, number> 
     processForceQuit: 30_000,
     workloadAction: 60_000,
     workloadLogs: 30_000,
+}
+
+/** Time an agent gets for one command after delivery. Kinds with a budget in their arguments derive it from there. */
+export function executionTimeoutMs(request: Pick<ControlCommandRequest, 'kind'>): number {
+    return COMMAND_EXECUTION_TIMEOUT_MS[request.kind]
 }
 
 /** How long finished commands stay available before they are purged. */

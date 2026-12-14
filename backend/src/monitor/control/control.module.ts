@@ -4,6 +4,7 @@ import { DatabaseModule } from '../../database/database.module.js'
 import { WorkloadLogCache } from '../workload-log-cache.js'
 import { AgentReports } from './agent-reports.js'
 import { CommandDispatcher } from './command-dispatcher.js'
+import { CommandOutputRegistry } from './command-output.js'
 import { CommandService } from './command-service.js'
 import { CommandStore } from './command-store.js'
 import { ConnectionRegistry } from './connection-registry.js'
@@ -24,11 +25,12 @@ import { NodeControlStore } from './node-control-store.js'
         CommandDispatcher,
         HttpExchange,
         WorkloadLogCache,
+        CommandOutputRegistry,
         CommandService,
         AgentReports,
         ControlMaintenance,
         ControlGateway,
     ],
-    exports: [CommandService, NodeControlStore],
+    exports: [CommandService, CommandOutputRegistry, NodeControlStore],
 })
 export class ControlModule {}
