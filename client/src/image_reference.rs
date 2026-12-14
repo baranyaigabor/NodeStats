@@ -192,3 +192,18 @@ fn normalized_registry(host: &str) -> String {
         host
     }
 }
+
+/// The digest a tag was pulled as: the `RepoDigests` entry of an image document that belongs to the
+/// same repository as `reference`.
+pub(crate) fn known_digest(
+    reference: &ImageRef,
+    repo_digests: &serde_json::Value,
+) -> Option<String> {
+    repo_digests
+        .as_array()?
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .filter_map(repo_digest)
+        .find(|(candidate, _)| candidate.same_repository(reference))
+        .map(|(_, digest)| digest)
+}

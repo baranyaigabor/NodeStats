@@ -1,31 +1,6 @@
 use super::*;
 
 #[test]
-fn a_readable_source_makes_the_section_available() {
-    assert_eq!(
-        Access::combine([Access::Denied, Access::Available, Access::Unknown]),
-        Access::Available
-    );
-}
-
-#[test]
-fn failures_are_ranked_by_how_much_they_tell() {
-    assert_eq!(
-        Access::combine([Access::Unavailable, Access::Denied]),
-        Access::Denied
-    );
-    assert_eq!(
-        Access::combine([Access::Unavailable, Access::Unknown]),
-        Access::Unknown
-    );
-    assert_eq!(
-        Access::combine([Access::Unavailable, Access::Unsupported]),
-        Access::Unsupported
-    );
-    assert_eq!(Access::combine([]), Access::Unavailable);
-}
-
-#[test]
 fn only_a_final_answer_proves_that_a_missing_object_does_not_exist() {
     for access in [Access::Available, Access::Unavailable, Access::Unsupported] {
         assert!(access.is_conclusive());
@@ -38,7 +13,6 @@ fn only_a_final_answer_proves_that_a_missing_object_does_not_exist() {
         kubernetes: Access::Denied,
     };
     assert!(!engines.is_conclusive());
-    assert_eq!(engines.overall(), Access::Available);
 }
 
 #[test]
@@ -105,4 +79,39 @@ fn only_full_hexadecimal_ids_are_accepted_from_listings() {
     assert_eq!(bounded("héllo wörld", 5), "héllo");
     assert_eq!(bounded_tail("héllo wörld", 5), "wörld");
     assert_eq!(bounded_tail("abc", 5), "abc");
+}
+
+#[test]
+fn a_docker_container_keeps_its_logical_id_when_it_is_recreated() {
+    let before = serde_json::json!({
+        "Id": "a".repeat(64),
+        "Name": "/web",
+        "Config": {"Labels": {"com.docker.compose.project": "shop"}}
+    });
+    let mut after = before.clone();
+    after["Id"] = serde_json::json!("b".repeat(64));
+    let old = DockerIdentity::of(&before).unwrap();
+    let new = DockerIdentity::of(&after).unwrap();
+    assert_eq!(old.id, "docker/local/shop/container/web");
+    assert_eq!(old.id, new.id);
+    assert_ne!(old.instance, new.instance);
+    assert_eq!(old.name, "web");
+}
+
+#[test]
+fn a_container_without_a_project_lives_in_the_empty_namespace() {
+    let inspect =
+        serde_json::json!({"Id": "c".repeat(64), "Name": "/solo", "Config": {"Labels": {}}});
+    assert_eq!(
+        DockerIdentity::of(&inspect).unwrap().id,
+        "docker/local/_/container/solo"
+    );
+    assert_eq!(
+        DockerIdentity::of(&serde_json::json!({"Id": "", "Name": "/x"})),
+        None
+    );
+    assert_eq!(
+        DockerIdentity::of(&serde_json::json!({"Id": "d", "Name": "/"})),
+        None
+    );
 }

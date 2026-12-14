@@ -64,10 +64,11 @@ impl CleanupExecutor for Fake {
             .get_mut(&item.id)
             .and_then(VecDeque::pop_front)
         {
-            if self.use_after_failed_remove.contains(&item.id) {
-                if let Some(object) = self.world.get_mut(&item.id) {
-                    object.in_use = true;
-                }
+            if let (true, Some(object)) = (
+                self.use_after_failed_remove.contains(&item.id),
+                self.world.get_mut(&item.id),
+            ) {
+                object.in_use = true;
             }
             if self.vanish_after_failed_remove.contains(&item.id) {
                 self.world.remove(&item.id);

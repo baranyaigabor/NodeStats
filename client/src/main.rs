@@ -29,6 +29,8 @@ mod update;
 mod windows;
 mod workload_control;
 mod workload_deep;
+mod workload_inventory;
+mod workload_sections;
 mod workloads;
 
 use anyhow::{Context, Result, anyhow, bail};

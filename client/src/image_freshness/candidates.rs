@@ -1,6 +1,6 @@
 //! The images that run right now, with the digest each one was pulled as.
 
-use crate::image_reference::{ImageRef, repo_digest};
+use crate::image_reference::{ImageRef, known_digest, repo_digest};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -28,16 +28,6 @@ pub(super) fn docker_image_ids(containers: &[Value]) -> Vec<String> {
     ids.into_iter().collect()
 }
 
-fn digest_for(reference: &ImageRef, entries: &Value) -> Option<String> {
-    entries
-        .as_array()?
-        .iter()
-        .filter_map(Value::as_str)
-        .filter_map(repo_digest)
-        .find(|(candidate, _)| candidate.same_repository(reference))
-        .map(|(_, digest)| digest)
-}
-
 /// The running Docker containers with the digest their image was pulled as.
 pub(super) fn from_docker(containers: &[Value], images: &[Value]) -> Vec<Running> {
     let by_id: BTreeMap<&str, &Value> = images
@@ -52,7 +42,7 @@ pub(super) fn from_docker(containers: &[Value], images: &[Value]) -> Vec<Running
             let digest = container["Image"]
                 .as_str()
                 .and_then(|id| by_id.get(id))
-                .and_then(|image| digest_for(&reference, &image["RepoDigests"]));
+                .and_then(|image| known_digest(&reference, &image["RepoDigests"]));
             Some(Running { reference, digest })
         })
         .collect()

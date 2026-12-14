@@ -77,30 +77,6 @@ impl Access {
             Self::Available | Self::Unavailable | Self::Unsupported
         )
     }
-
-    /// The access of a section that draws on several sources.
-    ///
-    /// One readable source makes the section `available`. Otherwise the most informative failure
-    /// wins: `denied`, then `unknown`, then `unsupported`, then `unavailable`.
-    pub(crate) fn combine(sources: impl IntoIterator<Item = Self>) -> Self {
-        let mut best = Self::Unavailable;
-        for source in sources {
-            if source.rank() > best.rank() {
-                best = source;
-            }
-        }
-        best
-    }
-
-    const fn rank(self) -> u8 {
-        match self {
-            Self::Available => 4,
-            Self::Denied => 3,
-            Self::Unknown => 2,
-            Self::Unsupported => 1,
-            Self::Unavailable => 0,
-        }
-    }
 }
 
 /// The access to the two container engines of one collection.
@@ -111,11 +87,6 @@ pub(crate) struct EngineAccess {
 }
 
 impl EngineAccess {
-    /// The access a section reports as a whole.
-    pub(crate) fn overall(&self) -> Access {
-        Access::combine([self.docker, self.kubernetes])
-    }
-
     /// Whether every engine was read or is absent, so a missing object means it does not exist.
     pub(crate) fn is_conclusive(&self) -> bool {
         self.docker.is_conclusive() && self.kubernetes.is_conclusive()

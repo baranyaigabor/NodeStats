@@ -77,7 +77,7 @@ impl RegistryCheck {
 /// How the running digest compares with the registry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum Freshness {
+enum Freshness {
     /// Every running digest is the one the registry serves for the tag.
     Current,
     /// At least one running digest differs from the one the registry serves.
@@ -89,7 +89,7 @@ pub(crate) enum Freshness {
 /// The result for one image reference.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct ImageReport {
+struct ImageReport {
     reference: String,
     state: Freshness,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -127,7 +127,7 @@ impl Report {
 }
 
 /// Compares what runs with what the registry serves.
-pub(crate) fn classify(
+fn classify(
     running: &BTreeSet<String>,
     lookup: &Result<String, Reason>,
 ) -> (Freshness, Option<Reason>) {
@@ -200,7 +200,7 @@ fn refresh(
 }
 
 /// Builds the report of the candidates from the cached answers.
-pub(crate) fn report(
+fn report(
     cache: &Cache,
     candidates: &[Candidate],
     interval: Duration,

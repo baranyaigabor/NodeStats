@@ -395,7 +395,8 @@ fn both_engines_are_combined_into_one_complete_graph() {
     assert!(report.complete);
     assert_eq!(report.nodes.len(), 17);
     assert_eq!(report.edges.len(), 10);
-    assert_eq!(report.engines.overall(), Access::Available);
+    assert_eq!(report.engines.docker, Access::Available);
+    assert_eq!(report.engines.kubernetes, Access::Available);
 }
 
 #[test]

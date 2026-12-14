@@ -78,3 +78,6 @@ pub(crate) fn retry(
     let mut executor = prepare(authority, request, expires_at)?;
     engine::retry(&mut executor, request, previous, cancel).map_err(Refusal::Invalid)
 }
+
+#[cfg(test)]
+mod tests;

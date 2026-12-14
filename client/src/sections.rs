@@ -17,6 +17,7 @@ use crate::{
     policy::PolicyHandle,
     process_sample::ProcessSampler,
     scheduler::{Context, Handle, Provider, Reading, Registration, Scheduler, SectionReport, Tier},
+    workload_sections,
 };
 use ring::digest::{self, Digest};
 use serde_json::{Map, Value};
@@ -445,10 +446,11 @@ pub(crate) fn standard(
     if process_sample {
         log_registration(sections.register(scheduler, ProcessSampler::new(Arc::clone(policy))));
     }
+    workload_sections::register(&mut sections, scheduler, policy);
     sections
 }
 
-fn log_registration(result: Result<(), RegisterError>) {
+pub(crate) fn log_registration(result: Result<(), RegisterError>) {
     if let Err(error) = result {
         eprintln!("cannot register a section: {error}");
     }
