@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
 import type {
     AlertMute,
     AlertMuteList,
@@ -7,7 +7,13 @@ import type {
     AlertSettingsInput,
 } from '@fullstack-starter/shared'
 import type { AlertPreferences } from '@fullstack-starter/shared/workspace-panel'
-import { monitor } from '@/components/monitor/data'
+import { monitor, MonitorRequestError } from '@/components/monitor/data'
+import {
+    changedPreferences,
+    createPreferenceUploader,
+    type PreferenceGateway,
+    type PreferenceValues,
+} from './alert-preference-sync'
 import { serverPreferences } from './alert-routing'
 
 /** Account side alert state the client needs to decide which source delivers and which snoozes apply. */
@@ -15,6 +21,7 @@ export type AlertDelivery = { loaded: boolean; settings?: AlertSettings; mutes: 
 
 const RETRY_MS = 15_000
 const PREFERENCE_SYNC_DEBOUNCE_MS = 1000
+const PREFERENCE_RETRY_MS = 15_000
 const empty: AlertDelivery = { loaded: false, mutes: [] }
 const entries = new Map<string, AlertDelivery>()
 const listeners = new Set<() => void>()
@@ -149,22 +156,52 @@ export function useLatest<T>(value: T): RefObject<T> {
     return ref
 }
 
+function preferenceGateway(user: string): PreferenceGateway {
+    return {
+        current: () => current(user).settings,
+        save: (input) => saveAlertSettings(user, input),
+        read: () => loadAlertDelivery(user),
+        isConflict: (error) => error instanceof MonitorRequestError && error.status === 409,
+    }
+}
+
 /**
- * Sends changed alert preferences to the account while it evaluates alerts on the server, so the server applies the
- * same thresholds the user sees. Device only values are never sent.
+ * Sends the alert preferences the user changes on this device to the account while it evaluates alerts on the
+ * server, so the server applies the same thresholds the user sees. Nothing is sent until a preference changes after
+ * the account settings were read: a browser that opens with its own defaults never overwrites what another device
+ * saved. Only the changed preferences are sent, together with the revision they were built on, and a save the server
+ * refuses because another device saved first is read again and repeated. Saves go out one at a time. Device only
+ * values are never sent.
  * @param user Signed in account, if any.
  * @param rules Local alert preferences.
  */
 export function useServerPreferenceSync(user: string | undefined, rules: AlertPreferences) {
-    const { settings } = useAlertDelivery(user)
-    const known = settings?.serverEvaluation ? JSON.stringify(settings.preferences) : undefined
+    const { loaded, settings } = useAlertDelivery(user)
+    const syncing = loaded && settings?.serverEvaluation === true
     const wanted = JSON.stringify(serverPreferences(rules))
+    const uploader = useMemo(() => (user ? createPreferenceUploader(preferenceGateway(user)) : undefined), [user])
+    const seen = useRef<{ uploader: typeof uploader; wanted: string }>(undefined)
     useEffect(() => {
-        if (!user || known === undefined || known === wanted) return
-        const timer = setTimeout(
-            () => void saveAlertSettings(user, { preferences: JSON.parse(wanted) }).catch(() => undefined),
-            PREFERENCE_SYNC_DEBOUNCE_MS,
-        )
-        return () => clearTimeout(timer)
-    }, [user, known, wanted])
+        if (!uploader || !loaded) return
+        const before = seen.current
+        seen.current = { uploader, wanted }
+        if (!syncing) {
+            uploader.clear()
+            return
+        }
+        if (before?.uploader === uploader) {
+            uploader.add(changedPreferences(JSON.parse(before.wanted) as PreferenceValues, JSON.parse(wanted)))
+        }
+        if (!uploader.hasPending()) return
+        let retry: ReturnType<typeof setTimeout> | undefined
+        const upload = () =>
+            void uploader.flush().then((saved) => {
+                if (!saved) retry = setTimeout(upload, PREFERENCE_RETRY_MS)
+            })
+        const timer = setTimeout(upload, PREFERENCE_SYNC_DEBOUNCE_MS)
+        return () => {
+            clearTimeout(timer)
+            clearTimeout(retry)
+        }
+    }, [uploader, loaded, syncing, wanted])
 }

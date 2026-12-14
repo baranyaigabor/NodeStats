@@ -68,10 +68,10 @@ The incident state and the event are always recorded. Delivery is decided afterw
 
 A snooze has a scope and a UTC end `mutedUntil`.
 
-| Scope             | Matches                                                                                                     |
-| ----------------- | ----------------------------------------------------------------------------------------------------------- |
-| `account`         | Every incident of the account.                                                                              |
-| `node` (`nodeId`) | Every rule of one node.                                                                                     |
+| Scope             | Matches                                                                                                                                                                                                                   |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `account`         | Every incident of the account.                                                                                                                                                                                            |
+| `node` (`nodeId`) | Every rule of one node.                                                                                                                                                                                                   |
 | `rule` (`rule`)   | A rule key. `restarts` covers every `restart:*` incident, `memory_growth` every `memory_growth:*` incident, `uptime:<rule id>` every check of one uptime rule and `auth:<rule id>` every node of one authentication rule. |
 
 - `PUT /monitor/alerts/mutes` sets the exact end and may shorten it. An end in the past clears the snooze.
@@ -157,8 +157,23 @@ Memory growth rules (`memory_growth:*`) are the exception: they exist only on th
 
 Switching is silent in both directions. Turning server evaluation on starts empty state, so an incident that is already open
 becomes `firing` again after its duration and is announced once more. Turning it off deletes the server state without events and the
-device evaluator continues with its own state. The client sends its alert preferences to the account while server evaluation is on
-(snoozes are device only and are sent separately as account snoozes).
+device evaluator continues with its own state.
+
+**Preference sync (client to account).** While server evaluation is on, the client sends the preferences the user changes on this
+device (snoozes are device only and are sent separately as account snoozes). The rules are:
+
+- Nothing is sent until the account settings were read and a preference changed afterwards. A browser or device that opens with its
+  own defaults never overwrites what another device saved (the server keeps the account values; the device shows its own until the
+  user edits them).
+- A save carries only the preferences that changed (`preferences` is merged per key on the server) and the `revision` the change was
+  built on. Quick successive changes made before the save goes out are merged into one save, and a later value of the same preference
+  replaces an earlier one.
+- `PUT /monitor/alerts/settings` with a `revision` is applied only while the stored settings still have that revision, otherwise it
+  answers `409` with the code `ALERT_SETTINGS_CONFLICT` and changes nothing. The client reads the settings again and repeats the
+  save (at most four times; the change stays pending and is tried again after 15 s when that fails). A `PUT` without `revision`
+  keeps merging unconditionally (the evaluation switch and the no-data editors use it).
+- Saves never overlap: a change made while a save is running goes out after it, with the revision that save produced.
+- Turning server evaluation on sends the local preferences once, as before; this is an explicit user action.
 
 ## Local snoozes and the desktop
 
