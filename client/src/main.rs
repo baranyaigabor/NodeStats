@@ -776,6 +776,8 @@ fn control_settings(
     access: Option<&AccessCredentials>,
     host: bool,
     state_dir: &Path,
+    managed: bool,
+    desktop: bool,
 ) -> control::Settings {
     control::Settings {
         server: identity.server.clone(),
@@ -788,6 +790,8 @@ fn control_settings(
             }),
         host,
         state_dir: state_dir.to_path_buf(),
+        managed,
+        desktop,
     }
 }
 
@@ -923,7 +927,14 @@ fn run(options: RunOptions) -> Result<()> {
         && workload_name(workload_for_tasks).is_none();
     let (mut registry, engines) = sections::standard_with_engines(&scheduler, &policy, host);
     let control = control::ControlChannel::start(
-        control_settings(&identity, access.as_ref(), host, &dir),
+        control_settings(
+            &identity,
+            access.as_ref(),
+            host,
+            &dir,
+            managed,
+            desktop_events || desktop_samples,
+        ),
         Arc::clone(&policy),
         engines,
     );

@@ -10,6 +10,7 @@ use super::{
     send_budget::BURST,
     *,
 };
+use crate::control::executor::ExecutionRequest;
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
@@ -395,6 +396,14 @@ fn capabilities_report(process_kill: bool) -> Value {
 }
 
 fn start_channel(server: &FakeServer, executors: Vec<Arc<dyn CommandExecutor>>) -> Running {
+    start_channel_with(server, executors, Ledger::new(LEDGER_CAPACITY))
+}
+
+fn start_channel_with(
+    server: &FakeServer,
+    executors: Vec<Arc<dyn CommandExecutor>>,
+    ledger: Ledger,
+) -> Running {
     let mut registry = ExecutorRegistry::new();
     for executor in executors {
         registry.register(executor).unwrap();
@@ -405,6 +414,7 @@ fn start_channel(server: &FakeServer, executors: Vec<Arc<dyn CommandExecutor>>) 
     let parts = Parts {
         target: Target::new(&server.origin(), Secret::new(TOKEN), None).unwrap(),
         registry,
+        ledger,
         capabilities: capabilities.clone(),
         tuning: Tuning::fast(),
         enabled: Arc::new(move || switch.load(Ordering::SeqCst)),
@@ -600,6 +610,156 @@ fn unconfirmed_results_are_listed_on_reconnect_and_delivered_again() {
     assert_eq!(server.frame("hello")["resume"]["unconfirmed"], json!([]));
 }
 
+struct AcrossRestart {
+    release: Mutex<Receiver<()>>,
+    executed: AtomicUsize,
+}
+
+impl AcrossRestart {
+    fn new() -> (Arc<Self>, Sender<()>) {
+        let (sender, receiver) = mpsc::channel();
+        let executor = Arc::new(Self {
+            release: Mutex::new(receiver),
+            executed: AtomicUsize::new(0),
+        });
+        (executor, sender)
+    }
+}
+
+impl CommandExecutor for AcrossRestart {
+    fn kind(&self) -> &'static str {
+        "selfUpdate"
+    }
+
+    fn execute(&self, _request: &ExecutionRequest<'_>) -> Outcome {
+        self.executed.fetch_add(1, Ordering::SeqCst);
+        let _ = self
+            .release
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(30));
+        Outcome::failed("neverReported", "the process was already gone")
+    }
+
+    fn resume(&self, _command_id: &str) -> Option<Outcome> {
+        let _ = self
+            .release
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(30));
+        Some(Outcome::succeeded())
+    }
+}
+
+fn restart_ledger(directory: &tempfile::TempDir) -> Ledger {
+    Ledger::persistent(
+        LEDGER_CAPACITY,
+        ledger::Store::in_directory(directory.path()),
+    )
+}
+
+fn settle_events(server: &FakeServer) {
+    while server.try_event(Duration::from_millis(300)).is_some() {}
+}
+
+#[test]
+fn a_command_delivered_again_after_the_agent_restarted_is_answered_without_running_again() {
+    let directory = tempfile::tempdir().unwrap();
+    let server = FakeServer::start();
+    let before = recording("cleanup", Outcome::succeeded_with_logs("done".into()));
+    let first = start_channel_with(&server, vec![before.clone()], restart_ledger(&directory));
+    server.connected();
+    server.frame("hello");
+    server.send(command_frame(1, "cleanup", &json!({}), 60));
+    server.frame("ack");
+    server.frame("ack");
+    assert_eq!(server.frame("result")["commandId"], json!(id(1)));
+    drop(first);
+    settle_events(&server);
+
+    let after = recording("cleanup", Outcome::failed("never", "never"));
+    let _second = start_channel_with(&server, vec![after.clone()], restart_ledger(&directory));
+    server.connected();
+    let hello = server.frame("hello");
+    assert_eq!(hello["resume"]["unconfirmed"], json!([id(1)]));
+    assert_eq!(hello["resume"]["inflight"], json!([]));
+    server.send(command_frame(1, "cleanup", &json!({}), 60));
+    let frames = server.frames_through("result", WAIT);
+    let result = frames.last().expect("the result of the command again");
+    assert_eq!(result["commandId"], json!(id(1)));
+    assert_eq!(result["status"], json!("succeeded"));
+    assert_eq!(result["output"]["logs"], json!("done"));
+    assert_eq!(after.runs(), 0);
+    assert_eq!(before.runs(), 1);
+}
+
+#[test]
+fn a_command_that_outlives_the_process_is_reported_by_the_next_one() {
+    let directory = tempfile::tempdir().unwrap();
+    let server = FakeServer::start();
+    let (before, _never) = AcrossRestart::new();
+    let first = start_channel_with(&server, vec![before.clone()], restart_ledger(&directory));
+    server.connected();
+    server.frame("hello");
+    server.send(command_frame(1, "selfUpdate", &json!({}), 600));
+    server.frame("ack");
+    server.frame("ack");
+    wait_until(|| before.executed.load(Ordering::SeqCst) == 1);
+    drop(first);
+    settle_events(&server);
+
+    let (after, release) = AcrossRestart::new();
+    let second = start_channel_with(&server, vec![after.clone()], restart_ledger(&directory));
+    server.connected();
+    let hello = server.frame("hello");
+    assert_eq!(hello["resume"]["inflight"], json!([id(1)]));
+    assert_eq!(hello["resume"]["unconfirmed"], json!([]));
+    server.send(command_frame(1, "selfUpdate", &json!({}), 600));
+    release.send(()).unwrap();
+    let frames = server.frames_through("result", WAIT);
+    let result = frames.last().expect("a result frame");
+    assert_eq!(result["commandId"], json!(id(1)));
+    assert_eq!(result["status"], json!("succeeded"));
+    assert_eq!(after.executed.load(Ordering::SeqCst), 0);
+    server.send(json!({"v": 1, "type": "stored", "commandId": id(1), "state": "succeeded"}));
+    std::thread::sleep(Duration::from_millis(100));
+    drop(second);
+    settle_events(&server);
+
+    let (third, _release) = AcrossRestart::new();
+    let _third = start_channel_with(&server, vec![third], restart_ledger(&directory));
+    server.connected();
+    let hello = server.frame("hello");
+    assert_eq!(hello["resume"], json!({"inflight": [], "unconfirmed": []}));
+}
+
+#[test]
+fn a_command_that_was_lost_with_the_process_is_reported_as_interrupted() {
+    let directory = tempfile::tempdir().unwrap();
+    let server = FakeServer::start();
+    let (gated, _release) = Gated::new("workloadAction");
+    let first = start_channel_with(&server, vec![gated.clone()], restart_ledger(&directory));
+    server.connected();
+    server.frame("hello");
+    server.send(command_frame(1, "workloadAction", &json!({}), 60));
+    server.frame("ack");
+    server.frame("ack");
+    wait_until(|| gated.started() == 1);
+    drop(first);
+    settle_events(&server);
+
+    let after = recording("workloadAction", Outcome::succeeded());
+    let _second = start_channel_with(&server, vec![after.clone()], restart_ledger(&directory));
+    server.connected();
+    let hello = server.frame("hello");
+    assert_eq!(hello["resume"]["unconfirmed"], json!([id(1)]));
+    let frames = server.frames_through("result", WAIT);
+    let result = frames.last().expect("a result frame");
+    assert_eq!(result["status"], json!("failed"));
+    assert_eq!(result["error"]["code"], json!("agentRestarted"));
+    assert_eq!(after.runs(), 0);
+}
+
 #[test]
 fn a_running_command_is_listed_as_inflight_after_a_reconnect() {
     let server = FakeServer::start();
@@ -639,7 +799,7 @@ fn many_owed_results_are_paced_below_the_server_rate_limit() {
     server.frame("hello");
     let total = 40;
     for number in 0..total {
-        running.channel.ledger.accept(&id(number), None);
+        running.channel.ledger.accept(&id(number), None, "cleanup");
         running
             .channel
             .ledger

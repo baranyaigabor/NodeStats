@@ -3,6 +3,7 @@
 //! - [`process::ProcessForceQuit`] stops one process, like the Task Manager does.
 //! - [`workload::WorkloadAction`] starts, stops or restarts a container, deployment or pod.
 //! - [`workload::WorkloadLogs`] reads a bounded log excerpt of a workload.
+//! - [`update::SelfUpdate`] stages a signed release and restarts the agent through its supervisor.
 //!
 //! Every executor authorizes its command again through [`Gate`] right before it acts, so a policy
 //! change, read-only mode, an engine that went away or a stale target wins over the server.
@@ -17,6 +18,7 @@ use serde_json::Value;
 use std::{sync::Arc, time::Duration};
 
 pub(crate) mod process;
+pub(crate) mod update;
 pub(crate) mod workload;
 
 /// The error code of arguments that do not match the schema of the command kind.
