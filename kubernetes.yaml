@@ -44,6 +44,12 @@ spec:
                   env:
                       - name: NODESTATS_SERVER
                         value: http://host.docker.internal:8081
+                      - name: NODESTATS_ENROLL_TOKEN
+                        valueFrom:
+                            secretKeyRef:
+                                name: nodestats-enrollment
+                                key: token
+                                optional: true
                       - name: POD_NAMESPACE
                         valueFrom:
                             fieldRef:

@@ -1,0 +1,554 @@
+{
+  "apiVersion": "v1",
+  "kind": "List",
+  "items": [
+    {
+      "apiVersion": "v1",
+      "kind": "Service",
+      "metadata": {
+        "name": "web",
+        "namespace": "shop",
+        "uid": "svc-shop-web"
+      },
+      "spec": {
+        "type": "ClusterIP",
+        "ports": [
+          {
+            "name": "http",
+            "port": 80,
+            "protocol": "TCP",
+            "targetPort": 8080
+          }
+        ],
+        "selector": {
+          "app": "web"
+        }
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Service",
+      "metadata": {
+        "name": "db",
+        "namespace": "shop",
+        "uid": "svc-shop-db"
+      },
+      "spec": {
+        "type": "ClusterIP",
+        "ports": [
+          {
+            "name": "pg",
+            "port": 5432,
+            "protocol": "TCP",
+            "targetPort": 5432
+          }
+        ],
+        "selector": {
+          "app": "db"
+        }
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Service",
+      "metadata": {
+        "name": "external",
+        "namespace": "shop",
+        "uid": "svc-shop-external"
+      },
+      "spec": {
+        "type": "ClusterIP",
+        "ports": [
+          {
+            "name": "http",
+            "port": 80,
+            "protocol": "TCP",
+            "targetPort": 8080
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Service",
+      "metadata": {
+        "name": "ghost",
+        "namespace": "shop",
+        "uid": "svc-shop-ghost"
+      },
+      "spec": {
+        "type": "ClusterIP",
+        "ports": [
+          {
+            "name": "http",
+            "port": 80,
+            "protocol": "TCP",
+            "targetPort": 8080
+          }
+        ],
+        "selector": {
+          "app": "ghost"
+        }
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Service",
+      "metadata": {
+        "name": "hostnet",
+        "namespace": "shop",
+        "uid": "svc-shop-hostnet"
+      },
+      "spec": {
+        "type": "ClusterIP",
+        "ports": [
+          {
+            "name": "http",
+            "port": 80,
+            "protocol": "TCP",
+            "targetPort": 8080
+          }
+        ],
+        "selector": {
+          "app": "hostnet"
+        }
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Service",
+      "metadata": {
+        "name": "web",
+        "namespace": "tools",
+        "uid": "svc-tools-web"
+      },
+      "spec": {
+        "type": "ClusterIP",
+        "ports": [
+          {
+            "name": "http",
+            "port": 80,
+            "protocol": "TCP",
+            "targetPort": 8080
+          }
+        ],
+        "selector": {
+          "app": "web"
+        }
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "web-7d9-aaa",
+        "namespace": "shop",
+        "uid": "uid-web-aaa"
+      },
+      "status": {
+        "phase": "Running"
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "web-7d9-bbb",
+        "namespace": "shop",
+        "uid": "uid-web-bbb"
+      },
+      "status": {
+        "phase": "Running"
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "db-0",
+        "namespace": "shop",
+        "uid": "uid-db-0-old"
+      },
+      "status": {
+        "phase": "Running"
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "host-a",
+        "namespace": "shop",
+        "uid": "uid-host-a"
+      },
+      "status": {
+        "phase": "Running"
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "host-b",
+        "namespace": "shop",
+        "uid": "uid-host-b"
+      },
+      "status": {
+        "phase": "Running"
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "web-5c-ccc",
+        "namespace": "tools",
+        "uid": "uid-tools-web"
+      },
+      "status": {
+        "phase": "Running"
+      }
+    },
+    {
+      "apiVersion": "discovery.k8s.io/v1",
+      "kind": "EndpointSlice",
+      "metadata": {
+        "name": "web-x1",
+        "namespace": "shop",
+        "labels": {
+          "kubernetes.io/service-name": "web"
+        }
+      },
+      "addressType": "IPv4",
+      "endpoints": [
+        {
+          "addresses": [
+            "10.42.0.5"
+          ],
+          "nodeName": "node-1",
+          "conditions": {
+            "ready": true,
+            "serving": true,
+            "terminating": false
+          },
+          "targetRef": {
+            "kind": "Pod",
+            "name": "web-7d9-aaa",
+            "uid": "x"
+          }
+        },
+        {
+          "addresses": [
+            "10.42.0.6"
+          ],
+          "nodeName": "node-1",
+          "conditions": {
+            "ready": false,
+            "serving": false,
+            "terminating": false
+          },
+          "targetRef": {
+            "kind": "Pod",
+            "name": "web-7d9-bbb",
+            "uid": "x"
+          }
+        }
+      ],
+      "ports": [
+        {
+          "name": "http",
+          "port": 8080,
+          "protocol": "TCP"
+        }
+      ]
+    },
+    {
+      "apiVersion": "discovery.k8s.io/v1",
+      "kind": "EndpointSlice",
+      "metadata": {
+        "name": "web-x2",
+        "namespace": "shop",
+        "labels": {
+          "kubernetes.io/service-name": "web"
+        }
+      },
+      "addressType": "IPv6",
+      "endpoints": [
+        {
+          "addresses": [
+            "fd00::5"
+          ],
+          "nodeName": "node-1",
+          "conditions": {
+            "ready": true,
+            "serving": true,
+            "terminating": false
+          },
+          "targetRef": {
+            "kind": "Pod",
+            "name": "web-7d9-aaa",
+            "uid": "x"
+          }
+        }
+      ],
+      "ports": [
+        {
+          "name": "http",
+          "port": 8080,
+          "protocol": "TCP"
+        }
+      ]
+    },
+    {
+      "apiVersion": "discovery.k8s.io/v1",
+      "kind": "EndpointSlice",
+      "metadata": {
+        "name": "db-y1",
+        "namespace": "shop",
+        "labels": {
+          "kubernetes.io/service-name": "db"
+        }
+      },
+      "addressType": "IPv4",
+      "endpoints": [
+        {
+          "addresses": [
+            "10.42.0.9"
+          ],
+          "nodeName": "node-1",
+          "conditions": {
+            "ready": true,
+            "serving": true,
+            "terminating": false
+          },
+          "targetRef": {
+            "kind": "Pod",
+            "name": "db-0",
+            "namespace": "shop",
+            "uid": "x"
+          }
+        }
+      ],
+      "ports": [
+        {
+          "name": "pg",
+          "port": 5432,
+          "protocol": "TCP"
+        }
+      ]
+    },
+    {
+      "apiVersion": "discovery.k8s.io/v1",
+      "kind": "EndpointSlice",
+      "metadata": {
+        "name": "external-z1",
+        "namespace": "shop",
+        "labels": {
+          "kubernetes.io/service-name": "external"
+        }
+      },
+      "addressType": "IPv4",
+      "endpoints": [
+        {
+          "addresses": [
+            "192.0.2.10"
+          ],
+          "nodeName": "node-1",
+          "conditions": {
+            "ready": true,
+            "serving": true,
+            "terminating": false
+          }
+        },
+        {
+          "addresses": [
+            "192.0.2.11"
+          ],
+          "nodeName": "node-1",
+          "conditions": {
+            "ready": true,
+            "serving": true,
+            "terminating": false
+          }
+        }
+      ],
+      "ports": [
+        {
+          "port": 443
+        }
+      ]
+    },
+    {
+      "apiVersion": "discovery.k8s.io/v1",
+      "kind": "EndpointSlice",
+      "metadata": {
+        "name": "ghost-g1",
+        "namespace": "shop",
+        "labels": {
+          "kubernetes.io/service-name": "ghost"
+        }
+      },
+      "addressType": "IPv4",
+      "endpoints": [],
+      "ports": [
+        {
+          "name": "http",
+          "port": 8080,
+          "protocol": "TCP"
+        }
+      ]
+    },
+    {
+      "apiVersion": "discovery.k8s.io/v1",
+      "kind": "EndpointSlice",
+      "metadata": {
+        "name": "hostnet-h1",
+        "namespace": "shop",
+        "labels": {
+          "kubernetes.io/service-name": "hostnet"
+        }
+      },
+      "addressType": "IPv4",
+      "endpoints": [
+        {
+          "addresses": [
+            "10.0.0.1"
+          ],
+          "nodeName": "node-1",
+          "targetRef": {
+            "kind": "Pod",
+            "name": "host-a",
+            "uid": "x"
+          }
+        },
+        {
+          "addresses": [
+            "10.0.0.1"
+          ],
+          "nodeName": "node-1",
+          "targetRef": {
+            "kind": "Pod",
+            "name": "host-b",
+            "uid": "x"
+          }
+        }
+      ],
+      "ports": [
+        {
+          "name": "metrics",
+          "port": 9100,
+          "protocol": "TCP"
+        }
+      ]
+    },
+    {
+      "apiVersion": "discovery.k8s.io/v1",
+      "kind": "EndpointSlice",
+      "metadata": {
+        "name": "gone-q1",
+        "namespace": "shop",
+        "labels": {
+          "kubernetes.io/service-name": "gone"
+        }
+      },
+      "addressType": "IPv4",
+      "endpoints": [
+        {
+          "addresses": [
+            "10.42.0.5"
+          ],
+          "nodeName": "node-1",
+          "conditions": {
+            "ready": true,
+            "serving": true,
+            "terminating": false
+          },
+          "targetRef": {
+            "kind": "Pod",
+            "name": "web-7d9-aaa",
+            "uid": "x"
+          }
+        }
+      ],
+      "ports": [
+        {
+          "name": "http",
+          "port": 8080,
+          "protocol": "TCP"
+        }
+      ]
+    },
+    {
+      "apiVersion": "discovery.k8s.io/v1",
+      "kind": "EndpointSlice",
+      "metadata": {
+        "name": "orphan-o1",
+        "namespace": "shop",
+        "labels": {}
+      },
+      "addressType": "IPv4",
+      "endpoints": [
+        {
+          "addresses": [
+            "10.42.0.99"
+          ],
+          "nodeName": "node-1",
+          "conditions": {
+            "ready": true,
+            "serving": true,
+            "terminating": false
+          },
+          "targetRef": {
+            "kind": "Pod",
+            "name": "web-7d9-zzz",
+            "uid": "x"
+          }
+        }
+      ],
+      "ports": [
+        {
+          "name": "http",
+          "port": 8080,
+          "protocol": "TCP"
+        }
+      ]
+    },
+    {
+      "apiVersion": "discovery.k8s.io/v1",
+      "kind": "EndpointSlice",
+      "metadata": {
+        "name": "web-t1",
+        "namespace": "tools",
+        "labels": {
+          "kubernetes.io/service-name": "web"
+        }
+      },
+      "addressType": "IPv4",
+      "endpoints": [
+        {
+          "addresses": [
+            "10.42.0.5"
+          ],
+          "nodeName": "node-1",
+          "conditions": {
+            "ready": true,
+            "serving": true,
+            "terminating": false
+          },
+          "targetRef": {
+            "kind": "Pod",
+            "name": "web-5c-ccc",
+            "uid": "x"
+          }
+        }
+      ],
+      "ports": [
+        {
+          "name": "http",
+          "port": 8080,
+          "protocol": "TCP"
+        }
+      ]
+    }
+  ]
+}

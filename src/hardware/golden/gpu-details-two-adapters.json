@@ -1,0 +1,95 @@
+{
+    "adapters": [
+        {
+            "clocks": {
+                "graphicsMhz": 2520,
+                "memoryMhz": 10501
+            },
+            "decoderPercent": 8.0,
+            "driver": "nvidia",
+            "driverVersion": "550.54.14",
+            "encoderPercent": 0.0,
+            "fanPercent": 41.0,
+            "id": "pci:0000:01:00.0",
+            "memory": {
+                "dedicatedTotalBytes": 25769803776,
+                "dedicatedUsedBytes": 2147483648
+            },
+            "memoryControllerPercent": 12.0,
+            "name": "NVIDIA GeForce RTX 4090",
+            "pciAddress": "0000:01:00.0",
+            "pciId": "10de:2684",
+            "pcie": {
+                "generation": 4,
+                "maxGeneration": 4,
+                "maxWidth": 16,
+                "width": 16
+            },
+            "powerLimitW": 450.0,
+            "powerW": 285.54,
+            "sources": ["nvml", "sysfs"],
+            "status": "ok",
+            "temperatureC": 54.0,
+            "utilizationPercent": 37.0,
+            "vendor": "nvidia"
+        },
+        {
+            "driver": "amdgpu",
+            "id": "pci:0000:06:00.0",
+            "memory": {
+                "dedicatedTotalBytes": 536870912,
+                "dedicatedUsedBytes": 268435456,
+                "sharedTotalBytes": 16106127360,
+                "sharedUsedBytes": 1073741824
+            },
+            "pciAddress": "0000:06:00.0",
+            "pciId": "1002:164e",
+            "reason": "may not read: fan",
+            "sources": ["sysfs"],
+            "status": "ok",
+            "temperatureC": 47.0,
+            "utilizationPercent": 3.0,
+            "vendor": "amd"
+        }
+    ],
+    "processes": [
+        {
+            "adapterId": "pci:0000:01:00.0",
+            "dedicatedBytes": 1073741824,
+            "kind": "compute",
+            "memoryStatus": "ok",
+            "name": "python3",
+            "pid": 4242,
+            "sources": ["nvml"]
+        },
+        {
+            "adapterId": "pci:0000:06:00.0",
+            "dedicatedBytes": 67108864,
+            "kind": "unknown",
+            "memoryStatus": "ok",
+            "pid": 4200000001,
+            "sharedBytes": 268435456,
+            "sources": ["fdinfo"]
+        },
+        {
+            "adapterId": "pci:0000:01:00.0",
+            "kind": "graphics",
+            "memoryStatus": "unsupported",
+            "name": "Xorg",
+            "pid": 99,
+            "sources": ["nvml"]
+        }
+    ],
+    "sources": {
+        "fdinfo": {
+            "reason": "may not read the processes of other users",
+            "status": "ok"
+        },
+        "nvml": {
+            "status": "ok"
+        },
+        "sysfs": {
+            "status": "ok"
+        }
+    }
+}

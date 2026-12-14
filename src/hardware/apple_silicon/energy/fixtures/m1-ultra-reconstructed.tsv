@@ -1,0 +1,16 @@
+Energy Model	MCPU0_0	mJ	310
+Energy Model	PACC_0	mJ	220
+Energy Model	PCPM	mJ	95
+Energy Model	DCS0	mJ	130
+Energy Model	AMCC0	mJ	60
+Energy Model	DISP0	mJ	40
+Energy Model	FAB0	mJ	25
+Energy Model	PCIe Port 0 Energy	uJ	2100
+Energy Model	DIE_0_CPU Energy	mJ	4100
+Energy Model	DIE_1_CPU Energy	mJ	3900
+Energy Model	DIE_0_GPU Energy	mJ	2600
+Energy Model	DIE_1_GPU Energy	mJ	2400
+Energy Model	DIE_0_ANE	mJ	0
+Energy Model	DIE_1_ANE	mJ	0
+Energy Model	DIE_0_DRAM	mJ	1300
+Energy Model	DIE_1_DRAM	mJ	1200

@@ -1,12 +1,18 @@
-use crate::{metrics::Metric, platform::probe};
+use crate::scheduler::{Availability, Context, Provider};
+use crate::workload_control::Engine;
+use crate::{disk_activity::Baselines, metrics::Metric, platform::probe};
 use serde_json::Value;
+
+mod storage;
 use std::{
     collections::HashMap,
     path::Path,
-    sync::{Arc, Condvar, Mutex},
-    thread,
     time::{Duration, Instant},
 };
+
+mod activity;
+
+use activity::{Activity, KubernetesCounters};
 
 #[derive(Default)]
 struct Usage {
@@ -14,6 +20,9 @@ struct Usage {
     cpu_limit: Option<f64>,
     memory: Option<f64>,
     memory_limit: Option<f64>,
+    storage: storage::Reading,
+    activity: Activity,
+    control: bool,
 }
 
 struct Workload {
@@ -54,6 +63,74 @@ impl Workload {
         inventory.compose_project = self.compose_project;
         inventory.compose_service = self.compose_service;
         let mut metrics = vec![inventory];
+        if u.control || matches!(self.kind, "docker-project" | "docker-service") {
+            metrics.push(Metric::new(
+                format!("{prefix}.control"),
+                "Workload controls",
+                "system",
+                "",
+                1.,
+                scope,
+            ));
+        }
+        for (suffix, label, value) in [
+            ("used", "Storage used", u.storage.used),
+            ("capacity", "Storage capacity", u.storage.capacity),
+        ] {
+            if let Some(value) = value {
+                metrics.push(Metric::new(
+                    format!("{prefix}.storage.{suffix}"),
+                    label,
+                    "storage",
+                    "B",
+                    value as f64,
+                    scope,
+                ));
+            }
+        }
+        if matches!(kind, "docker" | "kubernetes") {
+            for (index, (direction, label)) in [
+                ("read", "Disk read throughput"),
+                ("write", "Disk write throughput"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let key = format!("{prefix}.storage.{direction}");
+                metrics.push(match u.activity.rates.filter(|_| self.running) {
+                    Some(rates) => Metric::new(key, label, "storage", "B/s", rates[index], scope),
+                    None => Metric::missing(
+                        &key,
+                        label,
+                        "storage",
+                        "B/s",
+                        scope,
+                        if self.running {
+                            u.activity
+                                .reason
+                                .unwrap_or("Disk I/O counters are unavailable from this runtime.")
+                        } else {
+                            "Workload is stopped."
+                        },
+                    ),
+                });
+            }
+            if u.activity.expected > 0 && (aggregate || self.kind == "kubernetes") {
+                for (field, label, count) in [
+                    ("represented", "Measured containers", u.activity.represented),
+                    ("expected", "Running containers", u.activity.expected),
+                ] {
+                    metrics.push(Metric::new(
+                        format!("{prefix}.storage.coverage.{field}"),
+                        label,
+                        "storage",
+                        "count",
+                        f64::from(count),
+                        scope,
+                    ));
+                }
+            }
+        }
         if aggregate {
             for (resource, label, unit, value) in [
                 ("cpu", "CPU in use", "cores", u.cpu),
@@ -132,13 +209,16 @@ impl Workload {
 fn summed_usage<'a>(usages: impl IntoIterator<Item = &'a Usage>) -> Usage {
     let mut cpu = Some(0.);
     let mut memory = Some(0.);
+    let mut storage = Activity::default();
     for usage in usages {
+        storage.add(&usage.activity);
         cpu = cpu.zip(usage.cpu).map(|(sum, value)| sum + value);
         memory = memory.zip(usage.memory).map(|(sum, value)| sum + value);
     }
     Usage {
         cpu,
         memory,
+        activity: storage,
         ..Usage::default()
     }
 }
@@ -150,12 +230,15 @@ fn aggregate<'a>(
     running: bool,
     members: impl IntoIterator<Item = &'a Workload>,
 ) -> Workload {
-    let usage = summed_usage(
-        members
-            .into_iter()
-            .filter(|item| item.running)
-            .map(|item| &item.usage),
-    );
+    let mut members = members.into_iter().peekable();
+    let mut used = members.peek().map(|_| 0_u64);
+    let mut usage = summed_usage(members.filter_map(|item| {
+        used = used
+            .zip(item.usage.storage.used)
+            .and_then(|(total, bytes)| total.checked_add(bytes));
+        item.running.then_some(&item.usage)
+    }));
+    usage.storage.used = used;
     Workload {
         kind,
         id,
@@ -167,7 +250,37 @@ fn aggregate<'a>(
     }
 }
 
-fn docker_aggregates(mut rows: Vec<Workload>) -> Vec<Workload> {
+fn apply_engine_state(
+    rows: &mut Vec<Workload>,
+    kind: &'static str,
+    id: fn() -> String,
+    name: &str,
+    running: Option<bool>,
+) {
+    let Some(running) = running else { return };
+    if let Some(engine) = rows.iter_mut().find(|row| row.kind == kind) {
+        engine.running = running;
+        engine.usage.control = true;
+    } else {
+        let mut engine = aggregate(kind, id(), name.into(), running, []);
+        engine.usage.control = true;
+        rows.push(engine);
+    }
+}
+
+pub(crate) fn docker_runtime_id() -> String {
+    vm_id("docker", "runtime")
+}
+
+pub(crate) fn kube_cluster_id() -> String {
+    vm_id("kubernetes", "cluster")
+}
+
+fn docker_aggregates(
+    mut rows: Vec<Workload>,
+    omitted: &[Workload],
+    capacity: storage::Reading,
+) -> Vec<Workload> {
     let mut projects: HashMap<&str, Vec<&Workload>> = HashMap::new();
     let mut services: HashMap<(&str, &str), Vec<&Workload>> = HashMap::new();
     for row in &rows {
@@ -179,13 +292,15 @@ fn docker_aggregates(mut rows: Vec<Workload>) -> Vec<Workload> {
         }
     }
     let mut summaries = Vec::with_capacity(projects.len() + services.len() + 1);
-    summaries.push(aggregate(
+    let mut runtime = aggregate(
         "docker-runtime",
-        vm_id("docker", "runtime"),
+        docker_runtime_id(),
         "Docker".into(),
         true,
         &rows,
-    ));
+    );
+    runtime.usage.storage = capacity;
+    summaries.push(runtime);
     for (project, members) in projects {
         let mut summary = aggregate(
             "docker-project",
@@ -210,71 +325,159 @@ fn docker_aggregates(mut rows: Vec<Workload>) -> Vec<Workload> {
         summary.compose_service = Some(service.into());
         summaries.push(summary);
     }
+    for summary in &mut summaries {
+        let matching = omitted.iter().filter(|item| {
+            summary
+                .compose_project
+                .as_ref()
+                .is_none_or(|project| item.compose_project.as_ref() == Some(project))
+                && summary
+                    .compose_service
+                    .as_ref()
+                    .is_none_or(|service| item.compose_service.as_ref() == Some(service))
+        });
+        for item in matching {
+            if item.running {
+                summary.usage.activity.expected += 1;
+            }
+            if summary.kind != "docker-runtime" {
+                summary.usage.storage.used = summary
+                    .usage
+                    .storage
+                    .used
+                    .zip(item.usage.storage.used)
+                    .and_then(|(total, bytes)| total.checked_add(bytes));
+            }
+        }
+    }
     rows.extend(summaries);
     rows
 }
 
-type Cache = Arc<Mutex<Option<(Instant, Vec<Metric>)>>>;
+/// Workload discovery as a medium tier provider.
+///
+/// Every collection lists Docker, Kubernetes, Multipass and libvirt workloads. The CLIs run on the
+/// provider thread, so a hung engine only delays this section.
 pub struct Discovery {
-    cache: Cache,
-    interval: Arc<(Mutex<Duration>, Condvar)>,
+    cpu: f64,
+    memory: f64,
+    docker_cli: Option<String>,
+    kube_cli: Option<String>,
+    multipass: Option<String>,
+    libvirt: Option<String>,
+    vm_cpu: HashMap<String, (Instant, u64)>,
+    docker_storage: storage::Cache<storage::Docker>,
+    kube_storage: storage::Cache<storage::Kubernetes>,
+    disk: Baselines,
+    kube_disk_io: bool,
+    kube_disk: Baselines,
 }
+
 impl Discovery {
-    pub fn new(cpu: f64, memory: f64, initial_interval: Duration) -> Self {
-        let cache = Cache::default();
-        let interval = Arc::new((Mutex::new(initial_interval), Condvar::new()));
-        let reader = Arc::downgrade(&cache);
-        let ticker = Arc::clone(&interval);
-        thread::spawn(move || {
-            let docker_cli = tool("docker");
-            let kube_cli = tool("kubectl");
-            let multipass = tool("multipass");
-            let libvirt = tool("virsh");
-            let mut vm_cpu = HashMap::new();
-            while reader.strong_count() > 0 {
-                let result = docker_cli
-                    .as_deref()
-                    .into_iter()
-                    .flat_map(docker)
-                    .chain(kube_cli.as_deref().into_iter().flat_map(kubernetes))
-                    .chain(multipass.as_deref().into_iter().flat_map(virtual_machines))
-                    .chain(
-                        libvirt
-                            .as_deref()
-                            .into_iter()
-                            .flat_map(|cli| libvirt_machines(cli, &mut vm_cpu)),
-                    )
-                    .flat_map(|workload| workload.readings(cpu, memory))
-                    .collect();
-                if let Some(cache) = reader.upgrade() {
-                    *cache.lock().unwrap() = Some((Instant::now(), result));
-                } else {
-                    break;
-                }
-                let (lock, condvar) = &*ticker;
-                let guard = lock.lock().unwrap();
-                let wait = (*guard).clamp(Duration::from_secs(2), Duration::from_secs(60));
-                let _ = condvar.wait_timeout(guard, wait);
-            }
-        });
-        Self { cache, interval }
+    /// Creates a discovery for a host with `cpu` logical cores and `memory` bytes of RAM.
+    pub fn new(cpu: f64, memory: f64) -> Self {
+        Self {
+            cpu,
+            memory,
+            docker_cli: tool("docker"),
+            kube_cli: tool("kubectl"),
+            multipass: tool("multipass"),
+            libvirt: tool("virsh"),
+            vm_cpu: HashMap::new(),
+            docker_storage: storage::Cache::default(),
+            kube_storage: storage::Cache::default(),
+            disk: Baselines::default(),
+            kube_disk_io: std::env::var("NODESTATS_KUBE_DISK_IO").is_ok_and(|value| value == "1"),
+            kube_disk: Baselines::default(),
+        }
     }
 
-    pub fn set_interval(&self, interval: Duration) {
-        let (lock, condvar) = &*self.interval;
-        *lock.lock().unwrap() = interval;
-        condvar.notify_all();
+    fn has_workload_tooling(&self) -> bool {
+        [
+            &self.docker_cli,
+            &self.kube_cli,
+            &self.multipass,
+            &self.libvirt,
+        ]
+        .into_iter()
+        .any(Option::is_some)
     }
 
-    pub fn read(&self) -> Vec<Metric> {
-        let max_age = (*self.interval.0.lock().unwrap() * 3).max(Duration::from_secs(60));
-        self.cache
-            .lock()
-            .unwrap()
-            .as_ref()
-            .filter(|(at, _)| at.elapsed() < max_age)
-            .map(|(_, rows)| rows.clone())
-            .unwrap_or_default()
+    fn engine_rows(&mut self, max_gap: Duration) -> Vec<Workload> {
+        let docker_state = Engine::configured("docker").and_then(Engine::running);
+        let kube_state = Engine::configured("kubernetes").and_then(Engine::running);
+        let mut docker_rows = self
+            .docker_cli
+            .as_deref()
+            .filter(|_| docker_state != Some(false))
+            .map(|cli| docker(cli, &mut self.disk, max_gap, &mut self.docker_storage))
+            .unwrap_or_default();
+        let mut kube_rows = self
+            .kube_cli
+            .as_deref()
+            .filter(|_| kube_state != Some(false))
+            .map(|cli| {
+                kubernetes(
+                    cli,
+                    self.kube_disk_io,
+                    &mut self.kube_disk,
+                    max_gap,
+                    &mut self.kube_storage,
+                )
+            })
+            .unwrap_or_default();
+        apply_engine_state(
+            &mut docker_rows,
+            "docker-runtime",
+            docker_runtime_id,
+            "Docker",
+            docker_state,
+        );
+        apply_engine_state(
+            &mut kube_rows,
+            "kube-cluster",
+            kube_cluster_id,
+            "Kubernetes",
+            kube_state,
+        );
+        docker_rows.into_iter().chain(kube_rows).collect()
+    }
+}
+
+impl Provider for Discovery {
+    type Output = Vec<Metric>;
+
+    fn collect(&mut self, context: &Context) -> Vec<Metric> {
+        let max_gap = context.interval * 3 + Duration::from_secs(10);
+        self.disk.retain(Instant::now(), max_gap);
+        self.kube_disk.retain(Instant::now(), max_gap);
+        let engines = self.engine_rows(max_gap);
+        let machines = self
+            .multipass
+            .as_deref()
+            .into_iter()
+            .flat_map(virtual_machines);
+        let domains = self
+            .libvirt
+            .as_deref()
+            .into_iter()
+            .flat_map(|cli| libvirt_machines(cli, &mut self.vm_cpu))
+            .collect::<Vec<_>>();
+        let (cpu, memory) = (self.cpu, self.memory);
+        engines
+            .into_iter()
+            .chain(machines)
+            .chain(domains)
+            .flat_map(|workload| workload.readings(cpu, memory))
+            .collect()
+    }
+
+    fn availability(&self) -> Availability {
+        if self.has_workload_tooling() {
+            Availability::Available
+        } else {
+            Availability::Unsupported
+        }
     }
 }
 
@@ -320,7 +523,7 @@ fn valid_id(id: &str) -> bool {
 fn local_docker_endpoint(value: &str) -> bool {
     value.starts_with("unix:///") || value.starts_with("npipe:////./pipe/")
 }
-pub(crate) fn docker_is_local(cli: &str) -> bool {
+pub(crate) fn docker_endpoint(cli: &str) -> Option<String> {
     let endpoint = if std::env::var_os("DOCKER_CONTEXT").is_none() {
         std::env::var("DOCKER_HOST").ok()
     } else {
@@ -338,8 +541,12 @@ pub(crate) fn docker_is_local(cli: &str) -> bool {
         )
     });
     endpoint
-        .as_deref()
-        .is_some_and(|value| local_docker_endpoint(value.trim()))
+        .map(|value| value.trim().to_owned())
+        .filter(|value| local_docker_endpoint(value))
+}
+
+pub(crate) fn docker_is_local(cli: &str) -> bool {
+    docker_endpoint(cli).is_some()
 }
 fn compose_label(encoded: &str) -> Option<String> {
     serde_json::from_str::<String>(encoded)
@@ -353,10 +560,15 @@ fn compose_label(encoded: &str) -> Option<String> {
         })
 }
 
-fn docker(cli: &str) -> Vec<Workload> {
-    if !docker_is_local(cli) {
+fn docker(
+    cli: &str,
+    disk: &mut Baselines,
+    max_gap: Duration,
+    cache: &mut storage::Cache<storage::Docker>,
+) -> Vec<Workload> {
+    let Some(endpoint) = docker_endpoint(cli) else {
         return vec![];
-    }
+    };
     let Some(list) = output(
         cli,
         &[
@@ -387,21 +599,26 @@ fn docker(cli: &str) -> Vec<Workload> {
                 usage: Usage::default(),
             })
         })
-        .take(100)
         .collect::<Vec<_>>();
+    let capacity = cache.read(endpoint.clone(), || storage::Docker::read(cli, &rows));
+    for row in &mut rows {
+        row.usage.storage.used = capacity.containers.get(&row.id).copied();
+    }
+    let omitted = rows.split_off(rows.len().min(100));
     let ids = rows
         .iter()
         .filter(|w| w.running)
         .map(|w| w.id.as_str())
         .collect::<Vec<_>>();
     if ids.is_empty() {
-        return docker_aggregates(rows);
+        return docker_aggregates(rows, &omitted, capacity.runtime);
     }
+    let socket = endpoint.strip_prefix("unix://");
     let mut stats = vec![
         "stats",
         "--no-stream",
         "--format",
-        "{{.ID}}\t{{.CPUPerc}}\t{{.MemUsage}}",
+        "{{.ID}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.BlockIO}}",
     ];
     stats.extend(&ids);
     let mut inspect = vec![
@@ -409,20 +626,28 @@ fn docker(cli: &str) -> Vec<Workload> {
         "--type",
         "container",
         "--format",
-        "{{.Id}}\t{{.HostConfig.NanoCpus}}\t{{.HostConfig.CpuQuota}}\t{{.HostConfig.CpuPeriod}}\t{{.HostConfig.CpusetCpus}}",
+        "{{.Id}}\t{{.HostConfig.NanoCpus}}\t{{.HostConfig.CpuQuota}}\t{{.HostConfig.CpuPeriod}}\t{{.HostConfig.CpusetCpus}}\t{{.State.StartedAt}}",
     ];
     inspect.extend(&ids);
     let stats = output(cli, &stats).unwrap_or_default();
     let limits = output(cli, &inspect).unwrap_or_default();
-    let runtime_cpus = output(cli, &["info", "--format", "{{.NCPU}}"])
-        .and_then(|value| value.trim().parse::<f64>().ok())
-        .filter(|value| *value > 0.);
+    let info = output(cli, &["info", "--format", "{{.NCPU}}\t{{.OSType}}"]);
+    let (cpu_count, os) = info
+        .as_deref()
+        .and_then(|value| value.trim().split_once('\t'))
+        .unwrap_or_default();
+    let runtime_cpus = cpu_count.parse::<f64>().ok().filter(|value| *value > 0.);
+    let mut raw = socket
+        .map(|socket| activity::docker_raw(socket, &ids))
+        .unwrap_or_default();
+    let now = Instant::now();
     let mut stats = stats
         .lines()
         .filter_map(|line| line.split_once('\t'))
         .collect::<HashMap<_, _>>();
     for row in &mut rows {
-        if let Some((cpu, memory)) = stats
+        let mut formatted_disk = None;
+        if let Some((cpu, rest)) = stats
             .remove(row.id.as_str())
             .and_then(|line| line.split_once('\t'))
         {
@@ -431,14 +656,21 @@ fn docker(cli: &str) -> Vec<Workload> {
                 .parse::<f64>()
                 .ok()
                 .map(|p| p / 100.);
-            if let Some((used, limit)) = memory.split_once('/') {
-                row.usage.memory = bytes(used);
-                row.usage.memory_limit = bytes(limit);
+            if let Some((memory, block_io)) = rest.split_once('\t') {
+                if let Some((used, limit)) = memory.split_once('/') {
+                    row.usage.memory = bytes(used);
+                    row.usage.memory_limit = bytes(limit);
+                }
+                formatted_disk = block_io.split_once('/').and_then(|(read, write)| {
+                    let counters = [bytes(read)? as u64, bytes(write)? as u64];
+                    // CLI zero without Engine counters can mean no Linux accounting.
+                    (counters != [0, 0] || os == "windows").then_some(counters)
+                });
             }
         }
-        if let Some(fields) = limits.lines().find_map(|line| {
+        if let Some((container_id, fields)) = limits.lines().find_map(|line| {
             let (id, fields) = line.split_once('\t')?;
-            id.starts_with(&row.id).then_some(fields)
+            id.starts_with(&row.id).then_some((id, fields))
         }) {
             let mut fields = fields.split('\t');
             let nano = fields
@@ -455,6 +687,20 @@ fn docker(cli: &str) -> Vec<Workload> {
                 .filter(|v| *v > 0.)
                 .unwrap_or(100_000.);
             let set = fields.next().and_then(cpu_set_count).map(f64::from);
+            if let Some(generation) = fields.next().filter(|generation| !generation.is_empty()) {
+                let identity = format!("{endpoint}/{container_id}/{generation}");
+                let counters = raw.remove(container_id).or_else(|| {
+                    // Named-pipe endpoints (Docker Desktop or native Windows) expose CLI byte counts.
+                    socket.is_none().then_some(())?;
+                    Some([("Docker CLI".into(), formatted_disk?)].into())
+                });
+                if let Some(counters) = counters {
+                    row.usage.activity =
+                        Activity::from_rates(disk.update(&identity, counters, now, max_gap));
+                } else {
+                    disk.forget(&identity);
+                }
+            }
             row.usage.cpu_limit = [Some(nano / 1e9), Some(quota / period), set, runtime_cpus]
                 .into_iter()
                 .flatten()
@@ -462,7 +708,7 @@ fn docker(cli: &str) -> Vec<Workload> {
                 .reduce(f64::min);
         }
     }
-    docker_aggregates(rows)
+    docker_aggregates(rows, &omitted, capacity.runtime)
 }
 fn cpu_set_count(set: &str) -> Option<u32> {
     set.split(',').try_fold(0u32, |sum, part| {
@@ -507,7 +753,7 @@ fn cores(raw: &str) -> Option<f64> {
     raw.parse().ok()
 }
 
-pub(crate) fn local_kube_server(cli: &str) -> Option<String> {
+pub(crate) fn local_kube_target(cli: &str) -> Option<(String, String)> {
     let server = output(
         cli,
         &[
@@ -532,15 +778,32 @@ pub(crate) fn local_kube_server(cli: &str) -> Option<String> {
         cli,
         &["--server", server, request, "get", "nodes", "-o", "name"],
     )?;
-    if nodes.lines().count() != 1 {
+    let mut nodes = nodes.lines();
+    let node = nodes.next()?.strip_prefix("node/")?;
+    if nodes.next().is_some()
+        || node.is_empty()
+        || !node
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.'))
+    {
         return None;
     }
-    Some(server.into())
+    Some((server.into(), node.into()))
+}
+
+pub(crate) fn local_kube_server(cli: &str) -> Option<String> {
+    local_kube_target(cli).map(|(server, _)| server)
 }
 pub(crate) const KUBE_DEPLOYMENT_INVENTORY: &str = r#"jsonpath={range .items[*]}{.metadata.uid}{"\t"}{.metadata.namespace}{"\t"}{.metadata.name}{"\t"}{.spec.replicas}{"\n"}{end}"#;
 pub(crate) const KUBE_POD_IDS: &str = r#"jsonpath={range .items[*]}{.metadata.uid}{"\t"}{.metadata.namespace}{"\t"}{.metadata.name}{"\n"}{end}"#;
-fn kubernetes(cli: &str) -> Vec<Workload> {
-    let Some(server) = local_kube_server(cli) else {
+fn kubernetes(
+    cli: &str,
+    disk_enabled: bool,
+    baselines: &mut Baselines,
+    max_gap: Duration,
+    cache: &mut storage::Cache<storage::Kubernetes>,
+) -> Vec<Workload> {
+    let Some((server, node)) = local_kube_target(cli) else {
         return vec![];
     };
     let root = ["--server", &server, "--request-timeout=3s"];
@@ -563,7 +826,62 @@ fn kubernetes(cli: &str) -> Vec<Workload> {
     let mut args = root.to_vec();
     args.extend(["top", "pod", "-A", "--containers", "--no-headers"]);
     let top = output(cli, &args).unwrap_or_default();
-    kubernetes_workloads(pods, objects, &top)
+    let capacity = cache.read(format!("{server}/{node}"), || {
+        storage::Kubernetes::read(cli, &root, &node)
+    });
+    let mut counters = disk_enabled
+        .then(|| {
+            let path = format!("/api/v1/nodes/{node}/proxy/metrics/cadvisor");
+            let mut args = root.to_vec();
+            args.extend(["get", "--raw", &path]);
+            output(cli, &args).map(|text| KubernetesCounters::parse(&text))
+        })
+        .flatten();
+    let now = Instant::now();
+    kubernetes_workloads(
+        pods,
+        objects,
+        &top,
+        capacity,
+        |uid, namespace, pod, container, runtime_id| {
+            let Some(runtime_id) = runtime_id else {
+                return Activity::default();
+            };
+            let identity = format!("{server}/{node}/{uid}/{container}/{runtime_id}");
+            let Some(counters) = counters
+                .as_mut()
+                .and_then(|rows| rows.take(namespace, pod, container, runtime_id))
+            else {
+                baselines.forget(&identity);
+                return Activity {
+                    reason: Some(if disk_enabled {
+                        "Container disk I/O counters are unavailable from kubelet."
+                    } else {
+                        "Kubelet disk I/O collection is disabled on this agent."
+                    }),
+                    ..Activity::default()
+                };
+            };
+            Activity::from_rates(baselines.update(&identity, counters, now, max_gap))
+        },
+    )
+}
+
+pub(crate) fn restartable_pod(pod: &Value) -> bool {
+    pod["metadata"]["deletionTimestamp"].is_null()
+        && pod["metadata"]["annotations"]["kubernetes.io/config.mirror"].is_null()
+        && pod["metadata"]["ownerReferences"]
+            .as_array()
+            .is_some_and(|owners| {
+                owners.iter().any(|owner| {
+                    owner["controller"] == true
+                        && owner["apiVersion"] == "apps/v1"
+                        && matches!(
+                            owner["kind"].as_str(),
+                            Some("ReplicaSet" | "StatefulSet" | "DaemonSet")
+                        )
+                })
+            })
 }
 
 fn kube_owner(object: &Value) -> Option<&str> {
@@ -583,7 +901,13 @@ fn kube_metadata(object: &Value) -> Option<(&str, &str, &str)> {
     ))
 }
 
-fn kubernetes_workloads(pods: &[Value], objects: &[Value], top: &str) -> Vec<Workload> {
+fn kubernetes_workloads(
+    pods: &[Value],
+    objects: &[Value],
+    top: &str,
+    disk: &storage::Kubernetes,
+    mut disk_activity: impl FnMut(&str, &str, &str, &str, Option<&str>) -> Activity,
+) -> Vec<Workload> {
     let usage = top
         .lines()
         .filter_map(|line| {
@@ -605,13 +929,24 @@ fn kubernetes_workloads(pods: &[Value], objects: &[Value], top: &str) -> Vec<Wor
         let Some(specs) = pod["spec"]["containers"].as_array() else {
             continue;
         };
+        let pod_disk = disk.pods.get(uid);
         let running = pod["status"]["phase"].as_str() == Some("Running");
         let statuses = pod["status"]["containerStatuses"]
             .as_array()
             .map(Vec::as_slice)
             .unwrap_or_default();
+        let sidecars = pod["spec"]["initContainers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|container| container["restartPolicy"] == "Always");
+        let init_statuses = pod["status"]["initContainerStatuses"]
+            .as_array()
+            .into_iter()
+            .flatten();
         let mut containers = specs
             .iter()
+            .chain(sidecars)
             .filter_map(|spec| {
                 let name = spec["name"].as_str()?;
                 let (cpu, memory) = usage
@@ -619,11 +954,20 @@ fn kubernetes_workloads(pods: &[Value], objects: &[Value], top: &str) -> Vec<Wor
                     .copied()
                     .unwrap_or_default();
                 let limits = &spec["resources"]["limits"];
-                let running = running
-                    && statuses
-                        .iter()
-                        .find(|status| status["name"].as_str() == Some(name))
-                        .is_none_or(|status| status["state"]["running"].is_object());
+                let status = statuses
+                    .iter()
+                    .chain(init_statuses.clone())
+                    .find(|status| status["name"].as_str() == Some(name));
+                let running =
+                    running && status.is_none_or(|status| status["state"]["running"].is_object());
+                let runtime_id = status
+                    .and_then(|status| status["containerID"].as_str())
+                    .and_then(|id| id.split_once("://").map(|(_, id)| id));
+                let storage = if running {
+                    disk_activity(uid, namespace, pod_name, name, runtime_id)
+                } else {
+                    Activity::default()
+                };
                 Some(Workload {
                     kind: "kube-container",
                     id: vm_id(uid, name),
@@ -636,6 +980,12 @@ fn kubernetes_workloads(pods: &[Value], objects: &[Value], top: &str) -> Vec<Wor
                         memory,
                         cpu_limit: limits["cpu"].as_str().and_then(cores),
                         memory_limit: limits["memory"].as_str().and_then(bytes),
+                        storage: storage::Reading {
+                            used: pod_disk.and_then(|pod| pod.containers.get(name).copied()),
+                            capacity: None,
+                        },
+                        activity: storage,
+                        ..Usage::default()
                     },
                 })
             })
@@ -655,6 +1005,8 @@ fn kubernetes_workloads(pods: &[Value], objects: &[Value], top: &str) -> Vec<Wor
         pod_usage.memory_limit = containers
             .iter()
             .try_fold(0., |sum, c| Some(sum + c.usage.memory_limit?));
+        pod_usage.storage.used = pod_disk.and_then(|pod| pod.used);
+        pod_usage.control = restartable_pod(pod);
         pod_rows.push((
             pod,
             namespace,
@@ -673,13 +1025,15 @@ fn kubernetes_workloads(pods: &[Value], objects: &[Value], top: &str) -> Vec<Wor
         rows.append(&mut containers);
     }
 
-    rows.push(aggregate(
+    let mut cluster = aggregate(
         "kube-cluster",
-        vm_id("kubernetes", "cluster"),
+        kube_cluster_id(),
         "Kubernetes".into(),
         true,
         pod_rows.iter().map(|(_, _, row)| row),
-    ));
+    );
+    cluster.usage.storage = disk.cluster;
+    rows.push(cluster);
     let mut namespaces: HashMap<&str, Vec<&Workload>> = HashMap::new();
     for (_, namespace, row) in &pod_rows {
         namespaces.entry(namespace).or_default().push(row);
@@ -841,6 +1195,7 @@ fn libvirt_machines(cli: &str, previous: &mut HashMap<String, (Instant, u64)>) -
                     cpu_limit: number("vcpu.current"),
                     memory,
                     memory_limit,
+                    ..Usage::default()
                 },
             });
         }
@@ -885,6 +1240,65 @@ fn virtual_machines(cli: &str) -> Vec<Workload> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn discovery_with(docker: Option<&str>, libvirt: Option<&str>) -> Discovery {
+        let mut discovery = Discovery::new(1., 1.);
+        discovery.docker_cli = docker.map(str::to_string);
+        discovery.kube_cli = None;
+        discovery.multipass = None;
+        discovery.libvirt = libvirt.map(str::to_string);
+        discovery
+    }
+
+    #[test]
+    fn a_host_without_any_workload_tooling_is_unsupported() {
+        assert_eq!(
+            discovery_with(None, None).availability(),
+            Availability::Unsupported
+        );
+    }
+
+    #[test]
+    fn a_host_with_one_workload_tool_stays_available() {
+        for discovery in [
+            discovery_with(Some("/usr/bin/docker"), None),
+            discovery_with(None, Some("/usr/bin/virsh")),
+        ] {
+            assert_eq!(discovery.availability(), Availability::Available);
+        }
+    }
+
+    #[test]
+    fn stopped_engine_remains_in_inventory_with_controls() {
+        let mut rows = Vec::new();
+        apply_engine_state(
+            &mut rows,
+            "docker-runtime",
+            docker_runtime_id,
+            "Docker",
+            Some(false),
+        );
+        let metrics = rows.pop().unwrap().readings(1., 1.);
+        assert_eq!(metrics[0].value, Some(0.));
+        assert_eq!(
+            metrics[1].key,
+            format!("workload.docker.{}.control", docker_runtime_id())
+        );
+    }
+
+    #[test]
+    fn pod_restart_requires_a_controller_that_recreates_the_pod() {
+        let mut pod = serde_json::json!({"metadata":{"ownerReferences":[
+            {"controller":true,"apiVersion":"apps/v1","kind":"ReplicaSet"}
+        ]}});
+        assert!(restartable_pod(&pod));
+        pod["metadata"]["ownerReferences"][0]["kind"] = serde_json::json!("Job");
+        assert!(!restartable_pod(&pod));
+        pod["metadata"]["ownerReferences"][0]["kind"] = serde_json::json!("StatefulSet");
+        pod["metadata"]["deletionTimestamp"] = serde_json::json!("already deleting");
+        assert!(!restartable_pod(&pod));
+    }
+
     #[test]
     fn kube_services_use_all_matching_labels_within_their_namespace() {
         let pod = |uid, namespace, name, labels| {
@@ -921,16 +1335,38 @@ mod tests {
         let external = serde_json::json!({
             "kind":"Service", "metadata":{"uid":"ab05","namespace":"apps","name":"external"}
         });
+        let disk = storage::Kubernetes {
+            pods: [("ab01", 100, 25), ("ab02", 200, 50), ("ab03", 400, 100)]
+                .into_iter()
+                .map(|(uid, used, container)| {
+                    (
+                        uid.into(),
+                        storage::Pod {
+                            used: Some(used),
+                            containers: [("app".into(), container)].into(),
+                        },
+                    )
+                })
+                .collect(),
+            ..Default::default()
+        };
         let rows = kubernetes_workloads(
             &pods,
             &[service, external],
             "apps first app 100m 4Mi\napps second app 200m 8Mi\nelsewhere third app 300m 16Mi",
+            &disk,
+            |_, _, _, _, _| Activity::default(),
         );
         let get = |name| rows.iter().find(|row| row.name == name).unwrap();
         assert_eq!(get("apps/api").usage.memory, Some(4. * 1024. * 1024.));
         assert_eq!(get("apps/first/app").usage.cpu, Some(0.1));
         assert_eq!(get("Kubernetes").usage.memory, Some(28. * 1024. * 1024.));
         assert_eq!(get("apps/external").usage.cpu, None);
+        assert_eq!(get("apps").usage.storage.used, Some(300));
+        assert_eq!(get("apps/api").usage.storage.used, Some(100));
+        assert_eq!(get("apps/first").usage.storage.used, Some(100));
+        assert_eq!(get("apps/first/app").usage.storage.used, Some(25));
+        assert_eq!(get("apps/external").usage.storage.used, None);
     }
 
     #[test]
@@ -948,12 +1384,16 @@ mod tests {
                 ..Usage::default()
             },
         };
-        let rows = docker_aggregates(vec![
-            container("one", "web", "custom", Some(0.25), true),
-            container("one", "api", "worker", Some(0.5), true),
-            container("two", "web", "other", None, true),
-            container("one", "web", "stopped", Some(5.), false),
-        ]);
+        let rows = docker_aggregates(
+            vec![
+                container("one", "web", "custom", Some(0.25), true),
+                container("one", "api", "worker", Some(0.5), true),
+                container("two", "web", "other", None, true),
+                container("one", "web", "stopped", Some(5.), false),
+            ],
+            &[],
+            storage::Reading::default(),
+        );
         let get = |name| rows.iter().find(|row| row.name == name).unwrap();
         assert_eq!(get("Docker").usage.cpu, None);
         assert_eq!(get("Docker").usage.memory, Some(30.));
@@ -981,6 +1421,7 @@ mod tests {
                 cpu_limit: None,
                 memory: Some(20.),
                 memory_limit: None,
+                ..Usage::default()
             },
         };
         let readings = project_row.readings(8., 512.);
@@ -1018,6 +1459,104 @@ mod tests {
     }
 
     #[test]
+    fn compose_rollup_preserves_partial_coverage_for_missing_and_omitted_containers() {
+        let container = |id: &str, activity, used, running| Workload {
+            kind: "docker",
+            id: id.into(),
+            name: id.into(),
+            running,
+            compose_project: Some("example".into()),
+            compose_service: Some("app".into()),
+            usage: Usage {
+                activity,
+                storage: storage::Reading {
+                    used,
+                    capacity: None,
+                },
+                ..Usage::default()
+            },
+        };
+        let rows = docker_aggregates(
+            vec![
+                container("aa", Activity::from_rates(Some([10., 20.])), Some(4), true),
+                container("bb", Activity::default(), Some(0), true),
+            ],
+            &[
+                container("cc", Activity::default(), Some(12), true),
+                container("dd", Activity::default(), Some(8), false),
+            ],
+            storage::Reading::default(),
+        );
+        let service = rows
+            .iter()
+            .find(|row| row.kind == "docker-service")
+            .unwrap();
+        assert_eq!(service.usage.storage.used, Some(24));
+        let project = rows
+            .into_iter()
+            .find(|row| row.kind == "docker-project")
+            .unwrap();
+        assert_eq!(project.usage.storage.used, Some(24));
+        let metrics = project.readings(8., 512.);
+        let get = |suffix: &str| {
+            metrics
+                .iter()
+                .find(|metric| metric.key.ends_with(suffix))
+                .and_then(|metric| metric.value)
+        };
+        assert_eq!(get(".storage.read"), Some(10.));
+        assert_eq!(get(".storage.write"), Some(20.));
+        assert_eq!(get(".storage.coverage.represented"), Some(1.));
+        assert_eq!(get(".storage.coverage.expected"), Some(3.));
+    }
+
+    #[test]
+    fn pod_includes_restartable_sidecars_but_excludes_completed_init_containers() {
+        let pod = serde_json::json!({
+            "metadata": {"uid": "aabb", "namespace":"apps", "name":"api"},
+            "spec": {
+                "containers": [{"name": "app"}],
+                "initContainers": [{"name":"setup"}, {"name":"proxy", "restartPolicy":"Always"}]
+            },
+            "status": {
+                "phase":"Running",
+                "containerStatuses":[{"name":"app", "state":{"running":{}}, "containerID":"containerd://1"}],
+                "initContainerStatuses":[
+                    {"name":"setup", "state":{"terminated":{}}, "containerID":"containerd://2"},
+                    {"name":"proxy", "state":{"running":{}}, "containerID":"containerd://3"}
+                ]
+            }
+        });
+        let rows = kubernetes_workloads(
+            &[pod],
+            &[],
+            "",
+            &storage::Kubernetes::default(),
+            |_, _, _, name, runtime| {
+                assert_ne!(name, "setup");
+                Activity::from_rates(match runtime {
+                    Some("1") => Some([10., 30.]),
+                    Some("3") => Some([20., 0.]),
+                    _ => panic!("missing runtime identity"),
+                })
+            },
+        );
+        let metrics = rows
+            .into_iter()
+            .find(|row| row.kind == "kubernetes")
+            .unwrap()
+            .readings(8., 512.);
+        let get = |suffix: &str| {
+            metrics
+                .iter()
+                .find(|metric| metric.key.ends_with(suffix))
+                .and_then(|metric| metric.value)
+        };
+        assert_eq!(get(".storage.read"), Some(30.));
+        assert_eq!(get(".storage.coverage.expected"), Some(2.));
+    }
+
+    #[test]
     fn understands_runtime_units_and_rejects_remote_docker_endpoints() {
         assert_eq!(bytes("256MiB"), Some(268435456.));
         assert_eq!(bytes("8Mi"), Some(8388608.));
@@ -1040,6 +1579,7 @@ mod tests {
                 cpu_limit: Some(1.),
                 memory: Some(64.),
                 memory_limit: None,
+                ..Usage::default()
             },
         };
         let readings = w.readings(8., 512.);

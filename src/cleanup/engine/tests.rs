@@ -1,0 +1,438 @@
+use super::*;
+use std::collections::{BTreeMap, VecDeque};
+
+#[derive(Clone)]
+struct Object {
+    instance: String,
+    in_use: bool,
+    bytes: Option<u64>,
+}
+
+#[derive(Default)]
+struct Fake {
+    world: BTreeMap<String, Object>,
+    removals: Vec<String>,
+    remove_errors: BTreeMap<String, VecDeque<ExecError>>,
+    probe_error: Option<ExecError>,
+    unsupported: BTreeSet<String>,
+    use_after_failed_remove: BTreeSet<String>,
+    vanish_after_failed_remove: BTreeSet<String>,
+    cancel_after_first_removal: Option<&'static AtomicBool>,
+}
+
+impl Fake {
+    fn with(items: &[(&str, bool, Option<u64>)]) -> Self {
+        let mut fake = Self::default();
+        for (id, in_use, bytes) in items {
+            fake.world.insert(
+                (*id).to_owned(),
+                Object {
+                    instance: format!("instance-{id}"),
+                    in_use: *in_use,
+                    bytes: *bytes,
+                },
+            );
+        }
+        fake
+    }
+
+    fn fail_removal(&mut self, id: &str, errors: Vec<ExecError>) {
+        self.remove_errors.insert(id.to_owned(), errors.into());
+    }
+}
+
+impl CleanupExecutor for Fake {
+    fn probe(&mut self, item: &Selection) -> Result<Probe, ExecError> {
+        if let Some(error) = &self.probe_error {
+            return Err(error.clone());
+        }
+        if self.unsupported.contains(&item.id) {
+            return Err(ExecError::Unsupported);
+        }
+        Ok(match self.world.get(&item.id) {
+            Some(object) if object.instance == item.instance => Probe::Present {
+                in_use: object.in_use,
+                estimated_bytes: object.bytes,
+            },
+            _ => Probe::Missing,
+        })
+    }
+
+    fn remove(&mut self, item: &Selection) -> Result<Option<u64>, ExecError> {
+        if let Some(error) = self
+            .remove_errors
+            .get_mut(&item.id)
+            .and_then(VecDeque::pop_front)
+        {
+            if let (true, Some(object)) = (
+                self.use_after_failed_remove.contains(&item.id),
+                self.world.get_mut(&item.id),
+            ) {
+                object.in_use = true;
+            }
+            if self.vanish_after_failed_remove.contains(&item.id) {
+                self.world.remove(&item.id);
+            }
+            return Err(error);
+        }
+        let object = self.world.remove(&item.id);
+        self.removals.push(item.id.clone());
+        if let Some(flag) = self.cancel_after_first_removal {
+            flag.store(true, Ordering::SeqCst);
+        }
+        Ok(object.and_then(|object| object.bytes))
+    }
+}
+
+fn selection(id: &str) -> Selection {
+    Selection {
+        id: id.to_owned(),
+        kind: ResourceKind::Volume,
+        name: id.to_owned(),
+        instance: format!("instance-{id}"),
+    }
+}
+
+fn request(ids: &[&str], dry_run: bool) -> Request {
+    Request {
+        items: ids.iter().map(|id| selection(id)).collect(),
+        dry_run,
+    }
+}
+
+fn no_cancel() -> AtomicBool {
+    AtomicBool::new(false)
+}
+
+fn status_of(outcome: &Outcome, id: &str) -> Status {
+    outcome
+        .results
+        .iter()
+        .find(|result| result.id == id)
+        .unwrap()
+        .status
+}
+
+fn transient() -> ExecError {
+    ExecError::Failed {
+        message: "Docker refused or did not finish the removal".to_owned(),
+        retryable: true,
+    }
+}
+
+#[test]
+fn a_dry_run_validates_everything_and_removes_nothing() {
+    let mut fake = Fake::with(&[
+        ("a", false, Some(100)),
+        ("b", true, Some(50)),
+        ("c", false, None),
+    ]);
+    let outcome = run(
+        &mut fake,
+        &request(&["a", "b", "c", "gone"], true),
+        &no_cancel(),
+    )
+    .unwrap();
+    assert!(outcome.dry_run);
+    assert!(fake.removals.is_empty());
+    assert_eq!(status_of(&outcome, "a"), Status::WouldRemove);
+    assert_eq!(status_of(&outcome, "b"), Status::SkippedInUse);
+    assert_eq!(status_of(&outcome, "c"), Status::WouldRemove);
+    assert_eq!(status_of(&outcome, "gone"), Status::SkippedMissing);
+    assert_eq!(outcome.results[0].estimated_bytes, Some(100));
+    assert_eq!(outcome.totals.would_remove, 2);
+    assert_eq!(outcome.totals.reclaimed_bytes, 0);
+    assert_eq!(fake.world.len(), 3);
+}
+
+#[test]
+fn a_real_run_removes_unused_items_and_reports_what_it_freed() {
+    let mut fake = Fake::with(&[("a", false, Some(100)), ("b", false, Some(250))]);
+    let outcome = run(&mut fake, &request(&["a", "b"], false), &no_cancel()).unwrap();
+    assert_eq!(fake.removals, vec!["a".to_owned(), "b".to_owned()]);
+    assert_eq!(outcome.totals.removed, 2);
+    assert_eq!(outcome.totals.reclaimed_bytes, 350);
+    assert!(outcome.results.iter().all(|result| result.attempts == 1));
+    assert!(fake.world.is_empty());
+}
+
+#[test]
+fn an_object_that_became_used_since_the_inventory_is_skipped_not_removed() {
+    let mut fake = Fake::with(&[("a", true, Some(100)), ("b", false, Some(10))]);
+    let outcome = run(&mut fake, &request(&["a", "b"], false), &no_cancel()).unwrap();
+    assert_eq!(status_of(&outcome, "a"), Status::SkippedInUse);
+    assert_eq!(fake.removals, vec!["b".to_owned()]);
+    assert!(fake.world.contains_key("a"));
+}
+
+#[test]
+fn an_object_that_was_recreated_under_the_same_name_is_left_alone() {
+    let mut fake = Fake::with(&[("a", false, Some(100))]);
+    fake.world.get_mut("a").unwrap().instance = "a-newer-instance".to_owned();
+    let outcome = run(&mut fake, &request(&["a"], false), &no_cancel()).unwrap();
+    assert_eq!(status_of(&outcome, "a"), Status::SkippedMissing);
+    assert!(fake.removals.is_empty());
+    assert!(fake.world.contains_key("a"));
+}
+
+#[test]
+fn a_partial_failure_keeps_the_other_items_and_marks_the_failed_one_retryable() {
+    let mut fake = Fake::with(&[
+        ("a", false, Some(1)),
+        ("b", false, Some(2)),
+        ("c", false, Some(3)),
+    ]);
+    fake.fail_removal("b", vec![transient()]);
+    let outcome = run(&mut fake, &request(&["a", "b", "c"], false), &no_cancel()).unwrap();
+    assert_eq!(status_of(&outcome, "a"), Status::Removed);
+    assert_eq!(status_of(&outcome, "b"), Status::Failed);
+    assert_eq!(status_of(&outcome, "c"), Status::Removed);
+    assert_eq!(outcome.totals.removed, 2);
+    assert_eq!(outcome.totals.failed, 1);
+    assert_eq!(outcome.retryable_ids(), vec!["b"]);
+    let failed = &outcome.results[1];
+    assert!(failed.retryable);
+    assert!(
+        failed
+            .message
+            .as_deref()
+            .unwrap()
+            .contains("Docker refused")
+    );
+    assert!(fake.world.contains_key("b"));
+}
+
+#[test]
+fn a_retry_runs_only_the_failed_item_and_counts_the_attempt() {
+    let mut fake = Fake::with(&[
+        ("a", false, Some(1)),
+        ("b", false, Some(2)),
+        ("c", false, Some(3)),
+    ]);
+    fake.fail_removal("b", vec![transient()]);
+    let job = request(&["a", "b", "c"], false);
+    let first = run(&mut fake, &job, &no_cancel()).unwrap();
+    fake.removals.clear();
+
+    let second = retry(&mut fake, &job, &first, &no_cancel()).unwrap();
+    assert_eq!(fake.removals, vec!["b".to_owned()]);
+    assert_eq!(status_of(&second, "b"), Status::Removed);
+    assert_eq!(second.results[1].attempts, 2);
+    assert_eq!(second.results[0], first.results[0]);
+    assert_eq!(second.results[2], first.results[2]);
+    assert_eq!(second.totals.removed, 3);
+    assert!(second.retryable_ids().is_empty());
+}
+
+#[test]
+fn an_item_is_retried_at_most_the_attempt_limit() {
+    let mut fake = Fake::with(&[("a", false, Some(1))]);
+    fake.fail_removal("a", (0..10).map(|_| transient()).collect());
+    let job = request(&["a"], false);
+    let mut outcome = run(&mut fake, &job, &no_cancel()).unwrap();
+    for _ in 0..MAX_ATTEMPTS {
+        outcome = retry(&mut fake, &job, &outcome, &no_cancel()).unwrap();
+    }
+    let result = &outcome.results[0];
+    assert_eq!(result.status, Status::Failed);
+    assert_eq!(result.attempts, MAX_ATTEMPTS);
+    assert!(!result.retryable);
+    assert!(outcome.retryable_ids().is_empty());
+}
+
+#[test]
+fn a_failure_that_cannot_pass_is_never_retried() {
+    let mut fake = Fake::with(&[("a", false, Some(1))]);
+    fake.fail_removal(
+        "a",
+        vec![ExecError::Failed {
+            message: "the selected target is not a valid Docker object name".to_owned(),
+            retryable: false,
+        }],
+    );
+    let job = request(&["a"], false);
+    let first = run(&mut fake, &job, &no_cancel()).unwrap();
+    assert!(!first.results[0].retryable);
+    let second = retry(&mut fake, &job, &first, &no_cancel()).unwrap();
+    assert_eq!(second, first);
+}
+
+#[test]
+fn a_removal_that_fails_because_the_object_became_used_is_a_skip() {
+    let mut fake = Fake::with(&[("a", false, Some(1))]);
+    fake.fail_removal("a", vec![transient()]);
+    fake.use_after_failed_remove.insert("a".to_owned());
+    let outcome = run(&mut fake, &request(&["a"], false), &no_cancel()).unwrap();
+    assert_eq!(status_of(&outcome, "a"), Status::SkippedInUse);
+    assert!(!outcome.results[0].retryable);
+}
+
+#[test]
+fn a_removal_that_fails_because_the_object_vanished_is_a_skip() {
+    let mut fake = Fake::with(&[("a", false, Some(1))]);
+    fake.fail_removal("a", vec![transient()]);
+    fake.vanish_after_failed_remove.insert("a".to_owned());
+    let outcome = run(&mut fake, &request(&["a"], false), &no_cancel()).unwrap();
+    assert_eq!(status_of(&outcome, "a"), Status::SkippedMissing);
+}
+
+#[test]
+fn an_unreadable_engine_fails_every_item_retryably_and_removes_nothing() {
+    let mut fake = Fake::with(&[("a", false, Some(1)), ("b", false, Some(1))]);
+    fake.probe_error = Some(transient());
+    let outcome = run(&mut fake, &request(&["a", "b"], false), &no_cancel()).unwrap();
+    assert_eq!(outcome.totals.failed, 2);
+    assert_eq!(outcome.retryable_ids(), vec!["a", "b"]);
+    assert!(fake.removals.is_empty());
+}
+
+#[test]
+fn kinds_the_executor_cannot_remove_are_reported_as_unsupported() {
+    let mut fake = Fake::with(&[("a", false, Some(1)), ("b", false, Some(1))]);
+    fake.unsupported.insert("a".to_owned());
+    let outcome = run(&mut fake, &request(&["a", "b"], false), &no_cancel()).unwrap();
+    assert_eq!(status_of(&outcome, "a"), Status::Unsupported);
+    assert_eq!(status_of(&outcome, "b"), Status::Removed);
+    assert_eq!(outcome.totals.unsupported, 1);
+}
+
+#[test]
+fn a_cancelled_job_removes_nothing_more_and_reports_the_rest_as_cancelled() {
+    let mut fake = Fake::with(&[("a", false, Some(1)), ("b", false, Some(1))]);
+    let cancelled = AtomicBool::new(true);
+    let outcome = run(&mut fake, &request(&["a", "b"], false), &cancelled).unwrap();
+    assert_eq!(outcome.totals.cancelled, 2);
+    assert!(fake.removals.is_empty());
+}
+
+static CANCEL_MIDWAY: AtomicBool = AtomicBool::new(false);
+
+#[test]
+fn a_job_cancelled_midway_keeps_what_was_removed() {
+    CANCEL_MIDWAY.store(false, Ordering::SeqCst);
+    let mut fake = Fake::with(&[
+        ("a", false, Some(1)),
+        ("b", false, Some(1)),
+        ("c", false, Some(1)),
+    ]);
+    fake.cancel_after_first_removal = Some(&CANCEL_MIDWAY);
+    let outcome = run(&mut fake, &request(&["a", "b", "c"], false), &CANCEL_MIDWAY).unwrap();
+    assert_eq!(status_of(&outcome, "a"), Status::Removed);
+    assert_eq!(status_of(&outcome, "b"), Status::Cancelled);
+    assert_eq!(status_of(&outcome, "c"), Status::Cancelled);
+    assert_eq!(fake.removals, vec!["a".to_owned()]);
+}
+
+#[test]
+fn a_retry_that_is_cancelled_keeps_the_earlier_failure() {
+    let mut fake = Fake::with(&[("a", false, Some(1))]);
+    fake.fail_removal("a", vec![transient()]);
+    let job = request(&["a"], false);
+    let first = run(&mut fake, &job, &no_cancel()).unwrap();
+    let cancelled = AtomicBool::new(true);
+    let second = retry(&mut fake, &job, &first, &cancelled).unwrap();
+    assert_eq!(second, first);
+    assert!(fake.world.contains_key("a"));
+}
+
+#[test]
+fn a_retry_of_a_dry_run_stays_a_dry_run() {
+    let mut fake = Fake::with(&[("a", false, Some(1))]);
+    fake.probe_error = Some(transient());
+    let job = request(&["a"], true);
+    let first = run(&mut fake, &job, &no_cancel()).unwrap();
+    fake.probe_error = None;
+    let second = retry(&mut fake, &job, &first, &no_cancel()).unwrap();
+    assert!(second.dry_run);
+    assert_eq!(status_of(&second, "a"), Status::WouldRemove);
+    assert!(fake.removals.is_empty());
+}
+
+#[test]
+fn a_changed_inventory_between_run_and_retry_is_validated_again() {
+    let mut fake = Fake::with(&[("a", false, Some(1))]);
+    fake.fail_removal("a", vec![transient()]);
+    let job = request(&["a"], false);
+    let first = run(&mut fake, &job, &no_cancel()).unwrap();
+    fake.world.get_mut("a").unwrap().in_use = true;
+    let second = retry(&mut fake, &job, &first, &no_cancel()).unwrap();
+    assert_eq!(status_of(&second, "a"), Status::SkippedInUse);
+    assert!(fake.removals.is_empty());
+}
+
+#[test]
+fn malformed_jobs_are_refused_before_anything_runs() {
+    let mut fake = Fake::with(&[("a", false, Some(1))]);
+    assert_eq!(
+        run(&mut fake, &request(&[], false), &no_cancel()),
+        Err(RequestError::Empty)
+    );
+    assert_eq!(
+        run(&mut fake, &request(&["a", "a"], false), &no_cancel()),
+        Err(RequestError::Duplicate("a".to_owned()))
+    );
+    let ids: Vec<String> = (0..=MAX_ITEMS)
+        .map(|index| format!("item-{index}"))
+        .collect();
+    let many: Vec<&str> = ids.iter().map(String::as_str).collect();
+    assert_eq!(
+        run(&mut fake, &request(&many, false), &no_cancel()),
+        Err(RequestError::TooMany)
+    );
+    assert!(fake.removals.is_empty());
+    assert!(RequestError::TooMany.to_string().contains("200"));
+}
+
+#[test]
+fn long_executor_messages_are_bounded() {
+    let mut fake = Fake::with(&[("a", false, Some(1))]);
+    fake.fail_removal(
+        "a",
+        vec![ExecError::Failed {
+            message: "x".repeat(5_000),
+            retryable: true,
+        }],
+    );
+    let outcome = run(&mut fake, &request(&["a"], false), &no_cancel()).unwrap();
+    assert_eq!(
+        outcome.results[0]
+            .message
+            .as_deref()
+            .unwrap()
+            .chars()
+            .count(),
+        300
+    );
+}
+
+#[test]
+fn the_outcome_serializes_with_one_record_per_item() {
+    let mut fake = Fake::with(&[("a", false, Some(7)), ("b", true, None)]);
+    let outcome = run(&mut fake, &request(&["a", "b"], false), &no_cancel()).unwrap();
+    let wire = serde_json::to_value(&outcome).unwrap();
+    assert_eq!(wire["dryRun"], false);
+    assert_eq!(wire["totals"]["removed"], 1);
+    assert_eq!(wire["totals"]["skippedInUse"], 1);
+    assert_eq!(wire["totals"]["reclaimedBytes"], 7);
+    assert_eq!(wire["results"][0]["status"], "removed");
+    assert_eq!(wire["results"][0]["kind"], "volume");
+    assert_eq!(wire["results"][1]["status"], "skippedInUse");
+    assert!(wire["results"][1].get("reclaimedBytes").is_none());
+}
+
+#[test]
+fn a_selection_is_taken_from_an_inventory_resource() {
+    let resource = Resource {
+        id: "docker/local/_/volume/v".to_owned(),
+        kind: ResourceKind::Volume,
+        engine: "docker",
+        name: "v".to_owned(),
+        instance: "v".to_owned(),
+        estimated_bytes: Some(1),
+        in_use: false,
+        executable: true,
+    };
+    let selection = Selection::from(&resource);
+    assert_eq!(selection.id, resource.id);
+    assert_eq!(selection.instance, "v");
+}

@@ -1,0 +1,8 @@
+BEGIN LIST VAR rack
+VAR rack battery.charge "8"
+VAR rack battery.runtime "120"
+VAR rack ups.status "OL CHRG LB RB"
+VAR rack ups.load "abc"
+VAR rack battery.voltage "-4"
+VAR rack input.voltage "1e999"
+END LIST VAR rack

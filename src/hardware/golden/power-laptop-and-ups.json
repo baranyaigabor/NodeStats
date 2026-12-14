@@ -1,0 +1,56 @@
+{
+    "devices": [
+        {
+            "acOnline": false,
+            "capacityBasis": "reported",
+            "chargeRateW": -11.4,
+            "collectedAt": "1970-01-01T00:00:00Z",
+            "currentWh": 33.5,
+            "cycleCount": 212,
+            "designWh": 57.0,
+            "fullChargeWh": 52.3,
+            "healthPercent": 91.8,
+            "id": "sysfs:BAT0",
+            "kind": "battery",
+            "manufacturer": "SMP",
+            "model": "L19M4PF1",
+            "name": "BAT0",
+            "percent": 64.0,
+            "source": "sysfs",
+            "state": "discharging",
+            "status": "ok",
+            "technology": "Li-poly",
+            "timeToEmptyMinutes": 176,
+            "voltageV": 11.8
+        },
+        {
+            "collectedAt": "1970-01-01T00:00:00Z",
+            "id": "nut:rack",
+            "kind": "ups",
+            "manufacturer": "APC",
+            "model": "Smart-UPS 1500",
+            "name": "rack",
+            "percent": 100.0,
+            "source": "nut",
+            "state": "full",
+            "status": "ok",
+            "ups": {
+                "inputVoltageV": 229.5,
+                "loadPercent": 23.0,
+                "missedPolls": 0,
+                "outputVoltageV": 230.0,
+                "runtimeSeconds": 1860,
+                "statusFlags": ["OL"]
+            }
+        }
+    ],
+    "powerSource": "battery",
+    "sources": {
+        "battery": {
+            "status": "ok"
+        },
+        "ups": {
+            "status": "ok"
+        }
+    }
+}

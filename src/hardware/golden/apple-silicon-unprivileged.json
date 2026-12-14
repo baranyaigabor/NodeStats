@@ -1,0 +1,43 @@
+{
+    "chip": {
+        "appleSilicon": true,
+        "family": "M5",
+        "name": "Apple M5 Pro",
+        "variant": "pro"
+    },
+    "energy": {
+        "ane": {
+            "reason": "a zero cannot be told from a withheld reading while the CPU or DRAM counter is withheld",
+            "status": "unknown"
+        },
+        "cpu": {
+            "reason": "the CPU energy counter does not advance for this account although the domain is always powered; elevated access may be required",
+            "status": "denied"
+        },
+        "dram": {
+            "reason": "the DRAM energy counter does not advance for this account although the domain is always powered; elevated access may be required",
+            "status": "denied"
+        },
+        "gpu": {
+            "status": "ok",
+            "watts": 0.053
+        },
+        "windowMs": 1000
+    },
+    "memoryPressure": {
+        "freePercent": 50,
+        "level": "normal",
+        "swapEncrypted": true,
+        "swapTotalBytes": 2147483648,
+        "swapUsedBytes": 1073741824
+    },
+    "sources": {
+        "ioreport": {
+            "reason": "no reading for: cpu, ane, dram",
+            "status": "ok"
+        },
+        "memoryPressure": {
+            "status": "ok"
+        }
+    }
+}

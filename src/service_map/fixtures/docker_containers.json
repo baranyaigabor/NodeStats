@@ -1,0 +1,151 @@
+[
+  {
+    "Id": "e78bf2e2e3f76e5843e0e4d7361d6528b84168d987bbdd02f117a6bceb5d628f",
+    "Name": "/ns-wp14-map-api",
+    "State": {
+      "Status": "running",
+      "Running": true,
+      "ExitCode": 0,
+      "StartedAt": "2026-12-14T01:04:42.940999586Z"
+    },
+    "Config": {
+      "Image": "node:22.23.2-alpine",
+      "Labels": {
+        "com.docker.compose.project": "ns-wp14-shop",
+        "nodestats.wp14": "fixtures"
+      }
+    },
+    "NetworkSettings": {
+      "Networks": {
+        "ns-wp14-map-back": {
+          "IPAMConfig": {
+            "IPv4Address": "10.231.2.11"
+          },
+          "Links": null,
+          "Aliases": null,
+          "DriverOpts": null,
+          "GwPriority": 0,
+          "NetworkID": "ee37eabc7c3faf0d1933a1bf2f6af1c6c7a75081d534b5ad0497eb06947024ae",
+          "EndpointID": "d8a8ea9821c7dc1522f781917ae3c3a62b4099fa918df58e8774128ca6907ff0",
+          "Gateway": "10.231.2.1",
+          "IPAddress": "10.231.2.11",
+          "MacAddress": "72:31:9a:6e:d2:55",
+          "IPPrefixLen": 24,
+          "IPv6Gateway": "",
+          "GlobalIPv6Address": "",
+          "GlobalIPv6PrefixLen": 0,
+          "DNSNames": [
+            "ns-wp14-map-api",
+            "e78bf2e2e3f7"
+          ]
+        }
+      }
+    }
+  },
+  {
+    "Id": "32d19fe64278bff91fa1855c2ce5dcdad6d1fb6f2b87519c5ec589327690159b",
+    "Name": "/ns-wp14-map-stopped",
+    "State": {
+      "Status": "exited",
+      "Running": false,
+      "ExitCode": 0,
+      "StartedAt": "2026-12-14T01:04:43.091350336Z"
+    },
+    "Config": {
+      "Image": "node:22.23.2-alpine",
+      "Labels": {
+        "nodestats.wp14": "fixtures"
+      }
+    },
+    "NetworkSettings": {
+      "Networks": {
+        "ns-wp14-map-back": {
+          "IPAMConfig": {
+            "IPv4Address": "10.231.2.12"
+          },
+          "Links": null,
+          "Aliases": null,
+          "DriverOpts": null,
+          "GwPriority": 0,
+          "NetworkID": "ee37eabc7c3faf0d1933a1bf2f6af1c6c7a75081d534b5ad0497eb06947024ae",
+          "EndpointID": "",
+          "Gateway": "",
+          "IPAddress": "",
+          "MacAddress": "",
+          "IPPrefixLen": 0,
+          "IPv6Gateway": "",
+          "GlobalIPv6Address": "",
+          "GlobalIPv6PrefixLen": 0,
+          "DNSNames": [
+            "ns-wp14-map-stopped",
+            "32d19fe64278"
+          ]
+        }
+      }
+    }
+  },
+  {
+    "Id": "037b4730333fb7e9d8b86afaefacc3e06956c9803b5757714c60444529b26939",
+    "Name": "/ns-wp14-map-web",
+    "State": {
+      "Status": "running",
+      "Running": true,
+      "ExitCode": 0,
+      "StartedAt": "2026-12-14T01:04:42.73771667Z"
+    },
+    "Config": {
+      "Image": "node:22.23.2-alpine",
+      "Labels": {
+        "nodestats.wp14": "fixtures"
+      }
+    },
+    "NetworkSettings": {
+      "Networks": {
+        "ns-wp14-map-back": {
+          "IPAMConfig": {
+            "IPv4Address": "10.231.2.10"
+          },
+          "Links": null,
+          "Aliases": [],
+          "DriverOpts": {},
+          "GwPriority": 0,
+          "NetworkID": "ee37eabc7c3faf0d1933a1bf2f6af1c6c7a75081d534b5ad0497eb06947024ae",
+          "EndpointID": "1a1132ae4240b3a25de438971ea73158f0474e825637535f8eaae930d60a169b",
+          "Gateway": "10.231.2.1",
+          "IPAddress": "10.231.2.10",
+          "MacAddress": "96:92:b6:72:e4:19",
+          "IPPrefixLen": 24,
+          "IPv6Gateway": "",
+          "GlobalIPv6Address": "",
+          "GlobalIPv6PrefixLen": 0,
+          "DNSNames": [
+            "ns-wp14-map-web",
+            "037b4730333f"
+          ]
+        },
+        "ns-wp14-map-front": {
+          "IPAMConfig": {
+            "IPv4Address": "10.231.1.10"
+          },
+          "Links": null,
+          "Aliases": null,
+          "DriverOpts": null,
+          "GwPriority": 0,
+          "NetworkID": "0072708d6f814e017b79bae05ead24097dc500e67f24b354ff3804b396124e93",
+          "EndpointID": "9c3f834f33903954e8abbbdfca8ba84c948d9f584dc5253add5727092560ccf1",
+          "Gateway": "10.231.1.1",
+          "IPAddress": "10.231.1.10",
+          "MacAddress": "5a:f7:e6:b2:b8:78",
+          "IPPrefixLen": 24,
+          "IPv6Gateway": "",
+          "GlobalIPv6Address": "",
+          "GlobalIPv6PrefixLen": 0,
+          "DNSNames": [
+            "ns-wp14-map-web",
+            "037b4730333f"
+          ]
+        }
+      }
+    }
+  }
+]

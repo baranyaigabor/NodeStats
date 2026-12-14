@@ -1,9 +1,17 @@
+use crate::{
+    config::Sampling,
+    devices::Devices,
+    scheduler::{Handle, Registration, Scheduler, SectionReport, Tier},
+    smart::{self, Smart},
+    workloads::Discovery,
+};
 use serde::Serialize;
+use serde_json::Value;
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     time::{Duration, Instant},
 };
-use sysinfo::{Components, Disks, Networks, System};
+use sysinfo::{Networks, System};
 use time::OffsetDateTime;
 
 #[derive(Clone, Debug, Serialize)]
@@ -82,6 +90,14 @@ pub struct Sample {
     #[serde(with = "time::serde::rfc3339")]
     pub at: OffsetDateTime,
     pub metrics: Vec<Metric>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub sections: BTreeMap<&'static str, SectionReport>,
+    /// The optional top-level sections of the registered section providers.
+    #[serde(flatten)]
+    pub extensions: BTreeMap<&'static str, Value>,
+    #[cfg(target_os = "macos")]
+    #[serde(skip)]
+    pub(crate) metal_fps: Option<crate::macos::MetalFrameRate>,
 }
 
 /// A stable ASCII key for hardware paths, including Windows volume mount points.
@@ -93,15 +109,25 @@ pub fn id(s: &str) -> String {
     format!("{hash:08x}")
 }
 
+/// What a [`Collector`] gathers besides the always-on CPU, memory and network readings.
+#[derive(Clone, Copy, Debug)]
+pub struct Options {
+    pub workload: bool,
+    pub interactive: bool,
+    pub desktop: bool,
+    /// Collect S.M.A.R.T. even when no desktop app is attached. Opt-in in service mode.
+    pub smart: bool,
+}
+
 pub struct Collector {
     sys: System,
-    disks: Disks,
     nets: Networks,
-    temps: Components,
     last: Instant,
-    last_slow_refresh: Instant,
+    scheduler: Scheduler,
+    devices: Handle<Vec<Metric>>,
     extended: crate::platform::Extras,
-    discovery: Option<crate::workloads::Discovery>,
+    smart: Option<Handle<Vec<Metric>>>,
+    discovery: Option<Handle<Vec<Metric>>>,
     interval: Duration,
     workload: bool,
     #[cfg(target_os = "linux")]
@@ -110,6 +136,22 @@ pub struct Collector {
 }
 impl Collector {
     pub fn new(workload: bool, interactive: bool, desktop: bool, interval: Duration) -> Self {
+        let scheduler = Scheduler::new(interval, &Sampling::default());
+        let options = Options {
+            workload,
+            interactive,
+            desktop,
+            smart: false,
+        };
+        Self::with_scheduler(&scheduler, options, interval)
+    }
+    pub fn with_scheduler(scheduler: &Scheduler, options: Options, interval: Duration) -> Self {
+        let Options {
+            workload,
+            interactive,
+            desktop,
+            smart,
+        } = options;
         let mut sys = System::new();
         if workload {
             // Capacity fallback needs the CPU count, not per-core usage or clocks.
@@ -119,21 +161,24 @@ impl Collector {
             sys.refresh_memory();
         }
         let discovery = (!workload).then(|| {
-            crate::workloads::Discovery::new(
-                sys.cpus().len() as f64,
-                sys.total_memory() as f64,
-                interval,
+            scheduler.register(
+                Registration::new("workloads", Tier::Medium),
+                Discovery::new(sys.cpus().len() as f64, sys.total_memory() as f64),
             )
         });
-        let now = Instant::now();
         Self {
             sys,
-            disks: Disks::new_with_refreshed_list(),
             nets: Networks::new_with_refreshed_list(),
-            temps: Components::new_with_refreshed_list(),
-            last: now,
-            last_slow_refresh: now.checked_sub(Duration::from_secs(1)).unwrap_or(now),
-            extended: crate::platform::Extras::new(interactive, desktop, interval),
+            last: Instant::now(),
+            scheduler: scheduler.clone(),
+            devices: scheduler.register(
+                Registration::new("devices", Tier::Fast),
+                Devices::new(workload),
+            ),
+            extended: crate::platform::Extras::new(scheduler, interactive, desktop, !workload),
+            smart: ((desktop || smart) && !workload).then(|| {
+                scheduler.register(Registration::new("smart", Tier::Slow), Smart::default())
+            }),
             discovery,
             interval,
             workload,
@@ -144,10 +189,7 @@ impl Collector {
     }
     pub fn set_interval(&mut self, interval: Duration) {
         self.interval = interval;
-        self.extended.set_interval(interval);
-        if let Some(discovery) = &self.discovery {
-            discovery.set_interval(interval);
-        }
+        self.scheduler.set_interval(Tier::Fast, interval);
     }
     pub fn sample(&mut self) -> Sample {
         let now = Instant::now();
@@ -158,12 +200,8 @@ impl Collector {
             self.sys.refresh_memory();
         }
         self.nets.refresh(true);
-        if now.duration_since(self.last_slow_refresh) >= Duration::from_millis(250) {
-            self.disks.refresh(true);
-            self.temps.refresh(true);
-            self.last_slow_refresh = now;
-        }
         let mut m = Vec::new();
+        let mut sections = BTreeMap::new();
         let scope = if self.workload { "workload" } else { "host" };
         if !self.workload {
             m.push(Metric::new(
@@ -243,62 +281,11 @@ impl Collector {
         if self.workload {
             m.extend(self.cg.sample(self.sys.cpus().len()));
         }
-        let mut disks = self
-            .disks
-            .list()
-            .iter()
-            .filter(|d| d.total_space() > 0)
-            .collect::<Vec<_>>();
-        disks.sort_by_key(|d| d.mount_point());
-        for disk in disks {
-            let mount = disk.mount_point().to_string_lossy();
-            // Container bind mounts can expose host devices unrelated to this workload.
-            if self.workload && mount != "/" {
-                continue;
-            }
-            let k = id(&mount);
-            let label = if mount == "/" {
-                "Root volume"
-            } else {
-                mount.as_ref()
-            };
-            let total = disk.total_space();
-            let used = total.saturating_sub(disk.available_space());
-            let ds = if self.workload {
-                "backing filesystem"
-            } else {
-                "volume"
-            };
-            for (field, unit, value) in [
-                ("usage", "%", 100.0 * used as f64 / total as f64),
-                ("used", "B", used as f64),
-                ("capacity", "B", total as f64),
-            ] {
-                m.push(Metric::new(
-                    format!("storage.{k}.{field}"),
-                    format!("{label} {field}"),
-                    "storage",
-                    unit,
-                    value,
-                    ds,
-                ));
-            }
-            if !self.workload {
-                for (field, bytes) in [
-                    ("read", disk.usage().read_bytes),
-                    ("write", disk.usage().written_bytes),
-                ] {
-                    m.push(Metric::new(
-                        format!("storage.{k}.{field}"),
-                        format!("{label} {field}"),
-                        "storage",
-                        "B/s",
-                        bytes as f64 / dt,
-                        ds,
-                    ));
-                }
-            }
+        let devices = self.devices.read();
+        if let Some(rows) = &devices.value {
+            m.extend(rows.iter().cloned());
         }
+        sections.insert(self.devices.name(), devices.report);
         let mut download = 0u64;
         let mut upload = 0u64;
         let mut has_network = false;
@@ -352,22 +339,9 @@ impl Collector {
                 )
             });
         }
-        for c in self.temps.list() {
-            if let Some(value) = c
-                .temperature()
-                .filter(|v| v.is_finite() && *v > -100. && *v < 250.)
-            {
-                m.push(Metric::new(
-                    format!("temperature.{}", id(c.label())),
-                    c.label(),
-                    "temperature",
-                    "°C",
-                    value as f64,
-                    "host",
-                ));
-            }
-        }
-        m.extend(self.extended.read());
+        let extended = self.extended.read();
+        sections.extend(extended.sections);
+        m.extend(extended.readings.sensors);
         // Estimate session energy per sensor, without bridging outages or double-counting domains.
         let mut estimates = Vec::new();
         let max_energy_gap =
@@ -395,6 +369,7 @@ impl Collector {
             }
         }
         m.extend(estimates);
+        crate::host::power_sources::publish(&m, |key| self.energy.get(key).map(|entry| entry.2));
         for (group, key, label, unit, reason) in [
             (
                 "gpu",
@@ -422,19 +397,35 @@ impl Collector {
                 m.push(Metric::missing(key, label, group, unit, "host", reason));
             }
         }
+        if let Some(smart) = &self.smart {
+            let reading = smart.read();
+            m.extend(smart::rows(&reading));
+            sections.insert(smart.name(), reading.report);
+        }
         let mut keys = std::collections::HashSet::new();
         m.retain(|v| keys.insert(v.key.clone()));
         if let Some(discovery) = &self.discovery {
-            m.extend(
-                discovery
-                    .read()
-                    .into_iter()
-                    .take(4096usize.saturating_sub(m.len())),
-            );
+            let reading = discovery.read();
+            if let Some(rows) = &reading.value {
+                m.extend(rows.iter().take(4096usize.saturating_sub(m.len())).cloned());
+            }
+            sections.insert(discovery.name(), reading.report);
         }
+        // Preserve room for the ping added by the reporting and desktop callers.
+        m.extend(
+            extended
+                .readings
+                .io
+                .into_iter()
+                .take(4095usize.saturating_sub(m.len())),
+        );
         Sample {
             at: OffsetDateTime::now_utc(),
             metrics: m,
+            sections,
+            extensions: BTreeMap::new(),
+            #[cfg(target_os = "macos")]
+            metal_fps: extended.readings.metal_fps,
         }
     }
 }
@@ -442,6 +433,94 @@ impl Collector {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scheduler::{Context, Provider};
+    use serde_json::json;
+    use std::{
+        sync::{Mutex, mpsc},
+        thread,
+    };
+
+    struct Stuck(Mutex<mpsc::Receiver<()>>);
+
+    impl Provider for Stuck {
+        type Output = ();
+
+        fn collect(&mut self, _context: &Context) {
+            let _ = self.0.lock().unwrap().recv();
+        }
+    }
+
+    fn workload_options() -> Options {
+        Options {
+            workload: true,
+            interactive: false,
+            desktop: false,
+            smart: false,
+        }
+    }
+
+    #[test]
+    fn a_stuck_slow_or_medium_provider_never_delays_the_fast_sample() {
+        let scheduler = Scheduler::new(Duration::from_secs(1), &Sampling::default());
+        let (release, gate) = mpsc::channel();
+        let stuck_medium = scheduler.register(
+            Registration::new("stuck-docker", Tier::Medium),
+            Stuck(Mutex::new(gate)),
+        );
+        let (_hold, gate) = mpsc::channel();
+        let stuck_slow = scheduler.register(
+            Registration::new("stuck-smart", Tier::Slow),
+            Stuck(Mutex::new(gate)),
+        );
+        let mut collector =
+            Collector::with_scheduler(&scheduler, workload_options(), Duration::from_secs(1));
+        let started = Instant::now();
+        let sample = collector.sample();
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(
+            sample
+                .metrics
+                .iter()
+                .any(|metric| metric.key.starts_with("network."))
+        );
+        assert_eq!(
+            stuck_medium.read().report.status,
+            crate::scheduler::Status::Unknown
+        );
+        assert_eq!(
+            stuck_slow.read().report.status,
+            crate::scheduler::Status::Unknown
+        );
+        drop(release);
+    }
+
+    #[test]
+    fn the_sample_names_the_sections_of_the_providers_it_read() {
+        let mut collector = Collector::new(true, false, false, Duration::from_secs(1));
+        thread::sleep(Duration::from_millis(400));
+        let sample = collector.sample();
+        for name in ["devices", "sensors"] {
+            let section = sample.sections.get(name).expect(name);
+            assert_eq!(section.tier, Tier::Fast);
+        }
+        let json = serde_json::to_value(&sample).unwrap();
+        assert_eq!(json["sections"]["devices"]["tier"], "fast");
+        assert!(json.get("capabilities").is_none());
+        assert!(json.get("processSample").is_none());
+    }
+
+    #[test]
+    fn extension_sections_serialize_as_top_level_fields_beside_the_metrics() {
+        let mut collector = Collector::new(true, false, false, Duration::from_secs(1));
+        let mut sample = collector.sample();
+        let plain = serde_json::to_value(&sample).unwrap();
+        sample.extensions.insert("inventory", json!({"hosts": 3}));
+        let json = serde_json::to_value(&sample).unwrap();
+        assert_eq!(json["inventory"], json!({"hosts": 3}));
+        assert_eq!(json["metrics"], plain["metrics"]);
+        assert!(json["at"].is_string());
+        assert!(plain.get("inventory").is_none());
+    }
 
     #[test]
     fn collector_propagates_interval_to_energy_window_and_subsystems() {
@@ -449,6 +528,10 @@ mod tests {
         assert_eq!(collector.interval, Duration::from_secs(30));
         collector.set_interval(Duration::from_secs(45));
         assert_eq!(collector.interval, Duration::from_secs(45));
+        assert_eq!(
+            collector.scheduler.interval(Tier::Fast),
+            Duration::from_secs(45)
+        );
 
         let ping = crate::network::Ping::start("http://127.0.0.1:1", Duration::from_secs(30));
         assert_eq!(ping.current_interval(), Duration::from_secs(30));

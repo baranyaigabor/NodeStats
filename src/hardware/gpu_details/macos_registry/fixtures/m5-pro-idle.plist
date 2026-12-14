@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<array>
+	<dict>
+		<key>CFBundleIdentifier</key>
+		<string>com.apple.AGXG17X</string>
+		<key>IOClass</key>
+		<string>AGXAcceleratorG17X</string>
+		<key>PerformanceStatistics</key>
+		<dict>
+			<key>Alloc system memory</key>
+			<integer>12418678784</integer>
+			<key>Device Utilization %</key>
+			<integer>0</integer>
+			<key>In use system memory</key>
+			<integer>1045790720</integer>
+			<key>Renderer Utilization %</key>
+			<integer>0</integer>
+			<key>Tiler Utilization %</key>
+			<integer>0</integer>
+		</dict>
+		<key>gpu-core-count</key>
+		<integer>20</integer>
+		<key>model</key>
+		<string>Apple M5 Pro</string>
+	</dict>
+</array>
+</plist>

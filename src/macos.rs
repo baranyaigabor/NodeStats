@@ -19,6 +19,13 @@ type CfRef = *const c_void;
 unsafe extern "C" {
     fn IOServiceMatching(name: *const c_char) -> CfRef;
     fn IOServiceGetMatchingServices(port: u32, matching: CfRef, iterator: *mut u32) -> i32;
+    fn IORegistryEntrySearchCFProperty(
+        entry: u32,
+        plane: *const c_char,
+        key: CfRef,
+        allocator: CfRef,
+        options: u32,
+    ) -> CfRef;
     fn IOIteratorNext(iterator: u32) -> u32;
     fn IOObjectRelease(object: u32) -> i32;
     fn IORegistryEntryCreateCFProperties(
@@ -31,6 +38,7 @@ unsafe extern "C" {
 
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
+    fn CFStringGetCString(string: CfRef, buffer: *mut c_char, size: isize, encoding: u32) -> bool;
     fn CFRelease(object: CfRef);
     fn CFStringCreateWithCString(allocator: CfRef, text: *const c_char, encoding: u32) -> CfRef;
     fn CFDictionaryGetValue(dictionary: CfRef, key: CfRef) -> CfRef;
@@ -65,7 +73,7 @@ impl Drop for IoObject {
     }
 }
 
-fn native_registry(class: &CStr, keys: &[(&str, &CStr)]) -> Option<Vec<Dictionary>> {
+pub(crate) fn native_registry(class: &CStr, keys: &[(&str, &CStr)]) -> Option<Vec<Dictionary>> {
     let null = std::ptr::null();
     // Matching consumes the dictionary, including on failure. All other references
     // stay alive until their values have been copied into owned Rust data.
@@ -86,7 +94,8 @@ fn native_registry(class: &CStr, keys: &[(&str, &CStr)]) -> Option<Vec<Dictionar
                 break;
             }
             let entry = IoObject(entry);
-            if !devices.is_empty() {
+            let storage = class == c"IOBlockStorageDriver";
+            if !storage && !devices.is_empty() {
                 // Retain ioreg's ordering for stable indexed GPU keys.
                 return None;
             }
@@ -96,6 +105,35 @@ fn native_registry(class: &CStr, keys: &[(&str, &CStr)]) -> Option<Vec<Dictionar
             }
             let properties = CfOwned::new(properties)?;
             let mut device = Dictionary::new();
+            if storage {
+                let key = CfOwned::new(CFStringCreateWithCString(
+                    null,
+                    c"BSD Name".as_ptr(),
+                    0x0800_0100,
+                ))?;
+                // Search this driver and its media children in the service plane.
+                let Some(name) = CfOwned::new(IORegistryEntrySearchCFProperty(
+                    entry.0,
+                    c"IOService".as_ptr(),
+                    key.0,
+                    null,
+                    1,
+                )) else {
+                    continue;
+                };
+                let mut bytes = [0; 256];
+                if !CFStringGetCString(name.0, bytes.as_mut_ptr(), 256, 0x0800_0100) {
+                    continue;
+                }
+                device.insert(
+                    "BSD Name".into(),
+                    Value::String(
+                        CStr::from_ptr(bytes.as_ptr())
+                            .to_string_lossy()
+                            .into_owned(),
+                    ),
+                );
+            }
             for (name, key) in keys {
                 let key = CfOwned::new(CFStringCreateWithCString(null, key.as_ptr(), 0x0800_0100))?;
                 let value = CFDictionaryGetValue(properties.0, key.0);
@@ -140,7 +178,7 @@ const BATTERY_KEYS: &[(&str, &CStr)] = &[
     ("Voltage", c"Voltage"),
 ];
 
-fn registry(class: &str) -> Vec<Dictionary> {
+pub(crate) fn registry(class: &str) -> Vec<Dictionary> {
     probe("/usr/sbin/ioreg", &["-rc", class, "-d", "1", "-a"])
         .and_then(|b| Value::from_reader_xml(b.as_slice()).ok())
         .and_then(Value::into_array)
@@ -260,14 +298,21 @@ pub fn sensors() -> Vec<Metric> {
     m
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
+pub(crate) struct MetalFrameRate {
+    pub pid: i32,
+    pub value: f64,
+    pub at: i64,
+}
+
 /// Metal HUD logs expose the first frame number of each batch even when macOS
 /// redacts the per-frame timings. Compare consecutive batches from the same process.
-fn metal_fps(log: &[u8]) -> Option<f64> {
+fn metal_fps(log: &[u8]) -> Option<MetalFrameRate> {
     #[derive(serde::Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Entry<'a> {
         #[serde(rename = "processID")]
-        process_id: u64,
+        process_id: i32,
         timestamp: &'a str,
         event_message: &'a str,
     }
@@ -282,6 +327,9 @@ fn metal_fps(log: &[u8]) -> Option<f64> {
         let Ok(entry) = serde_json::from_slice::<Entry>(line) else {
             continue;
         };
+        if entry.process_id <= 0 {
+            continue;
+        }
         let Some(frame) = entry
             .event_message
             .strip_prefix("metal-HUD: ")
@@ -298,15 +346,21 @@ fn metal_fps(log: &[u8]) -> Option<f64> {
             if let Some(frames) = frame.checked_sub(old_frame)
                 && frames > 0
                 && (0.25..=2.5).contains(&elapsed)
+                && let Ok(timestamp) = i64::try_from(at.unix_timestamp_nanos() / 1_000_000)
+                && latest.is_none_or(|reading: MetalFrameRate| timestamp >= reading.at)
             {
-                latest = Some(frames as f64 / elapsed);
+                latest = Some(MetalFrameRate {
+                    pid: entry.process_id,
+                    value: frames as f64 / elapsed,
+                    at: timestamp,
+                });
             }
         }
     }
     latest
 }
 
-pub fn fps_reading() -> Metric {
+pub(crate) fn fps_reading() -> (Metric, Option<MetalFrameRate>) {
     let fps = probe(
         "/usr/bin/log",
         &[
@@ -322,8 +376,15 @@ pub fn fps_reading() -> Metric {
     )
     .and_then(|log| metal_fps(&log));
     let scope = "Most recent app reporting Metal HUD frames";
-    if let Some(fps) = fps {
-        Metric::new("gpu.metal.fps", "Metal app FPS", "gpu", "FPS", fps, scope)
+    let metric = if let Some(fps) = fps {
+        Metric::new(
+            "gpu.metal.fps",
+            "Metal app FPS",
+            "gpu",
+            "FPS",
+            fps.value,
+            scope,
+        )
     } else {
         Metric::missing(
             "gpu.metal.fps",
@@ -333,7 +394,8 @@ pub fn fps_reading() -> Metric {
             scope,
             "Waiting for an app launched with Metal HUD logging enabled.",
         )
-    }
+    };
+    (metric, fps)
 }
 
 type PowerCache = Arc<Mutex<HashMap<String, (Instant, Metric)>>>;
@@ -465,6 +527,30 @@ fn power_line(line: &str) -> Option<Metric> {
     ))
 }
 
+pub(crate) fn disk_times(snap: &mut crate::io_metrics::Snapshot) {
+    for device in native_registry(c"IOBlockStorageDriver", &[("Statistics", c"Statistics")])
+        .unwrap_or_default()
+    {
+        let Some(name) = device.get("BSD Name").and_then(Value::as_string) else {
+            continue;
+        };
+        let Some(stats) = device.get("Statistics").and_then(Value::as_dictionary) else {
+            continue;
+        };
+        for (direction, time, count) in [
+            ("read", "Total Time (Read)", "Operations (Read)"),
+            ("write", "Total Time (Write)", "Operations (Write)"),
+        ] {
+            if let (Some(ns), Some(ops)) = (
+                stats.get(time).and_then(Value::as_unsigned_integer),
+                stats.get(count).and_then(Value::as_unsigned_integer),
+            ) {
+                snap.disk(name, direction, ns, ops, 0.000001);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -474,7 +560,10 @@ mod tests {
             {"processID":5,"timestamp":"2026-11-23 19:00:00.500000+0100","eventMessage":"metal-HUD: 90,3,175<private>"}
             {"processID":4,"timestamp":"2026-11-23 19:00:01.000000+0100","eventMessage":"metal-HUD: 60,3,175<private>"}
         "#;
-        assert_eq!(super::metal_fps(log), Some(30.0));
+        let reading = super::metal_fps(log).unwrap();
+        assert_eq!(reading.pid, 4);
+        assert_eq!(reading.value, 30.0);
+        assert_eq!(reading.at, 1_795_456_801_000);
         assert_eq!(super::metal_fps(b""), None);
         assert_eq!(
             super::metal_fps(log.split(|byte| *byte == b'\n').nth(1).unwrap()),
