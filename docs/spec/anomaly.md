@@ -38,7 +38,8 @@ Sources:
 
 - **Workloads:** the known `workload.*.memory.used` readings (unit `B`) of the sample. The workload name comes from the
   `.present` metric, the limit from `.memory.limit` and the replica count from `.storage.coverage.expected`.
-- **Processes:** the `processSample` section of the agent (`partial`, top N by CPU) or the Task Manager list of the sample, only for
+- **Processes:** the `processSample` section of the agent (`partial`, top N by CPU) while its status is current (`ok` or
+  absent; `stale`, `denied`, `unsupported` and `unknown` are never replayed) or the Task Manager list of the sample, only for
   names the account watches on that node. When several instances share a name the largest one is followed and its start
   identifier (`started`) becomes the `epoch` of the point.
 
