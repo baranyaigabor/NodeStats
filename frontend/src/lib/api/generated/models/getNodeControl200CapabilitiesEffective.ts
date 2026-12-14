@@ -13,4 +13,7 @@ export type GetNodeControl200CapabilitiesEffective = {
     benchmark: boolean
     updater: boolean
     cleanup: boolean
+    networkInventory?: boolean
+    vpnInventory?: boolean
+    auditEvents?: boolean
 }
