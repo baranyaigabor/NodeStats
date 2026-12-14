@@ -504,7 +504,7 @@ fn valid_id(id: &str) -> bool {
 fn local_docker_endpoint(value: &str) -> bool {
     value.starts_with("unix:///") || value.starts_with("npipe:////./pipe/")
 }
-fn docker_endpoint(cli: &str) -> Option<String> {
+pub(crate) fn docker_endpoint(cli: &str) -> Option<String> {
     let endpoint = if std::env::var_os("DOCKER_CONTEXT").is_none() {
         std::env::var("DOCKER_HOST").ok()
     } else {

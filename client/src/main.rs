@@ -1,4 +1,7 @@
+mod capabilities;
+mod config;
 mod disk_activity;
+mod engines;
 mod io_metrics;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -7,6 +10,7 @@ mod macos;
 mod metrics;
 mod network;
 mod platform;
+mod policy;
 mod service;
 mod smart;
 mod tasks;
@@ -21,6 +25,7 @@ use clap::{Args, Parser, Subcommand};
 use flate2::{Compression, write::GzEncoder};
 use fs2::FileExt;
 use metrics::Collector;
+use policy::{Authority, Capability, EntryPoint, Flags, PolicyHandle};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
@@ -75,11 +80,16 @@ enum Cmd {
         server: Option<String>,
         #[arg(long)]
         interval_ms: Option<u64>,
+        #[arg(long, env = "NODESTATS_STATE_DIR")]
+        state_dir: Option<PathBuf>,
+        /// Refuse every write capability for this session.
+        #[arg(long)]
+        read_only: bool,
     },
 }
 #[derive(Args)]
 struct RunOptions {
-    #[arg(long, hide = true, conflicts_with_all = ["desktop_events", "allow_task_management", "allow_workload_management"])]
+    #[arg(long, hide = true, conflicts_with_all = ["desktop_events", "allow_task_management", "allow_workload_management", "read_only"])]
     managed: bool,
     #[arg(long, hide = true, requires = "managed")]
     skip_update: bool,
@@ -103,6 +113,9 @@ struct RunOptions {
     /// Allow the paired account to run the preset Docker and Kubernetes actions and request recent logs.
     #[arg(long)]
     allow_workload_management: bool,
+    /// Refuse every write capability, whatever the other switches and config.toml allow.
+    #[arg(long)]
+    read_only: bool,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -641,6 +654,13 @@ impl Upload<'_> {
     }
 }
 
+const COMMAND_STATE_MAX_AGE: Duration = Duration::from_secs(5);
+const LOCAL_STATE_MAX_AGE: Duration = Duration::from_secs(60);
+
+fn env_lookup(name: &str) -> Option<String> {
+    env::var(name).ok()
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct IngestResponse {
@@ -660,6 +680,7 @@ fn run(options: RunOptions) -> Result<()> {
         desktop_events,
         allow_task_management,
         allow_workload_management,
+        read_only,
         desktop_samples,
     } = options;
     let workload_for_tasks = workload.clone();
@@ -698,6 +719,16 @@ fn run(options: RunOptions) -> Result<()> {
         return result;
     }
     let _lock = lock_state(&dir)?;
+    let policy = PolicyHandle::load(
+        EntryPoint::Host,
+        Some(dir.clone()),
+        Flags {
+            read_only,
+            allow_task_management,
+            allow_workload_management,
+        },
+        &env_lookup,
+    );
     let http = agent_http();
     let access = AccessCredentials::load(&dir)?;
     let pending = dir.join("pending-pairing.json");
@@ -748,8 +779,7 @@ fn run(options: RunOptions) -> Result<()> {
     });
     let host = matches!(platform_name(), "linux" | "macos" | "windows")
         && workload_name(workload_for_tasks).is_none();
-    let mut tasks = (allow_task_management && host).then(tasks::Tasks::for_remote);
-    let allow_workload_management = allow_workload_management && host;
+    let mut tasks: Option<tasks::Tasks> = None;
     let mut workload_result: Option<workload_control::Result> = None;
     let mut task_result: Option<tasks::TaskResult> = None;
     let ping = (!desktop_samples).then(|| network::Ping::start(&identity.server, interval));
@@ -791,8 +821,13 @@ fn run(options: RunOptions) -> Result<()> {
             };
             ReportingSample::Desktop(sample)
         };
+        let manage_workloads = host && policy.allows(Capability::WorkloadManagement);
+        sync_task_sharing(
+            &mut tasks,
+            host && policy.allows(Capability::TaskManagement),
+        );
         let task_processes = tasks.as_mut().map(tasks::Tasks::snapshot);
-        let command_sample = if tasks.is_some() || allow_workload_management {
+        let command_sample = if tasks.is_some() || manage_workloads {
             let mut value = serde_json::to_value(&sample)?;
             if let Some(processes) = &task_processes {
                 let mut report = json!({"processes": processes});
@@ -801,7 +836,7 @@ fn run(options: RunOptions) -> Result<()> {
                 }
                 value["tasks"] = report;
             }
-            if allow_workload_management {
+            if manage_workloads {
                 value["workloadControl"] = match &workload_result {
                     Some(result) => json!({"result":result}),
                     None => json!({}),
@@ -850,30 +885,23 @@ fn run(options: RunOptions) -> Result<()> {
                             let _ = io::stdout().flush();
                         }
                     }
-                    if tasks.is_some() || allow_workload_management {
+                    if tasks.is_some() || manage_workloads {
                         task_result = None;
                         workload_result = None;
-                        let fresh = request_at.elapsed() <= Duration::from_secs(5);
+                        let authority =
+                            Authority::system(&policy, request_at.elapsed(), COMMAND_STATE_MAX_AGE);
                         if let (Some(manager), Some(processes), Some(task)) =
                             (&tasks, &task_processes, body.task)
                         {
-                            task_result = Some(if fresh {
-                                manager.force_quit(task, processes)
-                            } else {
-                                tasks::TaskResult {
-                                    id: task.id,
-                                    status: "unavailable",
-                                }
-                            });
+                            task_result = Some(manager.force_quit(task, processes, &authority));
                         }
-                        if allow_workload_management && let Some(command) = body.workload_command {
+                        if manage_workloads && let Some(command) = body.workload_command {
                             workload_result = Some(
                                 match command_sample
                                     .as_ref()
                                     .and_then(|value| value["metrics"].as_array())
-                                    .filter(|_| fresh)
                                 {
-                                    Some(metrics) => command.execute(metrics),
+                                    Some(metrics) => command.execute(metrics, &authority),
                                     None => command.unavailable(),
                                 },
                             );
@@ -907,6 +935,18 @@ fn run(options: RunOptions) -> Result<()> {
         }
     }
 }
+fn local_state_max_age(interval: Duration) -> Duration {
+    LOCAL_STATE_MAX_AGE.max(interval * 2)
+}
+
+fn sync_task_sharing(tasks: &mut Option<tasks::Tasks>, shared: bool) {
+    match (shared, tasks.is_some()) {
+        (true, false) => *tasks = Some(tasks::Tasks::for_remote()),
+        (false, true) => *tasks = None,
+        _ => {}
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 enum LocalCommand {
@@ -943,7 +983,21 @@ fn write_json_line(buffer: &mut Vec<u8>, value: &impl Serialize) -> Result<()> {
     Ok(())
 }
 
-fn desktop_local(server: Option<String>, interval_ms: Option<u64>) -> Result<()> {
+fn desktop_local(
+    server: Option<String>,
+    interval_ms: Option<u64>,
+    state_dir: Option<PathBuf>,
+    read_only: bool,
+) -> Result<()> {
+    let policy = PolicyHandle::load(
+        EntryPoint::DesktopLocal,
+        resolve_state_dir(state_dir).ok(),
+        Flags {
+            read_only,
+            ..Flags::default()
+        },
+        &env_lookup,
+    );
     let ping = match server {
         Some(server) => network::Ping::start(
             &endpoint(&server)?,
@@ -982,14 +1036,21 @@ fn desktop_local(server: Option<String>, interval_ms: Option<u64>) -> Result<()>
 
     let mut tasks = tasks::Tasks::new();
     let mut processes = Vec::new();
+    let mut processes_at = Instant::now();
     let mut workload_inventory = Vec::new();
+    let mut inventory_at = Instant::now();
     let mut workload_action: Option<thread::JoinHandle<()>> = None;
     let mut next_sample = Instant::now() + interval;
     let mut output = Vec::new();
     loop {
         match requests.recv_timeout(next_sample.saturating_duration_since(Instant::now())) {
             Ok(LocalCommand::Processes { id }) => {
-                processes = tasks.snapshot();
+                processes = if policy.allows(Capability::TaskManagement) {
+                    tasks.snapshot()
+                } else {
+                    Vec::new()
+                };
+                processes_at = Instant::now();
                 write_json_line(
                     &mut output,
                     &LocalProcesses {
@@ -999,7 +1060,15 @@ fn desktop_local(server: Option<String>, interval_ms: Option<u64>) -> Result<()>
                 )?;
             }
             Ok(LocalCommand::ForceQuit(command)) => {
-                write_json_line(&mut output, &tasks.force_quit(command, &processes))?;
+                let authority = Authority::system(
+                    &policy,
+                    processes_at.elapsed(),
+                    local_state_max_age(interval),
+                );
+                write_json_line(
+                    &mut output,
+                    &tasks.force_quit(command, &processes, &authority),
+                )?;
             }
             Ok(LocalCommand::WorkloadAction(command)) => {
                 if workload_action
@@ -1009,8 +1078,12 @@ fn desktop_local(server: Option<String>, interval_ms: Option<u64>) -> Result<()>
                     write_json_line(&mut output, &command.unavailable())?;
                 } else {
                     let inventory = workload_inventory.clone();
+                    let policy = Arc::clone(&policy);
+                    let state_age = inventory_at.elapsed();
+                    let max_state_age = local_state_max_age(interval);
                     workload_action = Some(thread::spawn(move || {
-                        let outcome = command.execute(&inventory);
+                        let authority = Authority::system(&policy, state_age, max_state_age);
+                        let outcome = command.execute(&inventory, &authority);
                         let _ = write_json_line(&mut Vec::new(), &outcome);
                     }));
                 }
@@ -1040,6 +1113,7 @@ fn desktop_local(server: Option<String>, interval_ms: Option<u64>) -> Result<()>
                 })
                 .filter_map(|metric| serde_json::to_value(metric).ok())
                 .collect();
+            inventory_at = Instant::now();
             write_json_line(
                 &mut output,
                 &LocalSample {
@@ -1070,7 +1144,9 @@ fn main() -> Result<()> {
         Cmd::DesktopLocal {
             server,
             interval_ms,
-        } => desktop_local(server, interval_ms),
+            state_dir,
+            read_only,
+        } => desktop_local(server, interval_ms, state_dir, read_only),
         Cmd::Snapshot => {
             let interval = sample_interval(platform_name(), false, desktop_app_installed());
             let mut c = Collector::new(
