@@ -3,6 +3,7 @@ mod compare;
 mod job;
 mod model;
 mod runner;
+mod scratch;
 mod section;
 mod store;
 

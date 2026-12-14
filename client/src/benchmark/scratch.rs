@@ -7,6 +7,9 @@ use std::{
 use sysinfo::Disks;
 
 const SCRATCH_PREFIX: &str = "run-";
+const VERBATIM_PREFIX: &str = r"\\?\";
+const VERBATIM_UNC_PREFIX: &str = r"\\?\UNC\";
+const UNC_PREFIX: &str = r"\\";
 
 /// A directory only the benchmark writes into. It is removed with everything in it when dropped,
 /// also when the run was cancelled or failed.
@@ -87,12 +90,28 @@ pub(crate) struct VolumeSpace;
 
 impl SpaceProbe for VolumeSpace {
     fn available(&self, directory: &Path) -> Option<u64> {
-        let resolved = fs::canonicalize(directory).ok()?;
+        let resolved = without_verbatim_prefix(fs::canonicalize(directory).ok()?);
         Disks::new_with_refreshed_list()
             .list()
             .iter()
             .filter(|disk| resolved.starts_with(disk.mount_point()))
             .max_by_key(|disk| disk.mount_point().as_os_str().len())
             .map(|disk| disk.available_space())
+    }
+}
+
+/// Turns the verbatim form Windows gives a canonical path (`\\?\C:\dir`, `\\?\UNC\host\share`) back
+/// into the ordinary form (`C:\dir`, `\\host\share`) the mount points of the volumes use. Any other
+/// path is returned unchanged.
+pub(super) fn without_verbatim_prefix(path: PathBuf) -> PathBuf {
+    let simplified = path.to_str().and_then(simplified_verbatim);
+    simplified.map_or(path, PathBuf::from)
+}
+
+fn simplified_verbatim(text: &str) -> Option<String> {
+    if let Some(share) = text.strip_prefix(VERBATIM_UNC_PREFIX) {
+        Some(format!("{UNC_PREFIX}{share}"))
+    } else {
+        text.strip_prefix(VERBATIM_PREFIX).map(str::to_owned)
     }
 }
