@@ -222,8 +222,9 @@ node. A settlement pass (every 2 s) settles jobs from the state of their command
 
 The wizard `frontend/src/components/monitor/cleanup/CleanupWizard.tsx` is a registered panel of the node detail
 (`cleanup-panel.ts`, one line in `sections/panels.ts`; see [`frontend-panels.md`](frontend-panels.md)). It reads the
-`cleanupInventory` section, so it is drawn once the host has reported that section, and the local desktop view and a host with an
-older agent do not show it. Like the benchmark panel it sets no `requiresCapability`, so the inventory stays readable and the
+`cleanupInventory` section, so it is drawn once the host has reported that section, and a host with an older agent does not show
+it. Like the benchmark panel it sets `requiresServer`, so on the local desktop machine its frame says "Requires a connected
+server and a paired agent." instead of the wizard calling the server, and it sets no `requiresCapability`, so the inventory stays readable and the
 dry run button explains why it is disabled. It follows the confirmation patterns of `WorkloadControls.tsx`:
 
 - the inventory grouped by kind with the summary, the access state of every engine, an explanation for every object that cannot be
@@ -244,7 +245,8 @@ publishes the new inventory a little later) and every 10 s otherwise, only while
 reads the `processSample` section, so it appears on a host that shares its tasks. It lists the busiest processes of the latest
 sample by name (one row per name, the largest instance, at most 15 rows) with a watch or stop button per row, lists watches whose
 name is not in the sample on their own (a missing process is never treated as exited), and shows the account limit of 20 watches
-with the reason when it is reached. Watches are per account, and a watch of another host never marks a row.
+with the reason when it is reached. Watches are per account, and a watch of another host never marks a row. The watches live on the server, so the panel sets `requiresServer`
+and the local desktop machine shows "Requires a connected server and a paired agent." instead.
 
 ## Tests
 

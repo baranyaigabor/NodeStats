@@ -244,8 +244,9 @@ validated again on read, so a corrupted row cannot break the history.
 
 The panel `frontend/src/components/monitor/benchmark/BenchmarkPanel.tsx` is a registered panel of the node detail
 (`benchmark-panel.ts`, one line in `sections/panels.ts`; see [`frontend-panels.md`](frontend-panels.md)). It reads the
-`benchmark` section, so it is drawn once the host has reported that section, and the local desktop view and a host with an
-older agent do not show it. The declaration sets no `requiresCapability` on purpose: the registry would hide the panel on a host
+`benchmark` section, so it is drawn once the host has reported that section, and a host with an older agent does not show it.
+The declaration sets `requiresServer`: the local desktop machine ("This machine") is not a node of a server, so its frame says
+"Requires a connected server and a paired agent." and the panel never loads or calls the server. The declaration sets no `requiresCapability` on purpose: the registry would hide the panel on a host
 that does not offer the capability, while the history must stay readable and the start button must say why it is disabled.
 The frame, title and section status come from the registry. It shows:
 

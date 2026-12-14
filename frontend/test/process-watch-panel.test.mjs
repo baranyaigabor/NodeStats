@@ -30,6 +30,10 @@ test('the process selector is registered once on the node overview', () => {
     assert.deepEqual(processWatchPanel.sectionNames, [PROCESS_SAMPLE_SECTION])
 })
 
+test('the selector works through the server, so the local machine gets an explanation instead of a failing panel', () => {
+    assert.equal(processWatchPanel.requiresServer, true)
+})
+
 test('the selector applies to a host that shares its processes, and a denied section keeps it', () => {
     assert.equal(applies({ [PROCESS_SAMPLE_SECTION]: section() }), true)
     assert.equal(applies({ [PROCESS_SAMPLE_SECTION]: section({ freshness: 'denied', payload: undefined }) }), true)
