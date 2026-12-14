@@ -93,6 +93,12 @@ test('snapshots keep their identity until the registry changes', () => {
     assert.equal(registry.recentIdsFor('alice'), registry.recentIdsFor('alice'))
 })
 
+test('empty snapshots are shared so useSyncExternalStore sees a stable value', () => {
+    const registry = new PaletteRegistry()
+    assert.equal(registry.recentIdsFor('alice'), registry.recentIdsFor('bob'))
+    assert.equal(registry.entriesFor('alice'), registry.entriesFor('alice'))
+})
+
 test('listeners hear about changes until they unsubscribe', () => {
     const registry = new PaletteRegistry()
     let notifications = 0

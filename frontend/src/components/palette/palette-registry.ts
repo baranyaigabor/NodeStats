@@ -5,6 +5,8 @@ export const MAX_CATALOG_ENTRIES = 20_000
 /** Number of recent entries remembered per account. */
 export const MAX_RECENT_ENTRIES = 20
 
+const NO_RECENT_IDS: readonly string[] = []
+
 /**
  * Account scoped store of palette providers and recent entries.
  *
@@ -86,10 +88,10 @@ export class PaletteRegistry {
     /**
      * Reads the recent entry ids of the account.
      * @param account Account of the current session.
-     * @returns Entry ids, most recent first.
+     * @returns Entry ids, most recent first. The same array is returned until the recent list changes.
      */
     recentIdsFor(account: string | null): readonly string[] {
-        return this.recents.get(account) ?? []
+        return this.recents.get(account) ?? NO_RECENT_IDS
     }
 
     /**
