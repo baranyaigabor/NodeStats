@@ -13,11 +13,14 @@ import type {
     ConsumeNativeWebHandoffBody,
     CreateCheckoutSession201,
     CreateCheckoutSessionBody,
+    CreateEnergyTariff201,
+    CreateEnergyTariffBody,
     CreateNativeWebHandoff201,
     CreateNodeFolder201,
     CreateNodeFolderBody,
     CreatePrometheusAlert201,
     CreatePrometheusAlertBody,
+    DeleteEnergyTariff200,
     DeleteNode200,
     DeleteNodeFolder200,
     DeletePrometheusAlert200,
@@ -27,10 +30,14 @@ import type {
     ExchangeNativeAuthBody,
     ForceQuitNodeTask201,
     ForceQuitNodeTaskBody,
+    GetAccountEnergy200,
+    GetAccountEnergyParams,
     GetCurrentUserProfile200,
     GetHealth200,
     GetLiveNode200,
     GetLiveness200,
+    GetNodeEnergy200,
+    GetNodeEnergyParams,
     GetNodeHistory200,
     GetNodeHistoryParams,
     GetNodeSeries200,
@@ -47,6 +54,7 @@ import type {
     IngestNodeSample201,
     IngestNodeSampleBody,
     IssueMetricsToken201,
+    ListEnergyTariffs200,
     ListNotificationChannels200,
     ListPrometheusAlerts200Item,
     PollNodePairing201,
@@ -62,6 +70,8 @@ import type {
     RevokeMetricsToken200,
     SaveNotificationChannel200,
     SaveNotificationChannelBody,
+    SetNodeEnergySource200,
+    SetNodeEnergySourceBody,
     StartNativeAuth201,
     StartNativeAuthBody,
     StartNodePairing201,
@@ -69,6 +79,8 @@ import type {
     TestNotificationChannel200,
     UpdateCurrentUserProfile200,
     UpdateCurrentUserProfileBody,
+    UpdateEnergyTariff200,
+    UpdateEnergyTariffBody,
     UpdateNode200,
     UpdateNodeBody,
     UpdateNodeFolder200,
@@ -1167,6 +1179,197 @@ export const publishNotificationAlerts = async (
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
         body: JSON.stringify(publishNotificationAlertsBody),
+    })
+}
+
+export const getListEnergyTariffsUrl = () => {
+    return `/api/monitor/energy/tariffs`
+}
+
+/**
+ * @summary List the electricity tariff periods of your account
+ */
+export const listEnergyTariffs = async (
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<ListEnergyTariffs200> => {
+    return generatedApiRequest<ListEnergyTariffs200>(getListEnergyTariffsUrl(), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getCreateEnergyTariffUrl = () => {
+    return `/api/monitor/energy/tariffs`
+}
+
+/**
+ * @summary Add an electricity tariff period
+ */
+export const createEnergyTariff = async (
+    createEnergyTariffBody: CreateEnergyTariffBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<CreateEnergyTariff201> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<CreateEnergyTariff201>(getCreateEnergyTariffUrl(), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(createEnergyTariffBody),
+    })
+}
+
+export const getUpdateEnergyTariffUrl = (id: string) => {
+    return `/api/monitor/energy/tariffs/${id}`
+}
+
+/**
+ * @summary Replace an electricity tariff period
+ */
+export const updateEnergyTariff = async (
+    id: string,
+    updateEnergyTariffBody: UpdateEnergyTariffBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<UpdateEnergyTariff200> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<UpdateEnergyTariff200>(getUpdateEnergyTariffUrl(id), {
+        ...options,
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(updateEnergyTariffBody),
+    })
+}
+
+export const getDeleteEnergyTariffUrl = (id: string) => {
+    return `/api/monitor/energy/tariffs/${id}`
+}
+
+/**
+ * @summary Remove an electricity tariff period
+ */
+export const deleteEnergyTariff = async (
+    id: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<DeleteEnergyTariff200> => {
+    return generatedApiRequest<DeleteEnergyTariff200>(getDeleteEnergyTariffUrl(id), {
+        ...options,
+        method: 'DELETE',
+    })
+}
+
+export const getGetAccountEnergyUrl = (params?: GetAccountEnergyParams) => {
+    const normalizedParams = new URLSearchParams()
+
+    Object.entries(params || {}).forEach(([key, value]) => {
+        if (value !== undefined) {
+            normalizedParams.append(key, value === null ? 'null' : String(value))
+        }
+    })
+
+    const stringifiedParams = normalizedParams.toString()
+
+    return stringifiedParams.length > 0 ? `/api/monitor/energy?${stringifiedParams}` : `/api/monitor/energy`
+}
+
+/**
+ * @summary Read the energy, coverage and cost of all your nodes per billing day or month
+ */
+export const getAccountEnergy = async (
+    params?: GetAccountEnergyParams,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetAccountEnergy200> => {
+    return generatedApiRequest<GetAccountEnergy200>(getGetAccountEnergyUrl(params), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getGetNodeEnergyUrl = (id: string, params?: GetNodeEnergyParams) => {
+    const normalizedParams = new URLSearchParams()
+
+    Object.entries(params || {}).forEach(([key, value]) => {
+        if (value !== undefined) {
+            normalizedParams.append(key, value === null ? 'null' : String(value))
+        }
+    })
+
+    const stringifiedParams = normalizedParams.toString()
+
+    return stringifiedParams.length > 0
+        ? `/api/monitor/nodes/${id}/energy?${stringifiedParams}`
+        : `/api/monitor/nodes/${id}/energy`
+}
+
+/**
+ * @summary Read the energy, coverage and cost of one node per billing day or month
+ */
+export const getNodeEnergy = async (
+    id: string,
+    params?: GetNodeEnergyParams,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetNodeEnergy200> => {
+    return generatedApiRequest<GetNodeEnergy200>(getGetNodeEnergyUrl(id, params), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getSetNodeEnergySourceUrl = (id: string) => {
+    return `/api/monitor/nodes/${id}/energy/source`
+}
+
+/**
+ * @summary Designate the power reading a node is accounted from, or return to the automatic choice
+ */
+export const setNodeEnergySource = async (
+    id: string,
+    setNodeEnergySourceBody: SetNodeEnergySourceBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<SetNodeEnergySource200> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<SetNodeEnergySource200>(getSetNodeEnergySourceUrl(id), {
+        ...options,
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(setNodeEnergySourceBody),
     })
 }
 
