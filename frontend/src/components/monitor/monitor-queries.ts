@@ -1,5 +1,8 @@
+import type { SectionViewKey } from './sections/section-view'
+
 export const hostViews = ['overview', 'workloads', 'events', 'storage'] as const
-export type HostView = (typeof hostViews)[number]
+export type BuiltInHostView = (typeof hostViews)[number]
+export type HostView = BuiltInHostView | SectionViewKey
 export function workspaceTreePath(fleetOpen: boolean) {
     return fleetOpen ? '/tree?summary=1' : '/tree'
 }
