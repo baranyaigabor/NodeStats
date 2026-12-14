@@ -144,6 +144,8 @@ Privacy: the host name, OS, hardware model and counts, and a hashed disk identit
 
 ## Examples
 
+Trimmed payloads captured from real agents (Debian 13, macOS) are in `docs/spec/sections/examples/`, one file per section. `frontend/test/network-sections.test.mjs` parses them with the zod schemas, so the documentation, the schemas and the agent output cannot drift apart silently. Two hand-written payloads follow.
+
 ```json
 {
     "listeners": {
