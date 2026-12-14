@@ -1,0 +1,227 @@
+# Workload sections
+
+This document specifies the agent side of the Docker and Kubernetes package: deep workload metrics (section 3.7), the
+service map (2.5), the cleanup inventory and engine (4.4), the benchmark (4.1) and the workload inventory (4.6). The wire
+contract is `shared/src/sections/workloads.ts` (`WORKLOAD_SECTION_SCHEMAS`). The agent code is in `client/src/`
+(`workload_deep`, `image_freshness`, `service_map`, `cleanup`, `workload_inventory`, `benchmark`, `engine_access`) and
+`client/src/workload_sections.rs` registers every provider in `sections::standard`.
+
+Every section follows the rules of "Adding a sample section" in `docs/spec/contracts.md`: a flat JSON object of at most
+262 144 bytes, the registry metadata (`tier`, `status`, `collectedAt`, `partial`, `intervalMs`) next to the payload,
+**absent means no change** and a section is never read as a deletion.
+
+## Shared conventions
+
+### Statuses
+
+`status` is written by the registry. These sections add what their sources can tell:
+
+| Status        | Meaning for these sections                                                                                   |
+| ------------- | ------------------------------------------------------------------------------------------------------------ |
+| `ok`          | At least one engine was read. The payload says which (`engines`) and whether it is `complete`.               |
+| `stale`       | The last value is older than its window. The original `collectedAt` stays.                                   |
+| `unknown`     | Nothing was collected yet.                                                                                   |
+| `denied`      | Every readable source failed with a permission error. Only the metadata goes out, all payload fields absent. |
+| `unsupported` | Every engine is `unsupported`. Only the metadata goes out.                                                   |
+
+An engine that is absent or stopped (`unavailable`) or not probed yet (`unknown`) keeps the section `ok`, because the
+payload names the state of each engine. Treat `denied`, `unknown` and `unavailable` as "nothing is proved". Only
+`available` and `unsupported` are final answers.
+
+### Access vocabulary
+
+`engines.docker`, `engines.kubernetes`, `trafficAccess` and `systemLog` use one vocabulary: `available`, `unavailable`,
+`denied`, `unsupported`, `unknown`. An unknown value reads as `unknown`.
+
+### `complete`
+
+`complete` is `true` only when every engine was read or is absent and nothing was cut by a limit. A consumer must not infer
+that an object is gone from a report that is not complete. A list that hits its limit is cut on a stable order, and the
+totals that matter (the cleanup `summary`) are counted before the cut.
+
+### Stable identifiers
+
+Every record has an `id` that outlives the runtime object: `engine/cluster/namespace/kind/name`. The local Docker daemon
+uses the cluster `local` and the namespace `_`. Segments never contain `/`. A runtime object has an `instance` (Docker
+container or image id, Kubernetes pod uid). A new `instance` under the same `id` is a new generation: a restarted pod or a
+recreated container is the same node with a new instance, and its counters and exit belong to it alone. An address (IP) is a
+property and never an identity, so a reused address never merges two nodes.
+
+### Compatibility
+
+Every field except the `id` of a record is optional, unknown fields are ignored and `version` (currently `1`) is raised when
+a vocabulary changes. Numbers are bytes, milliseconds or plain counts unless a unit is named.
+
+## `workloadDeep` (medium tier, 3.7)
+
+Delivered on change, at the latest every 5 minutes.
+
+| Field        | Description                                                                                                |
+| ------------ | ---------------------------------------------------------------------------------------------------------- |
+| `engines`    | Access state per engine.                                                                                   |
+| `complete`   | See above.                                                                                                 |
+| `containers` | At most 200 records. Containers that need attention (waiting, restarted, failed or OOM killed) come first. |
+| `claims`     | At most 60 persistent volume claims.                                                                       |
+
+Container record: `id`, `engine`, `namespace`, `name`, `instance`, `state` (`created`, `running`, `paused`, `restarting`,
+`waiting`, `terminated`, `exited`, `dead`, `removing`, `unknown`), `restartCount`, `startedAt`, `waiting` (`reason`,
+`message`: the **current** Kubernetes condition such as `CrashLoopBackOff` or `ImagePullBackOff`) and `lastExit` (`code`,
+`reason`, `oomKilled`, `signal`, `message`, `finishedAt`: how the **last finished run** ended). The two are kept apart: a
+waiting container has both a current reason and the exit that preceded it.
+
+Claim record: `id`, `namespace`, `name`, `phase`, `mounted`, `storageClass`, `requestedBytes`, `provisionedBytes` and `usage`.
+The request and the provisioned size describe the claim and never produce a percentage. `usage.state` is `measured` (kubelet
+volume statistics were matched, only then `usedBytes`, `capacityBytes`, `availableBytes` and `percent` exist), `notMounted`,
+`unavailable` or `unknown`.
+
+Sources: `docker inspect` of the listed containers and `kubectl get pods,persistentvolumeclaims` plus the kubelet stats
+summary of the local node. Reads are bounded by a timeout and an output cap and never use a shell.
+
+## `imageFreshness` (slow tier, 3.7)
+
+Opt-in. The agent never asks a registry unless `config.toml` contains
+
+```toml
+[registry_check]
+enabled = true
+interval_secs = 21600
+```
+
+`interval_secs` is clamped to one hour up to seven days. While disabled the payload is `{ version, enabled: false,
+complete: true, images: [] }`.
+
+Per running image reference: `reference` (canonical), `state` (`current`, `outdated`, `unknown`), `reason` (only for
+`unknown`: `registryUnreachable`, `authRequired`, `notFound`, `rateLimited`, `unsupportedRegistry`, `unexpectedResponse`,
+`noRunningDigest`, `notChecked`), `runningDigests`, `registryDigest`, `checkedAt` and `workloads` (how many workloads run it).
+At most 100 images.
+
+The check is anonymous: it reads `Docker-Content-Digest` of `HEAD /v2/<repository>/manifests/<tag>` after the bearer token
+flow of the `WWW-Authenticate` challenge. It uses HTTPS only, follows no redirects, refuses IP literals and local host names
+and never sends credentials. A registry that asks for credentials, does not know the tag, limits the rate or cannot be
+reached leaves the image `unknown`, never `current`. Answers are cached for the interval, failures are retried after 30
+minutes, and one collection does at most 12 lookups.
+
+## `serviceMap` (slow tier, 2.5)
+
+Delivered on change, at the latest every 15 minutes. The graph is **configured topology**, read from what the engines
+declare:
+
+- Docker: a `network` node per network that has members, a `container` node per container and a `member` edge from the
+  container to every network it is attached to.
+- Kubernetes: a `service` node per Service, a `pod` node per Pod it serves and a `serves` edge from the Service to the Pod
+  through the EndpointSlice `targetRef`. Endpoints without a resolvable pod are counted in the Service's
+  `unresolvedEndpoints`.
+
+Node: `id`, `kind` (`network`, `container`, `service`, `pod`), `engine`, `cluster`, `namespace`, `name`, `instance`, `state`,
+`driver`, `subnets`, `serviceType`, `unresolvedEndpoints`. Edge: `id` (`source>relation>target`), `source`, `target`, `kind`
+(`configured`), `relation` (`member`, `serves`), `address`, `ports` (`port`, `name`, `protocol`) and `ready`. At most 400
+nodes and 1000 edges.
+
+`trafficAccess` is `unsupported`: no attributable traffic measurement exists yet, so edges never carry request, byte or
+error counters, and an empty traffic window is not reported as "no traffic". A missing engine contributes no nodes and is
+named in `engines`, so a missing part of the graph is never presented as a missing workload.
+
+## `cleanupInventory` (slow tier, 4.4)
+
+Delivered on change, at the latest every 15 minutes. Selectable concrete resources, sorted so the reclaimable ones come
+first (not in use, then by estimated size):
+
+| `kind`             | What                                                 | Executable |
+| ------------------ | ---------------------------------------------------- | ---------- |
+| `image`            | A tagged Docker image                                | yes        |
+| `danglingLayer`    | An untagged image                                    | yes        |
+| `volume`           | A Docker volume                                      | yes        |
+| `buildCache`       | A BuildKit cache record                              | yes        |
+| `stoppedContainer` | A Docker container that is not running               | yes        |
+| `unusedClaim`      | A Kubernetes claim no pod mounts (read-only listing) | no         |
+| `finishedPod`      | A Kubernetes pod that finished or failed (read-only) | no         |
+| `systemLog`        | The journal size, rotated by its provider only       | no         |
+
+Resource: `id`, `kind`, `engine`, `name` (what the user recognizes), `instance` (the runtime object, so the engine never acts
+on a different object that reuses a name), `estimatedBytes`, `inUse` and `executable`. `estimatedBytes` is an estimate: Docker
+reports decimal human sizes. `summary` has one entry per kind (`count`, `inUseCount`, `reclaimableBytes`) over **every**
+candidate, also when `resources` is cut at 300. There is never an arbitrary file path in the section or in a job.
+
+### Engine
+
+`cleanup::engine` removes exactly the objects a user selected. It is a pure engine behind the `CleanupExecutor` trait
+(`probe`, `remove`), so it is tested with a fake executor, and `cleanup::job` is the authorized entry for the control channel.
+
+- Right before acting the engine **probes every selection again**. An object that is gone, was recreated (another
+  `instance`) or became used is skipped (`skippedMissing`, `skippedInUse`), never removed.
+- `dryRun` goes through the same validation and removes nothing (`wouldRemove`).
+- The result is per item: `status` (`removed`, `wouldRemove`, `skippedInUse`, `skippedMissing`, `unsupported`, `failed`,
+  `cancelled`), `attempts`, `retryable`, `estimatedBytes`, `reclaimedBytes`, `message`. A failure of one item never stops the
+  others. `retry` runs only the items that failed in a way that may pass, up to 3 attempts per item.
+- At most 200 items per job, no duplicate ids, a cancel flag is checked between items.
+- The Docker executor runs exact-target commands without a shell and without `--force`. Build cache records are removed with
+  `docker builder prune --force --filter id=<one id>`.
+- `job::execute` authorizes the `cleanup` capability and, for Docker objects, `dockerControl` and the reachability of the
+  daemon again at the moment of execution. Read-only mode, a missing grant, an expired command and an old state refuse the
+  job before anything is touched.
+
+Kubernetes objects and the system log are listed read-only in this release. Their kinds are not `executable`, and the job
+reports them as `unsupported`.
+
+## `workloadInventory` (slow tier, 4.6)
+
+Delivered on change, at the latest every 15 minutes. One record per Docker container and per Kubernetes Deployment,
+StatefulSet and DaemonSet, in canonical order (by `id`, images by container name), at most 400 records. Record: `id`,
+`engine`, `kind` (`deployment`, `statefulSet`, `daemonSet`, `container`), `namespace`, `name`, `images`.
+
+Image: `container`, `reference` (as written), `repository` (`registry/repository`, absent for a reference that names no
+repository such as an image id), `tag`, `digest` (what the reference itself pins) and `knownDigests` (what the running
+instances were pulled as, from the pod `imageID` through ReplicaSets, or the Docker `RepoDigests`). An empty `knownDigests`
+means not known, never none. The server diffs consecutive inventories, so a report that is not `complete` never means a
+removal.
+
+## `benchmark` (slow tier, 4.1)
+
+The section delivers the last finished run: `{ version, lastResult }` where `lastResult` is `null` until a run finished. It
+is sent on change, at the latest every 6 hours. A run is started on the command line today
+(`nodestats benchmark run [--json] [--run-id ID] [--cases cpu,memory,disk] [--threads N] [--memory-mib N] [--disk-mib N]
+[--max-seconds N]`) and over the control channel by `benchmark::job::execute` (capability `benchmark`, a write capability that
+read-only mode turns off). `nodestats benchmark compare BASE CANDIDATE [--json]` compares two stored results.
+
+### Tests
+
+Every test does a fixed amount of work from fixed seeds, so two runs of the same `testVersion` and the same `settings` are
+comparable.
+
+| Test     | Work                                                                          | Metrics (all throughputs)                                        |
+| -------- | ----------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `cpu`    | A fixed number of rounds of an integer hash, per worker                       | `singleThread`, `multiThread` (Mops/s)                           |
+| `memory` | Four write, four read and four copy passes over one buffer                    | `write`, `read`, `copy` (MiB/s)                                  |
+| `disk`   | One file written and read back in fixed blocks, then fixed random 4 KiB reads | `sequentialWrite`, `sequentialRead` (MiB/s), `randomRead` (IOPS) |
+
+The disk test writes only into `<state dir>/benchmark/scratch/run-<id>/`, after a free-space check (the file size plus a
+1 GiB reserve must be free, otherwise the test is `skipped` with the reason). It tries to bypass the page cache and records
+how it reached the device in `ioMode`: `directIo`, `method` (`o_direct`, `f_nocache`, `no_buffering`, `buffered`) and, when
+direct I/O was refused, `fallbackReason`. A buffered run may read from memory and is not comparable with a direct one.
+
+### Result
+
+`lastResult`: `version`, `runId`, `testVersion`, `status` (`completed`, `cancelled`, `failed`), `startedAt`, `finishedAt`,
+`host` (`os`, `arch`, `logicalCores`), `settings` and `cases`. A case has `case`, `status` (`ok`, `skipped`, `failed`,
+`cancelled`), `reason`, `durationMs`, `metrics` (`name`, `value` with three decimals, `unit`), `ioMode` and `checksum` (a
+digest of the work, equal across runs of one test version).
+
+### Limits, cancel and cleanup
+
+- A run is bounded: at most 120 s in total by default, at most 8 threads and the logical cores, memory at most 512 MiB and a
+  quarter of the free memory, disk at most 1 GiB. Settings outside the limits are **refused**, never clamped.
+- Only one run exists at a time (an exclusive lock in `<state dir>/benchmark/run.lock`). A second start returns `busy`.
+- The run checks a cancel flag between units of work. A cancelled run keeps its report, the interrupted test is `cancelled`
+  and the rest are `skipped`. On the command line SIGINT and SIGTERM cancel the run.
+- The scratch directory is removed when the run ends, however it ends. A run that was killed leaves it behind, and the next
+  run and the first collection of the section remove every leftover `run-*` directory (only when no run holds the lock).
+- Dispatch is idempotent by `runId` (1 to 64 letters, digits, `-`, `_`): an id that has a stored result returns that result and
+  never measures again. At most 20 results are kept.
+- Results are comparable only with the same `testVersion` and `settings`. A disk test whose I/O mode differs between two
+  runs is excluded from a comparison. A ratio above one means faster.
+
+## Platforms
+
+Docker and Kubernetes are read through the `docker` and `kubectl` command line tools wherever they are installed (macOS,
+Linux, Windows). The system log is read from `journalctl` on Linux and is `unsupported` elsewhere. The benchmark uses
+`O_DIRECT` on Linux, `F_NOCACHE` on macOS and `FILE_FLAG_NO_BUFFERING` on Windows.

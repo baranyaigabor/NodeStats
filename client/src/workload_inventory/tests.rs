@@ -57,7 +57,7 @@ fn every_container_lists_its_reference_tag_and_known_digest() {
     assert_eq!(record.kind, model::WorkloadKind::Container);
     let image = &record.images[0];
     assert_eq!(image.reference, "node:22.23.2-alpine");
-    assert_eq!(image.repository, "docker.io/library/node");
+    assert_eq!(image.repository.as_deref(), Some("docker.io/library/node"));
     assert_eq!(image.tag.as_deref(), Some("22.23.2-alpine"));
     assert_eq!(image.digest, None);
     assert_eq!(image.known_digests, vec![digest('9')]);
@@ -94,7 +94,7 @@ fn deployments_collect_the_digests_of_their_pods_through_replica_sets() {
         .find(|image| image.container == "app")
         .unwrap();
     assert_eq!(app.reference, "ghcr.io/acme/web:2.4");
-    assert_eq!(app.repository, "ghcr.io/acme/web");
+    assert_eq!(app.repository.as_deref(), Some("ghcr.io/acme/web"));
     assert_eq!(app.tag.as_deref(), Some("2.4"));
     assert_eq!(app.known_digests, vec![digest('1'), digest('2')]);
     let sidecar = web
@@ -102,7 +102,10 @@ fn deployments_collect_the_digests_of_their_pods_through_replica_sets() {
         .iter()
         .find(|image| image.container == "sidecar")
         .unwrap();
-    assert_eq!(sidecar.repository, "docker.io/envoyproxy/envoy");
+    assert_eq!(
+        sidecar.repository.as_deref(),
+        Some("docker.io/envoyproxy/envoy")
+    );
     assert_eq!(sidecar.known_digests, vec![digest('2')]);
 }
 
@@ -119,10 +122,16 @@ fn a_digest_pinned_reference_has_a_digest_and_no_tag() {
 fn statefulsets_and_daemonsets_are_listed_with_their_own_pods() {
     let records = kube::records(&kube_objects(), "local");
     let database = &find(&records, "kubernetes/local/shop/statefulSet/db").images[0];
-    assert_eq!(database.repository, "docker.io/library/postgres");
+    assert_eq!(
+        database.repository.as_deref(),
+        Some("docker.io/library/postgres")
+    );
     assert_eq!(database.known_digests, vec![digest('1')]);
     let agent = &find(&records, "kubernetes/local/kube-system/daemonSet/agent").images[0];
-    assert_eq!(agent.repository, "registry.example.com:5000/ops/agent");
+    assert_eq!(
+        agent.repository.as_deref(),
+        Some("registry.example.com:5000/ops/agent")
+    );
     assert_eq!(agent.tag.as_deref(), Some("latest"));
 }
 
@@ -242,4 +251,37 @@ fn the_provider_runs_on_the_slow_tier_and_delivers_on_change() {
     assert_eq!(provider.name(), "workloadInventory");
     assert_eq!(provider.tier(), Tier::Slow);
     assert!(matches!(provider.delivery(), Delivery::OnChange { .. }));
+}
+
+#[test]
+fn a_container_that_only_knows_its_image_id_is_still_listed_without_a_repository() {
+    let mut containers = containers();
+    containers[0]["Config"]["Image"] = json!(NODE_IMAGE_ID);
+    let records = docker::records(&containers, &[node_image()]);
+    assert_eq!(records.len(), 5);
+    let image = &records[0].images[0];
+    assert_eq!(image.reference, NODE_IMAGE_ID);
+    assert_eq!(image.repository, None);
+    assert_eq!(image.tag, None);
+    assert!(image.known_digests.is_empty());
+    let serialized = serde_json::to_value(image).unwrap();
+    assert!(serialized.get("repository").is_none());
+}
+
+#[test]
+fn a_kubernetes_container_with_an_unparsable_image_is_still_listed() {
+    let mut objects = kube_objects();
+    let deployment = objects
+        .iter_mut()
+        .find(|object| object["kind"] == "Deployment" && object["metadata"]["name"] == "web")
+        .unwrap();
+    deployment["spec"]["template"]["spec"]["containers"][0]["image"] = json!("not a reference");
+    let records = kube::records(&objects, "local");
+    let web = find(&records, "kubernetes/local/shop/deployment/web");
+    let image = web
+        .images
+        .iter()
+        .find(|image| image.reference == "not a reference")
+        .unwrap();
+    assert_eq!(image.repository, None);
 }

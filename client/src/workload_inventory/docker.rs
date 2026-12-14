@@ -27,7 +27,12 @@ fn image_entry(
     let written = container["Config"]["Image"]
         .as_str()
         .filter(|text| !text.is_empty())?;
-    let parsed = ImageRef::parse(written)?;
+    let Some(parsed) = ImageRef::parse(written) else {
+        return Some(ImageEntry::unparsed(
+            bounded(name, MAX_NAME_CHARS),
+            bounded(written, MAX_REFERENCE_CHARS),
+        ));
+    };
     let known = container["Image"]
         .as_str()
         .and_then(|id| images.get(id))
@@ -35,7 +40,7 @@ fn image_entry(
     Some(ImageEntry {
         container: bounded(name, MAX_NAME_CHARS),
         reference: bounded(written, MAX_REFERENCE_CHARS),
-        repository: format!("{}/{}", parsed.registry(), parsed.repository()),
+        repository: Some(format!("{}/{}", parsed.registry(), parsed.repository())),
         tag: parsed.tag().map(str::to_owned),
         digest: parsed.digest().map(str::to_owned),
         known_digests: known.into_iter().collect(),

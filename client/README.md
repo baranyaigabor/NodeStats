@@ -273,6 +273,22 @@ it can receive Start after a Stop.
 The operations use the host collector's existing runtime permissions. Lifecycle
 changes require confirmation in the workspace.
 
+## Deep workload sections and benchmark
+
+Besides the metrics, the agent sends five read-only workload sections on the medium and slow tiers: `workloadDeep` (container exits, waiting reasons, claim usage), `serviceMap` (configured Docker network and Kubernetes Service topology), `cleanupInventory` (what could be removed and how much it frees), `workloadInventory` (which image every workload runs) and `imageFreshness`. They read Docker and Kubernetes through the `docker` and `kubectl` tools with a timeout and an output cap, and a source the agent may not read is reported as `denied` instead of an empty list. The field reference is `docs/spec/sections/workloads.md`.
+
+`imageFreshness` is off by default because it asks image registries whether the tag of a running image moved. Turn it on in `config.toml`:
+
+```toml
+[registry_check]
+enabled = true
+interval_secs = 21600
+```
+
+The check is anonymous, HTTPS only, cached and limited to a few lookups per collection. A registry that asks for credentials leaves the image `unknown`.
+
+`nodestats benchmark run --json` runs a fixed processor, memory and disk benchmark once and prints the result. It is bounded in time, threads, memory and disk space, removes its scratch directory under `<state dir>/benchmark/` when it ends (a killed run is cleaned by the next one), and a repeated `--run-id` returns the stored result without measuring again. `nodestats benchmark compare BASE CANDIDATE` compares two stored results of the same test version. The `benchmark` section delivers the last result. Running a benchmark over the control channel needs the `benchmark` capability, and removing objects through the cleanup engine needs `cleanup` and `dockerControl`. Neither is wired to a control command yet.
+
 ## Task Manager
 
 On a Linux, macOS, or Windows host, enable Task Manager for this installation

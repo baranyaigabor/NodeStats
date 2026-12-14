@@ -26,8 +26,10 @@ pub(super) struct ImageEntry {
     pub container: String,
     /// The reference as it is written in the workload.
     pub reference: String,
-    /// `registry/repository` in canonical form.
-    pub repository: String,
+    /// `registry/repository` in canonical form. Missing when the reference names no repository,
+    /// such as an image that only has an id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repository: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
     /// The digest the reference itself pins, when it does.
@@ -36,6 +38,21 @@ pub(super) struct ImageEntry {
     /// The digests the running instances were pulled as. Empty means not known, not none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub known_digests: Vec<String>,
+}
+
+impl ImageEntry {
+    /// An entry for a reference that names no repository. It is still listed, so the workload is
+    /// not missing from a report that claims to be complete.
+    pub(super) fn unparsed(container: String, reference: String) -> Self {
+        Self {
+            container,
+            reference,
+            repository: None,
+            tag: None,
+            digest: None,
+            known_digests: Vec::new(),
+        }
+    }
 }
 
 /// A workload with the images it runs.

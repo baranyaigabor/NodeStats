@@ -100,3 +100,12 @@ fn repositories_of_different_registries_are_different() {
     assert!(!parse("ghcr.io/acme/api").same_repository(&parse("acme/api")));
     assert!(parse("acme/api:1").same_repository(&parse("acme/api:2")));
 }
+
+#[test]
+fn a_bare_image_id_names_no_repository() {
+    let hex = "a".repeat(64);
+    assert_eq!(ImageRef::parse(&format!("sha256:{hex}")), None);
+    assert_eq!(ImageRef::parse(&hex), None);
+    assert!(ImageRef::parse(&format!("{hex}:latest")).is_some());
+    assert!(ImageRef::parse(&format!("app@sha256:{hex}")).is_some());
+}

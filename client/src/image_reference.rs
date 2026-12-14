@@ -34,6 +34,9 @@ impl ImageRef {
         if text.is_empty() || text.len() > MAX_REFERENCE_LEN || text.contains(char::is_whitespace) {
             return None;
         }
+        if is_image_id(text) {
+            return None;
+        }
         let (name, digest) = match text.split_once('@') {
             Some((name, digest)) => (name, Some(valid_digest(digest)?)),
             None => (text, None),
@@ -113,6 +116,16 @@ impl ImageRef {
         }
         text
     }
+}
+
+/// Whether `text` is a bare image id: 64 hexadecimal characters, with or without `sha256:`. Such a
+/// string names no repository, so it is not a reference.
+fn is_image_id(text: &str) -> bool {
+    let hex = text
+        .strip_prefix(DIGEST_ALGORITHM)
+        .and_then(|rest| rest.strip_prefix(':'))
+        .unwrap_or(text);
+    hex.len() == SHA256_HEX_LEN && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 /// Whether `text` is a `sha256:` digest of 64 hexadecimal characters.
