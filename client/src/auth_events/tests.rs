@@ -733,6 +733,38 @@ fn the_log_file_serves_when_there_is_no_journal_and_stays_free_of_sources_by_def
 }
 
 #[test]
+fn a_state_file_that_cannot_be_written_makes_the_status_unknown_with_a_reason() {
+    let rig = Rig::new(ENABLED);
+    fs::create_dir(rig.dir.path().join("auth-events.json")).unwrap();
+    write_lines(
+        &rig.dir.path().join("auth.log"),
+        &[
+            "2026-12-14T11:55:00+00:00 host sshd[1]: Failed password for mallory from 203.0.113.9 port 22 ssh2",
+        ],
+    );
+    let section = rig
+        .provider("journalctl", "auth.log")
+        .collect_at(now())
+        .unwrap();
+    assert_eq!(section["eventsStatus"], "unknown");
+    assert_eq!(section["eventsReason"], "stateNotWritable");
+    assert_eq!(section["coverage"], "authlog");
+    let healthy = Rig::new(ENABLED);
+    write_lines(
+        &healthy.dir.path().join("auth.log"),
+        &[
+            "2026-12-14T11:55:00+00:00 host sshd[1]: Failed password for mallory from 203.0.113.9 port 22 ssh2",
+        ],
+    );
+    let section = healthy
+        .provider("journalctl", "auth.log")
+        .collect_at(now())
+        .unwrap();
+    assert_eq!(section["eventsStatus"], "ok");
+    assert!(section.get("eventsReason").is_none());
+}
+
+#[test]
 fn sources_appear_only_with_the_audit_include_sources_option() {
     let rig = Rig::new("allow_audit_events = true\n[audit]\ninclude_sources = true\n");
     write_lines(
