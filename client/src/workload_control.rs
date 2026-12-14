@@ -1,7 +1,7 @@
 use crate::{
     engines::EngineKind,
     platform::probe_runtime,
-    policy::{Authority, Capability},
+    policy::{Authority, Capability, Denial},
     workloads::{
         KUBE_DEPLOYMENT_INVENTORY, KUBE_POD_IDS, docker_is_local, docker_runtime_id,
         kube_cluster_id, local_kube_server, output, restartable_pod, tool,
@@ -59,6 +59,37 @@ pub struct Result {
     logs: Option<String>,
 }
 
+impl Result {
+    /// The outcome in the vocabulary of the ingest protocol: `done`, `failed` or `unavailable`.
+    pub(crate) fn status(&self) -> &'static str {
+        self.status
+    }
+
+    /// The log excerpt of a log read, when there is one.
+    pub(crate) fn into_logs(self) -> Option<String> {
+        self.logs
+    }
+}
+
+/// Why a workload command cannot run right now.
+pub(crate) enum Refusal {
+    /// The target is not part of the reported inventory or is not a valid workload target.
+    UnknownTarget,
+    /// The policy, the freshness of the state or the engine refuses the operation.
+    Denied(Denial),
+}
+
+/// What a command resolved to in the reported inventory.
+struct Resolved<'a> {
+    marker: &'a Value,
+    control: bool,
+    scope: Option<&'a str>,
+    runtime: &'a str,
+    id: &'a str,
+    capability: Capability,
+    engine: EngineKind,
+}
+
 /// The capability and engine an operation on a workload runtime needs.
 fn requirement(runtime: &str, operation: Operation) -> Option<(Capability, EngineKind)> {
     match (runtime, operation) {
@@ -79,49 +110,89 @@ impl Command {
         }
     }
 
+    /// The identifier the server gave the command.
+    pub(crate) fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// Finds the target in the reported inventory and the capability and engine its operation needs.
+    fn resolve<'a>(&'a self, metrics: &'a [Value]) -> Option<Resolved<'a>> {
+        let present = format!("{}.present", self.target);
+        let marker = metrics
+            .iter()
+            .find(|metric| metric["key"].as_str() == Some(&present))?;
+        let control_key = format!("{}.control", self.target);
+        let control = metrics.iter().any(|metric| {
+            metric["key"].as_str() == Some(&control_key) && metric["value"].as_f64() == Some(1.)
+        });
+        let (runtime, id) = self.target.strip_prefix("workload.")?.split_once('.')?;
+        if !(12..=64).contains(&id.len())
+            || !id
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        {
+            return None;
+        }
+        let (capability, engine) = requirement(runtime, self.operation)?;
+        Some(Resolved {
+            marker,
+            control,
+            scope: marker["scope"].as_str(),
+            runtime,
+            id,
+            capability,
+            engine,
+        })
+    }
+
+    /// Authorizes the resolved operation again. Operations on the engine itself skip the engine
+    /// probe because starting a stopped engine must stay possible.
+    fn denial(&self, resolved: &Resolved, authority: &Authority) -> Option<Denial> {
+        let engine_scope = matches!(
+            resolved.scope,
+            Some("Docker runtime" | "Kubernetes cluster")
+        );
+        authority
+            .authorize(
+                resolved.capability,
+                (!engine_scope).then_some(resolved.engine),
+                self.expires_at,
+            )
+            .err()
+    }
+
+    /// Why the command cannot run against `metrics` right now, or `None` when it may.
+    ///
+    /// This is the check [`Command::execute`] starts with, exposed so a caller can report the
+    /// exact reason instead of the coarse `unavailable` outcome.
+    pub(crate) fn refusal(&self, metrics: &[Value], authority: &Authority) -> Option<Refusal> {
+        let Some(resolved) = self.resolve(metrics) else {
+            return Some(Refusal::UnknownTarget);
+        };
+        self.denial(&resolved, authority).map(Refusal::Denied)
+    }
+
     /// Runs the command against the reported inventory after authorizing it again.
     ///
     /// The policy is re-read, the command expiry and the age of the inventory are checked and,
     /// for container, deployment and pod operations, the engine is probed. Operations on the
     /// engine itself skip the probe because starting a stopped engine must stay possible.
     pub fn execute(self, metrics: &[Value], authority: &Authority) -> Result {
-        let present = format!("{}.present", self.target);
-        let Some(marker) = metrics
-            .iter()
-            .find(|metric| metric["key"].as_str() == Some(&present))
-        else {
+        let Some(resolved) = self.resolve(metrics) else {
             return self.unavailable();
         };
-        let control_key = format!("{}.control", self.target);
-        let control = metrics.iter().any(|metric| {
-            metric["key"].as_str() == Some(&control_key) && metric["value"].as_f64() == Some(1.)
-        });
-        let scope = marker["scope"].as_str();
-        let Some(target) = self.target.strip_prefix("workload.") else {
-            return self.unavailable();
-        };
-        let Some((runtime, id)) = target.split_once('.') else {
-            return self.unavailable();
-        };
-        if !(12..=64).contains(&id.len())
-            || !id
-                .bytes()
-                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-        {
-            return self.unavailable();
-        }
-        let Some((capability, engine)) = requirement(runtime, self.operation) else {
-            return self.unavailable();
-        };
-        let engine_scope = matches!(scope, Some("Docker runtime" | "Kubernetes cluster"));
-        if let Err(denial) = authority.authorize(
-            capability,
-            (!engine_scope).then_some(engine),
-            self.expires_at,
-        ) {
+        if let Some(denial) = self.denial(&resolved, authority) {
             eprintln!("Workload command {} refused: {denial}.", self.id);
             return self.unavailable();
         }
+        let Resolved {
+            marker,
+            control,
+            scope,
+            runtime,
+            id,
+            ..
+        } = resolved;
         let outcome = match (runtime, scope) {
             ("docker", Some("Docker runtime")) if control && id == docker_runtime_id() => {
                 Engine::configured(runtime)

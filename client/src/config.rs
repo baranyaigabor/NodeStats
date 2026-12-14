@@ -46,6 +46,7 @@ pub(crate) struct FileConfig {
     pub medium_interval_secs: Option<u64>,
     pub slow_interval_secs: Option<u64>,
     pub enable_smart: Option<bool>,
+    pub control_enabled: Option<bool>,
 }
 
 /// The outcome of looking for `config.toml`.
@@ -82,6 +83,7 @@ impl FileConfig {
             medium_interval_secs: seconds("medium_interval_secs")?,
             slow_interval_secs: seconds("slow_interval_secs")?,
             enable_smart: flag("enable_smart")?,
+            control_enabled: flag("control_enabled")?,
         })
     }
 }
