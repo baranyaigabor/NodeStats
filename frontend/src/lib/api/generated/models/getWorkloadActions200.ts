@@ -4,10 +4,12 @@
  * Fullstack application API
  * OpenAPI spec version: 1.0.0
  */
+import type { GetWorkloadActions200Capabilities } from './getWorkloadActions200Capabilities'
 import type { GetWorkloadActions200Job } from './getWorkloadActions200Job'
 
 export type GetWorkloadActions200 = {
     available: boolean
     /** @nullable */
     job: GetWorkloadActions200Job
+    capabilities?: GetWorkloadActions200Capabilities
 }

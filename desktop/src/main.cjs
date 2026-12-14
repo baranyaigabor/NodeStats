@@ -185,6 +185,12 @@ const localCollector = createLocalCollector({
     server: apiOrigin,
 })
 
+function deliverPanelIntent(intent) {
+    if (!linksReady || !mainWindow || mainWindow.isDestroyed()) return false
+    mainWindow.webContents.send('desktop:panel-intent', intent)
+    return true
+}
+
 function openWorkspace(path) {
     void showWorkspace(path).catch((error) => console.error('Could not open NodeStats', error))
 }
@@ -636,7 +642,7 @@ ipcMain.handle('desktop:test-notification-channel', async (event, account, chann
     await authorizeNotificationAccount(event, account)
     return notificationChannels.test(account, channel)
 })
-ipcMain.handle('desktop:notify-alerts', async (event, account, alerts) => {
+ipcMain.handle('desktop:notify-alerts', async (event, account, alerts, options) => {
     await authorizeNotificationAccount(event, account)
     if (!Array.isArray(alerts)) throw new Error('Invalid alerts')
     const valid = alerts
@@ -649,7 +655,15 @@ ipcMain.handle('desktop:notify-alerts', async (event, account, alerts) => {
                 typeof alert.title === 'string' &&
                 typeof alert.body === 'string',
         )
-        .map(({ id, title, body }) => ({ id, title: title.slice(0, 100), body: body.slice(0, 500) }))
+        .map(({ id, name, rule, status, at, title, body }) => ({
+            id,
+            ...(typeof name === 'string' && { name: name.slice(0, 128) }),
+            ...(typeof rule === 'string' && { rule: rule.slice(0, 160) }),
+            ...((status === 'firing' || status === 'resolved') && { status }),
+            ...(Number.isFinite(at) && { at }),
+            title: title.slice(0, 100),
+            body: body.slice(0, 500),
+        }))
     const collectorStatus = collector.status()
     const pairedId = account && collectorStatus.account === account ? collectorStatus.nodeId : undefined
     const deliveryAlerts = pairedId
@@ -659,7 +673,7 @@ ipcMain.handle('desktop:notify-alerts', async (event, account, alerts) => {
               return alert
           })
         : valid
-    publishAlertBatch(account, deliveryAlerts)
+    if (options?.channels !== false) publishAlertBatch(account, deliveryAlerts)
     showAlertBatch(valid, {
         title: 'NodeStats alerts',
         body: valid.length + ' host alerts. Open your alert inbox for details.',
@@ -911,6 +925,13 @@ ipcMain.on('tray:resize', (event, height) => {
 ipcMain.on('tray:close', (event) => {
     if (tray?.owns(event)) tray.closePanel()
 })
+ipcMain.on('tray:intent', (event, intent) => {
+    if (tray?.owns(event)) tray.intent(intent)
+})
+ipcMain.handle('desktop:panel-details', (event, details) => {
+    authorize(event)
+    return tray?.setDetails(details) ?? false
+})
 
 function attachExternalHandlers(win) {
     win.webContents.setWindowOpenHandler(({ url }) => {
@@ -1019,6 +1040,7 @@ app.whenReady().then(async () => {
             open: openWorkspace,
             hud: overlayController,
             onPanelVisibility: (visible) => send('desktop:tray-panel-visible', visible),
+            onIntent: deliverPanelIntent,
         })
     } catch (error) {
         console.error('Could not create system tray', error)

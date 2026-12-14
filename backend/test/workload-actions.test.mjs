@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { eligibleWorkload, exchangeWorkloadAction } from '../dist/monitor/workload-actions.js'
+import { planWorkloadDelivery } from '../dist/monitor/control/http-exchange.js'
+import { eligibleWorkload } from '../dist/monitor/workload-actions.js'
 
 test('workload controls honor the reported target type and collector capabilities', () => {
     const operations = ['start', 'stop', 'restart', 'logs']
@@ -32,9 +33,8 @@ test('queued engine Start can be delivered while the service is stopped', () => 
         { key: target + '.present', scope: 'Docker runtime', value: 0 },
         { key: target + '.control', value: 1 },
     ]
-    const job = { target, id: 'command', operation: 'start', status: 'queued', deadline: 1000 }
-    const delivered = exchangeWorkloadAction({ at: 10, job }, {}, metrics, 20)
-    assert.equal(delivered.command.operation, 'start')
-    assert.equal(delivered.state.job.status, 'sent')
-    assert.equal(exchangeWorkloadAction({ at: 10, job }, {}, metrics.slice(0, 1), 20).state.job.status, 'unavailable')
+    const command = { kind: 'workloadAction', args: { target, operation: 'start' } }
+    assert.equal(planWorkloadDelivery(command, {}, metrics), 'deliver')
+    assert.equal(planWorkloadDelivery(command, {}, metrics.slice(0, 1)), 'reject')
+    assert.equal(planWorkloadDelivery(command, undefined, metrics), 'wait')
 })

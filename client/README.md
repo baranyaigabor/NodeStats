@@ -26,6 +26,188 @@ The packaged desktop application opens in the tray at user sign-in after its fir
 
 A managed agent built with the release public key checks for a signed update before starting. If the update host is unavailable, the agent continues with a verified cached release or the installed binary. Use a new container image to update Docker and Kubernetes deployments.
 
+## Sampling tiers
+
+Every provider collects on its own thread into a timestamped slot, so a slow tool never delays the live readings.
+
+| Tier | Cadence | Providers |
+| --- | --- | --- |
+| Fast | The refresh interval the server sets, or the desktop local interval. The default is one to two seconds. | CPU and per-core load, RAM, network throughput, volumes and temperatures (`devices`), hardware sensors and power (`sensors`), NVIDIA boards (`gpu`) |
+| Medium | 10 seconds by default, 2 to 120 seconds | Workload discovery for Docker, Kubernetes, Multipass and libvirt (`workloads`), engine reachability for the capability report, the background process sample (`processSample` section) |
+| Slow | 5 minutes by default, 1 to 60 minutes | S.M.A.R.T. (`smart`) |
+
+- Ticks sit on a fixed grid. A provider that overruns skips the ticks it missed and never runs a burst of catch-up collections.
+- A value that is older than its freshness window keeps its original `collectedAt` and is reported with `status: "stale"`. It is dropped after ten times its cadence, and the section then reports `stale` without values. A provider that never finished reports `unknown`. A source the agent may not read reports `denied`, and a source the machine does not have reports `unsupported`. A real zero is a number and never one of these.
+- `Sample.sections` is optional and lists `tier`, `status`, `collectedAt`, `partial` (only when true) and `intervalMs` for each provider that contributes rows to `metrics`. Old servers ignore it. The pluggable top-level sections below carry the same fields inside their own object.
+- The background process sample (`processSample`) carries the 25 busiest processes, is always `partial: true`, and exists only while task sharing is allowed. A server must never infer from a missing entry that a process exited. It is a complete snapshot of itself and never a diff, so nothing has to be replayed after a reconnect. The complete Task Manager list stays a separate path.
+- S.M.A.R.T. runs in the desktop app as before. On a service or foreground host it is off until you opt in with `enable_smart = true`, and the values are then uploaded. A change takes effect after the next start.
+
+Set the medium and slow cadences in `config.toml` (`medium_interval_secs`, `slow_interval_secs`) or with `NODESTATS_MEDIUM_INTERVAL_SECS` and `NODESTATS_SLOW_INTERVAL_SECS`. Values outside the range are clamped, and cadence changes apply to the running agent within a couple of seconds.
+
+## Adding a section provider
+
+A section is a named, optional, top-level JSON object of a sample, such as `capabilities` or `processSample`. Section providers plug into a registry, so a new package adds a section without touching the run loops. The registry lives in `src/sections.rs`.
+
+```rust
+use crate::{
+    scheduler::{Context, Tier},
+    sections::{Delivery, SectionProvider},
+};
+use serde_json::{Value, json};
+use std::time::Duration;
+
+pub(crate) struct Uptime;
+
+impl SectionProvider for Uptime {
+    fn name(&self) -> &'static str {
+        "uptime"
+    }
+
+    fn tier(&self) -> Tier {
+        Tier::Slow
+    }
+
+    fn delivery(&self) -> Delivery {
+        Delivery::OnChange {
+            ignore: &["sampledAt"],
+            refresh: Duration::from_secs(3600),
+        }
+    }
+
+    fn collect(&mut self, _context: &Context) -> Option<Value> {
+        Some(json!({"bootedAt": "2026-01-01T00:00:00Z", "sampledAt": "2026-01-01T00:05:00Z"}))
+    }
+}
+```
+
+Then register it with one line in `sections::standard`, next to the existing providers:
+
+```rust
+log_registration(sections.register(scheduler, Uptime));
+```
+
+The API in `src/sections.rs`:
+
+| Item | Meaning |
+| --- | --- |
+| `trait SectionProvider: Send + 'static` | One section. Implementors are moved to the worker thread of their tier. |
+| `fn name(&self) -> &'static str` | The top-level field name. A camelCase ASCII identifier of at most 32 characters that starts with a lower-case letter. It must be unique and must not be one of `RESERVED_NAMES` (`at`, `metrics`, `sections`, `tasks`, `workloadControl`, `sample`, `metalFps`). |
+| `fn tier(&self) -> Tier` | `Tier::Fast`, `Tier::Medium` or `Tier::Slow`. The scheduler runs `collect` on its own thread at the cadence of the tier, so a slow provider only delays its own section. |
+| `fn partial(&self) -> bool` | Defaults to `false`. Return `true` for a bounded sample, so the server never infers that something is gone because it is missing. |
+| `fn delivery(&self) -> Delivery` | Defaults to `Delivery::PerCollection`. See below. |
+| `fn availability(&self) -> Availability` | Defaults to `Availability::Available`. Called right after every `collect`. Return `Availability::Denied` when the source exists but the agent has no permission to read it, and `Availability::Unsupported` when the machine has no such source. The section then appears with `status` `denied` or `unsupported` even when `collect` returned `None`. |
+| `fn collect(&mut self, context: &Context) -> Option<Value>` | Returns the section payload. `Context::interval` is the current cadence of the tier. `None` means there is nothing to report, and the section is left out. It may block. |
+| `Sections::register(&mut self, &Scheduler, provider) -> Result<(), RegisterError>` | Validates the name (`InvalidName`, `Reserved`, `Duplicate`), starts the worker and adds the provider. |
+| `Sections::pending(&self, Instant) -> Batch` | The sections that are due for the next sample. The run loops call it, never a provider. |
+| `Sections::confirm(&mut self, &Batch, Instant)` | Called after the server accepted the sample. Until then a section stays due and is retried with the next sample. |
+
+The payload must be a JSON object of at most 256 KiB serialized. Anything else is dropped and logged once. The registry adds the fields `tier`, `status` (`ok`, `stale`, `unknown`, `denied` or `unsupported`), `collectedAt`, `partial` (only when true) and `intervalMs` to the object and replaces any payload field of the same name. A section is therefore always flat: payload fields and metadata side by side. A value that is older than the freshness window of its tier keeps its original `collectedAt` and reports `stale`. A time field that changes with every collection counts as a change for `OnChange` unless it is listed in `ignore`.
+
+`Delivery` decides when a collected section goes into a sample:
+
+| Delivery | The section is sent |
+| --- | --- |
+| `PerCollection` | Once for every collection, and again until an upload with it succeeded. Nothing is sent while the section is stale or empty, but a `denied` or `unsupported` section goes out once with only its metadata. Use it for results and snapshots. |
+| `OnChange { ignore, refresh }` | When its payload differs from the last confirmed one, not counting the top-level fields in `ignore`, and at the latest after `refresh`. A change of the `status` counts as a change. The first report always goes out. Use it for state that rarely changes, such as the capability report (`ignore: ["reportedAt"]`, `refresh` one hour). |
+| `Always` | With every sample. While nothing usable exists it still appears with only its metadata, so `unknown` and `stale` stay distinguishable from a real value. Use it only for small sections. |
+
+A provider that depends on a permission or on optional hardware reports what it found through `availability`. The worker reads it right after `collect`, so `collect` records the outcome and `availability` returns it:
+
+```rust
+use crate::{
+    scheduler::{Availability, Context, Tier},
+    sections::SectionProvider,
+};
+use serde_json::{Value, json};
+use std::{fs, io::ErrorKind};
+
+pub(crate) struct Journal {
+    availability: Availability,
+}
+
+impl SectionProvider for Journal {
+    fn name(&self) -> &'static str {
+        "journal"
+    }
+
+    fn tier(&self) -> Tier {
+        Tier::Medium
+    }
+
+    fn availability(&self) -> Availability {
+        self.availability
+    }
+
+    fn collect(&mut self, _context: &Context) -> Option<Value> {
+        match fs::read_dir("/var/log/journal") {
+            Ok(entries) => {
+                self.availability = Availability::Available;
+                Some(json!({"files": entries.count()}))
+            }
+            Err(error) if error.kind() == ErrorKind::PermissionDenied => {
+                self.availability = Availability::Denied;
+                None
+            }
+            Err(_) => {
+                self.availability = Availability::Unsupported;
+                None
+            }
+        }
+    }
+}
+```
+
+The built-in providers use the same hook. S.M.A.R.T. reports `denied` when every listed drive refuses access and `unsupported` when the bundled `smartctl` is missing or no drive supports SMART. The NVIDIA provider (`gpu`) reports `unsupported` without `nvidia-smi` or a loaded driver and `denied` when the user may not query the boards. `workloads` reports `unsupported` when none of Docker, `kubectl`, Multipass or `virsh` is installed. A source that is merely not answering stays `ok`, `stale` or `unknown`.
+
+`capabilities` (`src/capabilities.rs`) and `processSample` (`src/process_sample.rs`) are built on this API. A desktop-local agent writes the sections as top-level fields of its envelope beside `sample`, so `capabilities` keeps its place there.
+
+## Capability policy
+
+One policy decides what the agent may do, whatever started it. Every capability is off in a host agent until you allow it. The desktop app on its own machine keeps the controls it always had.
+
+The policy sources, from the strongest to the weakest:
+
+1. `read_only`, from `--read-only`, `NODESTATS_READ_ONLY` or `config.toml`. It is sticky. Once any source sets it, nothing clears it. Write capabilities (force quit, Docker and Kubernetes control, benchmark, updater, cleanup) are refused. Reading (task list, logs) continues.
+2. Command-line switches (`--allow-task-management`, `--allow-workload-management`).
+3. Environment variables, the upper-case key name with the `NODESTATS_` prefix, for example `NODESTATS_ALLOW_DOCKER_CONTROL=true`. Booleans accept `1`, `true`, `yes`, `on` and their opposites.
+4. `config.toml` in the state directory, the same directory as `identity.json`.
+5. The defaults of the entry point.
+
+```toml
+read_only = false
+allow_task_management = true
+allow_workload_management = true
+allow_docker_control = true
+allow_k8s_control = false
+allow_process_kill = true
+allow_log_read = true
+allow_benchmark = false
+allow_updater = false
+allow_cleanup = false
+medium_interval_secs = 10
+slow_interval_secs = 300
+enable_smart = false
+```
+
+`allow_remote_exec` is reserved. It can never be enabled, and setting it to `true` fails closed like any other invalid configuration.
+
+A file that cannot be read, is larger than 64 KiB, is not valid TOML or contains an unknown key (a typo must not silently relax a safeguard) fails closed. The agent forces read-only, logs the reason and the line once, and applies the file again as soon as it is valid. A malformed environment variable behaves the same way.
+
+### Legacy switches
+
+| Switch | Capabilities it grants |
+| --- | --- |
+| `--allow-task-management` or `allow_task_management` | `taskManagement`, `processKill` |
+| `--allow-workload-management` or `allow_workload_management` | `workloadManagement`, `dockerControl`, `kubernetesControl`, `logRead` |
+| No switch, desktop app (`desktop-local`) | `taskManagement`, `workloadManagement`, `dockerControl`, `kubernetesControl`, `processKill`, `logRead` |
+
+Within one source a specific key refines a legacy switch of the same source. `allow_workload_management = true` with `allow_docker_control = false` leaves Docker control off. A switch of a stronger source wins over a key of a weaker one, so a flag grant is revoked at runtime with `read_only = true` in `config.toml` or by restarting without the flag. `benchmark`, `updater` and `cleanup` are reserved for later features and are reported but not yet used by any command.
+
+### What is reported and enforced
+
+- The agent reports `capabilities` (contract version 1) in the sample at startup, whenever the policy or an engine's reachability changes, and at least once an hour. `effective` is the intersection of the policy, the reachable engines and read-only mode. `engines` shows `available`, `unavailable`, `denied` or `unknown` for Docker, Kubernetes and processes. The section carries the metadata fields `tier`, `status`, `collectedAt` and `intervalMs` next to the report. The desktop app receives the same object in the `capabilities` field of a local sample line.
+- The policy is read again for every command, so a revoked capability applies to the next command. The agent refuses a command whose capability is not granted, whose engine cannot be reached, whose `expiresAt` has passed or whose targeted state is older than the allowed window. A refused command is reported as `unavailable` and the reason is written to the log.
+
 ## Sensors
 
 - **Native machines** report logical CPU utilization and available clock frequencies, RAM, swap, volume usage and throughput, network throughput, uptime, and accessible component temperatures.
@@ -105,6 +287,68 @@ shares the names, PIDs, CPU usage, and memory usage of up to 200 processes. The
 node owner can request a confirmed force quit for one eligible process. Run the
 collector without the flag to disable process sharing and control. Docker and
 Kubernetes collectors do not offer Task Manager.
+
+## Status for status bars
+
+`nodestats status --json` prints the latest readings of the running agent as one line of JSON. It only reads a small file, `status.json` (at most 8 KiB, atomic replace), that the agent rewrites on every fast tick. It never starts a collector, so polling it is cheap. Without `--json`, `nodestats status` still shows the background service.
+
+The agent publishes the file in two places:
+
+| Place | Who writes it | Who can read it |
+| --- | --- | --- |
+| The state directory (`--state-dir` or `NODESTATS_STATE_DIR`, the same directory as `identity.json`) | Every agent that reports, including `nodestats run` in the foreground | The owner only (`0600`) |
+| The system location: `/run/nodestats/status.json` (Linux), `/var/run/nodestats/status.json` (macOS), `%ProgramData%\NodeStats\status\status.json` (Windows) | The background service, installed by `nodestats setup` | Every user (`0644` in a `0755` directory) |
+
+`status --json` checks the state directory first and then the system location, so a user can read the status of the system service without access to its private state. A fresh cache wins over a stale one, a stale cache over an unusable one, and the state directory wins a tie. The output names the place it used in `location` (`state` or `system`), and a missing cache lists both directories in its tooltip. The file never holds a secret, and the system copy is replaced atomically like the private one.
+
+`nodestats setup` provisions the system directory: the systemd unit declares `RuntimeDirectory=nodestats` with mode `0755`, the OpenRC script runs `checkpath` before every start, a one-shot LaunchDaemon (`com.nodestats.agent.prepare`) recreates `/var/run/nodestats` for the agent's user at every boot because the agent itself does not run as root, and the Windows setup creates the directory with read access for every local account and modify access for Local Service only. systemd removes the directory when the service stops, so a stopped service reports `missing` there. Elsewhere a cache left by a stopped service turns `stale`.
+
+```json
+{"text":"CPU 12% RAM 41%","tooltip":"CPU 12.3%\nRAM 41.2%\nTemperature 55 °C (CPU die)\nUpdated 1 s ago","class":"ok","state":"fresh","stale":false,"updatedAt":"2026-12-14T09:30:00.123Z","cpu":12.34,"ram":41.2,"gpu":5.0,"net":{"down":1500.0,"up":250000.0},"power":{"watts":12.5,"label":"Package"},"temperature":55.0}
+```
+
+`text`, `tooltip` and `class` are the fields of a Waybar module. The rest is the machine part. `cpu`, `ram` and `gpu` are percentages, `net` is bytes per second, `power.watts` is the largest single power reading (power domains overlap, so they are never added up), and `temperature` is the hottest sensor in °C. A reading the machine does not have is left out. It is never reported as zero. `location` is `state` or `system` and is left out when nothing was found.
+
+| `class` | `state` | Meaning | Exit code |
+| --- | --- | --- | --- |
+| `ok`, `warning`, `critical` | `fresh` | Updated within three reporting intervals, at least 10 seconds. `warning` starts at CPU 75%, RAM 85% or 80 °C. `critical` starts at CPU 90%, RAM 95% or 90 °C. | 0 |
+| `stale` | `stale` | The cache is older than that. The last values are still printed and `text` ends with `(stale)`. | 3 |
+| `offline` | `missing` | The agent never published a cache in the state directory or the system location. | 4 |
+| `offline` | `corrupt` | The file is unreadable, larger than the bound, malformed, from an unknown version or has out-of-range values. The tooltip says why. | 5 |
+
+Some status bars hide a custom module whose command exits with a non-zero code. Add `--exit-zero` to always exit with 0, so the module stays visible and shows the `stale` and `offline` classes. A usage error exits with 2 and any other failure with 1. The JSON is always one line and the tooltip lines are separated by `\n`. Characters that are special in Pango markup are escaped.
+
+Waybar module (`~/.config/waybar/config.jsonc`):
+
+```jsonc
+"custom/nodestats": {
+    "exec": "nodestats status --json --exit-zero",
+    "return-type": "json",
+    "interval": 2,
+    "format": "{}",
+    "tooltip": true
+}
+```
+
+```css
+#custom-nodestats.warning { color: #f5a97f; }
+#custom-nodestats.critical { color: #ed8796; }
+#custom-nodestats.stale, #custom-nodestats.offline { color: #6e738d; }
+```
+
+Polybar module with field selection through `jq`:
+
+```ini
+[module/nodestats]
+type = custom/script
+exec = nodestats status --json --exit-zero | jq -r '"CPU \(.cpu // 0 | round)%  RAM \(.ram // 0 | round)%" + (if .stale or .state != "fresh" then " (" + .state + ")" else "" end)'
+interval = 2
+label = %output%
+```
+
+Select any other field the same way, for example `nodestats status --json | jq -r '.net.down'`.
+
+Refresh interval advice: the cache changes about once per reporting interval, so polling faster than that only repeats a value. Poll every 2 seconds, or at the refresh interval you configured, and not below 1 second. A bar that polls much slower than the agent reports shows the same data for longer but is never wrong about staleness, because `updatedAt` is part of the output.
 
 ## Docker Desktop
 

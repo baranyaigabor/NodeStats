@@ -8,6 +8,7 @@ import { LuArrowLeft, LuChevronDown, LuChevronRight, LuChevronUp } from 'react-i
 import MetricIcon from '@/components/monitor/MetricIcon'
 import { groupNames, monitor, type Tree } from '@/components/monitor/data'
 import { deduplicateMonitorNodes, sameMonitorHost } from '@fullstack-starter/shared'
+import { featurePin } from '@fullstack-starter/shared/workspace-panel'
 import {
     desktopPlatform,
     hudFontSizes,
@@ -28,10 +29,13 @@ import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
 import { NumberStepper } from '@/components/ui/number-stepper'
 import { ExternalLinksSection } from './ExternalLinks'
+import { AlertDeliverySource } from './AlertDeliverySource'
 import { AlertSettings } from './AlertSettings'
+import { AlertSnooze } from './AlertSnooze'
 import { NotificationChannels } from './NotificationChannels'
 import { EnergyTariffs } from './EnergyTariffs'
 import { TrayControls } from './TrayControls'
+import { withPins } from './panel-pins'
 
 function SettingsBackLink() {
     const from = useSearchParams().get('from')
@@ -172,7 +176,15 @@ export default function DesktopSettings() {
                                     },
                                     ...remoteNodes.map(({ id, name }) => ({ value: id, label: name })),
                                 ]}
-                                onChange={(pinnedNode) => saveDesktopPreferences(user, { ...preferences, pinnedNode })}
+                                onChange={(pinnedNode) =>
+                                    saveDesktopPreferences(
+                                        user,
+                                        withPins(
+                                            preferences,
+                                            featurePin(preferences.pinnedNodes, pinnedNode, featuredValue),
+                                        ),
+                                    )
+                                }
                             />
                         )}
                         <div className='grid gap-2'>
@@ -419,6 +431,8 @@ export default function DesktopSettings() {
                                         rules={preferences.alerts}
                                         save={(alerts) => saveDesktopPreferences(user, { ...preferences, alerts })}
                                     />
+                                    <AlertSnooze user={user} nodes={deliveryNodes} />
+                                    <AlertDeliverySource user={user} rules={preferences.alerts} />
                                 </section>
                             </>
                         ) : (

@@ -2,10 +2,13 @@
 const { randomUUID } = require('node:crypto')
 const { mkdir, readFile, rename, unlink, writeFile } = require('node:fs/promises')
 const { dirname } = require('node:path')
-const { sendNotification, validateDestination } = require('./notification-providers.cjs')
+const { describeDestination, sendNotification, validateDestination } = require('./notification-providers.cjs')
 
-const channels = ['discord', 'telegram', 'slack', 'email']
+const channels = ['discord', 'telegram', 'slack', 'email', 'ntfy', 'webhook']
 const alertNodeId = /^[a-z0-9_-]{1,128}$/i
+const alertRule = /^[a-z0-9:_.-]{1,160}$/i
+const nodeUuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
+const NODE_NAME_LIMIT = 128
 const testMessage = { title: 'NodeStats test notification', body: 'This channel can receive NodeStats alerts.' }
 
 function summarize(alerts) {
@@ -16,6 +19,31 @@ function summarize(alerts) {
             ...alerts.slice(0, 6).map(({ title, body }) => title + ' · ' + body.slice(0, 170)),
             ...(alerts.length > 6 ? ['Open NodeStats for the full list.'] : []),
         ].join('\n'),
+    }
+}
+
+function nodeReference(alert) {
+    const id = [alert.id, ...(alert.aliasIds ?? [])].find((candidate) => nodeUuid.test(candidate))
+    if (!id) return null
+    return { id: id.toLowerCase(), name: typeof alert.name === 'string' ? alert.name.slice(0, NODE_NAME_LIMIT) : '' }
+}
+
+/**
+ * Builds the structured details of one delivery that ntfy and webhook receivers use. A single alert keeps its rule,
+ * node and time, a batch is reported as one event without a rule or node.
+ * @param {object[]} alerts Alerts delivered together, at least one.
+ * @param {boolean} test Whether the delivery is the test button.
+ */
+function deliveryMeta(alerts, test) {
+    const [first] = alerts
+    const single = alerts.length === 1
+    const resolvedOnly = alerts.every((alert) => alert.status === 'resolved')
+    return {
+        kind: test ? 'test' : resolvedOnly ? 'alert.resolved' : 'alert.firing',
+        id: randomUUID(),
+        at: single && Number.isFinite(first.at) ? first.at : Date.now(),
+        rule: single && typeof first.rule === 'string' && alertRule.test(first.rule) ? first.rule : null,
+        node: single && !test ? nodeReference(first) : null,
     }
 }
 
@@ -67,10 +95,12 @@ function createNotificationChannels({ fileFor, encrypt, decrypt, send = sendNoti
 
     function status(scope, channel, config) {
         const lastError = errors.get(key(scope, channel))
+        const destination = config && describeDestination(channel, config.destination)
         return {
             configured: Boolean(config),
             enabled: config?.enabled === true,
             excludedNodeIds: config?.excludedNodeIds ?? [],
+            ...(destination && { destination }),
             ...(lastError && { lastError }),
         }
     }
@@ -162,7 +192,7 @@ function createNotificationChannels({ fileFor, encrypt, decrypt, send = sendNoti
             queue.updated = false
             let lastError
             try {
-                await send(channel, config.destination, summarize(selected))
+                await send(channel, config.destination, summarize(selected), { meta: deliveryMeta(selected, test) })
             } catch {
                 lastError = 'Delivery failed. Check this channel’s settings and try again.'
             }

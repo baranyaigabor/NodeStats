@@ -1,3 +1,22 @@
+const nodeIdPattern = /^[a-z0-9_-]{1,128}$/i
+const maxAccountLength = 128
+
+/**
+ * Builds the workspace path that opens the detail page of one node.
+ *
+ * The account travels with the link so that a stale panel cannot open a node of a different signed-in account. The
+ * local machine belongs to no account, so its link carries none.
+ *
+ * @param {{ nodeId: unknown, account?: string | null }} target Node identifier and the account that owns it.
+ * @returns {string | null} The path with its query, or `null` when the node identifier is malformed.
+ */
+function workspaceNodePath({ nodeId, account }) {
+    if (typeof nodeId !== 'string' || !nodeIdPattern.test(nodeId)) return null
+    const query = new URLSearchParams({ node: nodeId })
+    if (typeof account === 'string' && account && account.length <= maxAccountLength) query.set('account', account)
+    return '/?' + query.toString()
+}
+
 function createDeepLinks(scheme, deliver) {
     const pending = []
     function receive(value) {
@@ -25,4 +44,4 @@ function createDeepLinks(scheme, deliver) {
         hasPending: () => pending.length > 0,
     }
 }
-module.exports = { createDeepLinks }
+module.exports = { createDeepLinks, workspaceNodePath }

@@ -4,6 +4,7 @@
  * Fullstack application API
  * OpenAPI spec version: 1.0.0
  */
+import type { GetNodeTree200NodesItemCapabilities } from './getNodeTree200NodesItemCapabilities'
 import type { GetNodeTree200NodesItemReadings } from './getNodeTree200NodesItemReadings'
 import type { GetNodeTree200NodesItemUtilization } from './getNodeTree200NodesItemUtilization'
 import type { GetNodeTree200NodesItemWorkloadsItem } from './getNodeTree200NodesItemWorkloadsItem'
@@ -71,6 +72,7 @@ export type GetNodeTree200NodesItem = {
      */
     sampleAt?: string | null
     desktopApp?: boolean
+    capabilities?: GetNodeTree200NodesItemCapabilities
     workloads?: GetNodeTree200NodesItemWorkloadsItem[]
     utilization?: GetNodeTree200NodesItemUtilization
     readings?: GetNodeTree200NodesItemReadings

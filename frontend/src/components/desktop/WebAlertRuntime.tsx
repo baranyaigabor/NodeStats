@@ -6,13 +6,19 @@ import { monitor } from '@/components/monitor/data'
 import { createWorkspaceTreePoller } from '@/components/monitor/workspace-tree-poller'
 import { ApiError } from '@/lib/api/errors'
 import { useDesktopPreferences, type TrayNode } from '@/lib/native/desktop'
+import { useAlertDelivery, useLatest, useServerPreferenceSync } from './alert-delivery'
 import { firingRules, observeForPreview, recordAlerts } from './alert-inbox'
+import { splitBySource } from './alert-routing'
 import { PANEL_IDLE_REFRESH_MS, readPanelNodes, remotePanelRefreshMs } from './panel-data'
 
 /** Records alerts for the in-app inbox and forwards them to configured delivery channels. */
 export default function WebAlertRuntime({ user }: { user: string }) {
     const { alerts } = useDesktopPreferences(user)
-    const alertKey = JSON.stringify(alerts)
+    const { mutes, ...evaluationRules } = alerts
+    const alertKey = JSON.stringify(evaluationRules)
+    const { serverEvaluation } = useAlertDelivery(user)
+    const latest = useLatest({ mutes, serverEvaluation })
+    useServerPreferenceSync(user, alerts)
     const evaluate = useMemo(() => createAlertMonitor((host) => firingRules(user, host)), [user])
 
     useEffect(() => {
@@ -31,10 +37,11 @@ export default function WebAlertRuntime({ user }: { user: string }) {
                 at,
             )
             if (!transitions.length) return
-            void recordAlerts(user, transitions, rules)
+            void recordAlerts(user, transitions, { ...rules, mutes: latest.current.mutes })
                 .then((notifications) => {
-                    if (signal.aborted || !notifications.length) return
-                    const alerts = notifications.map(({ id, rule, status, at }) => ({ id, rule, status, at }))
+                    const { local } = splitBySource(user, latest.current.serverEvaluation, notifications)
+                    if (signal.aborted || !local.length) return
+                    const alerts = local.map(({ id, rule, status, at }) => ({ id, rule, status, at }))
                     return monitor('/notification-channels/publish', 'POST', { alerts }, signal)
                 })
                 .catch(() => undefined)
@@ -46,7 +53,7 @@ export default function WebAlertRuntime({ user }: { user: string }) {
             intervalMs: () => intervalMs,
             read: (remoteSignal) =>
                 readPanelNodes({
-                    pinnedNode: '',
+                    pins: [],
                     favoriteIds: new Set<string>(),
                     groups: [],
                     alerts: rules,
@@ -69,7 +76,7 @@ export default function WebAlertRuntime({ user }: { user: string }) {
             controller.abort()
             poller.stop()
         }
-    }, [user, alertKey, evaluate])
+    }, [user, alertKey, evaluate, latest])
 
     return null
 }

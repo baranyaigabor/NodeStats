@@ -61,9 +61,9 @@ Reported by the agent in `MonitorSample.capabilities` on startup, on every polic
 Resolution order, highest priority first: global read-only, CLI flags, environment, `config.toml` in the agent state directory, defaults.
 New capabilities default to `false`.
 
-| Legacy flag | Maps to |
-| --- | --- |
-| `--allow-task-management` | `taskManagement`, `processKill` |
+| Legacy flag                   | Maps to                                                               |
+| ----------------------------- | --------------------------------------------------------------------- |
+| `--allow-task-management`     | `taskManagement`, `processKill`                                       |
 | `--allow-workload-management` | `workloadManagement`, `dockerControl`, `kubernetesControl`, `logRead` |
 
 `config.toml` keys: `read_only`, `allow_task_management`, `allow_workload_management`, `allow_docker_control`, `allow_k8s_control`, `allow_process_kill`, `allow_log_read`, `allow_benchmark`, `allow_updater`, `allow_cleanup`.
@@ -71,11 +71,52 @@ Environment variables use the `NODESTATS_` prefix and upper-case key names.
 
 ### Server exposure
 
-The backend stores the latest capabilities per node, returns them with the node tree, and rejects or ignores any command whose capability is absent from the last report or whose report is older than 3 × the heartbeat window (stale). The agent re-checks the policy, the target and the freshness again before executing.
+The backend validates the optional `capabilities` object of a sample and of the control channel `hello` and `capabilities` messages, stores the latest report per node (an older `reportedAt` never replaces a newer one), and recomputes `effective` from `policy`, `engines` and `readOnly` instead of trusting the reported flags alone.
+
+- The node tree, `GET /nodes/:id/tasks`, `GET /nodes/:id/workload-actions` and `GET /nodes/:id/control` return an optional `capabilities` view: `state` (`current`, `stale`, `legacy`, `unknown`), `connected`, `readOnly`, `agentVersion`, `reportedAt`, `effective` and a `reasons` entry for every capability that is not effective.
+- `state: "stale"` means the last evidence is older than 3 × the hourly report interval (3 hours). `legacy` is an agent that never reported but still has a fresh Task Manager or workload snapshot; it keeps the behavior of the original endpoints. `unknown` is a node without any evidence.
+- `reasons` values: `unknown`, `stale`, `readOnly`, `capabilityMissing`, `engineUnavailable`, `engineDenied`, `engineUnknown`, `notSupported`. Refused commands carry the matching stable error `code` (for example `CAPABILITY_READ_ONLY`), see `docs/spec/control-protocol.md`.
+- A command is refused when its capability is not effective or the report is stale. A queued command is cancelled when a current report no longer allows it. `logRead` is not a write capability and stays available in read-only mode.
+
+The agent re-checks the policy, the target and the freshness again before executing.
+
+## Sample tier metadata and process sample
+
+Optional top-level sample fields written by the agent scheduler (WP1):
+
+```json
+{
+    "sections": {
+        "workloads": { "tier": "medium", "status": "ok", "collectedAt": "2026-01-01T00:00:00+00:00", "intervalMs": 10000 },
+        "smart": { "tier": "slow", "status": "stale", "collectedAt": "2026-01-01T00:00:00+00:00", "intervalMs": 300000 }
+    },
+    "processSample": {
+        "tier": "medium",
+        "status": "ok",
+        "collectedAt": "2026-01-01T00:00:00+00:00",
+        "partial": true,
+        "intervalMs": 10000,
+        "limit": 25,
+        "processes": []
+    }
+}
+```
+
+- `sections.<name>` carries `tier` (`fast`, `medium`, `slow`), `status`, `collectedAt` (absent when `unknown`), `partial` (only when `true`) and `intervalMs`. A stale value keeps its original `collectedAt`.
+- `processSample` is a partial snapshot (top N by CPU), never a diff. The server must never infer that a process exited from its absence. The full on-demand Task Manager list stays a separate path.
+- Packages that add telemetry add a named section through the agent section provider API and the backend section sink (see "Adding a sample section").
+
+## Adding a sample section
+
+Filled in by the control-plane (backend) and agent packages. The rules every section follows: optional, `status` and `collectedAt` metadata, absent section means no change (never a deletion), partial sections set `partial: true`.
+
+## Status cache location
+
+`nodestats status --json` reads the cache the running agent writes. A system service writes it to a world-readable location so any user can query it: `/run/nodestats/status.json` (Linux), `/var/run/nodestats/status.json` (macOS), `%ProgramData%\NodeStats\status\status.json` (Windows). The file never contains secrets and is replaced atomically. A user-level agent keeps writing to its state directory. The command checks the state directory first and then the system location.
 
 ## Control channel
 
-Owned by the backend control-plane work package. Its wire protocol is documented in `docs/spec/control-protocol.md`, which that package creates and keeps current. The agent keeps the existing HTTP ingest-response command path as a fallback.
+Owned by the backend control-plane work package. The server side (agent initiated WebSocket at `/api/monitor/control`, persistent command queue, deduplication, expiry and limits) is implemented. The versioned wire protocol, close codes, backoff and agent obligations are documented in `docs/spec/control-protocol.md`, which that package keeps current. The agent keeps the existing HTTP ingest-response command path as a fallback.
 
 ## Time series tiers
 
@@ -119,4 +160,9 @@ Power source: see `docs/DATABASE.md`. `source` is `{ key, label, unit, completen
 
 ## Alerts
 
-Owned by the alert engine work package. Alert state is `ok`, `pending`, `firing`, `resolved`. Mutes are stored as UTC `mutedUntil` with node and rule scope. Snooze affects delivery only; the incident state is still recorded.
+Owned by the alert engine work package; the full specification is `docs/spec/alerts.md`.
+
+- Alert state is `ok`, `pending`, `firing`, `resolved` per account, rule and node. Missing data follows an explicit `keep`, `resolve` or `fire` policy per rule.
+- Mutes are stored as UTC `mutedUntil` with `account`, `node` and `rule` scope. Snooze affects delivery only; the incident state and the event are still recorded. An incident that fired during a snooze sends one reminder when the snooze ends and the incident is still firing.
+- Channels implement one provider contract: `discord`, `telegram`, `slack`, `email`, `ntfy`, `webhook` and a reserved `push` slot. The generic webhook body is versioned and signed with `X-NodeStats-Signature`.
+- Exactly one source delivers each incident: with server evaluation enabled the server delivers host and Prometheus rules, otherwise the device does. Restart rules stay on the device.

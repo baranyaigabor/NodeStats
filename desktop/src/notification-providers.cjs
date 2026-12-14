@@ -1,5 +1,7 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- Electron main process module. */
+const { createHmac, randomUUID } = require('node:crypto')
 const { isIP } = require('node:net')
+const { assertPublicHttpsUrl, createPublicPost } = require('./public-https.cjs')
 
 const discordWebhook =
     /^https:\/\/(?:discord\.com|discordapp\.com)(\/api\/(?:v\d{1,2}\/)?webhooks\/\d{17,20}\/[A-Za-z0-9_-]{1,200})$/i
@@ -9,12 +11,45 @@ const botToken = /^\d{5,20}:[A-Za-z0-9_-]{20,100}$/
 const chatId = /^-?[1-9]\d{0,19}$|^@[A-Za-z0-9_]{5,32}$/
 const hostName = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i
 const mailbox = /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@([^@]+)$/
+const ntfyTopic = /^[A-Za-z0-9_-]{1,64}$/
+const ntfyToken = /^tk_[A-Za-z0-9]{10,64}$/
+const headerName = /^[A-Za-z0-9-]{1,64}$/
+const headerValue = /^[\x20-\x7e]{1,512}$/
+const NTFY_DEFAULT_SERVER = 'https://ntfy.sh'
+const WEBHOOK_HEADER_LIMIT = 5
+const WEBHOOK_SECRET_MIN = 16
+const WEBHOOK_SECRET_MAX = 256
+const SIGNATURE_HEADER = 'X-NodeStats-Signature'
+const PUBLIC_TIMEOUT_MS = 10_000
+const MILLISECONDS_PER_SECOND = 1000
+const reservedHeaders = new Set([
+    'host',
+    'content-length',
+    'content-type',
+    'connection',
+    'transfer-encoding',
+    'user-agent',
+    'upgrade',
+    'proxy-authorization',
+    'te',
+    'trailer',
+])
+const ntfyTags = {
+    'alert.firing': ['rotating_light'],
+    'alert.resolved': ['white_check_mark'],
+    'alert.reminder': ['alarm_clock'],
+    test: ['bell'],
+}
+const ntfyPriorities = { 'alert.firing': 4, 'alert.resolved': 3, 'alert.reminder': 4, test: 3 }
 const failure = {
     discord: 'Discord delivery failed.',
     slack: 'Slack delivery failed.',
     telegram: 'Telegram delivery failed.',
     email: 'Email delivery failed.',
+    ntfy: 'ntfy delivery failed.',
+    webhook: 'Webhook delivery failed.',
 }
+const defaultMeta = { kind: 'alert.firing', rule: null, node: null }
 
 function trimmed(value) {
     return typeof value === 'string' ? value.trim() : ''
@@ -25,8 +60,68 @@ function validAddress(address) {
     return address.length <= 254 && match && address.indexOf('@') <= 64 && hostName.test(match[1])
 }
 
+function validateNtfy(destination) {
+    const serverInput = trimmed(destination?.server) || NTFY_DEFAULT_SERVER
+    const server = assertPublicHttpsUrl(serverInput)
+    if (server.search) throw new Error('Remove the query string from the ntfy server URL.')
+    const topic = trimmed(destination?.topic)
+    const token = trimmed(destination?.token)
+    if (!ntfyTopic.test(topic)) throw new Error('Enter a valid ntfy topic.')
+    if (token && !ntfyToken.test(token)) throw new Error('Enter a valid ntfy access token.')
+    return {
+        server: server.origin + server.pathname.replace(/\/+$/, ''),
+        topic,
+        ...(token && { token }),
+    }
+}
+
+function validateHeaders(headers) {
+    if (headers === undefined) return undefined
+    if (!Array.isArray(headers) || headers.length > WEBHOOK_HEADER_LIMIT)
+        throw new Error('Enter valid webhook header names and values.')
+    const seen = new Set()
+    const checked = headers.map((header) => {
+        const name = trimmed(header?.name)
+        const value = typeof header?.value === 'string' ? header.value : ''
+        const key = name.toLowerCase()
+        if (!headerName.test(name) || !headerValue.test(value))
+            throw new Error('Enter valid webhook header names and values.')
+        if (reservedHeaders.has(key) || key.startsWith('x-nodestats-'))
+            throw new Error('This webhook header is reserved.')
+        if (seen.has(key)) throw new Error('Webhook header names must be unique.')
+        seen.add(key)
+        return { name, value }
+    })
+    return checked.length ? checked : undefined
+}
+
+function validateWebhook(destination) {
+    const url = assertPublicHttpsUrl(trimmed(destination?.url))
+    const secret = typeof destination?.secret === 'string' ? destination.secret : ''
+    if (secret && (secret.length < WEBHOOK_SECRET_MIN || secret.length > WEBHOOK_SECRET_MAX))
+        throw new Error('Use a webhook secret of 16 to 256 characters.')
+    const headers = validateHeaders(destination?.headers)
+    return { url: url.href, ...(secret && { secret }), ...(headers && { headers }) }
+}
+
+/**
+ * Describes a saved destination without revealing any secret.
+ * @param {string} channel Channel identifier.
+ * @param {object} destination Validated destination.
+ * @returns {{ label: string } | undefined} A label for channels that expose one.
+ */
+function describeDestination(channel, destination) {
+    if (channel === 'ntfy') return { label: new URL(destination.server).host }
+    if (channel === 'webhook') return { label: new URL(destination.url).host }
+    return undefined
+}
+
 function validateDestination(channel, destination) {
     switch (channel) {
+        case 'ntfy':
+            return validateNtfy(destination)
+        case 'webhook':
+            return validateWebhook(destination)
         case 'discord': {
             const match = discordWebhook.exec(trimmed(destination?.url))
             if (!match) throw new Error('Enter a valid Discord webhook URL.')
@@ -83,6 +178,59 @@ function postJson(fetch, url, payload) {
     })
 }
 
+function signWebhook(secret, body, timestampSeconds) {
+    const digest = createHmac('sha256', secret).update(`${timestampSeconds}.${body}`).digest('hex')
+    return `t=${timestampSeconds},v1=${digest}`
+}
+
+function webhookRequest(config, notification, meta) {
+    const body = JSON.stringify({
+        version: 1,
+        id: meta.id,
+        type: meta.kind,
+        at: new Date(meta.at).toISOString(),
+        rule: meta.rule,
+        node: meta.node,
+        title: notification.title,
+        body: notification.body,
+    })
+    const headers = {
+        ...Object.fromEntries((config.headers ?? []).map(({ name, value }) => [name, value])),
+        'Content-Type': 'application/json',
+        'User-Agent': 'NodeStats-Alerts/1',
+        'X-NodeStats-Event': meta.kind,
+        'X-NodeStats-Delivery': meta.id,
+    }
+    if (config.secret)
+        headers[SIGNATURE_HEADER] = signWebhook(config.secret, body, Math.floor(meta.at / MILLISECONDS_PER_SECOND))
+    return { url: config.url, headers, body, timeoutMs: PUBLIC_TIMEOUT_MS }
+}
+
+function ntfyRequest(config, notification, meta) {
+    return {
+        url: config.server + '/',
+        headers: {
+            'Content-Type': 'application/json',
+            ...(config.token && { Authorization: 'Bearer ' + config.token }),
+        },
+        body: JSON.stringify({
+            topic: config.topic,
+            title: notification.title,
+            message: notification.body,
+            priority: ntfyPriorities[meta.kind],
+            tags: ntfyTags[meta.kind],
+        }),
+        timeoutMs: PUBLIC_TIMEOUT_MS,
+    }
+}
+
+async function sendPublic(post, channel, config, notification, meta) {
+    const request =
+        channel === 'ntfy' ? ntfyRequest(config, notification, meta) : webhookRequest(config, notification, meta)
+    const { status } = await post(request)
+    if (status < 200 || status >= 300) throw new Error()
+}
+
 async function sendEmail(createTransport, destination, title, body) {
     const { host, port, security, username, password, from, to } = destination
     const transport = createTransport({
@@ -103,11 +251,21 @@ async function sendEmail(createTransport, destination, title, body) {
     await transport.sendMail({ from, to, subject: title, text: body })
 }
 
+const defaultPost = createPublicPost()
+
+/**
+ * Sends one notification to a saved destination. Every failure is reported with a message that never contains the
+ * destination or any secret.
+ * @param {string} channel Channel identifier.
+ * @param {object} destination Saved destination of the channel.
+ * @param {{ title: string, body: string }} notification Text to deliver.
+ * @param {object} [options] Replaceable transports and the structured delivery details used by ntfy and webhooks.
+ */
 async function sendNotification(
     channel,
     destination,
     notification,
-    { fetch = globalThis.fetch, createTransport } = {},
+    { fetch = globalThis.fetch, createTransport, post = defaultPost, meta = {} } = {},
 ) {
     const config = validateDestination(channel, destination)
     const title = trimmed(notification?.title)
@@ -118,6 +276,11 @@ async function sendNotification(
     if (!message) throw new Error('The notification is empty.')
 
     try {
+        if (channel === 'ntfy' || channel === 'webhook') {
+            const delivery = { ...defaultMeta, id: randomUUID(), at: Date.now(), ...meta }
+            await sendPublic(post, channel, config, { title, body }, delivery)
+            return
+        }
         if (channel === 'email') {
             await sendEmail(createTransport ?? require('nodemailer').createTransport, config, title, body)
             return
@@ -155,4 +318,4 @@ async function sendNotification(
     }
 }
 
-module.exports = { validateDestination, sendNotification }
+module.exports = { describeDestination, sendNotification, validateDestination }

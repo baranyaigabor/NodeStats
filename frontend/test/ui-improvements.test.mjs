@@ -727,7 +727,13 @@ test('NodeContextMenu and Sidebar allow removing paired account nodes via right-
         name: 'Docker',
         children: jsx('div', {}),
         onOpen() {},
-        workload: { id: 'workload.docker.012345abcdef', kind: 'docker', level: 'Docker runtime', control: true, running: true },
+        workload: {
+            id: 'workload.docker.012345abcdef',
+            kind: 'docker',
+            level: 'Docker runtime',
+            control: true,
+            running: true,
+        },
     }
     const actions = []
     const enabledMenu = renderTree(NodeContextMenu({ ...menuProps, onWorkloadAction: (op) => actions.push(op) }))
@@ -1096,10 +1102,20 @@ test('alert runtime runs only in the main desktop workspace, regardless of its r
     const render = (isDesktop, platform, pathname) => {
         const Runtime = compileModule('../src/components/desktop/DesktopRuntime.tsx', {
             react: {},
+            './alert-delivery': {},
             './alert-inbox': {},
+            './alert-routing': {},
+            './panel-backend': {},
             './panel-data': {},
+            './panel-details': {},
+            './panel-intents': {},
+            './panel-links': {},
+            './panel-node-details': {},
+            './panel-pins': {},
+            './panel-signals': {},
             '@fullstack-starter/shared': {},
             '@fullstack-starter/shared/workspace-panel': {},
+            '@/lib/auth-redirect': {},
             'next/navigation': { usePathname: () => pathname },
             '@/components/monitor/data': {},
             '@/components/monitor/workspace-tree-poller': {},

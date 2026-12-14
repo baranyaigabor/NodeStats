@@ -4,6 +4,7 @@ import { useEffect } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import WebAlertRuntime from '@/components/desktop/WebAlertRuntime'
 import Navbar from '@/components/layout/Navbar'
+import { PaletteRoot } from '@/components/palette/palette-context'
 import { isDesktop } from '@/lib/native/platform'
 import { useSession } from '@/lib/use-session'
 
@@ -25,7 +26,9 @@ export default function MainShell({ children }: { children: React.ReactNode }) {
         <>
             {!isDesktop && session?.user.id && <WebAlertRuntime user={session.user.id} />}
             <Navbar />
-            <main>{children}</main>
+            <PaletteRoot account={session?.user.id ?? null}>
+                <main>{children}</main>
+            </PaletteRoot>
         </>
     )
 }

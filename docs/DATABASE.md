@@ -92,7 +92,7 @@ compatible; remove it in a later contract release.
 
 ## Energy and cost
 
-Migration `0009_energy_cost` adds four tables. Energy is accounted on the server from the node's history tiers, so
+Migration `0011_energy_cost` adds four tables. Energy is accounted on the server from the node's history tiers, so
 it does not depend on any client being open.
 
 | Table                   | Holds                                                                                            |
