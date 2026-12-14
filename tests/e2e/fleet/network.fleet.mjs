@@ -18,6 +18,8 @@ const SECTION_TIMEOUT_MS = 240_000
 const EVENT_TIMEOUT_MS = 300_000
 const CERTIFICATE_CHECK = 'e2e short lived certificate'
 const REMOTE_OWNERS = { debian: /sshd/, ubuntu: /Owner not visible/ }
+const OPT_IN_SECTIONS = ['meshVpn', 'authEvents', 'uptimeChecks', 'listeners']
+const STALE_SETTLE_TIMEOUT_MS = 90_000
 
 test.beforeAll(() => {
     for (const member of MEMBERS) enableNetworkPolicy(member)
@@ -59,6 +61,35 @@ for (const member of MEMBERS) {
         await shootPanel(frame, info, `network-audit-events-${member}`)
     })
 }
+
+for (const member of MEMBERS) {
+    test(`no opt-in section of the ${member} agent is called stale while its policy allows it`, async ({ page }) => {
+        await signIn(page, ORIGINS.local)
+        const node = await findNode(page, `fleet-${member}`)
+        const sectionsOf = async () => (await api(page, `/monitor/nodes/${node.id}/sections`)).body.sections
+        await expect
+            .poll(
+                async () =>
+                    (await sectionsOf())
+                        .filter((section) => OPT_IN_SECTIONS.includes(section.name) && section.state === 'stale')
+                        .map((section) => section.name),
+                { timeout: STALE_SETTLE_TIMEOUT_MS, intervals: [5000] },
+            )
+            .toEqual([])
+        const current = (await sectionsOf())
+            .filter((section) => OPT_IN_SECTIONS.includes(section.name) && section.state === 'current')
+            .map((section) => section.name)
+        expect(current).toEqual(expect.arrayContaining(OPT_IN_SECTIONS))
+    })
+}
+
+test('a section that arrives on change is not called stale between two deliveries', async ({ page }) => {
+    await openHost(page, 'debian')
+    await openOverview(page)
+    const frame = panelFrame(page, 'VPN and mesh')
+    await expect(frame).toBeVisible({ timeout: SECTION_TIMEOUT_MS })
+    await expect(frame).not.toContainText('Stale', { timeout: 3000 })
+})
 
 async function failureTotal(frame) {
     let total = 0

@@ -18,10 +18,6 @@ const SHARED_PANELS = [
 ]
 const ABSENT_ON_EVERY_HOST = ['Workload deep detail']
 const SLOW_CADENCE_SECTIONS = [
-    'meshVpn',
-    'authEvents',
-    'uptimeChecks',
-    'listeners',
     'inventory',
     'workloadInventory',
     'workloadDeep',
@@ -99,15 +95,8 @@ for (const [member, expectation] of Object.entries(HOSTS)) {
     })
 }
 
-test('a section that arrives on change is not called stale between two deliveries', async ({ page }) => {
-    await openHost(page, 'debian')
-    const frame = panelFrame(page, 'VPN and mesh')
-    await expect(frame).toBeVisible({ timeout: PANEL_TIMEOUT_MS })
-    await expect(frame).not.toContainText('Stale', { timeout: 3000 })
-})
-
 for (const member of Object.keys(HOSTS)) {
-    test(`no section of the ${member} agent that is delivered slowly is called stale while the agent is online`, async ({
+    test(`no host or workload section of the ${member} agent that is delivered slowly is called stale while it is online`, async ({
         page,
     }) => {
         await signIn(page, ORIGINS.local)
