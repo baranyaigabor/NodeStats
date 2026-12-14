@@ -120,7 +120,6 @@ export function backendEnvironment() {
         RATE_LIMIT_MAX_REQUESTS: '100000',
         NODESTATS_ANOMALY_SAMPLE_SECONDS: '30',
         NODESTATS_ANOMALY_RETENTION_HOURS: '6',
-        NODESTATS_ANOMALY_SUBJECTS_PER_NODE: '256',
         MAIL_PROVIDER: 'smtp',
         MAIL_FROM: 'NodeStats E2E <noreply@example.test>',
         SMTP_HOST: '127.0.0.1',

@@ -14,7 +14,7 @@ import { openNode, showFleet } from './support/workspace.mjs'
 const OPERATIONS_CONFIG = 'allow_benchmark = true\nallow_cleanup = true'
 const BENCHMARK_MEMBERS = ['mac', 'ubuntu']
 const INVENTORY_TIMEOUT_MS = 480_000
-const BENCHMARK_TIMEOUT_MS = 480_000
+const BENCHMARK_TIMEOUT_MS = 90_000
 const POLICY_TIMEOUT_MS = 90_000
 const DENIED_NOTICE = 'This host does not allow this action.'
 
@@ -71,6 +71,25 @@ for (const member of BENCHMARK_MEMBERS) {
         await shootPanel(frame, info, `operations-benchmark-result-${member}`)
     })
 }
+
+test('a benchmark that was just started is cancelled from the dashboard and the agent confirms it', async ({ page }, info) => {
+    test.setTimeout(BENCHMARK_TIMEOUT_MS + 120_000)
+    await openHost(page, 'ubuntu')
+    const frame = panelFrame(page, 'Benchmark')
+    await expect(frame).toBeVisible({ timeout: POLICY_TIMEOUT_MS })
+    await expect(frame.getByRole('button', { name: /Run benchmark/ })).toBeEnabled({ timeout: POLICY_TIMEOUT_MS })
+    await frame.getByRole('button', { name: /Run benchmark/ }).click()
+    await page.getByRole('alertdialog').getByRole('button', { name: /Start for up to/ }).click()
+    const cancel = frame.getByRole('button', { name: 'Cancel run' })
+    await expect(cancel).toBeVisible({ timeout: POLICY_TIMEOUT_MS })
+    await shootPanel(frame, info, 'operations-benchmark-running')
+    await cancel.click()
+    await expect(cancel).toBeHidden({ timeout: BENCHMARK_TIMEOUT_MS })
+    const newest = frame.getByRole('row').nth(1)
+    await expect(newest).toContainText('Cancelled')
+    await expect(newest).toContainText('the agent confirmed that the run stopped')
+    await shootPanel(frame, info, 'operations-benchmark-cancelled')
+})
 
 test('two benchmark results of different hosts can be compared', async ({ page }, info) => {
     await openHost(page, 'mac')
