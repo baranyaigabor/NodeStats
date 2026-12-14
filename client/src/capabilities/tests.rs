@@ -75,7 +75,10 @@ fn report_has_exactly_the_shape_of_the_contract() {
                 "benchmark": false,
                 "updater": false,
                 "cleanup": false,
-                "remoteExec": false
+                "remoteExec": false,
+                "networkInventory": false,
+                "vpnInventory": false,
+                "auditEvents": false
             },
             "engines": {
                 "docker": "available",

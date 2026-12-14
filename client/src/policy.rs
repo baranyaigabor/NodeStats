@@ -8,6 +8,7 @@
 use crate::{
     config::{self, ConfigState, FileConfig, Sampling},
     engines::{EngineKind, EngineState, Reachability, SystemReachability},
+    network_config::NetworkSettings,
 };
 use ring::digest;
 use serde::Serialize;
@@ -34,6 +35,9 @@ pub(crate) enum Capability {
     Updater,
     Cleanup,
     RemoteExec,
+    NetworkInventory,
+    VpnInventory,
+    AuditEvents,
 }
 
 impl Capability {
@@ -47,7 +51,12 @@ impl Capability {
             | Self::Updater
             | Self::Cleanup
             | Self::RemoteExec => true,
-            Self::TaskManagement | Self::WorkloadManagement | Self::LogRead => false,
+            Self::TaskManagement
+            | Self::WorkloadManagement
+            | Self::LogRead
+            | Self::NetworkInventory
+            | Self::VpnInventory
+            | Self::AuditEvents => false,
         }
     }
 
@@ -66,7 +75,10 @@ impl Capability {
             | Self::Benchmark
             | Self::Updater
             | Self::Cleanup
-            | Self::RemoteExec => None,
+            | Self::RemoteExec
+            | Self::NetworkInventory
+            | Self::VpnInventory
+            | Self::AuditEvents => None,
         }
     }
 
@@ -83,6 +95,9 @@ impl Capability {
             Self::Updater => "updater",
             Self::Cleanup => "cleanup",
             Self::RemoteExec => "remoteExec",
+            Self::NetworkInventory => "networkInventory",
+            Self::VpnInventory => "vpnInventory",
+            Self::AuditEvents => "auditEvents",
         }
     }
 }
@@ -130,6 +145,9 @@ pub(crate) struct Grants {
     pub updater: bool,
     pub cleanup: bool,
     pub remote_exec: bool,
+    pub network_inventory: bool,
+    pub vpn_inventory: bool,
+    pub audit_events: bool,
 }
 
 impl Grants {
@@ -161,6 +179,9 @@ impl Grants {
             Capability::Updater => self.updater,
             Capability::Cleanup => self.cleanup,
             Capability::RemoteExec => self.remote_exec,
+            Capability::NetworkInventory => self.network_inventory,
+            Capability::VpnInventory => self.vpn_inventory,
+            Capability::AuditEvents => self.audit_events,
         }
     }
 
@@ -176,6 +197,9 @@ impl Grants {
             Capability::Updater => self.updater = value,
             Capability::Cleanup => self.cleanup = value,
             Capability::RemoteExec => self.remote_exec = value,
+            Capability::NetworkInventory => self.network_inventory = value,
+            Capability::VpnInventory => self.vpn_inventory = value,
+            Capability::AuditEvents => self.audit_events = value,
         }
     }
 
@@ -207,6 +231,9 @@ impl Grants {
             (Capability::Benchmark, layer.allow_benchmark),
             (Capability::Updater, layer.allow_updater),
             (Capability::Cleanup, layer.allow_cleanup),
+            (Capability::NetworkInventory, layer.allow_network_inventory),
+            (Capability::VpnInventory, layer.allow_vpn_inventory),
+            (Capability::AuditEvents, layer.allow_audit_events),
         ] {
             if let Some(value) = value {
                 self.set(capability, value);
@@ -365,6 +392,7 @@ impl fmt::Display for Denial {
 struct Cached {
     policy: Arc<Policy>,
     sampling: Sampling,
+    network: Arc<NetworkSettings>,
     loaded_at: Instant,
     logged: Option<String>,
 }
@@ -391,6 +419,7 @@ impl PolicyHandle {
         let env = FileConfig::from_env(lookup);
         let file = read_config(state_dir.as_deref());
         let sampling = Sampling::resolve(&file, &env);
+        let network = Arc::new(NetworkSettings::resolve(&file));
         let policy = Arc::new(Policy::resolve(entry, &file, &env, flags));
         let mut logged = None;
         log_invalid(&policy, &mut logged);
@@ -402,6 +431,7 @@ impl PolicyHandle {
             cached: Mutex::new(Cached {
                 policy,
                 sampling,
+                network,
                 loaded_at: Instant::now(),
                 logged,
             }),
@@ -426,6 +456,21 @@ impl PolicyHandle {
         cached.sampling
     }
 
+    /// The validated settings of the network sections, re-read together with the policy.
+    pub(crate) fn network(&self) -> Arc<NetworkSettings> {
+        let mut cached = self.cached.lock().unwrap();
+        if cached.loaded_at.elapsed() >= RELOAD_INTERVAL {
+            self.reload(&mut cached);
+        }
+        Arc::clone(&cached.network)
+    }
+
+    /// The agent state directory, when the entry point has one.
+    #[cfg(any(target_os = "linux", test))]
+    pub(crate) fn state_dir(&self) -> Option<&Path> {
+        self.state_dir.as_deref()
+    }
+
     /// The policy, re-read from disk right now. Execution paths use this one.
     pub(crate) fn fresh(&self) -> Arc<Policy> {
         let mut cached = self.cached.lock().unwrap();
@@ -443,6 +488,7 @@ impl PolicyHandle {
         let policy = Policy::resolve(self.entry, &file, &self.env, self.flags);
         log_invalid(&policy, &mut cached.logged);
         cached.sampling = Sampling::resolve(&file, &self.env);
+        cached.network = Arc::new(NetworkSettings::resolve(&file));
         cached.policy = Arc::new(policy);
         cached.loaded_at = Instant::now();
     }
