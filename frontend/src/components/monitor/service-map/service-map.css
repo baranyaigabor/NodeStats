@@ -1,0 +1,217 @@
+.map-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    align-items: start;
+}
+.map-layout:has(.map-drawer) {
+    grid-template-columns: minmax(0, 1fr) minmax(260px, 340px);
+}
+.map-canvas {
+    position: relative;
+    border: 1px solid #353639;
+    border-radius: 8px;
+    background: #1b1c1f;
+    overflow: hidden;
+}
+.map-canvas:focus-within {
+    border-color: #6e7075;
+}
+.map-canvas svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 960 / 520;
+    min-height: 300px;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+}
+.map-canvas svg:active {
+    cursor: grabbing;
+}
+.map-canvas[data-last-known] svg {
+    opacity: 0.78;
+}
+.map-background {
+    fill: transparent;
+}
+.map-controls {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    display: flex;
+    gap: 4px;
+}
+.map-controls button {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border: 1px solid #404144;
+    border-radius: 6px;
+    background: #26272a;
+    color: #d4d5d8;
+}
+.map-controls button:hover {
+    background: #313236;
+}
+.map-controls button:focus-visible {
+    border-color: #8b8d92;
+    box-shadow: 0 0 0 2px rgba(255, 130, 72, 0.35);
+}
+.map-controls svg {
+    width: 14px;
+    height: 14px;
+    min-height: 0;
+    aspect-ratio: auto;
+    cursor: inherit;
+}
+.map-node {
+    cursor: pointer;
+    outline: none;
+}
+.map-node rect {
+    fill: #2a2b2f;
+    stroke: #4a4b4f;
+    stroke-width: 1;
+}
+.map-node[data-kind='service'] rect {
+    stroke: #8ab4f8;
+}
+.map-node[data-kind='deployment'] rect,
+.map-node[data-kind='pod'] rect {
+    stroke: #6fcf97;
+}
+.map-node[data-kind='network'] rect {
+    stroke: #9c9da0;
+    stroke-dasharray: 4 3;
+}
+.map-node[data-selected] rect {
+    fill: #35363b;
+    stroke: #ff8248;
+    stroke-width: 2;
+}
+.map-node:focus-visible rect {
+    stroke: #ff8248;
+    stroke-width: 2.5;
+}
+.map-node[data-added] rect {
+    stroke: #6fcf97;
+    stroke-width: 2.5;
+}
+.map-node[data-changed] rect {
+    stroke: #e8c36a;
+    stroke-width: 2.5;
+}
+.map-node[data-dim],
+.map-edge[data-dim] {
+    opacity: 0.28;
+}
+.map-node-title {
+    fill: #f1f1f2;
+    font: 550 12px var(--font-ui);
+}
+.map-node-subtitle {
+    fill: #9c9da0;
+    font: 10.5px var(--font-ui);
+}
+.map-edge path {
+    fill: none;
+    stroke: #6e7075;
+    stroke-width: 1.4;
+    vector-effect: non-scaling-stroke;
+}
+.map-edge[data-type='observed'] path {
+    stroke: #8ab4f8;
+    stroke-width: 2;
+    stroke-dasharray: 6 4;
+}
+.map-edge[data-errors] path {
+    stroke: #ff8f80;
+}
+.map-edge path[data-added] {
+    stroke: #6fcf97;
+}
+.map-edge text {
+    fill: #c4c5c8;
+    font: 10px var(--mono);
+    paint-order: stroke;
+    stroke: #1b1c1f;
+    stroke-width: 3px;
+}
+#map-arrow path {
+    fill: #8b8d92;
+}
+.map-drawer {
+    display: grid;
+    gap: 12px;
+    padding: 12px;
+    border: 1px solid #353639;
+    border-radius: 8px;
+    background: #202124;
+    max-height: 640px;
+    overflow: auto;
+}
+.map-drawer header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+}
+.map-drawer h3 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+.map-node-id {
+    overflow-wrap: anywhere;
+    font-size: 11px;
+}
+.map-connections {
+    display: grid;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: 12px;
+}
+.map-connections li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    overflow-wrap: anywhere;
+}
+.map-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 18px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    color: var(--soft);
+    font-size: 12px;
+}
+.map-legend li {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+.map-swatch {
+    width: 26px;
+    height: 0;
+    border-top: 2px solid #6e7075;
+}
+.map-swatch[data-type='observed'] {
+    border-top: 2px dashed #8ab4f8;
+}
+.map-swatch[data-type='errors'] {
+    border-top-color: #ff8f80;
+}
+@media (max-width: 900px) {
+    .map-layout:has(.map-drawer) {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
