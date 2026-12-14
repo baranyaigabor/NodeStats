@@ -16,6 +16,7 @@ import {
     MAP_STATE_VIEWS,
     buildOverlay,
     countGraph,
+    describeEmptyMap,
     engineViews,
     isCurrentMap,
     unreadableEngines,
@@ -142,11 +143,10 @@ function MapBody({ map, nodeId, active }: { map: NodeServiceMap; nodeId: string;
     )
     if (graph === null) return null
     if (graph.nodes.length === 0) {
+        const note = describeEmptyMap(map)
         return (
-            <InsightNotice tone='info' title={map.state === 'ok' ? 'The map is empty' : 'The last known map is empty'}>
-                {map.state === 'ok'
-                    ? 'Every engine was readable and nothing runs that the map covers. This is a real empty map.'
-                    : 'Nothing was known the last time the map was delivered.'}
+            <InsightNotice tone='info' title={note.title}>
+                {note.detail}
             </InsightNotice>
         )
     }

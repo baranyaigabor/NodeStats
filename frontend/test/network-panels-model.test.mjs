@@ -13,7 +13,13 @@ const listeners = load('listeners-model.ts')
 const mesh = load('mesh-model.ts')
 const audit = load('audit-model.ts')
 
-const section = (name, payload, overrides = {}) => ({ name, freshness: 'current', partial: false, payload, ...overrides })
+const section = (name, payload, overrides = {}) => ({
+    name,
+    freshness: 'current',
+    partial: false,
+    payload,
+    ...overrides,
+})
 const NOW = Date.parse('2026-12-14T12:00:00.000Z')
 
 test('the listeners example reads as a partial report with its reason and every entry', () => {
@@ -34,7 +40,10 @@ test('a section without data reads as undefined and not as an empty list', () =>
 })
 
 test('a malformed listener is counted and the others stay', () => {
-    const payload = { availability: 'ok', listeners: [{ port: 22, protocol: 'tcp', family: 'ipv4', address: '0.0.0.0' }, { port: 'x' }] }
+    const payload = {
+        availability: 'ok',
+        listeners: [{ port: 22, protocol: 'tcp', family: 'ipv4', address: '0.0.0.0' }, { port: 'x' }],
+    }
     const reading = sections.readListeners(section('listeners', payload))
     assert.equal(reading.listeners.length, 1)
     assert.equal(reading.skipped, 1)
@@ -62,15 +71,24 @@ test('exposure follows the bind address and keeps IPv4 and IPv6 apart', () => {
 
 test('a reused pid with another start identity is another process', () => {
     assert.notEqual(listeners.ownerKey({ pid: 10, started: 'a' }), listeners.ownerKey({ pid: 10, started: 'b' }))
-    assert.equal(listeners.ownerKey({ pid: 10, started: 'a' }), listeners.ownerKey({ pid: 10, started: 'a', name: 'x' }))
+    assert.equal(
+        listeners.ownerKey({ pid: 10, started: 'a' }),
+        listeners.ownerKey({ pid: 10, started: 'a', name: 'x' }),
+    )
     assert.equal(listeners.ownerKey({ name: 'sshd' }), 'name:sshd')
 })
 
 test('sorting is stable and reversible and never reshuffles equal values', () => {
     const asc = listeners.sortListeners(rows, { key: 'port', direction: 'asc' })
     const desc = listeners.sortListeners(rows, { key: 'port', direction: 'desc' })
-    assert.deepEqual(asc.map(({ port }) => port), [...asc.map(({ port }) => port)].sort((a, b) => a - b))
-    assert.deepEqual(desc.map(({ port }) => port), [...asc.map(({ port }) => port)].reverse())
+    assert.deepEqual(
+        asc.map(({ port }) => port),
+        [...asc.map(({ port }) => port)].sort((a, b) => a - b),
+    )
+    assert.deepEqual(
+        desc.map(({ port }) => port),
+        [...asc.map(({ port }) => port)].reverse(),
+    )
     const shuffled = [...rows].reverse()
     assert.deepEqual(
         listeners.sortListeners(shuffled, { key: 'exposure', direction: 'asc' }).map(({ key }) => key),
@@ -86,7 +104,10 @@ test('filters combine and the query matches port, address, protocol and owner', 
     assert.ok(wildcard.length > 0 && wildcard.every(({ exposure }) => exposure === 'all-interfaces'))
     const sshV6 = listeners.filterListeners(rows, { ...base, query: 'sshd', family: 'ipv6' })
     assert.ok(sshV6.length > 0 && sshV6.every(({ family }) => family === 'ipv6'))
-    assert.equal(listeners.filterListeners(rows, { ...base, query: '22' }).every(({ port }) => String(port).startsWith('22')), true)
+    assert.equal(
+        listeners.filterListeners(rows, { ...base, query: '22' }).every(({ port }) => String(port).startsWith('22')),
+        true,
+    )
     assert.equal(listeners.filterListeners(rows, { ...base, query: 'no-such-process' }).length, 0)
 })
 
@@ -110,7 +131,10 @@ test('a socket shared by two processes appears in both groups', () => {
         ],
     }
     const groups = listeners.groupByProcess([shared])
-    assert.deepEqual(groups.map(({ label }) => label), ['alpha (1)', 'beta (2)'])
+    assert.deepEqual(
+        groups.map(({ label }) => label),
+        ['alpha (1)', 'beta (2)'],
+    )
 })
 
 test('the summary counts each dimension and the unowned sockets', () => {
@@ -128,7 +152,9 @@ test('coverage explains every reason and the list that is shorter than the total
     assert.match(sentences[0], /another network namespace/)
     assert.equal(listeners.unlistedCount(reading), 10 - reading.listeners.length)
     assert.deepEqual(listeners.describeCoverage({ ...reading, partial: false }), [])
-    assert.deepEqual(listeners.describeCoverage({ ...reading, partialReasons: [] }), ['The agent marked the list as partial.'])
+    assert.deepEqual(listeners.describeCoverage({ ...reading, partialReasons: [] }), [
+        'The agent marked the list as partial.',
+    ])
     assert.match(listeners.describeCoverage({ ...reading, partialReasons: ['newReason'] })[0], /newReason/)
 })
 
@@ -136,10 +162,13 @@ const meshReading = () => sections.readMeshVpn(section('meshVpn', example('meshV
 
 test('the mesh example keeps an unsupported adapter apart from a running one', () => {
     const reading = meshReading()
-    assert.deepEqual(reading.adapters.map(({ kind, status }) => [kind, status]), [
-        ['wireguard', 'unsupported'],
-        ['tailscale', 'ok'],
-    ])
+    assert.deepEqual(
+        reading.adapters.map(({ kind, status }) => [kind, status]),
+        [
+            ['wireguard', 'unsupported'],
+            ['tailscale', 'ok'],
+        ],
+    )
     const tailscale = reading.adapters[1]
     assert.equal(tailscale.total, 53)
     assert.equal(mesh.unlistedPeers(tailscale), 53 - tailscale.peers.length)
@@ -170,9 +199,16 @@ test('peers sort online first, then unknown, then offline, by name', () => {
         { peerId: 'dddddddddddd', name: 'beta', online: true },
         { peerId: 'cccccccccccc', name: 'alpha', online: true },
     ]
-    assert.deepEqual(mesh.sortPeers(peers).map((peer) => mesh.peerDisplayName(peer)), ['alpha', 'beta', 'eeeeeeee', 'zeta'])
+    assert.deepEqual(
+        mesh.sortPeers(peers).map((peer) => mesh.peerDisplayName(peer)),
+        ['alpha', 'beta', 'eeeeeeee', 'zeta'],
+    )
     assert.equal(mesh.shortPeerId('abcdef0123456789'), 'abcdef01')
-    const summary = mesh.summarizePeers([...peers, { peerId: 'g', online: true, path: 'direct' }, { peerId: 'h', path: 'relay' }])
+    const summary = mesh.summarizePeers([
+        ...peers,
+        { peerId: 'g', online: true, path: 'direct' },
+        { peerId: 'h', path: 'relay' },
+    ])
     assert.deepEqual(
         [summary.total, summary.online, summary.offline, summary.unknown, summary.direct, summary.relayed],
         [6, 3, 1, 2, 1, 1],
@@ -181,10 +217,7 @@ test('peers sort online first, then unknown, then offline, by name', () => {
 
 test('a malformed adapter or peer is counted and the others stay', () => {
     const payload = {
-        adapters: [
-            { kind: 'tailscale', status: 'ok', peers: [{ peerId: 'a' }, { name: 'no id' }] },
-            { status: 'ok' },
-        ],
+        adapters: [{ kind: 'tailscale', status: 'ok', peers: [{ peerId: 'a' }, { name: 'no id' }] }, { status: 'ok' }],
     }
     const reading = sections.readMeshVpn(section('meshVpn', payload))
     assert.equal(reading.adapters.length, 1)
@@ -273,7 +306,13 @@ test('totals per kind sum the services and sort the busiest service first', () =
         { bucketStart: 'y', kind: 'loginFailure', service: null, count: 1 },
         { bucketStart: 'y', kind: 'loginSuccess', service: 'sshd', count: 9 },
     ])
-    assert.deepEqual(totals.map(({ kind, total }) => [kind, total]), [['loginSuccess', 9], ['loginFailure', 13]])
+    assert.deepEqual(
+        totals.map(({ kind, total }) => [kind, total]),
+        [
+            ['loginSuccess', 9],
+            ['loginFailure', 13],
+        ],
+    )
     assert.deepEqual(totals[1].services, [
         { service: 'sudo', count: 7 },
         { service: 'sshd', count: 5 },
@@ -285,12 +324,26 @@ test('top sources stay empty unless the agent shared users and addresses', () =>
     assert.deepEqual(audit.topSources(authReading()), { users: [], addresses: [] })
     const reading = {
         events: [
-            { kind: 'loginFailure', users: [{ name: 'root', count: 4 }], addresses: [{ name: '203.0.113.5', count: 4 }] },
-            { kind: 'invalidUser', users: [{ name: 'admin', count: 2 }, { name: 'root', count: 1 }], addresses: [] },
+            {
+                kind: 'loginFailure',
+                users: [{ name: 'root', count: 4 }],
+                addresses: [{ name: '203.0.113.5', count: 4 }],
+            },
+            {
+                kind: 'invalidUser',
+                users: [
+                    { name: 'admin', count: 2 },
+                    { name: 'root', count: 1 },
+                ],
+                addresses: [],
+            },
             { kind: 'loginSuccess', users: [{ name: 'alice', count: 9 }], addresses: [] },
         ],
     }
     const top = audit.topSources(reading)
-    assert.deepEqual(top.users, [{ name: 'root', count: 5 }, { name: 'admin', count: 2 }])
+    assert.deepEqual(top.users, [
+        { name: 'root', count: 5 },
+        { name: 'admin', count: 2 },
+    ])
     assert.deepEqual(top.addresses, [{ name: '203.0.113.5', count: 4 }])
 })

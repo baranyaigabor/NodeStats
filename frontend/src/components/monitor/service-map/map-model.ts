@@ -99,6 +99,36 @@ export function unreadableEngines(engines: readonly ServiceMapEngine[]): EngineV
     return engineViews(engines).filter((engine) => engine.status !== 'ok')
 }
 
+/** What a graph without nodes means. */
+export interface EmptyMapNote {
+    readonly title: string
+    readonly detail: string
+}
+
+/**
+ * Words a graph that has no nodes. It is a real empty map only when the delivery is current and every engine was
+ * readable. A map that is current but missed an engine proves nothing, and any other map is the last known one.
+ * @param map The map.
+ */
+export function describeEmptyMap(map: NodeServiceMap): EmptyMapNote {
+    if (!isCurrentMap(map)) {
+        return {
+            title: 'The last known map is empty',
+            detail: 'Nothing was known the last time the map was delivered.',
+        }
+    }
+    if (map.partial || unreadableEngines(map.engines).length > 0) {
+        return {
+            title: 'No nodes from the sources that could be read',
+            detail: 'An engine or an entry could not be read, so this does not prove that nothing runs.',
+        }
+    }
+    return {
+        title: 'The map is empty',
+        detail: 'Every engine was readable and nothing runs that the map covers. This is a real empty map.',
+    }
+}
+
 /**
  * Display name of a node: the name when the agent gave one, otherwise the last segment of the stable id.
  * @param node The node.

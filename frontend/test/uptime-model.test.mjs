@@ -39,7 +39,13 @@ const model = load('uptime-model.ts')
 const geometry = load('sparkline-geometry.ts')
 const client = load('uptime-client.ts')
 
-const section = (payload, overrides = {}) => ({ name: 'uptimeChecks', freshness: 'current', partial: false, payload, ...overrides })
+const section = (payload, overrides = {}) => ({
+    name: 'uptimeChecks',
+    freshness: 'current',
+    partial: false,
+    payload,
+    ...overrides,
+})
 const check = (overrides = {}) => ({
     name: 'site',
     kind: 'http',
@@ -77,7 +83,9 @@ test('the docs example reads every check, including the expired and the self-sig
 test('a section without data is undefined and a malformed check is counted instead of hiding the others', () => {
     assert.equal(sectionModule.readUptimeChecks(section(undefined, { freshness: 'denied' })), undefined)
     assert.equal(sectionModule.readUptimeChecks(undefined), undefined)
-    const reading = sectionModule.readUptimeChecks(section({ checks: [check(), { name: 3 }], rejected: [{ name: 'bad', reason: 'unsafe' }, 5] }))
+    const reading = sectionModule.readUptimeChecks(
+        section({ checks: [check(), { name: 3 }], rejected: [{ name: 'bad', reason: 'unsafe' }, 5] }),
+    )
     assert.equal(reading.checks.length, 1)
     assert.equal(reading.rejected.length, 1)
     assert.equal(reading.skipped, 2)
@@ -121,7 +129,10 @@ test('rows order down first, then stale, unknown and up, and merge the server re
         stored,
         NOW,
     )
-    assert.deepEqual(rows.map(({ name }) => name), ['b-down', 'd-stale', 'c-unknown', 'a-site', 'z-up'])
+    assert.deepEqual(
+        rows.map(({ name }) => name),
+        ['b-down', 'd-stale', 'c-unknown', 'a-site', 'z-up'],
+    )
     const merged = rows.find(({ name }) => name === 'a-site')
     assert.equal(merged.serverId, RULE_ID)
     assert.equal(merged.since, '2026-12-10T00:00:00.000Z')
@@ -140,7 +151,10 @@ test('a real zero latency stays zero and a missing one stays missing', () => {
 })
 
 test('certificate days count from the expiry and the current time, not from the stored number', () => {
-    const view = model.judgeCertificate({ notAfter: new Date(NOW + 10 * DAY + 1000).toISOString(), daysRemaining: 99 }, NOW)
+    const view = model.judgeCertificate(
+        { notAfter: new Date(NOW + 10 * DAY + 1000).toISOString(), daysRemaining: 99 },
+        NOW,
+    )
     assert.equal(view.daysLeft, 10)
     assert.equal(view.tone, 'warn')
     assert.equal(view.label, '10 d left')
@@ -213,7 +227,13 @@ test('history points are oldest first and a failed probe keeps no latency', () =
         { at: '2026-12-14T01:00:00.000Z', state: 'up', latencyMs: 0 },
         { at: 'garbage', state: 'up', latencyMs: 5 },
     ])
-    assert.deepEqual(points.map(({ state, latencyMs }) => [state, latencyMs]), [['up', 0], ['down', undefined]])
+    assert.deepEqual(
+        points.map(({ state, latencyMs }) => [state, latencyMs]),
+        [
+            ['up', 0],
+            ['down', undefined],
+        ],
+    )
     assert.ok(points[0].atMs < points[1].atMs)
 })
 
@@ -277,5 +297,11 @@ test('creating the rule posts the template once and returns the stored rule', as
 })
 
 test('every event kind has wording', () => {
-    assert.deepEqual(Object.keys(model.EVENT_VIEWS).sort(), ['certificate_renewed', 'down', 'recovered', 'tls_error', 'tls_ok'])
+    assert.deepEqual(Object.keys(model.EVENT_VIEWS).sort(), [
+        'certificate_renewed',
+        'down',
+        'recovered',
+        'tls_error',
+        'tls_ok',
+    ])
 })

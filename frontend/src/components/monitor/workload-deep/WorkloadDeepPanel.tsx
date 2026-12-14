@@ -8,7 +8,7 @@ import type { NodeSection } from '@/lib/monitor/sections/section-model'
 import DeepClaims from './DeepClaims'
 import DeepContainers from './DeepContainers'
 import DeepImages from './DeepImages'
-import { claimsOf, containersOf, generationsOf, imagesOf } from './deep-model'
+import { claimsOf, containersOf, freshnessOf, generationsOf, imageRefsOf } from './deep-model'
 import { readImageFreshness, readWorkloadDeep, readWorkloadImages, type WorkloadDeepReading } from './deep-sections'
 import { summarizeDeep } from './deep-summary'
 import { engineNotes } from './engine-notes'
@@ -71,9 +71,13 @@ export default function WorkloadDeepPanel({ sections, nowMs, workload }: Section
     )
     const generations = useMemo(() => generationsOf(containers), [containers])
     const recreated = useRecreatedContainers(reading?.containers ?? [])
+    const mappedImages = useMemo(
+        () => (workload && imageRefs ? imageRefsOf(workload, containers, imageRefs) : undefined),
+        [workload, containers, imageRefs],
+    )
     const images = useMemo(
-        () => (workload && freshness && imageRefs ? imagesOf(workload, imageRefs, freshness) : []),
-        [workload, freshness, imageRefs],
+        () => (freshness && mappedImages ? freshnessOf(mappedImages, freshness) : []),
+        [freshness, mappedImages],
     )
     if (workload === undefined) {
         return <InsightNotice tone='info' title='Select a workload to see its deep detail' />
@@ -121,7 +125,7 @@ export default function WorkloadDeepPanel({ sections, nowMs, workload }: Section
                 </Block>
             )}
             <Block title='Image freshness'>
-                <DeepImages reading={freshness} images={images} mapped={imageRefs !== undefined} nowMs={nowMs} />
+                <DeepImages reading={freshness} images={images} mapped={mappedImages} nowMs={nowMs} />
             </Block>
         </div>
     )

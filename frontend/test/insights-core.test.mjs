@@ -14,7 +14,13 @@ const optIn = load('opt-in.ts')
 const sourceStatus = load('source-status.ts')
 
 const NOW = Date.parse('2026-12-14T12:00:00.000Z')
-const section = (overrides = {}) => ({ name: 'listeners', freshness: 'current', partial: false, payload: {}, ...overrides })
+const section = (overrides = {}) => ({
+    name: 'listeners',
+    freshness: 'current',
+    partial: false,
+    payload: {},
+    ...overrides,
+})
 const capabilities = (policy) => section({ name: 'capabilities', payload: { policy } })
 
 test('lenient drops a field that does not parse instead of failing the object', () => {
@@ -84,7 +90,13 @@ test('a policy flag is on, off or unreported, and a missing flag is never read a
     assert.equal(optIn.readPolicyFlag(capabilities({ networkInventory: false }), 'networkInventory'), 'off')
     assert.equal(optIn.readPolicyFlag(capabilities({}), 'vpnInventory'), 'unreported')
     assert.equal(optIn.readPolicyFlag(undefined, 'auditEvents'), 'unreported')
-    assert.equal(optIn.readPolicyFlag(section({ name: 'capabilities', freshness: 'unknown', payload: undefined }), 'auditEvents'), 'unreported')
+    assert.equal(
+        optIn.readPolicyFlag(
+            section({ name: 'capabilities', freshness: 'unknown', payload: undefined }),
+            'auditEvents',
+        ),
+        'unreported',
+    )
 })
 
 const gap = (overrides = {}) => ({
@@ -103,7 +115,9 @@ test('a section with data needs no explanation', () => {
 })
 
 test('a missing opt-in section names the config key when the policy is off or unreported', () => {
-    const off = optIn.explainMissingSection(gap({ flag: 'off', section: section({ freshness: 'unknown', payload: undefined }) }))
+    const off = optIn.explainMissingSection(
+        gap({ flag: 'off', section: section({ freshness: 'unknown', payload: undefined }) }),
+    )
     assert.equal(off.state, 'off')
     assert.match(off.detail, /allow_network_inventory = true/)
     const unreported = optIn.explainMissingSection(gap({ flag: 'unreported' }))
@@ -115,7 +129,9 @@ test('a missing opt-in section names the config key when the policy is off or un
 })
 
 test('denied and unsupported sections keep their own explanation whatever the policy says', () => {
-    const denied = optIn.explainMissingSection(gap({ flag: 'on', section: section({ freshness: 'denied', payload: undefined }) }))
+    const denied = optIn.explainMissingSection(
+        gap({ flag: 'on', section: section({ freshness: 'denied', payload: undefined }) }),
+    )
     assert.deepEqual([denied.state, denied.detail], ['denied', 'Denied hint.'])
     const unsupported = optIn.explainMissingSection(
         gap({ flag: 'off', section: section({ freshness: 'unsupported', payload: undefined }) }),

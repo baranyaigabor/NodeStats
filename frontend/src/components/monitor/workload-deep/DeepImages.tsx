@@ -1,7 +1,7 @@
 import { InsightNotice, InsightPill } from '../insights/InsightParts'
 import { formatDateTime, formatSeconds, formatSince } from '../insights/insight-format'
 import { judgeFreshness } from './deep-model'
-import type { FreshnessImage, ImageFreshnessReading } from './deep-sections'
+import type { FreshnessImage, ImageFreshnessReading, WorkloadImageRef } from './deep-sections'
 
 function ImageRow({ image, nowMs }: { image: FreshnessImage; nowMs: number }) {
     const view = judgeFreshness(image)
@@ -24,7 +24,8 @@ function ImageRow({ image, nowMs }: { image: FreshnessImage; nowMs: number }) {
  * image whose registry digest is not known is unknown, never up to date.
  * @param props.reading The `imageFreshness` reading, `undefined` when the agent does not report the section.
  * @param props.images Results of the images this workload runs.
- * @param props.mapped Whether the workload inventory names the images of this workload.
+ * @param props.mapped What the workload inventory names for this workload: `undefined` when it is not reported, an empty
+ * list when it names no image for the workload.
  * @param props.nowMs Time of this render.
  */
 export default function DeepImages({
@@ -35,7 +36,7 @@ export default function DeepImages({
 }: {
     reading: ImageFreshnessReading | undefined
     images: readonly FreshnessImage[]
-    mapped: boolean
+    mapped: readonly WorkloadImageRef[] | undefined
     nowMs: number
 }) {
     if (reading === undefined) {
@@ -53,17 +54,18 @@ export default function DeepImages({
             </InsightNotice>
         )
     }
-    if (!mapped) {
+    if (mapped === undefined || mapped.length === 0) {
         return (
             <InsightNotice tone='info' title='Images of this workload are not known'>
-                The workload inventory does not name the image of this workload, so no registry result can be tied to
-                it.
+                {mapped === undefined
+                    ? 'The workload inventory is not reported, so no registry result can be tied to this workload.'
+                    : 'The workload inventory does not name an image for this workload, so no registry result can be tied to it.'}
             </InsightNotice>
         )
     }
     if (images.length === 0) {
         return (
-            <InsightNotice tone='info' title='No registry result for this workload yet'>
+            <InsightNotice tone='info' title='No registry result for its images yet'>
                 The registry check covers a limited number of images per round
                 {reading.intervalSeconds ? ` and runs every ${formatSeconds(reading.intervalSeconds)}` : ''}.
             </InsightNotice>

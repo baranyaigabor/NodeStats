@@ -376,19 +376,43 @@ export function canonicalReference(image: string, tag: string | undefined): stri
 }
 
 /**
- * Picks the freshness results of the images the workload runs, matched through the workload inventory.
+ * Whether a deployment of the workload inventory runs in the workload: by the name of the workload or of one of its
+ * members, or, for a pod, because Kubernetes names the pods of a deployment after it with a generated suffix.
+ */
+function runsInWorkload(
+    ref: WorkloadImageRef,
+    names: ReadonlySet<string>,
+    containers: readonly DeepContainer[],
+): boolean {
+    if (names.has(ref.workload)) return true
+    if (ref.namespace === undefined) return false
+    return containers.some(
+        (container) =>
+            container.namespace === ref.namespace && podOf(container)?.startsWith(`${ref.workload}-`) === true,
+    )
+}
+
+/**
+ * Picks the images the workload inventory names for the selected workload.
  * @param workload The selected workload.
+ * @param containers Containers of the workload.
  * @param refs Images the workload inventory names.
+ */
+export function imageRefsOf(
+    workload: WorkloadTarget,
+    containers: readonly DeepContainer[],
+    refs: readonly WorkloadImageRef[],
+): WorkloadImageRef[] {
+    const names = new Set(memberNames(workload))
+    return refs.filter((ref) => runsInWorkload(ref, names, containers))
+}
+
+/**
+ * Picks the freshness results of the given images.
+ * @param refs Images of the workload.
  * @param reading The `imageFreshness` reading.
  */
-export function imagesOf(
-    workload: WorkloadTarget,
-    refs: readonly WorkloadImageRef[],
-    reading: ImageFreshnessReading,
-): FreshnessImage[] {
-    const names = new Set(memberNames(workload))
-    const wanted = new Set(
-        refs.filter((ref) => names.has(ref.workload)).map((ref) => canonicalReference(ref.image, ref.tag)),
-    )
+export function freshnessOf(refs: readonly WorkloadImageRef[], reading: ImageFreshnessReading): FreshnessImage[] {
+    const wanted = new Set(refs.map((ref) => canonicalReference(ref.image, ref.tag)))
     return reading.images.filter((image) => wanted.has(image.reference))
 }

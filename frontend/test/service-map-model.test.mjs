@@ -13,7 +13,13 @@ const sections = load('map-sections.ts')
 
 const node = (id, overrides = {}) => ({ id, ...overrides })
 const edge = (from, to, overrides = {}) => ({ from, to, type: 'configured', ...overrides })
-const NODES = ['k8s/c/ns/service/web', 'k8s/c/ns/pod/web-1', 'k8s/c/ns/pod/web-2', 'k8s/c/ns/service/db', 'k8s/c/ns/pod/db-1'].map((id) => node(id))
+const NODES = [
+    'k8s/c/ns/service/web',
+    'k8s/c/ns/pod/web-1',
+    'k8s/c/ns/pod/web-2',
+    'k8s/c/ns/service/db',
+    'k8s/c/ns/pod/db-1',
+].map((id) => node(id))
 const EDGES = [
     edge('k8s/c/ns/service/web', 'k8s/c/ns/pod/web-1', { protocol: 'tcp', port: 80 }),
     edge('k8s/c/ns/service/web', 'k8s/c/ns/pod/web-2', { protocol: 'tcp', port: 80 }),
@@ -27,7 +33,10 @@ test('the layout is the same whatever order the nodes and edges arrive in', () =
     const baseline = layoutModule.layoutGraph(NODES, EDGES)
     const reversed = layoutModule.layoutGraph([...NODES].reverse(), [...EDGES].reverse())
     assert.deepEqual(positions(reversed), positions(baseline))
-    assert.deepEqual(reversed.edges.map(({ path }) => path), baseline.edges.map(({ path }) => path))
+    assert.deepEqual(
+        reversed.edges.map(({ path }) => path),
+        baseline.edges.map(({ path }) => path),
+    )
     assert.deepEqual([reversed.width, reversed.height], [baseline.width, baseline.height])
 })
 
@@ -53,7 +62,10 @@ test('a cycle is broken deterministically and every node is still placed', () =>
 })
 
 test('an edge to a missing node is counted and not drawn, and a duplicate id keeps the first node', () => {
-    const layout = layoutModule.layoutGraph([node('a', { name: 'first' }), node('a', { name: 'second' }), node('b')], [edge('a', 'b'), edge('a', 'ghost')])
+    const layout = layoutModule.layoutGraph(
+        [node('a', { name: 'first' }), node('a', { name: 'second' }), node('b')],
+        [edge('a', 'b'), edge('a', 'ghost')],
+    )
     assert.equal(layout.nodes.length, 2)
     assert.equal(layout.byId.get('a').node.name, 'first')
     assert.equal(layout.edges.length, 1)
@@ -61,11 +73,14 @@ test('an edge to a missing node is counted and not drawn, and a duplicate id kee
 })
 
 test('a configured and an observed edge between the same nodes are two edges, and a repeated edge is one', () => {
-    const layout = layoutModule.layoutGraph([node('a'), node('b')], [
-        edge('a', 'b', { protocol: 'tcp', port: 1 }),
-        edge('a', 'b', { type: 'observed', protocol: 'tcp', port: 1 }),
-        edge('a', 'b', { protocol: 'tcp', port: 1 }),
-    ])
+    const layout = layoutModule.layoutGraph(
+        [node('a'), node('b')],
+        [
+            edge('a', 'b', { protocol: 'tcp', port: 1 }),
+            edge('a', 'b', { type: 'observed', protocol: 'tcp', port: 1 }),
+            edge('a', 'b', { protocol: 'tcp', port: 1 }),
+        ],
+    )
     assert.equal(layout.edges.length, 2)
     assert.notEqual(layoutModule.edgeKey(edge('a', 'b')), layoutModule.edgeKey(edge('a', 'b', { type: 'observed' })))
     assert.equal(layoutModule.edgeKey(edge('a', 'b', { port: null })), layoutModule.edgeKey(edge('a', 'b')))
@@ -99,7 +114,11 @@ test('zooming keeps the point under the pointer fixed and stays within the scale
 })
 
 test('panning moves the viewport without changing the scale', () => {
-    assert.deepEqual(viewport.panBy({ x: 5, y: 5, scale: 2 }, viewport.PAN_STEP, -viewport.PAN_STEP), { x: 85, y: -75, scale: 2 })
+    assert.deepEqual(viewport.panBy({ x: 5, y: 5, scale: 2 }, viewport.PAN_STEP, -viewport.PAN_STEP), {
+        x: 85,
+        y: -75,
+        scale: 2,
+    })
 })
 
 test('centering puts a rectangle in the middle and visibility follows the viewport', () => {
@@ -129,12 +148,31 @@ test('vertical arrows move inside a column and the first node follows reading or
     assert.equal(navigation.neighborInDirection(layout, lowerColumn[lowerColumn.length - 1].node.id, 'down'), undefined)
     assert.equal(navigation.firstNodeId(layout), layout.nodes[0].node.id)
     assert.equal(navigation.firstNodeId(layoutModule.layoutGraph([], [])), undefined)
-    assert.deepEqual(navigation.ARROW_DIRECTIONS, { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' })
+    assert.deepEqual(navigation.ARROW_DIRECTIONS, {
+        ArrowLeft: 'left',
+        ArrowRight: 'right',
+        ArrowUp: 'up',
+        ArrowDown: 'down',
+    })
 })
 
 test('the state decides what is said and only an ok and fresh map is current', () => {
-    assert.deepEqual(Object.keys(model.MAP_STATE_VIEWS).sort(), ['denied', 'none', 'ok', 'stale', 'unknown', 'unsupported'])
-    const map = (state, freshness = null) => ({ state, freshness, partial: false, engines: [], graph: null, snapshotId: null })
+    assert.deepEqual(Object.keys(model.MAP_STATE_VIEWS).sort(), [
+        'denied',
+        'none',
+        'ok',
+        'stale',
+        'unknown',
+        'unsupported',
+    ])
+    const map = (state, freshness = null) => ({
+        state,
+        freshness,
+        partial: false,
+        engines: [],
+        graph: null,
+        snapshotId: null,
+    })
     assert.equal(model.isCurrentMap(map('ok')), true)
     assert.equal(model.isCurrentMap(map('ok', { stale: true })), false)
     assert.equal(model.isCurrentMap(map('stale')), false)
@@ -147,12 +185,18 @@ test('an engine that is not readable is named and never counted as an empty map'
         { engine: 'docker', status: 'denied' },
         { engine: 'podman' },
     ]
-    assert.deepEqual(model.engineViews(engines).map(({ label, tone }) => [label, tone]), [
-        ['kubernetes prod', 'ok'],
-        ['docker', 'danger'],
-        ['podman', 'muted'],
-    ])
-    assert.deepEqual(model.unreadableEngines(engines).map(({ label }) => label), ['docker', 'podman'])
+    assert.deepEqual(
+        model.engineViews(engines).map(({ label, tone }) => [label, tone]),
+        [
+            ['kubernetes prod', 'ok'],
+            ['docker', 'danger'],
+            ['podman', 'muted'],
+        ],
+    )
+    assert.deepEqual(
+        model.unreadableEngines(engines).map(({ label }) => label),
+        ['docker', 'podman'],
+    )
 })
 
 test('a node is titled by its name or the last segment of its stable id', () => {
@@ -186,8 +230,22 @@ test('the connections and the emphasis of a selected node cover its edges and ne
 })
 
 const comparison = {
-    base: { id: '1', collectedAt: null, receivedAt: '2026-12-13T00:00:00.000Z', nodeCount: 3, edgeCount: 2, partial: false },
-    current: { id: '2', collectedAt: null, receivedAt: '2026-12-14T00:00:00.000Z', nodeCount: 4, edgeCount: 3, partial: false },
+    base: {
+        id: '1',
+        collectedAt: null,
+        receivedAt: '2026-12-13T00:00:00.000Z',
+        nodeCount: 3,
+        edgeCount: 2,
+        partial: false,
+    },
+    current: {
+        id: '2',
+        collectedAt: null,
+        receivedAt: '2026-12-14T00:00:00.000Z',
+        nodeCount: 4,
+        edgeCount: 3,
+        partial: false,
+    },
     skippedEngines: ['docker'],
     nodes: {
         added: [node('k8s/c/ns/pod/web-2')],
@@ -195,8 +253,12 @@ const comparison = {
         changed: [{ id: 'k8s/c/ns/service/web', name: null, instancesChanged: true, attributesChanged: false }],
     },
     edges: {
-        added: [{ from: 'k8s/c/ns/service/web', to: 'k8s/c/ns/pod/web-2', type: 'configured', protocol: 'tcp', port: 80 }],
-        removed: [{ from: 'k8s/c/ns/service/web', to: 'k8s/c/ns/pod/old', type: 'configured', protocol: null, port: null }],
+        added: [
+            { from: 'k8s/c/ns/service/web', to: 'k8s/c/ns/pod/web-2', type: 'configured', protocol: 'tcp', port: 80 },
+        ],
+        removed: [
+            { from: 'k8s/c/ns/service/web', to: 'k8s/c/ns/pod/old', type: 'configured', protocol: null, port: null },
+        ],
     },
 }
 
@@ -224,7 +286,32 @@ test('long labels are shortened with an ellipsis and short ones stay', () => {
     assert.equal(model.truncateLabel('abcdef', 1), 'a…')
 })
 
-const live = (payload, overrides = {}) => ({ name: 'serviceMap', freshness: 'current', partial: false, payload, ...overrides })
+test('a graph without nodes is a real empty map only when the delivery is current and every engine was readable', () => {
+    const map = (overrides) => ({
+        state: 'ok',
+        freshness: null,
+        partial: false,
+        engines: [{ engine: 'docker', status: 'ok' }],
+        graph: { nodes: [], edges: [], trafficWindow: null },
+        snapshotId: null,
+        ...overrides,
+    })
+    assert.equal(model.describeEmptyMap(map({})).title, 'The map is empty')
+    const missed = model.describeEmptyMap(map({ engines: [{ engine: 'kubernetes', status: 'denied' }] }))
+    assert.equal(missed.title, 'No nodes from the sources that could be read')
+    assert.match(missed.detail, /does not prove/)
+    assert.equal(model.describeEmptyMap(map({ partial: true })).title, 'No nodes from the sources that could be read')
+    assert.equal(model.describeEmptyMap(map({ state: 'stale' })).title, 'The last known map is empty')
+    assert.equal(model.describeEmptyMap(map({ freshness: { stale: true } })).title, 'The last known map is empty')
+})
+
+const live = (payload, overrides = {}) => ({
+    name: 'serviceMap',
+    freshness: 'current',
+    partial: false,
+    payload,
+    ...overrides,
+})
 
 test('the live section converts to the server shape and the state follows its freshness', () => {
     const payload = { engines: [{ engine: 'docker', status: 'ok' }], nodes: NODES, edges: EDGES.slice(0, 3) }
@@ -242,10 +329,14 @@ test('a section without nodes, or without data, reads as no map instead of an em
 })
 
 test('an unreadable engine or a malformed entry marks the graph partial and keeps the rest', () => {
-    const denied = sections.readServiceMapSection(live({ engines: [{ engine: 'kubernetes', status: 'denied' }], nodes: [], edges: [] }))
+    const denied = sections.readServiceMapSection(
+        live({ engines: [{ engine: 'kubernetes', status: 'denied' }], nodes: [], edges: [] }),
+    )
     assert.equal(denied.partial, true)
     assert.equal(denied.graph.nodes.length, 0)
-    const malformed = sections.readServiceMapSection(live({ nodes: [node('a'), { id: 5 }], edges: [edge('a', 'a'), { from: 1 }] }))
+    const malformed = sections.readServiceMapSection(
+        live({ nodes: [node('a'), { id: 5 }], edges: [edge('a', 'a'), { from: 1 }] }),
+    )
     assert.equal(malformed.partial, true)
     assert.equal(malformed.graph.nodes.length, 1)
     assert.equal(malformed.graph.edges.length, 1)

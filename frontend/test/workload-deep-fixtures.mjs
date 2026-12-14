@@ -91,7 +91,13 @@ export const workloadDeepPayload = {
             storageClass: 'fast',
             requestedBytes: 10_737_418_240,
             provisionedBytes: 10_737_418_240,
-            usage: { state: 'measured', usedBytes: 9_663_676_416, capacityBytes: 10_737_418_240, availableBytes: 1_073_741_824, percent: 90 },
+            usage: {
+                state: 'measured',
+                usedBytes: 9_663_676_416,
+                capacityBytes: 10_737_418_240,
+                availableBytes: 1_073_741_824,
+                percent: 90,
+            },
         },
         {
             id: 'kubernetes/prod/shop/pvc/data-cold',
@@ -129,9 +135,21 @@ export const imageFreshnessPayload = {
     intervalSeconds: 21_600,
     complete: true,
     images: [
-        { reference: 'docker.io/library/redis:7', state: 'current', checkedAt: minutesAgo(30), runningDigests: ['sha256:aa'], registryDigest: 'sha256:aa', workloads: 1 },
+        {
+            reference: 'docker.io/library/redis:7',
+            state: 'current',
+            checkedAt: minutesAgo(30),
+            runningDigests: ['sha256:aa'],
+            registryDigest: 'sha256:aa',
+            workloads: 1,
+        },
         { reference: 'registry.example.com/shop/api:1.4', state: 'outdated', checkedAt: minutesAgo(30), workloads: 2 },
-        { reference: 'registry.example.com/shop/web:9', state: 'unknown', reason: 'authRequired', checkedAt: minutesAgo(30) },
+        {
+            reference: 'registry.example.com/shop/web:9',
+            state: 'unknown',
+            reason: 'authRequired',
+            checkedAt: minutesAgo(30),
+        },
         { reference: 'docker.io/library/nginx:latest', state: 'unknown', reason: 'registryUnreachable' },
     ],
 }
@@ -163,4 +181,10 @@ export const section = (name, payload, overrides = {}) => ({
     ...overrides,
 })
 
-export const workload = (name, overrides = {}) => ({ id: `docker.${name}`, kind: 'docker', name, running: true, ...overrides })
+export const workload = (name, overrides = {}) => ({
+    id: `docker.${name}`,
+    kind: 'docker',
+    name,
+    running: true,
+    ...overrides,
+})

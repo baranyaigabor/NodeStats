@@ -8,7 +8,13 @@ const replacements = {
     '../data': {
         monitor: async (path) => {
             monitorCalls.push(path)
-            return { events: [], baselines: [], truncated: false, from: '2026-11-14T00:00:00.000Z', to: '2026-12-14T00:00:00.000Z' }
+            return {
+                events: [],
+                baselines: [],
+                truncated: false,
+                from: '2026-11-14T00:00:00.000Z',
+                to: '2026-12-14T00:00:00.000Z',
+            }
         },
     },
     '@/lib/api/api-helper': { parseApiResponse: (value) => value },
@@ -36,7 +42,11 @@ test('the window of a range ends now and asks for the bounded number of events',
     const query = new URLSearchParams(model.driftQuery(week, NOW, 500))
     assert.equal(Date.parse(query.get('to')) - Date.parse(query.get('from')), 7 * 86_400_000)
     assert.equal(query.get('limit'), '500')
-    assert.equal(Date.parse(new URLSearchParams(model.driftQuery(quarter, NOW, 5)).get('to')) - Date.parse(new URLSearchParams(model.driftQuery(quarter, NOW, 5)).get('from')), 90 * 86_400_000)
+    assert.equal(
+        Date.parse(new URLSearchParams(model.driftQuery(quarter, NOW, 5)).get('to')) -
+            Date.parse(new URLSearchParams(model.driftQuery(quarter, NOW, 5)).get('from')),
+        90 * 86_400_000,
+    )
     assert.equal(model.DEFAULT_DRIFT_RANGE, month)
 })
 
@@ -51,8 +61,26 @@ test('the client reads the drift route of the node with the query of the window'
 test('filters combine scope, change, category and a multi word query', () => {
     const events = [
         event({ id: 'a' }),
-        event({ id: 'b', scope: 'workloads', category: 'docker', change: 'added', subject: 'nginx', attribute: 'image', oldValue: null, newValue: 'nginx:1.27' }),
-        event({ id: 'c', scope: 'workloads', category: 'kubernetes', change: 'removed', subject: 'api', attribute: 'replicas', oldValue: '3', newValue: null }),
+        event({
+            id: 'b',
+            scope: 'workloads',
+            category: 'docker',
+            change: 'added',
+            subject: 'nginx',
+            attribute: 'image',
+            oldValue: null,
+            newValue: 'nginx:1.27',
+        }),
+        event({
+            id: 'c',
+            scope: 'workloads',
+            category: 'kubernetes',
+            change: 'removed',
+            subject: 'api',
+            attribute: 'replicas',
+            oldValue: '3',
+            newValue: null,
+        }),
     ]
     const ids = (filter) => model.filterDriftEvents(events, { ...model.NO_DRIFT_FILTER, ...filter }).map(({ id }) => id)
     assert.deepEqual(ids({}), ['a', 'b', 'c'])
@@ -80,9 +108,18 @@ test('events group by local day, newest first, and an unreadable time is left ou
         event({ id: 'l', detectedAt: later }),
         event({ id: 'bad', detectedAt: 'nope' }),
     ])
-    assert.deepEqual(days.map(({ day }) => day), ['2026-12-14', '2026-12-13'])
-    assert.deepEqual(days[0].events.map(({ id }) => id), ['l', 'e'])
-    assert.deepEqual(days[1].events.map(({ id }) => id), ['y'])
+    assert.deepEqual(
+        days.map(({ day }) => day),
+        ['2026-12-14', '2026-12-13'],
+    )
+    assert.deepEqual(
+        days[0].events.map(({ id }) => id),
+        ['l', 'e'],
+    )
+    assert.deepEqual(
+        days[1].events.map(({ id }) => id),
+        ['y'],
+    )
 })
 
 test('a baseline is established, incomplete or missing, and an incomplete one says that no change proves nothing', () => {
@@ -97,7 +134,10 @@ test('a baseline is established, incomplete or missing, and an incomplete one sa
 
 test('every scope has a baseline view, in the order of the scopes', () => {
     const views = model.baselineViews([{ scope: 'workloads', complete: true, facts: 3 }])
-    assert.deepEqual(views.map(({ scope }) => scope), ['host', 'workloads'])
+    assert.deepEqual(
+        views.map(({ scope }) => scope),
+        ['host', 'workloads'],
+    )
     assert.equal(views[0].label, 'No inventory yet')
     assert.equal(views[1].label, 'Baseline established')
 })
@@ -108,7 +148,12 @@ test('uncollected fields are unique and sorted, and none means a complete invent
 })
 
 test('the summary counts every kind of change', () => {
-    const summary = model.summarizeDrift([event(), event({ change: 'added' }), event({ change: 'added' }), event({ change: 'removed' })])
+    const summary = model.summarizeDrift([
+        event(),
+        event({ change: 'added' }),
+        event({ change: 'added' }),
+        event({ change: 'removed' }),
+    ])
     assert.deepEqual(summary, { total: 4, changed: 1, added: 2, removed: 1 })
 })
 

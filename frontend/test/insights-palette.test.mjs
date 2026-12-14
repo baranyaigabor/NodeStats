@@ -40,7 +40,12 @@ test('every insight panel has an entry with a stable id scoped to the node', () 
         palette.INSIGHT_PANELS.map(({ definition }) => `panel:${definition.id}:node-1`),
     )
     assert.equal(new Set(entries.map(({ id }) => id)).size, entries.length)
-    assert.ok(entries.every(({ badge, subtitle, kind }) => badge === palette.INSIGHT_PALETTE_BADGE && subtitle === 'edge-01 · Production' && kind === 'view'))
+    assert.ok(
+        entries.every(
+            ({ badge, subtitle, kind }) =>
+                badge === palette.INSIGHT_PALETTE_BADGE && subtitle === 'edge-01 · Production' && kind === 'view',
+        ),
+    )
 })
 
 test('the titles of the entries are the titles of the registered panels', () => {
@@ -59,7 +64,10 @@ test('a view panel opens its own host view', () => {
 test('a panel of the overview opens the overview and scrolls to the panel', () => {
     const { calls, entries } = recorder()
     entries.find(({ id }) => id.startsWith('panel:uptime-checks:')).run()
-    assert.deepEqual(calls, [['view', 'overview'], ['scroll', 'Uptime and TLS']])
+    assert.deepEqual(calls, [
+        ['view', 'overview'],
+        ['scroll', 'Uptime and TLS'],
+    ])
 })
 
 test('the workload panel is only offered while a workload is open and then scrolls to it', () => {
@@ -88,7 +96,10 @@ test('every entry carries keywords that lead to its panel', () => {
 
 const frames = (titles) => ({
     querySelectorAll: () =>
-        titles.map((title) => ({ getAttribute: (name) => (name === 'aria-label' ? title : null), scrollIntoView: () => {} })),
+        titles.map((title) => ({
+            getAttribute: (name) => (name === 'aria-label' ? title : null),
+            scrollIntoView: () => {},
+        })),
 })
 
 test('the frame of a panel is found by its title and nothing else matches', () => {
@@ -149,7 +160,9 @@ test('scrolling gives up after a bounded number of frames', () => {
 test('a cancelled scroll never runs', () => {
     withAnimationFrames(({ step }) => {
         const scrolled = []
-        const root = { querySelectorAll: () => [{ getAttribute: () => 'Drift log', scrollIntoView: () => scrolled.push(1) }] }
+        const root = {
+            querySelectorAll: () => [{ getAttribute: () => 'Drift log', scrollIntoView: () => scrolled.push(1) }],
+        }
         const cancel = navigation.scrollToPanel('Drift log', root)
         cancel()
         step()
