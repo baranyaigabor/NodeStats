@@ -1,9 +1,11 @@
 import { Injectable } from '@nestjs/common'
 import type { MemorySubject } from '@fullstack-starter/shared'
+import type { PoolClient } from 'pg'
 import { DatabaseService } from '../../database/database.service.js'
 import type { MemoryPoint } from './memory-fit.js'
 import { bucketStart, type MemoryHistoryPolicy } from './memory-history-policy.js'
 import type { MemoryReading } from './memory-readings.js'
+import { MEMORY_SUBJECT_STALE_SECONDS, planSubjectAdmission, type StoredSubject } from './memory-subject-admission.js'
 
 type PointRow = {
     subject: string
@@ -16,6 +18,15 @@ type PointRow = {
     replicas: number | null
 }
 
+type StoredRow = {
+    subject: string
+    kind: MemorySubject['kind']
+    updated_at: Date
+    stale: boolean
+    usage: number
+    growth: number
+}
+
 /** All stored points of one series together with the subject they belong to. */
 export type MemorySeries = { subject: MemorySubject; points: MemoryPoint[] }
 
@@ -25,6 +36,20 @@ const LOAD_SERIES_SQL = `SELECT s.subject, s.kind, s.name, p.bucket_at, p.epoch,
         ON p.node_id = s.node_id AND p.subject = s.subject AND p.bucket_at >= $2 AND p.bucket_at <= $3
     WHERE s.node_id=$1
     ORDER BY s.subject, p.bucket_at LIMIT $4`
+
+const STORED_SUBJECTS_SQL = `SELECT s.subject, s.kind, s.updated_at,
+        s.updated_at < now() - make_interval(secs => $2) AS stale,
+        COALESCE(latest.bytes, 0) AS usage, GREATEST(COALESCE(latest.bytes - first.bytes, 0), 0) AS growth
+    FROM monitor_memory_subject s
+    LEFT JOIN LATERAL (
+        SELECT p.bytes FROM monitor_memory_point p
+        WHERE p.node_id = s.node_id AND p.subject = s.subject ORDER BY p.bucket_at DESC LIMIT 1
+    ) latest ON true
+    LEFT JOIN LATERAL (
+        SELECT p.bytes FROM monitor_memory_point p
+        WHERE p.node_id = s.node_id AND p.subject = s.subject ORDER BY p.bucket_at ASC LIMIT 1
+    ) first ON true
+    WHERE s.node_id = $1`
 
 const RECORD_SQL = `WITH incoming AS (
         SELECT * FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::float8[], $7::float8[], $8::int[])
@@ -49,7 +74,9 @@ export class MemorySeriesStore {
     constructor(private readonly database: DatabaseService) {}
 
     /**
-     * Stores the readings of one sample slot. New series beyond the per node cap are dropped.
+     * Stores the readings of one sample slot. A node that is full gives room to a new series by dropping the series
+     * it has not recorded for the longest time (over an hour), otherwise the one that uses the least memory when the
+     * newcomer uses more; a newcomer that outranks nothing is dropped. Workers that record the same node take turns.
      * @param nodeId Node the readings belong to.
      * @param at Time of the sample.
      * @param readings Known readings of the sample.
@@ -62,33 +89,62 @@ export class MemorySeriesStore {
         policy: MemoryHistoryPolicy,
     ): Promise<void> {
         if (!readings.length) return
-        const accepted = await this.withinCap(nodeId, readings, policy.maxSubjectsPerNode)
-        if (!accepted.length) return
-        await this.database.pool.query(RECORD_SQL, [
-            nodeId,
-            accepted.map(({ subject }) => subject.id),
-            accepted.map(({ subject }) => subject.kind),
-            accepted.map(({ subject }) => subject.name),
-            accepted.map(({ epoch }) => epoch),
-            accepted.map(({ bytes }) => bytes),
-            accepted.map(({ limitBytes }) => limitBytes),
-            accepted.map(({ replicas }) => replicas),
-            new Date(bucketStart(at, policy)),
-        ])
+        const client = await this.database.pool.connect()
+        try {
+            await client.query('BEGIN')
+            await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', ['memory-subjects:' + nodeId])
+            const accepted = await this.admit(client, nodeId, readings, policy.maxSubjectsPerNode)
+            if (accepted.length) {
+                await client.query(RECORD_SQL, [
+                    nodeId,
+                    accepted.map(({ subject }) => subject.id),
+                    accepted.map(({ subject }) => subject.kind),
+                    accepted.map(({ subject }) => subject.name),
+                    accepted.map(({ epoch }) => epoch),
+                    accepted.map(({ bytes }) => bytes),
+                    accepted.map(({ limitBytes }) => limitBytes),
+                    accepted.map(({ replicas }) => replicas),
+                    new Date(bucketStart(at, policy)),
+                ])
+            }
+            await client.query('COMMIT')
+        } catch (error) {
+            await client.query('ROLLBACK').catch(() => undefined)
+            throw error
+        } finally {
+            client.release()
+        }
     }
 
-    private async withinCap(
+    private async admit(
+        client: PoolClient,
         nodeId: string,
         readings: readonly MemoryReading[],
         cap: number,
     ): Promise<readonly MemoryReading[]> {
-        const { rows } = await this.database.pool.query<{ subject: string }>(
-            'SELECT subject FROM monitor_memory_subject WHERE node_id=$1',
-            [nodeId],
-        )
-        const known = new Set(rows.map(({ subject }) => subject))
-        let room = Math.max(0, cap - known.size)
-        return readings.filter(({ subject }) => known.has(subject.id) || room-- > 0)
+        const { rows } = await client.query<StoredRow>(STORED_SUBJECTS_SQL, [nodeId, MEMORY_SUBJECT_STALE_SECONDS])
+        const stored: StoredSubject[] = rows.map((row) => ({
+            id: row.subject,
+            kind: row.kind,
+            updatedAt: row.updated_at.getTime(),
+            stale: row.stale,
+            usage: row.usage,
+            growth: row.growth,
+        }))
+        const plan = planSubjectAdmission({
+            stored,
+            incoming: readings.map(({ subject, bytes }) => ({ id: subject.id, kind: subject.kind, usage: bytes })),
+            cap,
+        })
+        if (plan.evicted.length) {
+            await client.query('DELETE FROM monitor_memory_subject WHERE node_id=$1 AND subject = ANY($2::text[])', [
+                nodeId,
+                plan.evicted,
+            ])
+        }
+        const evicted = new Set(plan.evicted)
+        const kept = new Set([...stored.map(({ id }) => id).filter((id) => !evicted.has(id)), ...plan.admitted])
+        return readings.filter(({ subject }) => kept.has(subject.id))
     }
 
     /**

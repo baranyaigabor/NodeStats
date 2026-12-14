@@ -105,12 +105,13 @@ the agent confirms the stop:
 
 Cancelling a finished run changes nothing.
 
-**Gates.** The agent does not gate `cancelBenchmark` by a capability: it only ends work the local policy allowed to start, so it also
-works in read-only mode and after the `benchmark` grant was withdrawn on the host. The server is the gate: it dispatches the command
-only while the effective `benchmark` capability of the node holds (the same check as for `runBenchmark`, see
-`docs/spec/control-protocol.md`). When that check refuses the dispatch (read-only mode, a withdrawn grant, an agent that is not
-connected) the cancel request is still stored, no command is sent, and the run settles `cancelled` / `cancelUnconfirmed` after 30 s
-while the agent keeps measuring until its own 120 s ceiling.
+**Gates.** Stopping needs no capability, neither on the agent nor on the server: it only ends work the local policy and the `benchmark`
+grant already allowed to start. The agent runs `cancelBenchmark` in read-only mode and after the `benchmark` grant was withdrawn on the
+host, and the server sends the command whenever the control channel of the node is alive. It does **not** apply the effective
+`benchmark` capability to it (`capabilityForCommand` returns `null` for `cancelBenchmark`, so neither the admission check nor the
+delivery check of queued commands asks for a grant); starting a run (`runBenchmark`) keeps the full gate. Only when the channel is not
+connected is the stop not sent: the cancel request is still stored (`cancelRequested`), no command is queued, and the run settles
+`cancelled` / `cancelUnconfirmed` after 30 s while the agent keeps measuring until its own 120 s ceiling.
 
 The UI says all of this. While waiting it shows "Stop requested: waiting for the agent to confirm that the run has stopped, at most
 30 s". A confirmed stop reads "Cancelled, the agent confirmed that the run stopped (n of m tests completed)", an unconfirmed one keeps
@@ -164,10 +165,10 @@ The agent side is specified in `docs/spec/sections/workloads.md` (`benchmark`) a
 
 Commands (see `docs/spec/control-protocol.md` for the envelope, acknowledgement and result frames):
 
-| Kind              | `args`                                                                                             | Notes                                                                                                                                                                                                                                                                                      |
-| ----------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `runBenchmark`    | `{ runId, cases?, threads?, cpuIterations?, memoryBytes?, diskBytes?, blockBytes?, randomReads? }` | Flat, unknown keys are refused (`invalidArguments`). Runs only when the local policy allows `benchmark`. `timeoutMs` is 180 000.                                                                                                                                                           |
-| `cancelBenchmark` | `{ runId }`                                                                                        | Not gated by a capability on the agent (read-only mode is fine), the server gates the dispatch. The agent answers `succeeded` once the run stopped, `failed` / `benchmarkStopPending` when it did not stop within 10 s, `unavailable` / `benchmarkNotRunning` when it is not measuring it. |
+| Kind              | `args`                                                                                             | Notes                                                                                                                                                                                                                                                                                                           |
+| ----------------- | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `runBenchmark`    | `{ runId, cases?, threads?, cpuIterations?, memoryBytes?, diskBytes?, blockBytes?, randomReads? }` | Flat, unknown keys are refused (`invalidArguments`). Runs only when the local policy allows `benchmark`. `timeoutMs` is 180 000.                                                                                                                                                                                |
+| `cancelBenchmark` | `{ runId }`                                                                                        | Needs no capability: not on the agent (read-only mode is fine) and not for the server dispatch, only a live channel. The agent answers `succeeded` once the run stopped, `failed` / `benchmarkStopPending` when it did not stop within 10 s, `unavailable` / `benchmarkNotRunning` when it is not measuring it. |
 
 The agent answers a run with `succeeded` (the report in `output.benchmark`, delivered again by the `benchmark` section), `failed` with `benchmarkFailed`,
 `benchmarkCancelled` (a confirmed `cancelBenchmark`, its own 120 s ceiling or a shutdown) or `benchmarkStorage`, `unavailable` with `benchmarkBusy` (another

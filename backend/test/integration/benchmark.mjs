@@ -368,25 +368,48 @@ try {
             },
         )
 
+        await pass('the stop reaches an agent that went read-only and ends the run cancelled', async () => {
+            const locked = await harness.pair(user)
+            const lockedAgent = await connectAgent(locked)
+            const run = await startRun(locked)
+            const command = await nextRun(lockedAgent)
+            lockedAgent.ack(command.id, 'running')
+            await harness.untilState(command.id, 'running')
+            await settle()
+            await harness.report(locked, {
+                capabilities: capabilityReport({ readOnly: true, policy: { benchmark: true } }),
+            })
+            const asked = await service.cancel(user, locked.nodeId, run.id)
+            assert.equal(asked.cancelRequested, true)
+            const stop = await lockedAgent.next((message) => message.kind === 'cancelBenchmark')
+            assert.deepEqual(stop.args, { runId: run.id })
+            lockedAgent.result(stop.id, 'succeeded')
+            lockedAgent.result(command.id, 'failed', {
+                error: { code: 'benchmarkCancelled', message: 'The benchmark was stopped' },
+                output: { benchmark: report(run.id, { status: 'cancelled' }) },
+            })
+            await harness.untilState(command.id, 'failed')
+            const stopped = await service.get(user, locked.nodeId, run.id)
+            assert.deepEqual([stopped.status, stopped.failure.code], ['cancelled', 'cancelledByUser'])
+        })
+
         await pass(
-            'the server withholds the stop from an agent whose benchmark capability is gone and the run ends unconfirmed',
+            'a stop needs a live control channel: without one no stop is queued and the request is kept',
             async () => {
-                const locked = await harness.pair(user)
-                const lockedAgent = await connectAgent(locked)
-                const run = await startRun(locked)
-                const command = await nextRun(lockedAgent)
-                lockedAgent.ack(command.id, 'running')
+                const away = await harness.pair(user)
+                const awayAgent = await connectAgent(away)
+                const run = await startRun(away)
+                const command = await nextRun(awayAgent)
+                awayAgent.ack(command.id, 'running')
                 await harness.untilState(command.id, 'running')
                 await settle()
-                await harness.report(locked, {
-                    capabilities: capabilityReport({ readOnly: true, policy: { benchmark: true } }),
-                })
-                const asked = await service.cancel(user, locked.nodeId, run.id)
+                await awayAgent.close()
+                await until(() => harness.stack.registry.get(away.nodeId) === undefined)
+                const asked = await service.cancel(user, away.nodeId, run.id)
                 assert.equal(asked.cancelRequested, true)
-                assert.equal(asked.status, 'running')
-                assert.equal((await commandsOf(locked.nodeId, 'cancelBenchmark')).length, 0)
+                assert.equal((await commandsOf(away.nodeId, 'cancelBenchmark')).length, 0)
                 await settle(new Date(Date.now() + 31_000))
-                assert.equal((await service.get(user, locked.nodeId, run.id)).failure.code, 'cancelUnconfirmed')
+                assert.equal((await service.get(user, away.nodeId, run.id)).failure.code, 'cancelUnconfirmed')
             },
         )
 

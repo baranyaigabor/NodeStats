@@ -13405,6 +13405,7 @@
                             "schema": {
                                 "type": "object",
                                 "properties": {
+                                    "revision": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
                                     "serverEvaluation": { "type": "boolean" },
                                     "timeZone": { "type": "string", "minLength": 1, "maxLength": 64 },
                                     "preferences": {

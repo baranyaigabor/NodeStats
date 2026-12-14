@@ -477,6 +477,42 @@ try {
         await assert.rejects(settings.update(user, { timeZone: 'Mars/Base' }), (error) => error.getStatus() === 400)
     })
 
+    await pass('an update that names its revision is applied once and refused when the settings moved on', async () => {
+        const user = 'revision-user'
+        await createAccount(pool, user)
+        const settings = new AlertSettingsService({ pool })
+        const first = await settings.update(user, {
+            serverEvaluation: true,
+            preferences: { recovery: true, cpu: true },
+        })
+        const second = await settings.update(user, { revision: first.revision, preferences: { threshold: 77 } })
+        assert.equal(second.revision, first.revision + 1)
+        assert.deepEqual([second.preferences.recovery, second.preferences.threshold], [true, 77])
+        const stale = await settings
+            .update(user, { revision: first.revision, preferences: { recovery: false } })
+            .catch((error) => error)
+        assert.equal(stale.getStatus(), 409)
+        assert.equal(stale.getResponse().code, 'ALERT_SETTINGS_CONFLICT')
+        const kept = await settings.get(user)
+        assert.deepEqual(
+            [kept.revision, kept.preferences.recovery, kept.preferences.threshold],
+            [second.revision, true, 77],
+        )
+        const latest = await settings.update(user, { revision: kept.revision, preferences: { recovery: false } })
+        assert.deepEqual([latest.preferences.recovery, latest.preferences.threshold], [false, 77])
+        const unconditional = await settings.update(user, { preferences: { cpu: false } })
+        assert.equal(unconditional.revision, latest.revision + 1)
+        const zero = 'revision-new-user'
+        await pool.query('INSERT INTO "user" (id,name,email,created_at,updated_at) VALUES ($1,$1,$2,now(),now())', [
+            zero,
+            zero + '@example.test',
+        ])
+        const created = await settings.update(zero, { revision: 0, preferences: { cpu: false } })
+        assert.equal(created.revision, 1)
+        const again = await settings.update(zero, { revision: 0, preferences: { cpu: true } }).catch((error) => error)
+        assert.equal(again.getStatus(), 409)
+    })
+
     await pass('Prometheus alerts feed the shared engine and honor their no-data behavior', async () => {
         const user = 'prometheus'
         await createAccount(pool, user)

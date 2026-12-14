@@ -49,7 +49,31 @@ Rules of the history:
 - A process that is missing from the partial snapshot yields no point. Absence never means exit or a zero.
 - A point is stored at most once per series and sample slot (`ON CONFLICT DO NOTHING`), so any number of workers and replays record
   the same history. A per node in-memory throttle (at most 10 000 nodes) skips slots that were already written.
-- A node keeps at most `NODESTATS_ANOMALY_SUBJECTS_PER_NODE` series (default 64). Larger workloads win when a sample reports more.
+- A node keeps at most `NODESTATS_ANOMALY_SUBJECTS_PER_NODE` series (default 64). A sample reports its largest workloads first, and a
+  new series takes a place by the rules of [Series slots](#series-slots), never by the order it arrived in.
+
+### Series slots
+
+A series that is already stored keeps recording. When a sample brings a new series and the node holds its cap, the new series is
+served as follows, largest memory first, one newcomer at a time:
+
+1. **Free room** goes to the newcomer.
+2. Otherwise the stored series that was **not recorded for the longest time, and for over an hour**, is dropped with its points and
+   the newcomer takes its place. A series that reports in the same sample is seen, so it is never dropped by this rule.
+3. Otherwise the newcomer takes the place of the stored series that **uses the least memory now** only if it uses **more**. The stored
+   series is ranked by what the sample reports for it, or by its latest stored point when it is not in the sample. A tie on the usage
+   goes to the stored series with the larger growth (latest point minus first point of its history, never negative); a newcomer has no
+   history, so it never wins a tie. A newcomer that outranks nothing is not stored and the next newcomer is not weighed either, as they
+   are smaller still.
+
+A watched process is chosen by the user, so it outranks every workload: it may take the place of the smallest workload, and a workload
+never takes the place of a process by its size alone. A series the sample no longer reports stays stored until the retention removes
+it or a newcomer takes its place by rule 2 or 3. Writers of the same node take turns (transaction lock), so the cap holds with any
+number of workers. A cap that was lowered does not drop stored series; the node simply admits no new series until it is below the cap.
+
+A container that starts late and leaks therefore gets a series among a hundred foreign workloads as soon as it uses more than the
+smallest stored one, which an arrival order allocation never allowed. The price is that a series near the limit can be swapped out when
+a larger one appears, and its history starts again if it returns.
 
 ### Configuration
 

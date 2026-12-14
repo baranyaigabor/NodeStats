@@ -218,12 +218,13 @@ stream it, or reading failed. The server does not answer.
 | `workloadLogs`     | `{ target, maxChars? }` (at most 12 000 characters)     | `logRead`                                              | 30 000      |
 | `selfUpdate`       | `{ channel?, version? }`, never a URL                   | `updater`                                              | 900 000     |
 | `runBenchmark`     | `{ runId, cases?, threads?, … }`, flat                  | `benchmark`                                            | 180 000     |
-| `cancelBenchmark`  | `{ runId }`                                             | `benchmark`                                            | 15 000      |
+| `cancelBenchmark`  | `{ runId }`                                             | none (a live control channel is enough)                | 15 000      |
 | `cleanup`          | `{ dryRun, items[] }`                                   | `cleanup`                                              | 300 000     |
 
-The **Capability** column is what the server checks before it dispatches a command. It is not a statement about the agent: the agent
-runs `cancelBenchmark` without any capability (it only stops work the local policy allowed to start, so it also works in read-only
-mode) and the server alone refuses to send it when the effective `benchmark` capability of the node is gone.
+The **Capability** column is the capability the server requires to be effective on the node before it admits the command and again
+before it delivers a queued one (`capabilityForCommand`). `cancelBenchmark` has none: it only stops work the local policy allowed
+to start, so the agent runs it without any capability (also in read-only mode) and the server sends it whenever the control channel
+is connected. Every other kind keeps its gate.
 
 `runBenchmark` and `cancelBenchmark` are queued only by the benchmark endpoints (`docs/spec/benchmark.md`) and `cleanup`
 only by the cleanup endpoints (`docs/spec/cleanup.md`), which apply their own limits; the generic command endpoint refuses

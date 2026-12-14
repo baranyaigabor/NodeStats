@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common'
+import { BadRequestException, ConflictException, Injectable } from '@nestjs/common'
 import {
     DEFAULT_ALERT_NO_DATA,
     SERVER_HOST_ALERT_RULES,
@@ -72,6 +72,8 @@ export class AlertSettingsService {
     /**
      * Merges a partial update into the stored settings. Disabling server evaluation drops the server side incident
      * state of the host and Prometheus rules without events, so the local evaluator takes the rules over silently.
+     * An update that names the `revision` it was built on is applied only while the stored settings still have it,
+     * otherwise nothing changes and the caller gets a conflict to read the current settings and try again.
      * @param userId Owner account.
      * @param input Fields to change.
      */
@@ -86,6 +88,12 @@ export class AlertSettingsService {
                 [userId],
             )
             const previous = toSettings(rows[0])
+            if (input.revision !== undefined && input.revision !== previous.revision) {
+                throw new ConflictException({
+                    message: 'The alert settings changed since they were read. Read them again and retry.',
+                    code: 'ALERT_SETTINGS_CONFLICT',
+                })
+            }
             const overrides = { ...noDataOverrides.catch({}).parse(rows[0]?.no_data ?? {}), ...input.noData }
             const next = {
                 serverEvaluation: input.serverEvaluation ?? previous.serverEvaluation,

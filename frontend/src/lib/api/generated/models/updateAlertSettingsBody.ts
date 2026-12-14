@@ -8,6 +8,11 @@ import type { UpdateAlertSettingsBodyNoData } from './updateAlertSettingsBodyNoD
 import type { UpdateAlertSettingsBodyPreferences } from './updateAlertSettingsBodyPreferences'
 
 export type UpdateAlertSettingsBody = {
+    /**
+     * @minimum 0
+     * @maximum 9007199254740991
+     */
+    revision?: number
     serverEvaluation?: boolean
     /**
      * @minLength 1

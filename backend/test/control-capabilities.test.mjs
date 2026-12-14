@@ -6,6 +6,7 @@ import {
     SECTION_CAPABILITIES,
     TRAFFIC_SUMMARY_CAPABILITY,
     computeEffectiveCapabilities,
+    capabilityForCommand,
     capabilityGate,
 } from '@fullstack-starter/shared'
 import { capabilityReport } from './support/control-client.mjs'
@@ -320,4 +321,26 @@ test('the policy of the agent report carries trafficSummary and the reported eff
         capabilityReport({ policy: { trafficSummary: false }, effective: { trafficSummary: true } }),
     )
     assert.equal(computeEffectiveCapabilities(claimed).trafficSummary, false)
+})
+
+test('stopping a benchmark needs a live control channel but no capability', () => {
+    const stop = { kind: 'cancelBenchmark', args: { runId: '00000000-0000-4000-8000-0000000000aa' } }
+    const start = { kind: 'runBenchmark', args: { runId: '00000000-0000-4000-8000-0000000000aa' } }
+    const connected = { task_state: withTasks, control_seen_at: new Date(now - 1000) }
+    const readOnly = reported(capabilityReport({ readOnly: true, policy: { benchmark: true } }))
+    assert.equal(capabilityForCommand(stop), null)
+    assert.equal(capabilityForCommand(start), 'benchmark')
+    assert.equal(admitCommand(row({ ...readOnly, ...connected }), stop, now), 'Benchmark cancellation')
+    assert.equal(
+        admitCommand(row({ ...reported(capabilityReport(), 500), ...connected }), stop, now),
+        'Benchmark cancellation',
+    )
+    assert.equal(
+        refusal(() => admitCommand(row({ ...readOnly, ...connected }), start, now)).code,
+        'CAPABILITY_READ_ONLY',
+    )
+    const offline = refusal(() => admitCommand(row({ ...readOnly, task_state: withTasks }), stop, now))
+    assert.deepEqual([offline.status, offline.code], [409, 'AGENT_OFFLINE'])
+    assert.equal(deliveryDenial(statusOf(row({ ...readOnly, ...connected })), stop), undefined)
+    assert.equal(deliveryDenial(statusOf(row({ ...readOnly, ...connected })), start), 'readOnly')
 })
