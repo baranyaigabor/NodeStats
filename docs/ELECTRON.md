@@ -378,3 +378,34 @@ The CI installer workflow accepts optional signing secrets
 `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`, `WIN_CSC_LINK` and
 `WIN_CSC_KEY_PASSWORD`. Configure release signing and notarization before
 distributing installers. See [Releases](./RELEASES.md) for the Docker deploy.
+
+### Release installers from one Mac
+
+`node infrastructure/desktop-release.mjs` builds the six installers of a manual release on a macOS arm64 machine:
+macOS arm64 and x64 DMG, Windows x64 and ARM64 NSIS installer, and Linux x64 and ARM64 tar.gz. It prepares the native
+renderer once, then cross compiles the collector and the overlay for every target, produces the bundled `smartctl`,
+packs the installer with electron-builder and writes `nodestats-desktop-<version>-SHA256SUMS.txt` next to them.
+
+```sh
+env -i HOME="$HOME" USER="$USER" TMPDIR="$TMPDIR" PATH="$HOME/.cargo/bin:$PATH" \
+  node infrastructure/desktop-release.mjs --env-file build.env --output ../installers
+```
+
+`--target NAME` (repeatable) limits the run, for example `--target macos-arm64`, and `--skip-prepare` reuses the
+renderer and settings of an earlier run. The file named by `--env-file` holds `KEY=value` lines with the public build
+settings (`APP_ID`, `APP_NAME`, `APP_VERSION`, `APP_URL`, `NATIVE_API_URL`, `NATIVE_APP_SCHEME`, `ELECTRON_BUNDLE_ID`
+and the optional `ELECTRON_MAINTAINER` and `NODESTATS_UPDATE_PUBLIC_KEY`). Never put secrets in it.
+
+The identity decides what an update keeps. The desktop stores its data in `<appData>/<APP_ID>`, so an installer
+only continues the sign-in and the local history of an installed app when `APP_ID` and `ELECTRON_BUNDLE_ID` are the
+values of that app. Read them from `.generated/config.json` inside its `resources/app.asar`.
+
+Prerequisites on the build machine: the Rust targets `aarch64-apple-darwin`, `x86_64-apple-darwin`,
+`x86_64-pc-windows-gnu`, `aarch64-pc-windows-gnullvm`, `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`,
+`cargo-zigbuild` with `zig` for the Linux and Windows ARM64 binaries, `mingw-w64` for the Windows x64 linker and the
+Xcode command line tools. The Windows `smartctl.exe` is unpacked from the pinned upstream installer with the 7-Zip
+that electron-builder caches (`NODESTATS_7ZIP` overrides it). Every download is verified against a pinned SHA-256.
+Cargo output goes to `~/.cache/nodestats-targets/desktop-release` (`NODESTATS_DESKTOP_RELEASE_TARGET_DIR`).
+
+The installers are not code signed. The macOS bundle gets an ad hoc signature. Windows shows SmartScreen warnings. The
+Linux archive needs `chrome-sandbox` to be owned by root with mode `4755`, or unprivileged user namespaces.

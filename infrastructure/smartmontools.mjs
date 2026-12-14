@@ -4,16 +4,16 @@ import { chmod, copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-const version = '7.5'
-const sourceName = `smartmontools-${version}.tar.gz`
-const windowsName = `smartmontools-${version}.win32-setup.exe`
+export const version = '7.5'
+export const sourceName = `smartmontools-${version}.tar.gz`
+export const windowsName = `smartmontools-${version}.win32-setup.exe`
 const release = 'https://github.com/smartmontools/smartmontools/releases/download/RELEASE_7_5/'
 const hashes = {
     [sourceName]: '690b83ca331378da9ea0d9d61008c4b22dde391387b9bbad7f29387f2595f76e',
     [windowsName]: '896337fcc253220614cf8cdbd5cf2321c5aa326a37a04160a672a281e6104c70',
 }
 
-async function download(name, directory) {
+export async function download(name, directory) {
     const response = await fetch(release + name, { signal: AbortSignal.timeout(60_000) })
     if (!response.ok) throw new Error(`smartmontools download failed (${response.status})`)
     const content = Buffer.from(await response.arrayBuffer())
