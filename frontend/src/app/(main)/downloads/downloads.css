@@ -305,6 +305,149 @@
     font-family: var(--mono);
 }
 
+/* One-time enrollment install command */
+.dl-enroll {
+    margin-top: 14px;
+    padding: 14px 16px;
+    border-radius: 10px;
+    border: 1px solid #2c2d33;
+    background: rgba(16, 17, 21, 0.72);
+    display: grid;
+    gap: 12px;
+}
+
+.dl-enroll-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 14px;
+}
+
+.dl-enroll-head h3 {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+    font-weight: 580;
+}
+
+.dl-enroll-head h3 svg {
+    color: var(--primary);
+}
+
+.dl-enroll-head > span,
+.dl-enroll-hint {
+    font-size: 12.5px;
+    color: var(--soft);
+}
+
+.dl-enroll-hint a {
+    color: var(--primary);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
+.dl-enroll-form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 10px;
+}
+
+.dl-enroll-form label {
+    font-size: 12.5px;
+    color: #c8cad0;
+}
+
+.dl-enroll-input {
+    flex: 1 1 220px;
+    min-width: 0;
+    padding: 7px 10px;
+    border-radius: 7px;
+    border: 1px solid #36373d;
+    background: #141519;
+    color: #f0f1f4;
+    font-size: 13px;
+}
+
+.dl-enroll-input:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 1px;
+}
+
+.dl-enroll-generate {
+    padding: 8px 14px;
+    border-radius: 7px;
+    background: var(--primary);
+    color: var(--primary-foreground);
+    font-size: 13px;
+    font-weight: 600;
+    transition: background-color 150ms ease;
+}
+
+.dl-enroll-generate:hover:not(:disabled) {
+    background: #ff9366;
+}
+
+.dl-enroll-generate:disabled,
+.dl-enroll .dl-copy-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+.dl-enroll-actions {
+    margin-left: auto;
+    display: inline-flex;
+    gap: 6px;
+}
+
+.dl-enroll-actions .dl-copy-btn {
+    margin-left: 0;
+}
+
+.dl-enroll-error,
+.dl-enroll-expired {
+    font-size: 12.5px;
+    color: #ffb591;
+}
+
+.dl-enroll-list {
+    display: grid;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.dl-enroll-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    padding: 7px 10px;
+    border-radius: 7px;
+    border: 1px solid #2c2d33;
+    font-size: 12.5px;
+    color: #c8cad0;
+}
+
+.dl-enroll-row-label {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: #f0f1f4;
+}
+
+.dl-enroll-row small {
+    font: 11px var(--mono);
+    color: #84868e;
+}
+
+.dl-enroll-row-time {
+    margin-left: auto;
+    font: 11.5px var(--mono);
+}
+
 /* Direct archives panel */
 .dl-archives {
     margin-top: 14px;
