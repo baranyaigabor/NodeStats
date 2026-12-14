@@ -71,6 +71,13 @@
       "when": 1797208570918,
       "tag": "0009_alert_engine",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797209016315,
+      "tag": "0010_control_channel",
+      "breakpoints": true
     }
   ]
 }

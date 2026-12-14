@@ -1569,6 +1569,84 @@
                                                 "required": ["id", "status"]
                                             }
                                         }
+                                    },
+                                    "capabilities": {
+                                        "type": "object",
+                                        "properties": {
+                                            "version": { "type": "number", "enum": [1] },
+                                            "agentVersion": { "type": "string", "minLength": 1, "maxLength": 64 },
+                                            "policyRevision": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+                                            "readOnly": { "type": "boolean" },
+                                            "policy": {
+                                                "type": "object",
+                                                "properties": {
+                                                    "taskManagement": { "default": false, "type": "boolean" },
+                                                    "workloadManagement": { "default": false, "type": "boolean" },
+                                                    "dockerControl": { "default": false, "type": "boolean" },
+                                                    "kubernetesControl": { "default": false, "type": "boolean" },
+                                                    "processKill": { "default": false, "type": "boolean" },
+                                                    "logRead": { "default": false, "type": "boolean" },
+                                                    "benchmark": { "default": false, "type": "boolean" },
+                                                    "updater": { "default": false, "type": "boolean" },
+                                                    "cleanup": { "default": false, "type": "boolean" },
+                                                    "remoteExec": {
+                                                        "default": false,
+                                                        "type": "boolean",
+                                                        "enum": [false]
+                                                    }
+                                                }
+                                            },
+                                            "engines": {
+                                                "default": {
+                                                    "docker": "unknown",
+                                                    "kubernetes": "unknown",
+                                                    "processes": "unknown"
+                                                },
+                                                "type": "object",
+                                                "properties": {
+                                                    "docker": {
+                                                        "default": "unknown",
+                                                        "type": "string",
+                                                        "enum": ["available", "unavailable", "denied", "unknown"]
+                                                    },
+                                                    "kubernetes": {
+                                                        "default": "unknown",
+                                                        "type": "string",
+                                                        "enum": ["available", "unavailable", "denied", "unknown"]
+                                                    },
+                                                    "processes": {
+                                                        "default": "unknown",
+                                                        "type": "string",
+                                                        "enum": ["available", "unavailable", "denied", "unknown"]
+                                                    }
+                                                }
+                                            },
+                                            "effective": {
+                                                "type": "object",
+                                                "properties": {
+                                                    "processKill": { "default": false, "type": "boolean" },
+                                                    "dockerControl": { "default": false, "type": "boolean" },
+                                                    "kubernetesControl": { "default": false, "type": "boolean" },
+                                                    "logRead": { "default": false, "type": "boolean" },
+                                                    "benchmark": { "default": false, "type": "boolean" },
+                                                    "updater": { "default": false, "type": "boolean" },
+                                                    "cleanup": { "default": false, "type": "boolean" }
+                                                }
+                                            },
+                                            "reportedAt": {
+                                                "type": "string",
+                                                "format": "date-time",
+                                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                            }
+                                        },
+                                        "required": [
+                                            "version",
+                                            "agentVersion",
+                                            "policyRevision",
+                                            "readOnly",
+                                            "policy",
+                                            "reportedAt"
+                                        ]
                                     }
                                 },
                                 "required": ["at", "metrics"]
@@ -1662,6 +1740,156 @@
                                                         "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
                                                     },
                                                     "desktopApp": { "type": "boolean" },
+                                                    "capabilities": {
+                                                        "type": "object",
+                                                        "properties": {
+                                                            "state": {
+                                                                "type": "string",
+                                                                "enum": ["current", "stale", "legacy", "unknown"]
+                                                            },
+                                                            "connected": { "type": "boolean" },
+                                                            "readOnly": { "type": "boolean" },
+                                                            "agentVersion": { "type": "string" },
+                                                            "reportedAt": {
+                                                                "type": "string",
+                                                                "format": "date-time",
+                                                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                            },
+                                                            "effective": {
+                                                                "type": "object",
+                                                                "properties": {
+                                                                    "processKill": {
+                                                                        "default": false,
+                                                                        "type": "boolean"
+                                                                    },
+                                                                    "dockerControl": {
+                                                                        "default": false,
+                                                                        "type": "boolean"
+                                                                    },
+                                                                    "kubernetesControl": {
+                                                                        "default": false,
+                                                                        "type": "boolean"
+                                                                    },
+                                                                    "logRead": { "default": false, "type": "boolean" },
+                                                                    "benchmark": {
+                                                                        "default": false,
+                                                                        "type": "boolean"
+                                                                    },
+                                                                    "updater": { "default": false, "type": "boolean" },
+                                                                    "cleanup": { "default": false, "type": "boolean" }
+                                                                },
+                                                                "required": [
+                                                                    "processKill",
+                                                                    "dockerControl",
+                                                                    "kubernetesControl",
+                                                                    "logRead",
+                                                                    "benchmark",
+                                                                    "updater",
+                                                                    "cleanup"
+                                                                ],
+                                                                "additionalProperties": false
+                                                            },
+                                                            "reasons": {
+                                                                "type": "object",
+                                                                "properties": {
+                                                                    "processKill": {
+                                                                        "type": "string",
+                                                                        "enum": [
+                                                                            "unknown",
+                                                                            "stale",
+                                                                            "readOnly",
+                                                                            "capabilityMissing",
+                                                                            "engineUnavailable",
+                                                                            "engineDenied",
+                                                                            "engineUnknown",
+                                                                            "notSupported"
+                                                                        ]
+                                                                    },
+                                                                    "dockerControl": {
+                                                                        "type": "string",
+                                                                        "enum": [
+                                                                            "unknown",
+                                                                            "stale",
+                                                                            "readOnly",
+                                                                            "capabilityMissing",
+                                                                            "engineUnavailable",
+                                                                            "engineDenied",
+                                                                            "engineUnknown",
+                                                                            "notSupported"
+                                                                        ]
+                                                                    },
+                                                                    "kubernetesControl": {
+                                                                        "type": "string",
+                                                                        "enum": [
+                                                                            "unknown",
+                                                                            "stale",
+                                                                            "readOnly",
+                                                                            "capabilityMissing",
+                                                                            "engineUnavailable",
+                                                                            "engineDenied",
+                                                                            "engineUnknown",
+                                                                            "notSupported"
+                                                                        ]
+                                                                    },
+                                                                    "logRead": {
+                                                                        "type": "string",
+                                                                        "enum": [
+                                                                            "unknown",
+                                                                            "stale",
+                                                                            "readOnly",
+                                                                            "capabilityMissing",
+                                                                            "engineUnavailable",
+                                                                            "engineDenied",
+                                                                            "engineUnknown",
+                                                                            "notSupported"
+                                                                        ]
+                                                                    },
+                                                                    "benchmark": {
+                                                                        "type": "string",
+                                                                        "enum": [
+                                                                            "unknown",
+                                                                            "stale",
+                                                                            "readOnly",
+                                                                            "capabilityMissing",
+                                                                            "engineUnavailable",
+                                                                            "engineDenied",
+                                                                            "engineUnknown",
+                                                                            "notSupported"
+                                                                        ]
+                                                                    },
+                                                                    "updater": {
+                                                                        "type": "string",
+                                                                        "enum": [
+                                                                            "unknown",
+                                                                            "stale",
+                                                                            "readOnly",
+                                                                            "capabilityMissing",
+                                                                            "engineUnavailable",
+                                                                            "engineDenied",
+                                                                            "engineUnknown",
+                                                                            "notSupported"
+                                                                        ]
+                                                                    },
+                                                                    "cleanup": {
+                                                                        "type": "string",
+                                                                        "enum": [
+                                                                            "unknown",
+                                                                            "stale",
+                                                                            "readOnly",
+                                                                            "capabilityMissing",
+                                                                            "engineUnavailable",
+                                                                            "engineDenied",
+                                                                            "engineUnknown",
+                                                                            "notSupported"
+                                                                        ]
+                                                                    }
+                                                                },
+                                                                "additionalProperties": false
+                                                            }
+                                                        },
+                                                        "required": ["state", "connected", "effective", "reasons"],
+                                                        "additionalProperties": false
+                                                    },
                                                     "workloads": {
                                                         "type": "array",
                                                         "items": {
@@ -2848,6 +3076,144 @@
                                             "type": "integer",
                                             "minimum": 10,
                                             "maximum": 60000
+                                        },
+                                        "capabilities": {
+                                            "type": "object",
+                                            "properties": {
+                                                "state": {
+                                                    "type": "string",
+                                                    "enum": ["current", "stale", "legacy", "unknown"]
+                                                },
+                                                "connected": { "type": "boolean" },
+                                                "readOnly": { "type": "boolean" },
+                                                "agentVersion": { "type": "string" },
+                                                "reportedAt": {
+                                                    "type": "string",
+                                                    "format": "date-time",
+                                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                },
+                                                "effective": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                        "processKill": { "default": false, "type": "boolean" },
+                                                        "dockerControl": { "default": false, "type": "boolean" },
+                                                        "kubernetesControl": { "default": false, "type": "boolean" },
+                                                        "logRead": { "default": false, "type": "boolean" },
+                                                        "benchmark": { "default": false, "type": "boolean" },
+                                                        "updater": { "default": false, "type": "boolean" },
+                                                        "cleanup": { "default": false, "type": "boolean" }
+                                                    },
+                                                    "required": [
+                                                        "processKill",
+                                                        "dockerControl",
+                                                        "kubernetesControl",
+                                                        "logRead",
+                                                        "benchmark",
+                                                        "updater",
+                                                        "cleanup"
+                                                    ],
+                                                    "additionalProperties": false
+                                                },
+                                                "reasons": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                        "processKill": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        },
+                                                        "dockerControl": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        },
+                                                        "kubernetesControl": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        },
+                                                        "logRead": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        },
+                                                        "benchmark": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        },
+                                                        "updater": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        },
+                                                        "cleanup": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        }
+                                                    },
+                                                    "additionalProperties": false
+                                                }
+                                            },
+                                            "required": ["state", "connected", "effective", "reasons"],
+                                            "additionalProperties": false
                                         }
                                     },
                                     "required": ["available", "processes", "job"],
@@ -3041,6 +3407,29 @@
                             }
                         }
                     },
+                    "403": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
                     "404": {
                         "description": "Stable API error with a request ID",
                         "content": {
@@ -3088,6 +3477,52 @@
                         }
                     },
                     "410": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "429": {
                         "description": "Stable API error with a request ID",
                         "content": {
                             "application/json": {
@@ -3190,6 +3625,144 @@
                                                 "logs": { "type": "string", "maxLength": 12000 }
                                             },
                                             "required": ["target", "operation", "id", "status"],
+                                            "additionalProperties": false
+                                        },
+                                        "capabilities": {
+                                            "type": "object",
+                                            "properties": {
+                                                "state": {
+                                                    "type": "string",
+                                                    "enum": ["current", "stale", "legacy", "unknown"]
+                                                },
+                                                "connected": { "type": "boolean" },
+                                                "readOnly": { "type": "boolean" },
+                                                "agentVersion": { "type": "string" },
+                                                "reportedAt": {
+                                                    "type": "string",
+                                                    "format": "date-time",
+                                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                },
+                                                "effective": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                        "processKill": { "default": false, "type": "boolean" },
+                                                        "dockerControl": { "default": false, "type": "boolean" },
+                                                        "kubernetesControl": { "default": false, "type": "boolean" },
+                                                        "logRead": { "default": false, "type": "boolean" },
+                                                        "benchmark": { "default": false, "type": "boolean" },
+                                                        "updater": { "default": false, "type": "boolean" },
+                                                        "cleanup": { "default": false, "type": "boolean" }
+                                                    },
+                                                    "required": [
+                                                        "processKill",
+                                                        "dockerControl",
+                                                        "kubernetesControl",
+                                                        "logRead",
+                                                        "benchmark",
+                                                        "updater",
+                                                        "cleanup"
+                                                    ],
+                                                    "additionalProperties": false
+                                                },
+                                                "reasons": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                        "processKill": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        },
+                                                        "dockerControl": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        },
+                                                        "kubernetesControl": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        },
+                                                        "logRead": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        },
+                                                        "benchmark": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        },
+                                                        "updater": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        },
+                                                        "cleanup": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        }
+                                                    },
+                                                    "additionalProperties": false
+                                                }
+                                            },
+                                            "required": ["state", "connected", "effective", "reasons"],
                                             "additionalProperties": false
                                         }
                                     },
@@ -3382,6 +3955,29 @@
                             }
                         }
                     },
+                    "403": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
                     "404": {
                         "description": "Stable API error with a request ID",
                         "content": {
@@ -3429,6 +4025,52 @@
                         }
                     },
                     "410": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "429": {
                         "description": "Stable API error with a request ID",
                         "content": {
                             "application/json": {
@@ -4137,6 +4779,846 @@
                 },
                 "tags": ["monitoring"],
                 "summary": "Read synchronized time series",
+                "security": [{ "session": [] }]
+            }
+        },
+        "/api/monitor/nodes/{id}/commands": {
+            "post": {
+                "operationId": "submitNodeCommand",
+                "parameters": [{ "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }],
+                "responses": {
+                    "201": {
+                        "description": "Successful response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {
+                                            "type": "string",
+                                            "format": "uuid",
+                                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                        },
+                                        "nodeId": {
+                                            "type": "string",
+                                            "format": "uuid",
+                                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                        },
+                                        "kind": {
+                                            "type": "string",
+                                            "enum": [
+                                                "processForceQuit",
+                                                "workloadAction",
+                                                "workloadLogs",
+                                                "runBenchmark",
+                                                "selfUpdate",
+                                                "cleanup"
+                                            ]
+                                        },
+                                        "state": {
+                                            "type": "string",
+                                            "enum": [
+                                                "queued",
+                                                "sent",
+                                                "acked",
+                                                "running",
+                                                "succeeded",
+                                                "failed",
+                                                "expired",
+                                                "cancelled"
+                                            ]
+                                        },
+                                        "createdAt": {
+                                            "type": "string",
+                                            "format": "date-time",
+                                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                        },
+                                        "expiresAt": {
+                                            "type": "string",
+                                            "format": "date-time",
+                                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                        },
+                                        "finishedAt": {
+                                            "type": "string",
+                                            "format": "date-time",
+                                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                        },
+                                        "failureCode": { "type": "string", "maxLength": 64 }
+                                    },
+                                    "required": ["id", "nodeId", "kind", "state", "createdAt", "expiresAt"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "410": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    }
+                },
+                "tags": ["monitoring"],
+                "summary": "Queue one command for the agent of a node",
+                "security": [{ "session": [] }],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "oneOf": [
+                                    {
+                                        "type": "object",
+                                        "properties": {
+                                            "kind": { "type": "string", "enum": ["processForceQuit"] },
+                                            "args": {
+                                                "type": "object",
+                                                "properties": {
+                                                    "pid": {
+                                                        "type": "integer",
+                                                        "minimum": 0,
+                                                        "exclusiveMinimum": true,
+                                                        "maximum": 2147483647
+                                                    },
+                                                    "started": { "type": "string", "pattern": "^\\d{1,24}$" }
+                                                },
+                                                "required": ["pid", "started"],
+                                                "additionalProperties": false
+                                            },
+                                            "requestId": {
+                                                "type": "string",
+                                                "format": "uuid",
+                                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                            }
+                                        },
+                                        "required": ["kind", "args"]
+                                    },
+                                    {
+                                        "type": "object",
+                                        "properties": {
+                                            "kind": { "type": "string", "enum": ["workloadAction"] },
+                                            "args": {
+                                                "type": "object",
+                                                "properties": {
+                                                    "target": {
+                                                        "type": "string",
+                                                        "pattern": "^workload[.](docker|kubernetes)[.][a-f0-9]{12,64}$"
+                                                    },
+                                                    "operation": {
+                                                        "type": "string",
+                                                        "enum": ["start", "stop", "restart"]
+                                                    }
+                                                },
+                                                "required": ["target", "operation"],
+                                                "additionalProperties": false
+                                            },
+                                            "requestId": {
+                                                "type": "string",
+                                                "format": "uuid",
+                                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                            }
+                                        },
+                                        "required": ["kind", "args"]
+                                    },
+                                    {
+                                        "type": "object",
+                                        "properties": {
+                                            "kind": { "type": "string", "enum": ["workloadLogs"] },
+                                            "args": {
+                                                "type": "object",
+                                                "properties": {
+                                                    "target": {
+                                                        "type": "string",
+                                                        "pattern": "^workload[.](docker|kubernetes)[.][a-f0-9]{12,64}$"
+                                                    },
+                                                    "maxChars": { "type": "integer", "minimum": 1, "maximum": 12000 }
+                                                },
+                                                "required": ["target"],
+                                                "additionalProperties": false
+                                            },
+                                            "requestId": {
+                                                "type": "string",
+                                                "format": "uuid",
+                                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                            }
+                                        },
+                                        "required": ["kind", "args"]
+                                    },
+                                    {
+                                        "type": "object",
+                                        "properties": {
+                                            "kind": {
+                                                "type": "string",
+                                                "enum": ["runBenchmark", "selfUpdate", "cleanup"]
+                                            },
+                                            "args": { "type": "object", "additionalProperties": {} },
+                                            "requestId": {
+                                                "type": "string",
+                                                "format": "uuid",
+                                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                            }
+                                        },
+                                        "required": ["kind", "args"]
+                                    }
+                                ]
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/monitor/nodes/{id}/commands/{commandId}": {
+            "get": {
+                "operationId": "getNodeCommand",
+                "parameters": [
+                    { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                    {
+                        "name": "commandId",
+                        "in": "path",
+                        "required": true,
+                        "schema": { "type": "string", "format": "uuid" }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {
+                                            "type": "string",
+                                            "format": "uuid",
+                                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                        },
+                                        "nodeId": {
+                                            "type": "string",
+                                            "format": "uuid",
+                                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                        },
+                                        "kind": {
+                                            "type": "string",
+                                            "enum": [
+                                                "processForceQuit",
+                                                "workloadAction",
+                                                "workloadLogs",
+                                                "runBenchmark",
+                                                "selfUpdate",
+                                                "cleanup"
+                                            ]
+                                        },
+                                        "state": {
+                                            "type": "string",
+                                            "enum": [
+                                                "queued",
+                                                "sent",
+                                                "acked",
+                                                "running",
+                                                "succeeded",
+                                                "failed",
+                                                "expired",
+                                                "cancelled"
+                                            ]
+                                        },
+                                        "createdAt": {
+                                            "type": "string",
+                                            "format": "date-time",
+                                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                        },
+                                        "expiresAt": {
+                                            "type": "string",
+                                            "format": "date-time",
+                                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                        },
+                                        "finishedAt": {
+                                            "type": "string",
+                                            "format": "date-time",
+                                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                        },
+                                        "failureCode": { "type": "string", "maxLength": 64 }
+                                    },
+                                    "required": ["id", "nodeId", "kind", "state", "createdAt", "expiresAt"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "410": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    }
+                },
+                "tags": ["monitoring"],
+                "summary": "Read the status of one command",
+                "security": [{ "session": [] }]
+            }
+        },
+        "/api/monitor/nodes/{id}/control": {
+            "get": {
+                "operationId": "getNodeControl",
+                "parameters": [{ "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }],
+                "responses": {
+                    "200": {
+                        "description": "Successful response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "connected": { "type": "boolean" },
+                                        "capabilities": {
+                                            "type": "object",
+                                            "properties": {
+                                                "state": {
+                                                    "type": "string",
+                                                    "enum": ["current", "stale", "legacy", "unknown"]
+                                                },
+                                                "connected": { "type": "boolean" },
+                                                "readOnly": { "type": "boolean" },
+                                                "agentVersion": { "type": "string" },
+                                                "reportedAt": {
+                                                    "type": "string",
+                                                    "format": "date-time",
+                                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                },
+                                                "effective": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                        "processKill": { "default": false, "type": "boolean" },
+                                                        "dockerControl": { "default": false, "type": "boolean" },
+                                                        "kubernetesControl": { "default": false, "type": "boolean" },
+                                                        "logRead": { "default": false, "type": "boolean" },
+                                                        "benchmark": { "default": false, "type": "boolean" },
+                                                        "updater": { "default": false, "type": "boolean" },
+                                                        "cleanup": { "default": false, "type": "boolean" }
+                                                    },
+                                                    "required": [
+                                                        "processKill",
+                                                        "dockerControl",
+                                                        "kubernetesControl",
+                                                        "logRead",
+                                                        "benchmark",
+                                                        "updater",
+                                                        "cleanup"
+                                                    ],
+                                                    "additionalProperties": false
+                                                },
+                                                "reasons": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                        "processKill": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        },
+                                                        "dockerControl": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        },
+                                                        "kubernetesControl": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        },
+                                                        "logRead": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        },
+                                                        "benchmark": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        },
+                                                        "updater": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        },
+                                                        "cleanup": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        }
+                                                    },
+                                                    "additionalProperties": false
+                                                }
+                                            },
+                                            "required": ["state", "connected", "effective", "reasons"],
+                                            "additionalProperties": false
+                                        }
+                                    },
+                                    "required": ["connected", "capabilities"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "410": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    }
+                },
+                "tags": ["monitoring"],
+                "summary": "Read the control channel connection and the capabilities of a node",
                 "security": [{ "session": [] }]
             }
         },

@@ -12,6 +12,7 @@ import {
     text,
     timestamp,
     unique,
+    uniqueIndex,
     uuid,
 } from 'drizzle-orm/pg-core'
 
@@ -151,8 +152,59 @@ export const monitorNode = pgTable(
         metricsReadHash: text('metrics_read_hash').unique(),
         metrics: jsonb('metrics').notNull().default([]),
         taskState: jsonb('task_state'),
+        capabilities: jsonb('capabilities'),
+        capabilitiesSeenAt: timestamp('capabilities_seen_at', { withTimezone: true }),
+        controlSeenAt: timestamp('control_seen_at', { withTimezone: true }),
     },
     (table) => [index('monitor_node_owner_idx').on(table.userId)],
+)
+
+export const monitorCommand = pgTable(
+    'monitor_command',
+    {
+        id: uuid('id').primaryKey(),
+        userId: text('user_id')
+            .notNull()
+            .references(() => user.id, { onDelete: 'cascade' }),
+        nodeId: uuid('node_id')
+            .notNull()
+            .references(() => monitorNode.id, { onDelete: 'cascade' }),
+        kind: text('kind').notNull(),
+        args: jsonb('args').notNull(),
+        state: text('state').notNull(),
+        label: text('label').notNull().default(''),
+        requestKey: text('request_key'),
+        requestedBy: text('requested_by').notNull(),
+        channel: text('channel'),
+        attempts: integer('attempts').notNull().default(0),
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+        expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+        sentAt: timestamp('sent_at', { withTimezone: true }),
+        ackedAt: timestamp('acked_at', { withTimezone: true }),
+        startedAt: timestamp('started_at', { withTimezone: true }),
+        timeoutAt: timestamp('timeout_at', { withTimezone: true }),
+        finishedAt: timestamp('finished_at', { withTimezone: true }),
+        result: jsonb('result'),
+        failureCode: text('failure_code'),
+    },
+    (table) => [
+        index('monitor_command_node_state_idx').on(table.nodeId, table.state),
+        index('monitor_command_node_created_idx').on(table.nodeId, table.createdAt),
+        index('monitor_command_finished_idx').on(table.finishedAt),
+        index('monitor_command_queued_expiry_idx')
+            .on(table.expiresAt)
+            .where(sql`${table.state} = 'queued'`),
+        index('monitor_command_inflight_timeout_idx')
+            .on(table.timeoutAt)
+            .where(sql`${table.state} IN ('sent','acked','running')`),
+        uniqueIndex('monitor_command_request_key_idx')
+            .on(table.nodeId, table.requestKey)
+            .where(sql`${table.requestKey} IS NOT NULL`),
+        check(
+            'monitor_command_state_check',
+            sql`${table.state} IN ('queued','sent','acked','running','succeeded','failed','expired','cancelled')`,
+        ),
+    ],
 )
 
 export const monitorPair = pgTable(

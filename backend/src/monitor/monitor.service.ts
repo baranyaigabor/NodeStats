@@ -4,13 +4,11 @@ import {
     GoneException,
     Injectable,
     NotFoundException,
-    Optional,
     UnauthorizedException,
 } from '@nestjs/common'
-import { randomBytes, randomInt, randomUUID } from 'node:crypto'
+import { randomBytes, randomInt } from 'node:crypto'
 import type { PoolClient } from 'pg'
 import {
-    MonitorTaskPlatformSchema,
     MonitorWorkloadLevelSchema,
     deduplicateMonitorNodes,
     monitorRangeSeconds,
@@ -28,35 +26,24 @@ import {
 } from '@fullstack-starter/shared'
 import { NodeQuota } from './node-quota.js'
 import { hashSecret, nodeCredentialHash } from './credential.js'
+import { eligibleWorkload } from './workload-actions.js'
+import { CommandService } from './control/command-service.js'
+import { reportFreshnessMs } from './control/control.constants.js'
 import {
-    eligibleWorkload,
-    exchangeWorkloadAction,
-    workloadJobStatus,
-    type WorkloadControl,
-} from './workload-actions.js'
-import { WorkloadLogCache } from './workload-log-cache.js'
+    exposeCapabilities,
+    tasksSupported,
+    type TaskState,
+    type TreeControlColumns,
+} from './control/node-control-state.js'
 import { DatabaseService } from '../database/database.service.js'
 import { readSeries } from './history/series-reader.js'
 import { retentionPolicyFromEnvironment } from './rollup/retention-policy.js'
 
 const tokenFor = (secret: string) => 'ns_' + hashSecret('node credential:' + secret)
 const treeColumns =
-    'id,name,platform,workload,hostname,arch,os_version AS "osVersion",folder_id AS "folderId",position,refresh_interval_ms AS "refreshIntervalMs",last_seen AS "lastSeen"'
+    'id,name,platform,workload,hostname,arch,os_version AS "osVersion",folder_id AS "folderId",position,refresh_interval_ms AS "refreshIntervalMs",last_seen AS "lastSeen",capabilities AS "capabilityReport",capabilities_seen_at AS "capabilitiesSeenAt",control_seen_at AS "controlSeenAt"'
 
-type TaskJob = NonNullable<MonitorTasks['job']> & { started: string; deadline: number }
-type TaskState = { at: number; processes: MonitorTasks['processes']; job?: TaskJob; control?: WorkloadControl }
-
-const tasksSupported = (node: { platform: string; workload: string | null }) =>
-    !node.workload && MonitorTaskPlatformSchema.safeParse(node.platform).success
-const taskFreshnessMs = (refreshIntervalMs?: number | null) =>
-    Math.max(12_000, (refreshIntervalMs ?? 2_000) * 2 + 6_000)
-
-function currentJob(job: TaskJob | undefined, now: number): TaskJob | undefined {
-    if (!job || now <= job.deadline) return job
-    if (job.status === 'queued') return { ...job, status: 'expired' }
-    if (job.status === 'sent') return { ...job, status: 'unknown' }
-    return job
-}
+const controlColumns = 'capabilities,capabilities_seen_at,control_seen_at,last_seen'
 
 @Injectable()
 export class MonitorService {
@@ -65,7 +52,7 @@ export class MonitorService {
     constructor(
         private readonly database: DatabaseService,
         private readonly nodeQuota: NodeQuota,
-        @Optional() private readonly workloadLogs?: WorkloadLogCache,
+        private readonly control: CommandService,
     ) {}
 
     private async transaction<T>(work: (client: PoolClient) => Promise<T>) {
@@ -215,7 +202,7 @@ export class MonitorService {
             const {
                 rows: [node],
             } = await client.query(
-                'SELECT id,platform,workload,task_state,sample_at,refresh_interval_ms FROM monitor_node WHERE token_hash=$1 FOR UPDATE',
+                `SELECT id,platform,workload,task_state,sample_at,refresh_interval_ms,${controlColumns} FROM monitor_node WHERE token_hash=$1 FOR UPDATE`,
                 [tokenHash],
             )
             if (!node) {
@@ -266,56 +253,36 @@ export class MonitorService {
 
             const now = Date.now()
             const ingestAgeWindow = Math.max(15_000, (node.refresh_interval_ms ?? 2_000) * 2 + 6_000)
-            const report = Math.abs(age) < ingestAgeWindow && tasksSupported(node) ? sample.tasks : undefined
-            const prior = node.task_state as TaskState | null
-            let job = currentJob(prior?.job, now)
-            let task
-            if (report) {
-                if (job && report.result?.id === job.id && (job.status === 'sent' || job.status === 'unknown')) {
-                    job.status = report.result.status
-                } else if (job?.status === 'queued') {
-                    const { id, pid, started } = job
-                    if (
-                        report.processes.some(
-                            (process) => process.pid === pid && process.started === started && process.canQuit,
-                        )
-                    ) {
-                        task = { id, pid, started }
-                        job = { ...job, status: 'sent', deadline: now + ingestAgeWindow }
-                    } else {
-                        job.status = 'unavailable'
-                    }
-                }
-            } else if (job?.status === 'queued') {
-                job.status = 'expired'
-            }
-
-            const exchange = exchangeWorkloadAction(
-                prior?.control,
-                Math.abs(age) < ingestAgeWindow && tasksSupported(node) ? sample.workloadControl : undefined,
-                sample.metrics,
-                now,
-            )
+            const fresh = Math.abs(age) < ingestAgeWindow && tasksSupported(node)
+            const report = fresh ? sample.tasks : undefined
+            const workloadReport = fresh ? sample.workloadControl : undefined
             const state: TaskState | null =
-                report || job || exchange.state
-                    ? { at: report ? now : 0, processes: report?.processes ?? [], job, control: exchange.state }
+                report || workloadReport
+                    ? {
+                          at: report ? now : 0,
+                          processes: report?.processes ?? [],
+                          ...(workloadReport ? { control: { at: now } } : {}),
+                      }
                     : null
             const saved = await client.query(
                 `UPDATE monitor_node SET last_seen=now(), sample_at=$2, metrics=$3, task_state=$4
                  WHERE id=$1 AND (sample_at IS NULL OR sample_at < $2)`,
                 [node.id, timestamp, JSON.stringify(sample.metrics), state],
             )
-            if (saved.rowCount && exchange.excerpt) {
-                await this.workloadLogs?.put(exchange.excerpt.id, exchange.excerpt.logs).catch(() => undefined)
+            if (!saved.rowCount) return { ok: true, ...refreshMeta }
+            const handoff = await this.control.handleSample(client, {
+                node,
+                sample,
+                taskReport: report,
+                workloadReport,
+                now: new Date(now),
+            })
+            return {
+                ok: true,
+                ...refreshMeta,
+                ...(handoff.task ? { task: handoff.task } : {}),
+                ...(handoff.workloadCommand ? { workloadCommand: handoff.workloadCommand } : {}),
             }
-            return saved.rowCount
-                ? {
-                      ok: true,
-                      ...refreshMeta,
-                      ...(task ? { task } : {}),
-                      ...(exchange.command ? { workloadCommand: exchange.command } : {}),
-                  }
-                : { ok: true, ...refreshMeta }
         })
     }
 
@@ -386,9 +353,10 @@ export class MonitorService {
                 monitorWorkloadControl.source,
             ],
         )
+        const now = Date.now()
         return {
             ...tree,
-            nodes: deduplicateMonitorNodes(tree.nodes),
+            nodes: deduplicateMonitorNodes(tree.nodes.map((node: TreeControlColumns) => exposeCapabilities(node, now))),
         }
     }
 
@@ -396,101 +364,54 @@ export class MonitorService {
         const {
             rows: [node],
         } = await this.database.pool.query(
-            'SELECT platform,workload,task_state,refresh_interval_ms FROM monitor_node WHERE id=$1 AND user_id=$2',
+            `SELECT platform,workload,task_state,refresh_interval_ms,${controlColumns} FROM monitor_node WHERE id=$1 AND user_id=$2`,
             [id, user],
         )
         if (!node || !tasksSupported(node)) throw new NotFoundException('Task Manager is unavailable for this node')
         const now = Date.now()
         const state = node.task_state as TaskState | null
-        const available = Boolean(state && now - state.at < taskFreshnessMs(node.refresh_interval_ms))
-        const job = currentJob(state?.job, now)
+        const available = Boolean(state && now - state.at < reportFreshnessMs(node.refresh_interval_ms))
+        const capabilities = this.control.capabilityView(node, now)
         return {
             available,
             processes: available ? state!.processes : [],
-            job: job ? { id: job.id, name: job.name, pid: job.pid, status: job.status } : null,
+            job: await this.control.taskJob(id, now),
             ...(node.refresh_interval_ms != null ? { refreshIntervalMs: node.refresh_interval_ms } : {}),
+            ...(capabilities ? { capabilities } : {}),
         }
     }
 
     async forceQuit(user: string, id: string, target: MonitorTaskTarget) {
-        return this.transaction(async (client) => {
-            const {
-                rows: [node],
-            } = await client.query(
-                'SELECT platform,workload,task_state,refresh_interval_ms FROM monitor_node WHERE id=$1 AND user_id=$2 FOR UPDATE',
-                [id, user],
-            )
-            if (!node || !tasksSupported(node)) throw new NotFoundException('Task Manager is unavailable for this node')
-            const now = Date.now()
-            const state = node.task_state as TaskState | null
-            if (!state || now - state.at >= taskFreshnessMs(node.refresh_interval_ms))
-                throw new ConflictException('Task Manager is offline or disabled')
-            const active = currentJob(state.job, now)
-            if (active?.status === 'queued' || active?.status === 'sent')
-                throw new ConflictException('A force quit is already in progress')
-            const process = state.processes.find(
-                (item) => item.pid === target.pid && item.started === target.started && item.canQuit,
-            )
-            if (!process) throw new ConflictException('This process is no longer available to force quit')
-            const deadline = now + Math.max(10_000, (node.refresh_interval_ms ?? 2_000) * 2 + 6_000)
-            state.job = { ...target, name: process.name, id: randomUUID(), status: 'queued', deadline }
-            await client.query('UPDATE monitor_node SET task_state=$2 WHERE id=$1', [id, state])
-            return { ok: true }
-        })
+        await this.control.forceQuit(user, id, target)
+        return { ok: true }
     }
 
     async workloadActions(user: string, id: string, target: string): Promise<WorkloadActions> {
         const {
             rows: [node],
         } = await this.database.pool.query(
-            'SELECT platform,workload,task_state,metrics,refresh_interval_ms FROM monitor_node WHERE id=$1 AND user_id=$2',
+            `SELECT platform,workload,task_state,metrics,refresh_interval_ms,${controlColumns} FROM monitor_node WHERE id=$1 AND user_id=$2`,
             [id, user],
         )
         if (!node || !tasksSupported(node)) throw new NotFoundException('Workload host not found')
         const control = (node.task_state as TaskState | null)?.control
         const now = Date.now()
-        const job = workloadJobStatus(control?.job, now)
-        const visible = job?.target === target ? job : undefined
-        const logs =
-            visible?.operation === 'logs' && visible.status === 'done' && visible.deadline >= now
-                ? await this.workloadLogs?.get(visible.id).catch(() => undefined)
-                : undefined
+        const capabilities = this.control.capabilityView(node, now)
         return {
             available: Boolean(
                 control &&
-                now - control.at < taskFreshnessMs(node.refresh_interval_ms) &&
+                now - control.at < reportFreshnessMs(node.refresh_interval_ms) &&
                 (eligibleWorkload(node.metrics, { target, operation: 'logs' }) ||
                     eligibleWorkload(node.metrics, { target, operation: 'start' })),
             ),
-            job: visible
-                ? { id: visible.id, operation: visible.operation, target, status: visible.status, logs }
-                : null,
+            job: await this.control.workloadJob(id, target, now),
+            ...(capabilities ? { capabilities } : {}),
         }
     }
 
     async requestWorkloadAction(user: string, id: string, input: WorkloadActionInput) {
-        return this.transaction(async (client) => {
-            const {
-                rows: [node],
-            } = await client.query(
-                'SELECT platform,workload,task_state,metrics,refresh_interval_ms FROM monitor_node WHERE id=$1 AND user_id=$2 FOR UPDATE',
-                [id, user],
-            )
-            if (!node || !tasksSupported(node)) throw new NotFoundException('Workload host not found')
-            const state = node.task_state as TaskState | null
-            const now = Date.now()
-            if (!state?.control || now - state.control.at >= taskFreshnessMs(node.refresh_interval_ms))
-                throw new ConflictException('Workload controls are disabled or the host is offline')
-            const active = workloadJobStatus(state.control.job, now)
-            if (active?.status === 'queued' || active?.status === 'sent')
-                throw new ConflictException('Another workload action is in progress on this host')
-            if (!eligibleWorkload(node.metrics, input))
-                throw new ConflictException('This workload action is unavailable')
-            const deadline = now + Math.max(10_000, (node.refresh_interval_ms ?? 2_000) * 2 + 6_000)
-            state.control.job = { ...input, id: randomUUID(), status: 'queued', deadline }
-            await client.query('UPDATE monitor_node SET task_state=$2 WHERE id=$1', [id, state])
-            return { ok: true }
-        })
+        await this.control.requestWorkload(user, id, input)
+        return { ok: true }
     }
 
     async createFolder(user: string, name: string) {
