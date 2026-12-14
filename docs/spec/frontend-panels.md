@@ -228,6 +228,16 @@ reads as `—`, never as `0`.
   as unknown and an unsupported filesystem as such. **Failed services** separates failed from restarting units and
   shows how many services were left out on purpose.
 
+## Workload panels
+
+| Panel id        | Section(s)     | Placement  | Shown                                                                                     |
+| --------------- | -------------- | ---------- | ----------------------------------------------------------------------------------------- |
+| `workload-logs` | `capabilities` | `workload` | Workloads of hosts that did not explicitly lose `logRead`. Container and pod logs stream. |
+
+The log viewer reads no section data. It declares `capabilities`, which every agent reports, so the panel mounts as
+soon as the host is known, and the stream says whether the agent can serve the log. It adds the command palette
+provider "Open logs" while it is mounted. See `docs/spec/log-viewer.md`.
+
 ## The `cpuTopology` section
 
 The core load map reads `cpuTopology` through `useCpuTopology` and passes the classes to `CpuCoreHeatmap`
@@ -241,6 +251,7 @@ The field definitions come from the shared contract (`CpuTopologyCpuSchema`).
 - `frontend/test/sections-ui.test.mjs`: status wording, registry ordering and validation, capability gating,
   lazy mount, error boundary, status components.
 - `frontend/test/cpu-topology-section.test.mjs`: the topology reader.
+- `frontend/test/log-{regex,viewer-core,stream-session,viewer-ui}.test.mjs`: the log viewer, see `docs/spec/log-viewer.md`.
 - `frontend/test/{memory-breakdown,io-panel,hardware-panels,os-limits-panels,host-panels-ui}.test.mjs`: layout,
   models, formatting, status mapping, rendering with the agent fixtures of `test/support/host-fixtures.mjs`,
   applicability and palette entries.
