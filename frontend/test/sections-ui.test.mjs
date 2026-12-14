@@ -18,6 +18,7 @@ const replacements = {
     './section-http': { httpSectionTransport: transport },
     '@/components/monitor/useWorkspaceVisibility': { useWorkspaceVisibility: () => true },
     '@/lib/use-session': { useSession: () => ({ data: null }) },
+    '../../palette/palette-context': { usePaletteProvider() {} },
 }
 const load = (name) => loadTsModule(new URL(name, dir), replacements)
 
@@ -412,7 +413,7 @@ test('a placement renders only its own panels in display order, each in its own 
     assert.ok(html.indexOf('Memory panel') < html.indexOf('Storage panel'))
     assert.doesNotMatch(html, /Workload panel/)
     assert.equal(html.match(/<section /g).length, 2)
-    assert.doesNotMatch(host({ placement: 'node', registry: created, ...scope({ local: true }) }), /Memory panel/)
+    assert.match(host({ placement: 'node', registry: created, ...scope({ local: true }) }), /Memory panel/)
 })
 
 test('a panel loads its code only once it has data, so a panel that is still reading never imports', () => {
@@ -478,7 +479,8 @@ test('a view tab appears for each registered view the host offers and marks the 
     assert.match(html, /Memory map/)
     assert.match(html, /aria-pressed="true"/)
     assert.doesNotMatch(html, /Hidden view|Node card/)
-    assert.equal(render(createElement(tabs, { view: 'overview', local: true, onSelect() {}, registry: created })), '')
+    const localTabs = render(createElement(tabs, { view: 'overview', local: true, onSelect() {}, registry: created }))
+    assert.match(localTabs, /Memory map/)
 })
 
 test('the error boundary swaps a failed panel for a message with a retry and logs no panel data', () => {

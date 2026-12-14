@@ -77,19 +77,28 @@ function PanelBody({ title, summary, children }: { title: string; summary: Panel
  * its code.
  * @param props.title Title of the panel.
  * @param props.summary What to show, from `summarizePanel`.
+ * @param props.elementId Id of the frame, so a link or the palette can scroll to the panel.
  * @param props.children The panel component, shown when the sections have data.
  */
 export default function SectionPanelFrame({
     title,
     summary,
+    elementId,
     children,
 }: {
     title: string
     summary: PanelSummary
+    elementId?: string
     children?: ReactNode
 }) {
     return (
-        <section className='section-panel' aria-label={title} data-body={summary.body}>
+        <section
+            id={elementId}
+            tabIndex={elementId === undefined ? undefined : -1}
+            className='section-panel'
+            aria-label={title}
+            data-body={summary.body}
+        >
             <div className='overview-title'>
                 <h2>{title}</h2>
                 {summary.status && <SectionFreshness status={summary.status} ageMs={summary.ageMs} />}
