@@ -20,6 +20,10 @@ import { RateLimitModule } from '../rate-limit/rate-limit.module.js'
 import { MonitorController } from './monitor.controller.js'
 import { MonitorService } from './monitor.service.js'
 import { RetentionService } from './retention.service.js'
+import { SummaryFeedController } from './summary-feed/summary-feed.controller.js'
+import { SummaryFeedHub } from './summary-feed/summary-feed-hub.js'
+import { SummaryFeedService } from './summary-feed/summary-feed.service.js'
+import { SummaryFeedSource } from './summary-feed/summary-feed-source.js'
 
 @Module({
     imports: [DatabaseModule, RateLimitModule, CacheModule, MailModule, ControlModule],
@@ -30,6 +34,7 @@ import { RetentionService } from './retention.service.js'
         PrometheusAlertsController,
         NotificationChannelsController,
         AlertsController,
+        SummaryFeedController,
     ],
     providers: [
         MonitorService,
@@ -42,6 +47,9 @@ import { RetentionService } from './retention.service.js'
         AlertMutesService,
         AlertOverviewService,
         AlertSettingsService,
+        SummaryFeedSource,
+        SummaryFeedHub,
+        SummaryFeedService,
     ],
 })
 export class MonitorModule {}

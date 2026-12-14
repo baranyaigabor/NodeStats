@@ -9496,6 +9496,1102 @@
                 "security": [{ "session": [] }]
             }
         },
+        "/api/monitor/summary-feed": {
+            "get": {
+                "operationId": "streamNodeSummaryFeed",
+                "parameters": [
+                    {
+                        "name": "metrics",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "example": "cpu,gpu,memory,network,power,temperature,storage,system"
+                        },
+                        "description": "Comma separated metric fields to include. Defaults to all of them."
+                    },
+                    {
+                        "name": "workloads",
+                        "in": "query",
+                        "required": false,
+                        "schema": { "type": "string", "enum": ["true", "false"] }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "A snapshot first, then versioned changes. Reconnect for a fresh snapshot when a sequence gap appears. The stream ends after five minutes at most; GET /monitor/tree?summary=1 stays the fallback.",
+                        "content": {
+                            "text/event-stream": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "type": "object",
+                                            "properties": {
+                                                "v": { "type": "number", "enum": [1] },
+                                                "at": {
+                                                    "type": "string",
+                                                    "format": "date-time",
+                                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                },
+                                                "type": { "type": "string", "enum": ["snapshot"] },
+                                                "seq": { "type": "number", "enum": [0] },
+                                                "nodes": {
+                                                    "maxItems": 500,
+                                                    "type": "array",
+                                                    "items": {
+                                                        "type": "object",
+                                                        "properties": {
+                                                            "name": {
+                                                                "type": "string",
+                                                                "minLength": 1,
+                                                                "maxLength": 160
+                                                            },
+                                                            "platform": {
+                                                                "type": "string",
+                                                                "minLength": 1,
+                                                                "maxLength": 80
+                                                            },
+                                                            "workload": {
+                                                                "nullable": true,
+                                                                "type": "string",
+                                                                "maxLength": 512
+                                                            },
+                                                            "hostname": {
+                                                                "nullable": true,
+                                                                "type": "string",
+                                                                "minLength": 1,
+                                                                "maxLength": 160
+                                                            },
+                                                            "arch": {
+                                                                "nullable": true,
+                                                                "type": "string",
+                                                                "minLength": 1,
+                                                                "maxLength": 160
+                                                            },
+                                                            "osVersion": {
+                                                                "nullable": true,
+                                                                "type": "string",
+                                                                "minLength": 1,
+                                                                "maxLength": 160
+                                                            },
+                                                            "id": {
+                                                                "type": "string",
+                                                                "format": "uuid",
+                                                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                                            },
+                                                            "folderId": {
+                                                                "nullable": true,
+                                                                "type": "string",
+                                                                "format": "uuid",
+                                                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                                            },
+                                                            "position": {
+                                                                "type": "integer",
+                                                                "minimum": 0,
+                                                                "maximum": 2147483646
+                                                            },
+                                                            "refreshIntervalMs": {
+                                                                "nullable": true,
+                                                                "type": "integer",
+                                                                "minimum": 10,
+                                                                "maximum": 60000
+                                                            },
+                                                            "lastSeen": {
+                                                                "nullable": true,
+                                                                "type": "string",
+                                                                "format": "date-time",
+                                                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                            },
+                                                            "sampleAt": {
+                                                                "nullable": true,
+                                                                "type": "string",
+                                                                "format": "date-time",
+                                                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                            },
+                                                            "desktopApp": { "type": "boolean" },
+                                                            "capabilities": {
+                                                                "type": "object",
+                                                                "properties": {
+                                                                    "state": {
+                                                                        "type": "string",
+                                                                        "enum": [
+                                                                            "current",
+                                                                            "stale",
+                                                                            "legacy",
+                                                                            "unknown"
+                                                                        ]
+                                                                    },
+                                                                    "connected": { "type": "boolean" },
+                                                                    "readOnly": { "type": "boolean" },
+                                                                    "agentVersion": { "type": "string" },
+                                                                    "reportedAt": {
+                                                                        "type": "string",
+                                                                        "format": "date-time",
+                                                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                                    },
+                                                                    "effective": {
+                                                                        "type": "object",
+                                                                        "properties": {
+                                                                            "processKill": {
+                                                                                "default": false,
+                                                                                "type": "boolean"
+                                                                            },
+                                                                            "dockerControl": {
+                                                                                "default": false,
+                                                                                "type": "boolean"
+                                                                            },
+                                                                            "kubernetesControl": {
+                                                                                "default": false,
+                                                                                "type": "boolean"
+                                                                            },
+                                                                            "logRead": {
+                                                                                "default": false,
+                                                                                "type": "boolean"
+                                                                            },
+                                                                            "benchmark": {
+                                                                                "default": false,
+                                                                                "type": "boolean"
+                                                                            },
+                                                                            "updater": {
+                                                                                "default": false,
+                                                                                "type": "boolean"
+                                                                            },
+                                                                            "cleanup": {
+                                                                                "default": false,
+                                                                                "type": "boolean"
+                                                                            }
+                                                                        },
+                                                                        "required": [
+                                                                            "processKill",
+                                                                            "dockerControl",
+                                                                            "kubernetesControl",
+                                                                            "logRead",
+                                                                            "benchmark",
+                                                                            "updater",
+                                                                            "cleanup"
+                                                                        ],
+                                                                        "additionalProperties": false
+                                                                    },
+                                                                    "reasons": {
+                                                                        "type": "object",
+                                                                        "properties": {
+                                                                            "processKill": {
+                                                                                "type": "string",
+                                                                                "enum": [
+                                                                                    "unknown",
+                                                                                    "stale",
+                                                                                    "readOnly",
+                                                                                    "capabilityMissing",
+                                                                                    "engineUnavailable",
+                                                                                    "engineDenied",
+                                                                                    "engineUnknown",
+                                                                                    "notSupported"
+                                                                                ]
+                                                                            },
+                                                                            "dockerControl": {
+                                                                                "type": "string",
+                                                                                "enum": [
+                                                                                    "unknown",
+                                                                                    "stale",
+                                                                                    "readOnly",
+                                                                                    "capabilityMissing",
+                                                                                    "engineUnavailable",
+                                                                                    "engineDenied",
+                                                                                    "engineUnknown",
+                                                                                    "notSupported"
+                                                                                ]
+                                                                            },
+                                                                            "kubernetesControl": {
+                                                                                "type": "string",
+                                                                                "enum": [
+                                                                                    "unknown",
+                                                                                    "stale",
+                                                                                    "readOnly",
+                                                                                    "capabilityMissing",
+                                                                                    "engineUnavailable",
+                                                                                    "engineDenied",
+                                                                                    "engineUnknown",
+                                                                                    "notSupported"
+                                                                                ]
+                                                                            },
+                                                                            "logRead": {
+                                                                                "type": "string",
+                                                                                "enum": [
+                                                                                    "unknown",
+                                                                                    "stale",
+                                                                                    "readOnly",
+                                                                                    "capabilityMissing",
+                                                                                    "engineUnavailable",
+                                                                                    "engineDenied",
+                                                                                    "engineUnknown",
+                                                                                    "notSupported"
+                                                                                ]
+                                                                            },
+                                                                            "benchmark": {
+                                                                                "type": "string",
+                                                                                "enum": [
+                                                                                    "unknown",
+                                                                                    "stale",
+                                                                                    "readOnly",
+                                                                                    "capabilityMissing",
+                                                                                    "engineUnavailable",
+                                                                                    "engineDenied",
+                                                                                    "engineUnknown",
+                                                                                    "notSupported"
+                                                                                ]
+                                                                            },
+                                                                            "updater": {
+                                                                                "type": "string",
+                                                                                "enum": [
+                                                                                    "unknown",
+                                                                                    "stale",
+                                                                                    "readOnly",
+                                                                                    "capabilityMissing",
+                                                                                    "engineUnavailable",
+                                                                                    "engineDenied",
+                                                                                    "engineUnknown",
+                                                                                    "notSupported"
+                                                                                ]
+                                                                            },
+                                                                            "cleanup": {
+                                                                                "type": "string",
+                                                                                "enum": [
+                                                                                    "unknown",
+                                                                                    "stale",
+                                                                                    "readOnly",
+                                                                                    "capabilityMissing",
+                                                                                    "engineUnavailable",
+                                                                                    "engineDenied",
+                                                                                    "engineUnknown",
+                                                                                    "notSupported"
+                                                                                ]
+                                                                            }
+                                                                        },
+                                                                        "additionalProperties": false
+                                                                    }
+                                                                },
+                                                                "required": [
+                                                                    "state",
+                                                                    "connected",
+                                                                    "effective",
+                                                                    "reasons"
+                                                                ],
+                                                                "additionalProperties": false
+                                                            },
+                                                            "workloads": {
+                                                                "type": "array",
+                                                                "items": {
+                                                                    "type": "object",
+                                                                    "properties": {
+                                                                        "id": { "type": "string" },
+                                                                        "kind": {
+                                                                            "type": "string",
+                                                                            "enum": ["docker", "kubernetes", "vm"]
+                                                                        },
+                                                                        "name": {
+                                                                            "type": "string",
+                                                                            "minLength": 1,
+                                                                            "maxLength": 160
+                                                                        },
+                                                                        "running": { "type": "boolean" },
+                                                                        "stateKnown": { "type": "boolean" },
+                                                                        "deployment": { "type": "boolean" },
+                                                                        "control": { "type": "boolean" },
+                                                                        "level": {
+                                                                            "type": "string",
+                                                                            "enum": [
+                                                                                "Docker runtime",
+                                                                                "Docker Compose project",
+                                                                                "Docker service",
+                                                                                "Kubernetes cluster",
+                                                                                "Kubernetes namespace",
+                                                                                "Kubernetes service",
+                                                                                "Kubernetes container"
+                                                                            ]
+                                                                        },
+                                                                        "composeProject": {
+                                                                            "type": "string",
+                                                                            "minLength": 1,
+                                                                            "maxLength": 160
+                                                                        },
+                                                                        "composeService": {
+                                                                            "type": "string",
+                                                                            "minLength": 1,
+                                                                            "maxLength": 160
+                                                                        },
+                                                                        "storageUsedBytes": {
+                                                                            "type": "number",
+                                                                            "minimum": 0
+                                                                        },
+                                                                        "storageCapacityBytes": {
+                                                                            "type": "number",
+                                                                            "minimum": 0,
+                                                                            "exclusiveMinimum": true
+                                                                        }
+                                                                    },
+                                                                    "required": ["id", "kind", "name", "running"],
+                                                                    "additionalProperties": false
+                                                                }
+                                                            },
+                                                            "utilization": {
+                                                                "type": "object",
+                                                                "properties": {
+                                                                    "cpu": { "nullable": true, "type": "number" },
+                                                                    "gpu": { "nullable": true, "type": "number" },
+                                                                    "memory": { "nullable": true, "type": "number" }
+                                                                },
+                                                                "required": ["cpu", "gpu", "memory"],
+                                                                "additionalProperties": false
+                                                            },
+                                                            "readings": {
+                                                                "type": "object",
+                                                                "properties": {
+                                                                    "power": {
+                                                                        "nullable": true,
+                                                                        "type": "object",
+                                                                        "properties": {
+                                                                            "value": { "type": "number" },
+                                                                            "unit": {
+                                                                                "type": "string",
+                                                                                "maxLength": 32
+                                                                            }
+                                                                        },
+                                                                        "required": ["value", "unit"],
+                                                                        "additionalProperties": false
+                                                                    },
+                                                                    "temperature": {
+                                                                        "nullable": true,
+                                                                        "type": "object",
+                                                                        "properties": {
+                                                                            "value": { "type": "number" },
+                                                                            "unit": {
+                                                                                "type": "string",
+                                                                                "maxLength": 32
+                                                                            }
+                                                                        },
+                                                                        "required": ["value", "unit"],
+                                                                        "additionalProperties": false
+                                                                    },
+                                                                    "storage": {
+                                                                        "nullable": true,
+                                                                        "type": "object",
+                                                                        "properties": {
+                                                                            "value": { "type": "number" },
+                                                                            "unit": {
+                                                                                "type": "string",
+                                                                                "maxLength": 32
+                                                                            }
+                                                                        },
+                                                                        "required": ["value", "unit"],
+                                                                        "additionalProperties": false
+                                                                    },
+                                                                    "network": {
+                                                                        "nullable": true,
+                                                                        "type": "object",
+                                                                        "properties": {
+                                                                            "value": { "type": "number" },
+                                                                            "unit": {
+                                                                                "type": "string",
+                                                                                "maxLength": 32
+                                                                            }
+                                                                        },
+                                                                        "required": ["value", "unit"],
+                                                                        "additionalProperties": false
+                                                                    },
+                                                                    "upload": {
+                                                                        "nullable": true,
+                                                                        "type": "object",
+                                                                        "properties": {
+                                                                            "value": { "type": "number" },
+                                                                            "unit": {
+                                                                                "type": "string",
+                                                                                "maxLength": 32
+                                                                            }
+                                                                        },
+                                                                        "required": ["value", "unit"],
+                                                                        "additionalProperties": false
+                                                                    },
+                                                                    "download": {
+                                                                        "nullable": true,
+                                                                        "type": "object",
+                                                                        "properties": {
+                                                                            "value": { "type": "number" },
+                                                                            "unit": {
+                                                                                "type": "string",
+                                                                                "maxLength": 32
+                                                                            }
+                                                                        },
+                                                                        "required": ["value", "unit"],
+                                                                        "additionalProperties": false
+                                                                    },
+                                                                    "system": {
+                                                                        "nullable": true,
+                                                                        "type": "object",
+                                                                        "properties": {
+                                                                            "value": { "type": "number" },
+                                                                            "unit": {
+                                                                                "type": "string",
+                                                                                "maxLength": 32
+                                                                            }
+                                                                        },
+                                                                        "required": ["value", "unit"],
+                                                                        "additionalProperties": false
+                                                                    }
+                                                                },
+                                                                "required": [
+                                                                    "power",
+                                                                    "temperature",
+                                                                    "storage",
+                                                                    "network",
+                                                                    "system"
+                                                                ],
+                                                                "additionalProperties": false
+                                                            },
+                                                            "state": {
+                                                                "type": "string",
+                                                                "enum": ["live", "offline", "paired"]
+                                                            }
+                                                        },
+                                                        "required": [
+                                                            "name",
+                                                            "platform",
+                                                            "id",
+                                                            "folderId",
+                                                            "position",
+                                                            "lastSeen",
+                                                            "state"
+                                                        ],
+                                                        "additionalProperties": false
+                                                    }
+                                                },
+                                                "alerts": {
+                                                    "maxItems": 200,
+                                                    "type": "array",
+                                                    "items": {
+                                                        "type": "object",
+                                                        "properties": {
+                                                            "nodeId": {
+                                                                "nullable": true,
+                                                                "type": "string",
+                                                                "format": "uuid",
+                                                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                                            },
+                                                            "rule": {
+                                                                "type": "string",
+                                                                "minLength": 1,
+                                                                "maxLength": 160
+                                                            }
+                                                        },
+                                                        "required": ["nodeId", "rule"],
+                                                        "additionalProperties": false
+                                                    }
+                                                }
+                                            },
+                                            "required": ["v", "at", "type", "seq", "nodes", "alerts"],
+                                            "additionalProperties": false
+                                        },
+                                        {
+                                            "type": "object",
+                                            "properties": {
+                                                "v": { "type": "number", "enum": [1] },
+                                                "at": {
+                                                    "type": "string",
+                                                    "format": "date-time",
+                                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                },
+                                                "type": { "type": "string", "enum": ["change"] },
+                                                "seq": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+                                                "nodes": {
+                                                    "maxItems": 500,
+                                                    "type": "array",
+                                                    "items": {
+                                                        "type": "object",
+                                                        "properties": {
+                                                            "name": {
+                                                                "type": "string",
+                                                                "minLength": 1,
+                                                                "maxLength": 160
+                                                            },
+                                                            "platform": {
+                                                                "type": "string",
+                                                                "minLength": 1,
+                                                                "maxLength": 80
+                                                            },
+                                                            "workload": {
+                                                                "nullable": true,
+                                                                "type": "string",
+                                                                "maxLength": 512
+                                                            },
+                                                            "hostname": {
+                                                                "nullable": true,
+                                                                "type": "string",
+                                                                "minLength": 1,
+                                                                "maxLength": 160
+                                                            },
+                                                            "arch": {
+                                                                "nullable": true,
+                                                                "type": "string",
+                                                                "minLength": 1,
+                                                                "maxLength": 160
+                                                            },
+                                                            "osVersion": {
+                                                                "nullable": true,
+                                                                "type": "string",
+                                                                "minLength": 1,
+                                                                "maxLength": 160
+                                                            },
+                                                            "id": {
+                                                                "type": "string",
+                                                                "format": "uuid",
+                                                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                                            },
+                                                            "folderId": {
+                                                                "nullable": true,
+                                                                "type": "string",
+                                                                "format": "uuid",
+                                                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                                            },
+                                                            "position": {
+                                                                "type": "integer",
+                                                                "minimum": 0,
+                                                                "maximum": 2147483646
+                                                            },
+                                                            "refreshIntervalMs": {
+                                                                "nullable": true,
+                                                                "type": "integer",
+                                                                "minimum": 10,
+                                                                "maximum": 60000
+                                                            },
+                                                            "lastSeen": {
+                                                                "nullable": true,
+                                                                "type": "string",
+                                                                "format": "date-time",
+                                                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                            },
+                                                            "sampleAt": {
+                                                                "nullable": true,
+                                                                "type": "string",
+                                                                "format": "date-time",
+                                                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                            },
+                                                            "desktopApp": { "type": "boolean" },
+                                                            "capabilities": {
+                                                                "type": "object",
+                                                                "properties": {
+                                                                    "state": {
+                                                                        "type": "string",
+                                                                        "enum": [
+                                                                            "current",
+                                                                            "stale",
+                                                                            "legacy",
+                                                                            "unknown"
+                                                                        ]
+                                                                    },
+                                                                    "connected": { "type": "boolean" },
+                                                                    "readOnly": { "type": "boolean" },
+                                                                    "agentVersion": { "type": "string" },
+                                                                    "reportedAt": {
+                                                                        "type": "string",
+                                                                        "format": "date-time",
+                                                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                                    },
+                                                                    "effective": {
+                                                                        "type": "object",
+                                                                        "properties": {
+                                                                            "processKill": {
+                                                                                "default": false,
+                                                                                "type": "boolean"
+                                                                            },
+                                                                            "dockerControl": {
+                                                                                "default": false,
+                                                                                "type": "boolean"
+                                                                            },
+                                                                            "kubernetesControl": {
+                                                                                "default": false,
+                                                                                "type": "boolean"
+                                                                            },
+                                                                            "logRead": {
+                                                                                "default": false,
+                                                                                "type": "boolean"
+                                                                            },
+                                                                            "benchmark": {
+                                                                                "default": false,
+                                                                                "type": "boolean"
+                                                                            },
+                                                                            "updater": {
+                                                                                "default": false,
+                                                                                "type": "boolean"
+                                                                            },
+                                                                            "cleanup": {
+                                                                                "default": false,
+                                                                                "type": "boolean"
+                                                                            }
+                                                                        },
+                                                                        "required": [
+                                                                            "processKill",
+                                                                            "dockerControl",
+                                                                            "kubernetesControl",
+                                                                            "logRead",
+                                                                            "benchmark",
+                                                                            "updater",
+                                                                            "cleanup"
+                                                                        ],
+                                                                        "additionalProperties": false
+                                                                    },
+                                                                    "reasons": {
+                                                                        "type": "object",
+                                                                        "properties": {
+                                                                            "processKill": {
+                                                                                "type": "string",
+                                                                                "enum": [
+                                                                                    "unknown",
+                                                                                    "stale",
+                                                                                    "readOnly",
+                                                                                    "capabilityMissing",
+                                                                                    "engineUnavailable",
+                                                                                    "engineDenied",
+                                                                                    "engineUnknown",
+                                                                                    "notSupported"
+                                                                                ]
+                                                                            },
+                                                                            "dockerControl": {
+                                                                                "type": "string",
+                                                                                "enum": [
+                                                                                    "unknown",
+                                                                                    "stale",
+                                                                                    "readOnly",
+                                                                                    "capabilityMissing",
+                                                                                    "engineUnavailable",
+                                                                                    "engineDenied",
+                                                                                    "engineUnknown",
+                                                                                    "notSupported"
+                                                                                ]
+                                                                            },
+                                                                            "kubernetesControl": {
+                                                                                "type": "string",
+                                                                                "enum": [
+                                                                                    "unknown",
+                                                                                    "stale",
+                                                                                    "readOnly",
+                                                                                    "capabilityMissing",
+                                                                                    "engineUnavailable",
+                                                                                    "engineDenied",
+                                                                                    "engineUnknown",
+                                                                                    "notSupported"
+                                                                                ]
+                                                                            },
+                                                                            "logRead": {
+                                                                                "type": "string",
+                                                                                "enum": [
+                                                                                    "unknown",
+                                                                                    "stale",
+                                                                                    "readOnly",
+                                                                                    "capabilityMissing",
+                                                                                    "engineUnavailable",
+                                                                                    "engineDenied",
+                                                                                    "engineUnknown",
+                                                                                    "notSupported"
+                                                                                ]
+                                                                            },
+                                                                            "benchmark": {
+                                                                                "type": "string",
+                                                                                "enum": [
+                                                                                    "unknown",
+                                                                                    "stale",
+                                                                                    "readOnly",
+                                                                                    "capabilityMissing",
+                                                                                    "engineUnavailable",
+                                                                                    "engineDenied",
+                                                                                    "engineUnknown",
+                                                                                    "notSupported"
+                                                                                ]
+                                                                            },
+                                                                            "updater": {
+                                                                                "type": "string",
+                                                                                "enum": [
+                                                                                    "unknown",
+                                                                                    "stale",
+                                                                                    "readOnly",
+                                                                                    "capabilityMissing",
+                                                                                    "engineUnavailable",
+                                                                                    "engineDenied",
+                                                                                    "engineUnknown",
+                                                                                    "notSupported"
+                                                                                ]
+                                                                            },
+                                                                            "cleanup": {
+                                                                                "type": "string",
+                                                                                "enum": [
+                                                                                    "unknown",
+                                                                                    "stale",
+                                                                                    "readOnly",
+                                                                                    "capabilityMissing",
+                                                                                    "engineUnavailable",
+                                                                                    "engineDenied",
+                                                                                    "engineUnknown",
+                                                                                    "notSupported"
+                                                                                ]
+                                                                            }
+                                                                        },
+                                                                        "additionalProperties": false
+                                                                    }
+                                                                },
+                                                                "required": [
+                                                                    "state",
+                                                                    "connected",
+                                                                    "effective",
+                                                                    "reasons"
+                                                                ],
+                                                                "additionalProperties": false
+                                                            },
+                                                            "workloads": {
+                                                                "type": "array",
+                                                                "items": {
+                                                                    "type": "object",
+                                                                    "properties": {
+                                                                        "id": { "type": "string" },
+                                                                        "kind": {
+                                                                            "type": "string",
+                                                                            "enum": ["docker", "kubernetes", "vm"]
+                                                                        },
+                                                                        "name": {
+                                                                            "type": "string",
+                                                                            "minLength": 1,
+                                                                            "maxLength": 160
+                                                                        },
+                                                                        "running": { "type": "boolean" },
+                                                                        "stateKnown": { "type": "boolean" },
+                                                                        "deployment": { "type": "boolean" },
+                                                                        "control": { "type": "boolean" },
+                                                                        "level": {
+                                                                            "type": "string",
+                                                                            "enum": [
+                                                                                "Docker runtime",
+                                                                                "Docker Compose project",
+                                                                                "Docker service",
+                                                                                "Kubernetes cluster",
+                                                                                "Kubernetes namespace",
+                                                                                "Kubernetes service",
+                                                                                "Kubernetes container"
+                                                                            ]
+                                                                        },
+                                                                        "composeProject": {
+                                                                            "type": "string",
+                                                                            "minLength": 1,
+                                                                            "maxLength": 160
+                                                                        },
+                                                                        "composeService": {
+                                                                            "type": "string",
+                                                                            "minLength": 1,
+                                                                            "maxLength": 160
+                                                                        },
+                                                                        "storageUsedBytes": {
+                                                                            "type": "number",
+                                                                            "minimum": 0
+                                                                        },
+                                                                        "storageCapacityBytes": {
+                                                                            "type": "number",
+                                                                            "minimum": 0,
+                                                                            "exclusiveMinimum": true
+                                                                        }
+                                                                    },
+                                                                    "required": ["id", "kind", "name", "running"],
+                                                                    "additionalProperties": false
+                                                                }
+                                                            },
+                                                            "utilization": {
+                                                                "type": "object",
+                                                                "properties": {
+                                                                    "cpu": { "nullable": true, "type": "number" },
+                                                                    "gpu": { "nullable": true, "type": "number" },
+                                                                    "memory": { "nullable": true, "type": "number" }
+                                                                },
+                                                                "required": ["cpu", "gpu", "memory"],
+                                                                "additionalProperties": false
+                                                            },
+                                                            "readings": {
+                                                                "type": "object",
+                                                                "properties": {
+                                                                    "power": {
+                                                                        "nullable": true,
+                                                                        "type": "object",
+                                                                        "properties": {
+                                                                            "value": { "type": "number" },
+                                                                            "unit": {
+                                                                                "type": "string",
+                                                                                "maxLength": 32
+                                                                            }
+                                                                        },
+                                                                        "required": ["value", "unit"],
+                                                                        "additionalProperties": false
+                                                                    },
+                                                                    "temperature": {
+                                                                        "nullable": true,
+                                                                        "type": "object",
+                                                                        "properties": {
+                                                                            "value": { "type": "number" },
+                                                                            "unit": {
+                                                                                "type": "string",
+                                                                                "maxLength": 32
+                                                                            }
+                                                                        },
+                                                                        "required": ["value", "unit"],
+                                                                        "additionalProperties": false
+                                                                    },
+                                                                    "storage": {
+                                                                        "nullable": true,
+                                                                        "type": "object",
+                                                                        "properties": {
+                                                                            "value": { "type": "number" },
+                                                                            "unit": {
+                                                                                "type": "string",
+                                                                                "maxLength": 32
+                                                                            }
+                                                                        },
+                                                                        "required": ["value", "unit"],
+                                                                        "additionalProperties": false
+                                                                    },
+                                                                    "network": {
+                                                                        "nullable": true,
+                                                                        "type": "object",
+                                                                        "properties": {
+                                                                            "value": { "type": "number" },
+                                                                            "unit": {
+                                                                                "type": "string",
+                                                                                "maxLength": 32
+                                                                            }
+                                                                        },
+                                                                        "required": ["value", "unit"],
+                                                                        "additionalProperties": false
+                                                                    },
+                                                                    "upload": {
+                                                                        "nullable": true,
+                                                                        "type": "object",
+                                                                        "properties": {
+                                                                            "value": { "type": "number" },
+                                                                            "unit": {
+                                                                                "type": "string",
+                                                                                "maxLength": 32
+                                                                            }
+                                                                        },
+                                                                        "required": ["value", "unit"],
+                                                                        "additionalProperties": false
+                                                                    },
+                                                                    "download": {
+                                                                        "nullable": true,
+                                                                        "type": "object",
+                                                                        "properties": {
+                                                                            "value": { "type": "number" },
+                                                                            "unit": {
+                                                                                "type": "string",
+                                                                                "maxLength": 32
+                                                                            }
+                                                                        },
+                                                                        "required": ["value", "unit"],
+                                                                        "additionalProperties": false
+                                                                    },
+                                                                    "system": {
+                                                                        "nullable": true,
+                                                                        "type": "object",
+                                                                        "properties": {
+                                                                            "value": { "type": "number" },
+                                                                            "unit": {
+                                                                                "type": "string",
+                                                                                "maxLength": 32
+                                                                            }
+                                                                        },
+                                                                        "required": ["value", "unit"],
+                                                                        "additionalProperties": false
+                                                                    }
+                                                                },
+                                                                "required": [
+                                                                    "power",
+                                                                    "temperature",
+                                                                    "storage",
+                                                                    "network",
+                                                                    "system"
+                                                                ],
+                                                                "additionalProperties": false
+                                                            },
+                                                            "state": {
+                                                                "type": "string",
+                                                                "enum": ["live", "offline", "paired"]
+                                                            }
+                                                        },
+                                                        "required": [
+                                                            "name",
+                                                            "platform",
+                                                            "id",
+                                                            "folderId",
+                                                            "position",
+                                                            "lastSeen",
+                                                            "state"
+                                                        ],
+                                                        "additionalProperties": false
+                                                    }
+                                                },
+                                                "removed": {
+                                                    "maxItems": 500,
+                                                    "type": "array",
+                                                    "items": {
+                                                        "type": "string",
+                                                        "format": "uuid",
+                                                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                                    }
+                                                },
+                                                "alerts": {
+                                                    "maxItems": 200,
+                                                    "type": "array",
+                                                    "items": {
+                                                        "type": "object",
+                                                        "properties": {
+                                                            "nodeId": {
+                                                                "nullable": true,
+                                                                "type": "string",
+                                                                "format": "uuid",
+                                                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                                            },
+                                                            "rule": {
+                                                                "type": "string",
+                                                                "minLength": 1,
+                                                                "maxLength": 160
+                                                            }
+                                                        },
+                                                        "required": ["nodeId", "rule"],
+                                                        "additionalProperties": false
+                                                    }
+                                                }
+                                            },
+                                            "required": ["v", "at", "type", "seq"],
+                                            "additionalProperties": false
+                                        },
+                                        {
+                                            "type": "object",
+                                            "properties": {
+                                                "v": { "type": "number", "enum": [1] },
+                                                "at": {
+                                                    "type": "string",
+                                                    "format": "date-time",
+                                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                },
+                                                "type": { "type": "string", "enum": ["end"] },
+                                                "reason": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                        "expired",
+                                                        "lifetime",
+                                                        "shutdown",
+                                                        "overflow",
+                                                        "unavailable"
+                                                    ]
+                                                }
+                                            },
+                                            "required": ["v", "at", "type", "reason"],
+                                            "additionalProperties": false
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    }
+                },
+                "tags": ["monitoring"],
+                "summary": "Stream your node summaries as Server-Sent Events",
+                "security": [{ "session": [] }]
+            }
+        },
         "/api/profile-images/optimize": {
             "post": {
                 "operationId": "uploadProfileImage",
