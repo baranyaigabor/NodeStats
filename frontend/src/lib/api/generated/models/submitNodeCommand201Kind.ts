@@ -12,6 +12,7 @@ export const SubmitNodeCommand201Kind = {
     workloadAction: 'workloadAction',
     workloadLogs: 'workloadLogs',
     runBenchmark: 'runBenchmark',
-    selfUpdate: 'selfUpdate',
+    cancelBenchmark: 'cancelBenchmark',
     cleanup: 'cleanup',
+    selfUpdate: 'selfUpdate',
 } as const
