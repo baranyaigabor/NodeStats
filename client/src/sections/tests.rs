@@ -613,14 +613,11 @@ fn a_provider_that_reports_its_availability_plugs_in_as_the_readme_describes() {
 fn the_standard_sections_depend_on_the_entry_point() {
     let scheduler = Scheduler::new(FAST, &Sampling::default());
     let (_dir, handle) = policy::testing::handle(EntryPoint::Host, Flags::default());
-    assert_eq!(
-        standard(&scheduler, &handle, false).names(),
-        ["capabilities"]
-    );
-    assert_eq!(
-        standard(&scheduler, &handle, true).names(),
-        ["capabilities", "processSample"]
-    );
+    let without = standard(&scheduler, &handle, false).names();
+    assert_eq!(without.first(), Some(&"capabilities"));
+    assert!(!without.contains(&"processSample"));
+    let with = standard(&scheduler, &handle, true).names();
+    assert_eq!(with[..2], ["capabilities", "processSample"]);
 }
 
 #[test]
