@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { startAgent, stopAgent } from '../../../infrastructure/e2e-fleet/agents.mjs'
 import { startLoad, stopLoad } from '../../../infrastructure/e2e-fleet/agent-control.mjs'
-import { api, findNode } from './support/api.mjs'
+import { api } from './support/api.mjs'
 import { ORIGINS } from './support/bed.mjs'
 import { shoot } from './support/evidence.mjs'
 import { knownMessageIds, waitForMail } from './support/mail.mjs'
@@ -12,7 +12,6 @@ const LOAD_NODE = 'fleet-ubuntu'
 const LOAD_CORES = 4
 const INCIDENT_TIMEOUT_MS = 240_000
 const POLL_INTERVAL_MS = 3000
-const SNOOZE_MINUTES = 60
 
 async function overview(page) {
     const { body } = await api(page, '/monitor/alerts/overview?events=100')
@@ -76,7 +75,7 @@ test.afterAll(async () => {
     await context.close()
 })
 
-test('outbound channel destinations must be public HTTPS addresses', async ({}, info) => {
+test('outbound channel destinations must be public HTTPS addresses', async (_fixtures, info) => {
     await page.goto(`${ORIGINS.local}/desktop`)
     const webhook = page.getByRole('region', { name: 'Webhook' })
     await webhook.getByRole('button', { name: 'Set up Webhook' }).click()
@@ -92,7 +91,7 @@ test('outbound channel destinations must be public HTTPS addresses', async ({}, 
     await expect(webhook.getByText('Not set up')).toBeVisible()
 })
 
-test('the rules deliver by email from the server with recovery notices', async ({}, info) => {
+test('the rules deliver by email from the server with recovery notices', async (_fixtures, info) => {
     const loaded = page.waitForResponse(
         (response) => response.url().includes('/alerts/settings') && response.request().method() === 'GET',
     )
@@ -112,7 +111,7 @@ test('the rules deliver by email from the server with recovery notices', async (
     await shoot(page, info, 'alerts-rules-configured')
 })
 
-test('a real CPU load on the Ubuntu host opens an incident, mails it and resolves it', async ({}, info) => {
+test('a real CPU load on the Ubuntu host opens an incident, mails it and resolves it', async (_fixtures, info) => {
     test.setTimeout(INCIDENT_TIMEOUT_MS * 3)
     const known = await knownMessageIds()
     startLoad(LOAD_HOST, LOAD_CORES)
@@ -137,7 +136,7 @@ test('a real CPU load on the Ubuntu host opens an incident, mails it and resolve
     await shoot(page, info, 'alerts-cpu-resolved-panel')
 })
 
-test('a snooze from the notification panel keeps the next incident out of the mailbox', async ({}, info) => {
+test('a snooze from the notification panel keeps the next incident out of the mailbox', async (_fixtures, info) => {
     test.setTimeout(INCIDENT_TIMEOUT_MS * 3)
     await page.goto(`${ORIGINS.local}/user`)
     await page.getByRole('button', { name: /^Notifications/ }).click()
@@ -173,7 +172,7 @@ test('a snooze from the notification panel keeps the next incident out of the ma
     await waitForOverview(page, 'the incident settles after the load ends', (view) => settled(view, LOAD_NODE, 'cpu'))
 })
 
-test('a missing CPU reading counts as a breach when the rule says so', async ({}, info) => {
+test('a missing CPU reading counts as a breach when the rule says so', async (_fixtures, info) => {
     test.setTimeout(INCIDENT_TIMEOUT_MS * 3)
     await page.goto(`${ORIGINS.local}/desktop`)
     await page.getByText('When data is missing').click()

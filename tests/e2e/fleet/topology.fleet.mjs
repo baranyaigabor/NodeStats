@@ -17,10 +17,6 @@ async function openMac(page) {
     await openNode(page, 'fleet-mac')
 }
 
-function mentions(edge, name) {
-    return `${edge.from} ${edge.to}`.includes(name)
-}
-
 test('the service map of the Mac draws the Docker test set with the members of its network', async ({ page }, info) => {
     await openMac(page)
     const node = await findNode(page, 'fleet-mac')
