@@ -4,6 +4,7 @@ import dynamic from 'next/dynamic'
 import SavedViews from './SavedViews'
 import MetricsExport from './MetricsExport'
 import { readViewRange, viewQuery, writeViewRange } from './saved-view'
+import { compareEntryHref } from './compare/compare-link'
 import TimeRangePicker from './TimeRangePicker'
 import { hostViews, workspaceTreePath, type HostView } from './monitor-queries'
 import { supportsDriveHealth } from './storage-data'
@@ -1336,6 +1337,11 @@ export default function Dashboard() {
                     <Link href='/prometheus' className='outline-btn'>
                         Prometheus
                     </Link>
+                    {user && (
+                        <Link href={compareEntryHref(viewingLocal ? undefined : node?.id)} className='outline-btn'>
+                            Compare
+                        </Link>
+                    )}
                     <SavedViews
                         key={storageKey}
                         account={JSON.stringify([isDesktop ? 'desktop' : 'web', user ?? null])}
