@@ -11,6 +11,7 @@ import { generateSigningKey } from './sign-test-feed.mjs'
 import { main, verifyUpdateFeed } from './verify-update-feed.mjs'
 
 const run = promisify(execFile)
+const NGINX_CONFIG = new URL('../proxy/nginx.conf', import.meta.url)
 const SIGN_SCRIPT = new URL('./sign-updates.mjs', import.meta.url).pathname
 const SOURCE = { collectorRelease: '0.3.0-0123456789ab', desktopRelease: '0.3.0' }
 const GROUP = checksummedGroups(downloadsManifest(SOURCE)).desktop
@@ -152,4 +153,17 @@ test('the command line exits 0 for a good feed, 1 for a bad one and 2 for bad us
         assert.equal(await main(['--dir', directory], usage.output, {}), 2)
         assert.match(usage.lines.error[0], /--public-key/)
     })
+})
+
+test('the native proxy listener passes the desktop feed and every installer of the page and nothing of the agent', async () => {
+    const config = await readFile(NGINX_CONFIG, 'utf8')
+    const block = /map "\$request_method:\$uri" \$desktop_update_download \{([^}]*)\}/.exec(config)[1]
+    const allowed = [...block.matchAll(/^\s*~(\S+)\s+1;$/gm)].map(([, pattern]) => new RegExp(pattern))
+    const passes = (method, file) => allowed.some((pattern) => pattern.test(`${method}:/downloads/${file}`))
+    assert.ok(allowed.length > 0)
+    assert.equal(passes('GET', FEED), true)
+    for (const file of GROUP.files) assert.equal(passes('GET', file), true, file)
+    assert.equal(passes('POST', FEED), false)
+    assert.equal(passes('GET', 'nodestats-updates-v1.json'), false)
+    assert.equal(passes('GET', 'nodestats-agent-0.3.0-linux-x64'), false)
 })
