@@ -5,7 +5,7 @@
  * same functions serve both.
  * @module
  */
-import type { SectionStatus } from '@fullstack-starter/shared'
+import { AUDIT_EVENT_SERVICES, type AuditEventService, type SectionStatus } from '@fullstack-starter/shared'
 import type { AuthBucketReading, AuthEventsReading } from './network-sections'
 
 /** One counter of a time bucket, as the agent report and the server history both deliver it. */
@@ -112,14 +112,55 @@ export function windowOf(range: AuditRange, nowMs: number): AuditWindow {
     return { from: new Date(nowMs - range.hours * MS_PER_HOUR).toISOString(), to: new Date(nowMs).toISOString() }
 }
 
+/** The filter value that keeps every service. */
+export const EVERY_SERVICE = 'every'
+
+/** The service filter of the history: every service, or exactly one. */
+export type AuditServiceFilter = typeof EVERY_SERVICE | AuditEventService
+
+/** The choices of the service filter, every service first and then the services of the contract in their order. */
+export const AUDIT_SERVICE_OPTIONS: readonly { readonly value: AuditServiceFilter; readonly label: string }[] = [
+    { value: EVERY_SERVICE, label: 'Every service' },
+    ...AUDIT_EVENT_SERVICES.map((service) => ({ value: service, label: service })),
+]
+
+/**
+ * Reads a filter value back from the text of a control.
+ * @param text Value of the control.
+ * @returns The filter, or every service when the text is not one of the choices.
+ */
+export function parseServiceFilter(text: string): AuditServiceFilter {
+    return AUDIT_SERVICE_OPTIONS.find(({ value }) => value === text)?.value ?? EVERY_SERVICE
+}
+
 /**
  * Query string of a history request.
  * @param range Range to read.
  * @param nowMs Current time in epoch milliseconds.
+ * @param service Service to keep, every service by default.
  */
-export function auditQuery(range: AuditRange, nowMs: number): string {
+export function auditQuery(range: AuditRange, nowMs: number, service: AuditServiceFilter = EVERY_SERVICE): string {
     const { from, to } = windowOf(range, nowMs)
-    return new URLSearchParams({ from, to, granularity: range.granularity }).toString()
+    const query = new URLSearchParams({ from, to, granularity: range.granularity })
+    if (service !== EVERY_SERVICE) query.set('service', service)
+    return query.toString()
+}
+
+/**
+ * Keeps the counters of one service. A counter without a service is not the counter of any service, and a service this
+ * version does not know counts as `other`, like everywhere else.
+ * @param counters Counters of the live report of the agent.
+ * @param service Service to keep.
+ */
+export function filterByService<Counter extends AuditCounter>(
+    counters: readonly Counter[],
+    service: AuditServiceFilter,
+): Counter[] {
+    if (service === EVERY_SERVICE) return [...counters]
+    return counters.filter(
+        (counter) =>
+            counter.service !== null && counter.service !== undefined && serviceLabel(counter.service) === service,
+    )
 }
 
 /** One column of the timeline. */

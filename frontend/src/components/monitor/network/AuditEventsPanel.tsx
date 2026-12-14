@@ -19,19 +19,24 @@ import AuditTimeline from './AuditTimeline'
 import { readAuditHistory } from './audit-client'
 import {
     AUDIT_RANGES,
+    AUDIT_SERVICE_OPTIONS,
     DEFAULT_AUDIT_RANGE,
+    EVERY_SERVICE,
     buildTimeline,
     countersUnconfirmed,
     coverageView,
     deliversCounters,
     eventsReasonView,
+    filterByService,
     kindView,
+    parseServiceFilter,
     remoteSessionCount,
     topSources,
     totalsByKind,
     windowOf,
     type AuditCounter,
     type AuditRange,
+    type AuditServiceFilter,
     type CounterSource,
 } from './audit-model'
 import {
@@ -52,12 +57,16 @@ interface CounterSet {
     readonly truncated: boolean
 }
 
-function chooseCounters(history: NodeResource<NodeAuditEvents>, reading: AuthEventsReading): CounterSet {
+function chooseCounters(
+    history: NodeResource<NodeAuditEvents>,
+    reading: AuthEventsReading,
+    service: AuditServiceFilter,
+): CounterSet {
     const stored = history.value
     if (stored !== undefined && stored.state !== null) {
         return { origin: 'server', counters: stored.buckets, truncated: stored.truncated }
     }
-    return { origin: 'agent', counters: reading.events, truncated: false }
+    return { origin: 'agent', counters: filterByService(reading.events, service), truncated: false }
 }
 
 function agentSource(reading: AuthEventsReading): CounterSource {
@@ -119,6 +128,40 @@ function RangePicker({ range, onChange }: { range: AuditRange; onChange: (range:
                 </button>
             ))}
         </div>
+    )
+}
+
+function LocalHistoryNote() {
+    return (
+        <span className='insight-count'>
+            The server keeps no history of this machine. Showing the last report of the agent.
+        </span>
+    )
+}
+
+function ServicePicker({
+    service,
+    onChange,
+}: {
+    service: AuditServiceFilter
+    onChange: (service: AuditServiceFilter) => void
+}) {
+    return (
+        <label className='audit-service-filter'>
+            Service
+            <select
+                className='insight-select'
+                aria-label='Service'
+                value={service}
+                onChange={(event) => onChange(parseServiceFilter(event.target.value))}
+            >
+                {AUDIT_SERVICE_OPTIONS.map(({ value, label }) => (
+                    <option key={value} value={value}>
+                        {label}
+                    </option>
+                ))}
+            </select>
+        </label>
     )
 }
 
@@ -295,14 +338,18 @@ function Events({
     reading,
     history,
     range,
+    service,
     nowMs,
+    awaitingHistory,
 }: {
     reading: AuthEventsReading
     history: NodeResource<NodeAuditEvents>
     range: AuditRange
+    service: AuditServiceFilter
     nowMs: number
+    awaitingHistory: boolean
 }) {
-    const set = chooseCounters(history, reading)
+    const set = chooseCounters(history, reading, service)
     const unconfirmed = isUnconfirmed(reading, history)
     const minute = Math.floor(nowMs / MS_PER_MINUTE)
     const timeline = useMemo(
@@ -312,14 +359,22 @@ function Events({
     return (
         <>
             <HistoryNotes history={history} set={set} />
-            {set.counters.length === 0 && history.status === 'loading' && (
+            {set.counters.length === 0 && awaitingHistory && (
                 <p className='insight-muted' role='status'>
                     Loading the stored history…
                 </p>
             )}
-            {set.counters.length === 0 && history.status !== 'loading' && (
-                <InsightNotice tone='info' title='No authentication events in this window'>
-                    The source is readable and counted nothing. This is a real zero.
+            {set.counters.length === 0 && !awaitingHistory && (
+                <InsightNotice
+                    tone='info'
+                    title={
+                        service === EVERY_SERVICE
+                            ? 'No authentication events in this window'
+                            : `No authentication events of ${service} in this window`
+                    }
+                >
+                    The source is readable and counted nothing
+                    {service === EVERY_SERVICE ? '' : ' for this service'}. This is a real zero.
                 </InsightNotice>
             )}
             {set.counters.length > 0 && (
@@ -348,17 +403,20 @@ function AuditContent({
     reading,
     nowMs,
     active,
+    local,
 }: {
     nodeId: string
     reading: AuthEventsReading
     nowMs: number
     active: boolean
+    local: boolean
 }) {
     const [range, setRange] = useState<AuditRange>(DEFAULT_AUDIT_RANGE)
+    const [service, setService] = useState<AuditServiceFilter>(EVERY_SERVICE)
     const history = useNodeResource(
-        ['audit-events', nodeId, range.id],
-        (signal) => readAuditHistory(nodeId, range, Date.now(), signal),
-        { enabled: active },
+        ['audit-events', nodeId, range.id, service],
+        (signal) => readAuditHistory(nodeId, range, Date.now(), service, signal),
+        { enabled: active && !local },
     )
     const delivers = deliversCounters(agentSource(reading))
     const unconfirmed = isUnconfirmed(reading, history)
@@ -381,8 +439,18 @@ function AuditContent({
             />
             {delivers && reading.coverage !== 'none' && (
                 <>
-                    <RangePicker range={range} onChange={setRange} />
-                    <Events reading={reading} history={history} range={range} nowMs={nowMs} />
+                    <div className='insight-toolbar'>
+                        {local ? <LocalHistoryNote /> : <RangePicker range={range} onChange={setRange} />}
+                        <ServicePicker service={service} onChange={setService} />
+                    </div>
+                    <Events
+                        reading={reading}
+                        history={history}
+                        range={range}
+                        service={service}
+                        nowMs={nowMs}
+                        awaitingHistory={!local && history.status === 'loading'}
+                    />
                 </>
             )}
             {reading.sessions && <SessionsBlock sessions={reading.sessions} nowMs={nowMs} />}
@@ -392,6 +460,7 @@ function AuditContent({
                 source={agentSource(reading)}
                 coverage={reading.coverage}
                 active={active}
+                local={local}
             />
             {reading.skippedEvents > 0 && (
                 <InsightNotice tone='warn' title={`${reading.skippedEvents} counters could not be read`}>
@@ -404,16 +473,19 @@ function AuditContent({
 
 /**
  * Login and audit events of a node on Linux, macOS or Windows: where the events come from, the aggregated counters
- * over time from the history the server keeps, and the active sessions. A source the agent may not read is shown as
- * not readable and never as an empty result, and a cleared event log stands out. The failed login rules that cover the
- * node can be added, changed, switched off and deleted. User names and addresses appear only when the host opted in to
- * share them. The inventory is opt-in, so a host that has it switched off gets the setting to change.
+ * over time from the history the server keeps, for every service or for one such as `rdp`, and the active sessions. A
+ * source the agent may not read is shown as not readable and never as an empty result, and a cleared event log stands
+ * out. The failed login rules that cover the node can be added, changed, switched off and deleted. User names and
+ * addresses appear only when the host opted in to share them. The inventory is opt-in, so a host that has it switched
+ * off gets the setting to change.
  * @param props.sections The `authEvents` and `capabilities` sections of the node.
  * @param props.nodeId Node the panel belongs to.
  * @param props.nowMs Time of this render, for the ages and the window.
  * @param props.active Whether the workspace is visible, the history and the rules are read only then.
+ * @param props.local Whether the node is the local desktop machine. The server keeps no history of it and holds no
+ * rules for it, so the panel shows the report of the agent and the rules block says what it requires.
  */
-export default function AuditEventsPanel({ sections, nodeId, nowMs, active }: SectionPanelProps) {
+export default function AuditEventsPanel({ sections, nodeId, nowMs, active, local }: SectionPanelProps) {
     const reading = readAuthEvents(sections.authEvents)
     const gap = explainMissingSection({
         section: sections.authEvents,
@@ -432,5 +504,5 @@ export default function AuditEventsPanel({ sections, nodeId, nowMs, active }: Se
             </InsightNotice>
         )
     }
-    return <AuditContent nodeId={nodeId} reading={reading} nowMs={nowMs} active={active} />
+    return <AuditContent nodeId={nodeId} reading={reading} nowMs={nowMs} active={active} local={Boolean(local)} />
 }

@@ -40,6 +40,11 @@ export interface SectionPanelProps {
     readonly active: boolean
     /** Selected workload, for the `workload` placement. */
     readonly workload?: WorkloadTarget
+    /**
+     * Whether the node is the local desktop machine, which is not a node of a server. A panel that only partly needs
+     * the server uses it to disable that part, a panel that needs it all sets `requiresServer` instead.
+     */
+    readonly local?: boolean
 }
 
 /** What the host knows when it decides whether a panel applies to a node. */

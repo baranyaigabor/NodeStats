@@ -136,3 +136,10 @@
 .audit-rule-form > .insight-check {
     justify-self: start;
 }
+.audit-service-filter {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--soft);
+    font-size: 12px;
+}
