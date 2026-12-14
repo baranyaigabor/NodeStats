@@ -17,6 +17,7 @@ export const processWatchPanel = definePanel({
     sectionNames: [PROCESS_SAMPLE_SECTION],
     keywords: ['process', 'memory growth', 'leak', 'watch', 'anomaly'],
     order: 90,
+    requiresServer: true,
     appliesTo: ({ sections }) => appliesWhenReported(sections[PROCESS_SAMPLE_SECTION], ProcessSampleSchema, () => true),
     component: () => import('./WatchedProcessesPanel'),
 })

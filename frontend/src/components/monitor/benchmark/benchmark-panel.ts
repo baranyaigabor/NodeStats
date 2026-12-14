@@ -18,6 +18,7 @@ export const benchmarkPanel = definePanel({
     sectionNames: [BENCHMARK_SECTION],
     keywords: ['benchmark', 'speed test', 'performance', 'cpu', 'disk', 'memory'],
     order: 80,
+    requiresServer: true,
     appliesTo: ({ sections }) => appliesWhenReported(sections[BENCHMARK_SECTION], BenchmarkSectionSchema, () => true),
     component: () => import('./BenchmarkPanel'),
 })

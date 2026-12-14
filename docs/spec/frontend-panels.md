@@ -46,18 +46,19 @@ matters, and a module may export helpers next to its panels. A declaration that 
 
 ## Declaration
 
-| Field                | Meaning                                                                                                                                                     |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`                 | Kebab case, `^[a-z][a-z0-9-]{0,47}$`, unique. It also names the tab of a `view` panel.                                                                      |
-| `title`              | Heading of the panel and label of a view tab.                                                                                                               |
-| `group`              | Navigation group (`cpu`, `gpu`, `memory`, `network`, `power`, `temperature`, `storage`, `system`). It orders the panels.                                    |
-| `placement`          | Where the panel is shown, see below.                                                                                                                        |
-| `sectionNames`       | One to eight camel case section names the panel reads. The panel receives every one of them, a section the host never reported reads as `unknown`.          |
-| `order`              | Sort key inside the group, lower first. Defaults to 100.                                                                                                    |
-| `requiresCapability` | Optional control capability (`processKill`, `dockerControl`, `kubernetesControl`, `logRead`, `benchmark`, `updater`, `cleanup`). Gating is described below. |
-| `keywords`           | Optional extra search terms of the palette entry that jumps to the panel. They never render.                                                                |
-| `appliesTo`          | Optional check on `{ platform, sections }`. A panel for hardware many hosts lack stays out of the page while it returns `false`.                            |
-| `component`          | Lazy loader, `() => import('./Panel')`. The code is fetched only once the panel has data.                                                                   |
+| Field                | Meaning                                                                                                                                                                                                                    |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                 | Kebab case, `^[a-z][a-z0-9-]{0,47}$`, unique. It also names the tab of a `view` panel.                                                                                                                                     |
+| `title`              | Heading of the panel and label of a view tab.                                                                                                                                                                              |
+| `group`              | Navigation group (`cpu`, `gpu`, `memory`, `network`, `power`, `temperature`, `storage`, `system`). It orders the panels.                                                                                                   |
+| `placement`          | Where the panel is shown, see below.                                                                                                                                                                                       |
+| `sectionNames`       | One to eight camel case section names the panel reads. The panel receives every one of them, a section the host never reported reads as `unknown`.                                                                         |
+| `order`              | Sort key inside the group, lower first. Defaults to 100.                                                                                                                                                                   |
+| `requiresCapability` | Optional control capability (`processKill`, `dockerControl`, `kubernetesControl`, `logRead`, `benchmark`, `updater`, `cleanup`). Gating is described below.                                                                |
+| `requiresServer`     | Optional. A panel that works through the server API of a paired node sets it. The local desktop machine is not such a node, so its frame says "Requires a connected server and a paired agent." and the panel never loads. |
+| `keywords`           | Optional extra search terms of the palette entry that jumps to the panel. They never render.                                                                                                                               |
+| `appliesTo`          | Optional check on `{ platform, sections }`. A panel for hardware many hosts lack stays out of the page while it returns `false`.                                                                                           |
+| `component`          | Lazy loader, `() => import('./Panel')`. The code is fetched only once the panel has data.                                                                                                                                  |
 
 Panels sort by group, then `order`, then `id`.
 

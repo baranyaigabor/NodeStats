@@ -416,6 +416,34 @@ test('a placement renders only its own panels in display order, each in its own 
     assert.match(host({ placement: 'node', registry: created, ...scope({ local: true }) }), /Memory panel/)
 })
 
+test('a server backed panel of the local machine says what it requires and never loads its code', () => {
+    let loads = 0
+    const created = registry.createPanelRegistry([
+        panel({
+            id: 'server-panel',
+            title: 'Server panel',
+            requiresServer: true,
+            component: async () => {
+                loads += 1
+                return { default: () => null }
+            },
+        }),
+        panel({ id: 'memory-panel', title: 'Memory panel' }),
+    ])
+    const local = host({ placement: 'node', registry: created, ...scope({ local: true }) })
+    assert.match(local, /Server panel/)
+    assert.match(local, /Requires a connected server and a paired agent\./)
+    assert.match(local, /Not available/)
+    assert.doesNotMatch(local, /Could not reach the server/)
+    assert.equal(local.match(/data-body="empty"/g).length, 1)
+    assert.equal(local.match(/<section /g).length, 2)
+    assert.match(local, /data-body="empty"/)
+    assert.equal(loads, 0)
+    const remote = host({ placement: 'node', registry: created, ...scope() })
+    assert.doesNotMatch(remote, /Requires a connected server/)
+    assert.match(remote, /data-body="loading"/)
+})
+
 test('a panel loads its code only once it has data, so a panel that is still reading never imports', () => {
     let loads = 0
     const created = registry.createPanelRegistry([
