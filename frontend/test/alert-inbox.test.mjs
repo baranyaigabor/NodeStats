@@ -169,3 +169,75 @@ test('preview replays only the host and scope observed, and interruptions reset 
     assert.equal(api.previewRules('a', prefs, 'node').events[0].rule, 'cpu')
     assert.equal(api.previewRules('b', prefs, 'node').count, 0)
 })
+test('local snoozes mute by node, rule family or everything, expire in UTC and keep incidents recorded', () => {
+    const { api } = inbox()
+    const now = Date.UTC(2026, 0, 1, 12)
+    const hour = 60 * 60 * 1000
+    const target = { id: 'node', rule: 'disk' }
+    const snoozed = (scope, until = now + hour) => panel.snoozeLocalAlerts(prefs, scope, until, now)
+
+    assert.equal(panel.alertMuted(snoozed({ kind: 'node', nodeId: 'NODE' }), now + 1, target), true)
+    assert.equal(panel.alertMuted(snoozed({ kind: 'node', nodeId: 'other' }), now + 1, target), false)
+    assert.equal(panel.alertMuted(snoozed({ kind: 'rule', rule: 'disk' }), now + 1, target), true)
+    assert.equal(panel.alertMuted(snoozed({ kind: 'rule', rule: 'cpu' }), now + 1, target), false)
+    assert.equal(
+        panel.alertMuted(snoozed({ kind: 'rule', rule: 'restarts' }), now + 1, { id: 'node', rule: 'restart:a' }),
+        true,
+    )
+    assert.equal(panel.alertMuted(snoozed({ kind: 'account' }), now + 1, target), true)
+    assert.equal(panel.alertMuted(snoozed({ kind: 'account' }), now + hour, target), false)
+    assert.equal(panel.alertMuted(snoozed({ kind: 'account' }), now + 1), false)
+
+    const records = []
+    const rules = snoozed({ kind: 'node', nodeId: 'node' })
+    assert.equal(api.applyTransitions(records, [event(now + 10)], rules).notifications.length, 0)
+    assert.equal(records[0].status, 'firing')
+})
+
+test('local snooze helpers cap, extend, clear, prune and bound the stored entries', () => {
+    const now = Date.UTC(2026, 0, 1, 12)
+    const hour = 60 * 60 * 1000
+    const node = { kind: 'node', nodeId: 'node' }
+    const capped = panel.snoozeLocalAlerts(prefs, node, now + 90 * 24 * hour, now)
+    assert.equal(Date.parse(capped.mutes[0].mutedUntil) - now, 30 * 24 * hour)
+
+    const long = panel.snoozeLocalAlerts(prefs, node, now + 5 * hour, now)
+    assert.equal(Date.parse(panel.quickSnoozeLocalAlerts(long, node, now).mutes[0].mutedUntil), now + 5 * hour)
+    assert.equal(Date.parse(panel.quickSnoozeLocalAlerts(prefs, node, now).mutes[0].mutedUntil), now + hour)
+    assert.equal(Date.parse(panel.snoozeLocalAlerts(long, node, now + hour, now).mutes[0].mutedUntil), now + hour)
+    assert.deepEqual(panel.snoozeLocalAlerts(long, node, now, now).mutes, [])
+    assert.deepEqual(panel.clearLocalAlertMute(long, node).mutes, [])
+
+    const expired = panel.snoozeLocalAlerts(long, { kind: 'rule', rule: 'cpu' }, now + 6 * hour, now + 5 * hour + 1)
+    assert.deepEqual(
+        expired.mutes.map(({ scope }) => scope.kind),
+        ['rule'],
+    )
+    assert.deepEqual(panel.activeLocalMutes(long, now + 5 * hour), [])
+
+    let crowded = prefs
+    for (let index = 0; index < 80; index++)
+        crowded = panel.snoozeLocalAlerts(crowded, { kind: 'node', nodeId: 'n' + index }, now + (index + 1) * hour, now)
+    assert.equal(crowded.mutes.length, panel.LOCAL_ALERT_MUTE_LIMIT)
+    assert.equal(
+        crowded.mutes.some(({ scope }) => scope.nodeId === 'n0'),
+        false,
+    )
+})
+
+test('saved snoozes are normalized and malformed entries are dropped', () => {
+    const until = new Date(Date.UTC(2026, 0, 1)).toISOString()
+    const saved = panel.normalizeAlertPreferences({
+        mutes: [
+            { scope: { kind: 'node', nodeId: 'a b' }, mutedUntil: until },
+            { scope: { kind: 'rule', rule: 'cpu' }, mutedUntil: 'not a date' },
+            { scope: { kind: 'bogus' }, mutedUntil: until },
+            { scope: { kind: 'rule', rule: 'cpu' }, mutedUntil: until },
+            { scope: { kind: 'rule', rule: 'cpu' }, mutedUntil: '2026-01-02T00:00:00Z' },
+            null,
+        ],
+    })
+    assert.deepEqual(saved.mutes, [{ scope: { kind: 'rule', rule: 'cpu' }, mutedUntil: '2026-01-02T00:00:00.000Z' }])
+    assert.deepEqual(panel.normalizeAlertPreferences({ mutes: 'x' }).mutes, [])
+    assert.deepEqual(panel.normalizeAlertPreferences().mutes, [])
+})
