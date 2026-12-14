@@ -14,9 +14,13 @@ Two sample sections feed the log. Each has its own scope and its own baseline:
 | `workloadInventory` | `workloads` | Kubernetes deployment containers and local engine containers: image, tag and digest (by name, never id).      |
 
 The `inventory` section follows the contract of the agent in `docs/spec/sections/network.md` (`os.kernel`, `memory.totalBytes`,
-`disks[]` with a hashed `id`, `containerEngines[]`, `complete` and `uncollected`). The `workloadInventory` section is still the
-interim shape of `WorkloadInventorySectionSchema`. Only the extractors in `drift-facts.ts` know the wire shapes. The diff, the
-baseline and the storage work on canonical facts.
+`disks[]` with a hashed `id`, `containerEngines[]`, `complete` and `uncollected`). The `workloadInventory` section follows the
+contract of the agent in `docs/spec/sections/workloads.md` (`shared/src/sections/workloads.ts` reuses
+`WorkloadInventorySectionSchema`): `deployments[]` and `containers[]` with `name`, `image`, `tag` and `digest`, `engines`,
+`complete` and `unavailable`. A list is present exactly when its engine was read, so only a present list can remove facts, and
+only a `complete` report without `unavailable` fields is a whole snapshot. Names are accepted up to the 253 characters of a
+Kubernetes object name. Only the extractors in `drift-facts.ts` know the wire shapes. The diff, the baseline and the storage work
+on canonical facts.
 
 A disk is followed by its `id`, so a disk without one is skipped and the inventory is not whole. An engine is followed by its
 name and its version is the value, `present` when the agent did not name a version. A disk or engine that does not fit its
