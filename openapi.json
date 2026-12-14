@@ -1604,6 +1604,7 @@
                                                             "networkInventory": { "type": "boolean" },
                                                             "vpnInventory": { "type": "boolean" },
                                                             "auditEvents": { "type": "boolean" },
+                                                            "trafficSummary": { "type": "boolean" },
                                                             "remoteExec": {
                                                                 "default": false,
                                                                 "type": "boolean",
@@ -1666,7 +1667,8 @@
                                                             "cleanup": { "default": false, "type": "boolean" },
                                                             "networkInventory": { "type": "boolean" },
                                                             "vpnInventory": { "type": "boolean" },
-                                                            "auditEvents": { "type": "boolean" }
+                                                            "auditEvents": { "type": "boolean" },
+                                                            "trafficSummary": { "type": "boolean" }
                                                         }
                                                     },
                                                     "reportedAt": {
@@ -4346,7 +4348,8 @@
                                                                     "cleanup": { "default": false, "type": "boolean" },
                                                                     "networkInventory": { "type": "boolean" },
                                                                     "vpnInventory": { "type": "boolean" },
-                                                                    "auditEvents": { "type": "boolean" }
+                                                                    "auditEvents": { "type": "boolean" },
+                                                                    "trafficSummary": { "type": "boolean" }
                                                                 },
                                                                 "required": [
                                                                     "processKill",
@@ -4480,6 +4483,19 @@
                                                                         ]
                                                                     },
                                                                     "auditEvents": {
+                                                                        "type": "string",
+                                                                        "enum": [
+                                                                            "unknown",
+                                                                            "stale",
+                                                                            "readOnly",
+                                                                            "capabilityMissing",
+                                                                            "engineUnavailable",
+                                                                            "engineDenied",
+                                                                            "engineUnknown",
+                                                                            "notSupported"
+                                                                        ]
+                                                                    },
+                                                                    "trafficSummary": {
                                                                         "type": "string",
                                                                         "enum": [
                                                                             "unknown",
@@ -5713,7 +5729,8 @@
                                                         "cleanup": { "default": false, "type": "boolean" },
                                                         "networkInventory": { "type": "boolean" },
                                                         "vpnInventory": { "type": "boolean" },
-                                                        "auditEvents": { "type": "boolean" }
+                                                        "auditEvents": { "type": "boolean" },
+                                                        "trafficSummary": { "type": "boolean" }
                                                     },
                                                     "required": [
                                                         "processKill",
@@ -5847,6 +5864,19 @@
                                                             ]
                                                         },
                                                         "auditEvents": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        },
+                                                        "trafficSummary": {
                                                             "type": "string",
                                                             "enum": [
                                                                 "unknown",
@@ -6305,7 +6335,8 @@
                                                         "cleanup": { "default": false, "type": "boolean" },
                                                         "networkInventory": { "type": "boolean" },
                                                         "vpnInventory": { "type": "boolean" },
-                                                        "auditEvents": { "type": "boolean" }
+                                                        "auditEvents": { "type": "boolean" },
+                                                        "trafficSummary": { "type": "boolean" }
                                                     },
                                                     "required": [
                                                         "processKill",
@@ -6439,6 +6470,19 @@
                                                             ]
                                                         },
                                                         "auditEvents": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        },
+                                                        "trafficSummary": {
                                                             "type": "string",
                                                             "enum": [
                                                                 "unknown",
@@ -8099,7 +8143,8 @@
                                                         "cleanup": { "default": false, "type": "boolean" },
                                                         "networkInventory": { "type": "boolean" },
                                                         "vpnInventory": { "type": "boolean" },
-                                                        "auditEvents": { "type": "boolean" }
+                                                        "auditEvents": { "type": "boolean" },
+                                                        "trafficSummary": { "type": "boolean" }
                                                     },
                                                     "required": [
                                                         "processKill",
@@ -8233,6 +8278,19 @@
                                                             ]
                                                         },
                                                         "auditEvents": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        },
+                                                        "trafficSummary": {
                                                             "type": "string",
                                                             "enum": [
                                                                 "unknown",
@@ -14090,7 +14148,8 @@
                                                                             },
                                                                             "networkInventory": { "type": "boolean" },
                                                                             "vpnInventory": { "type": "boolean" },
-                                                                            "auditEvents": { "type": "boolean" }
+                                                                            "auditEvents": { "type": "boolean" },
+                                                                            "trafficSummary": { "type": "boolean" }
                                                                         },
                                                                         "required": [
                                                                             "processKill",
@@ -14224,6 +14283,19 @@
                                                                                 ]
                                                                             },
                                                                             "auditEvents": {
+                                                                                "type": "string",
+                                                                                "enum": [
+                                                                                    "unknown",
+                                                                                    "stale",
+                                                                                    "readOnly",
+                                                                                    "capabilityMissing",
+                                                                                    "engineUnavailable",
+                                                                                    "engineDenied",
+                                                                                    "engineUnknown",
+                                                                                    "notSupported"
+                                                                                ]
+                                                                            },
+                                                                            "trafficSummary": {
                                                                                 "type": "string",
                                                                                 "enum": [
                                                                                     "unknown",
@@ -14598,7 +14670,8 @@
                                                                             },
                                                                             "networkInventory": { "type": "boolean" },
                                                                             "vpnInventory": { "type": "boolean" },
-                                                                            "auditEvents": { "type": "boolean" }
+                                                                            "auditEvents": { "type": "boolean" },
+                                                                            "trafficSummary": { "type": "boolean" }
                                                                         },
                                                                         "required": [
                                                                             "processKill",
@@ -14732,6 +14805,19 @@
                                                                                 ]
                                                                             },
                                                                             "auditEvents": {
+                                                                                "type": "string",
+                                                                                "enum": [
+                                                                                    "unknown",
+                                                                                    "stale",
+                                                                                    "readOnly",
+                                                                                    "capabilityMissing",
+                                                                                    "engineUnavailable",
+                                                                                    "engineDenied",
+                                                                                    "engineUnknown",
+                                                                                    "notSupported"
+                                                                                ]
+                                                                            },
+                                                                            "trafficSummary": {
                                                                                 "type": "string",
                                                                                 "enum": [
                                                                                     "unknown",
@@ -21673,6 +21759,11 @@
                                                                 "type": "string",
                                                                 "enum": ["configured", "observed"]
                                                             },
+                                                            "relation": {
+                                                                "type": "string",
+                                                                "minLength": 1,
+                                                                "maxLength": 32
+                                                            },
                                                             "protocol": {
                                                                 "type": "string",
                                                                 "minLength": 1,
@@ -21682,6 +21773,11 @@
                                                                 "type": "integer",
                                                                 "minimum": 0,
                                                                 "maximum": 65535
+                                                            },
+                                                            "connections": {
+                                                                "type": "integer",
+                                                                "minimum": 0,
+                                                                "maximum": 9007199254740991
                                                             },
                                                             "requests": {
                                                                 "type": "integer",
@@ -21703,6 +21799,18 @@
                                                         "additionalProperties": false
                                                     }
                                                 },
+                                                "trafficAccess": {
+                                                    "default": null,
+                                                    "nullable": true,
+                                                    "type": "string",
+                                                    "enum": [
+                                                        "available",
+                                                        "unavailable",
+                                                        "denied",
+                                                        "unsupported",
+                                                        "unknown"
+                                                    ]
+                                                },
                                                 "trafficWindow": {
                                                     "nullable": true,
                                                     "type": "object",
@@ -21720,9 +21828,85 @@
                                                     },
                                                     "required": ["from", "to"],
                                                     "additionalProperties": false
+                                                },
+                                                "traffic": {
+                                                    "default": null,
+                                                    "nullable": true,
+                                                    "type": "object",
+                                                    "properties": {
+                                                        "method": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "procNetTcp",
+                                                                "netstat",
+                                                                "lsof",
+                                                                "extendedTcpTable",
+                                                                "none"
+                                                            ]
+                                                        },
+                                                        "attribution": {
+                                                            "type": "string",
+                                                            "enum": ["supported", "unsupported"]
+                                                        },
+                                                        "workloads": {
+                                                            "type": "integer",
+                                                            "minimum": 0,
+                                                            "maximum": 9007199254740991
+                                                        },
+                                                        "unobserved": {
+                                                            "type": "integer",
+                                                            "minimum": 0,
+                                                            "maximum": 9007199254740991
+                                                        },
+                                                        "connections": {
+                                                            "type": "integer",
+                                                            "minimum": 0,
+                                                            "maximum": 9007199254740991
+                                                        },
+                                                        "attributed": {
+                                                            "type": "integer",
+                                                            "minimum": 0,
+                                                            "maximum": 9007199254740991
+                                                        },
+                                                        "inbound": {
+                                                            "type": "integer",
+                                                            "minimum": 0,
+                                                            "maximum": 9007199254740991
+                                                        },
+                                                        "internal": {
+                                                            "type": "integer",
+                                                            "minimum": 0,
+                                                            "maximum": 9007199254740991
+                                                        },
+                                                        "unattributed": {
+                                                            "type": "integer",
+                                                            "minimum": 0,
+                                                            "maximum": 9007199254740991
+                                                        },
+                                                        "ambiguous": {
+                                                            "type": "integer",
+                                                            "minimum": 0,
+                                                            "maximum": 9007199254740991
+                                                        },
+                                                        "truncated": { "type": "boolean" }
+                                                    },
+                                                    "required": [
+                                                        "method",
+                                                        "attribution",
+                                                        "workloads",
+                                                        "unobserved",
+                                                        "connections",
+                                                        "attributed",
+                                                        "inbound",
+                                                        "internal",
+                                                        "unattributed",
+                                                        "ambiguous",
+                                                        "truncated"
+                                                    ],
+                                                    "additionalProperties": false
                                                 }
                                             },
-                                            "required": ["nodes", "edges", "trafficWindow"],
+                                            "required": ["nodes", "edges", "trafficAccess", "trafficWindow", "traffic"],
                                             "additionalProperties": false
                                         }
                                     },

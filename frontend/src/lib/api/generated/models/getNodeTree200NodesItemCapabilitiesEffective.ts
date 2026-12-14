@@ -16,4 +16,5 @@ export type GetNodeTree200NodesItemCapabilitiesEffective = {
     networkInventory?: boolean
     vpnInventory?: boolean
     auditEvents?: boolean
+    trafficSummary?: boolean
 }
