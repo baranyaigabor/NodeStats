@@ -9,6 +9,7 @@ mod linux;
 mod listeners;
 #[cfg(target_os = "macos")]
 mod macos;
+mod mesh_vpn;
 mod metrics;
 mod network;
 mod network_config;
