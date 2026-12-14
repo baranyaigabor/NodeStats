@@ -174,7 +174,7 @@ export function loadStatement(nodeName: string, cases: readonly BenchmarkCase[],
         `This starts a benchmark on ${nodeName} that runs for at most ${formatDuration(maxDurationMs)}.`,
         ...cases.map((name) => CASE_LOAD[name]),
         'Other workloads on the host may slow down while it runs, so the figures are not a measure of idle capacity.',
-        'You can cancel it at any time. A cancelled run keeps what it measured so far in the history.',
+        'You can cancel it at any time. A cancelled run stays in the history with whatever it measured before it stopped.',
     ]
 }
 
