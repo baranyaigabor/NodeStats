@@ -4,7 +4,7 @@
  * @module
  */
 import type { ComponentType } from 'react'
-import type { ControlCapability } from '@fullstack-starter/shared'
+import type { ControlCapability, NodeCapabilityStatus } from '@fullstack-starter/shared'
 import type { NodeSection, SectionObservation } from '@/lib/monitor/sections/section-model'
 import type { Group } from '../data'
 import type { WorkloadTarget } from '../workload-hierarchy'
@@ -24,6 +24,10 @@ export type SectionPlacement = (typeof SECTION_PLACEMENTS)[number]
 export interface SectionPanelProps {
     /** Node the panel belongs to. */
     readonly nodeId: string
+    /** Display name of the node, for a panel that asks for a confirmation about it. */
+    readonly nodeName?: string
+    /** Capability view of the node, `undefined` for a node that never reported one. Controls of a panel explain a denial with it. */
+    readonly capabilities?: NodeCapabilityStatus
     /** Latest value of every section the panel declared, keyed by name. A section that never reported is `unknown`. */
     readonly sections: Readonly<Record<string, NodeSection>>
     /** Facts about the last read, to judge how old the sections are with `freshnessAt`. */

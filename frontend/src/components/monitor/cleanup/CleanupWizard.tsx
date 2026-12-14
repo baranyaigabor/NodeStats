@@ -1,9 +1,9 @@
 'use client'
 
 import { useState } from 'react'
-import { LuEraser, LuFlaskConical } from 'react-icons/lu'
-import { type NodeCapabilityStatus } from '@fullstack-starter/shared'
+import { LuFlaskConical } from 'react-icons/lu'
 import { operationGate } from '../operation-gate'
+import type { SectionPanelProps } from '../sections/section-types'
 import CleanupApprovalDialog from './CleanupApprovalDialog'
 import CleanupChanges from './CleanupChanges'
 import CleanupInventory from './CleanupInventory'
@@ -12,26 +12,19 @@ import CleanupJobView from './CleanupJobView'
 import { canSelectFrom, jobDrift, selectionNames, selectionSummary, selectionText } from './cleanup-model'
 import { useCleanup } from './useCleanup'
 
+const FALLBACK_HOST_NAME = 'this host'
+
 /**
- * The cleanup section of a host: select inventory objects one by one, dry run the selection, approve the dry run
+ * The cleanup wizard of a host: select inventory objects one by one, dry run the selection, approve the dry run
  * to create one job and follow per-item results with a retry for the items that failed. Controls stay visible
- * when the host does not allow cleanup and then say why instead of hiding.
- * @param nodeId The host.
- * @param nodeName Display name of the host, used in the confirmation.
- * @param capabilities What the host allows, as the server last reported it.
- * @param active Whether the workspace is visible and should keep the inventory fresh.
+ * when the host does not allow cleanup and then say why instead of hiding. The frame around it is drawn by the
+ * panel registry.
+ * @param props.nodeId The host.
+ * @param props.nodeName Display name of the host, used in the confirmation.
+ * @param props.capabilities What the host allows, as the server last reported it.
+ * @param props.active Whether the workspace is visible and should keep the inventory fresh.
  */
-export default function CleanupWizard({
-    nodeId,
-    nodeName,
-    capabilities,
-    active,
-}: {
-    nodeId: string
-    nodeName: string
-    capabilities: NodeCapabilityStatus | undefined
-    active: boolean
-}) {
+export default function CleanupWizard({ nodeId, nodeName, capabilities, active }: SectionPanelProps) {
     const [approving, setApproving] = useState(false)
     const cleanup = useCleanup(nodeId, active)
     const viewed = cleanup.viewed
@@ -43,19 +36,12 @@ export default function CleanupWizard({
     const dryRunReason = gate.reason ?? (jobBusy ? 'A cleanup job is already queued or running on this host.' : null)
 
     return (
-        <section className='mt-6' aria-label='Cleanup'>
-            <div className='overview-title'>
-                <h2>Cleanup</h2>
-                <span>
-                    <LuEraser aria-hidden='true' />
-                    Removes only what you select
-                </span>
-            </div>
-            <div className='overflow-hidden rounded-xl border border-[#2d2f37] bg-[#16171c]/95'>
+        <>
+            <div className='-m-[14px] overflow-hidden rounded-[8px]'>
                 <div className='grid gap-0.5 px-3.5 py-3'>
                     <p className='text-xs text-foreground'>
-                        Free disk space by removing unused Docker and Kubernetes objects. A dry run shows what would go
-                        before anything is removed.
+                        Free disk space by removing unused Docker and Kubernetes objects. It removes only what you
+                        select, and a dry run shows what would go before anything is removed.
                     </p>
                     {dryRunReason && (
                         <p data-testid='cleanup-blocked' className='text-xs text-muted-foreground'>
@@ -166,7 +152,7 @@ export default function CleanupWizard({
             </div>
             <CleanupApprovalDialog
                 dryRun={approving ? viewed : undefined}
-                nodeName={nodeName}
+                nodeName={nodeName ?? FALLBACK_HOST_NAME}
                 busy={cleanup.busy}
                 onOpenChange={setApproving}
                 onConfirm={(dryRun) => {
@@ -174,6 +160,6 @@ export default function CleanupWizard({
                     void cleanup.approve(dryRun)
                 }}
             />
-        </section>
+        </>
     )
 }

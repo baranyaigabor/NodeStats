@@ -215,9 +215,11 @@ node. A settlement pass (every 2 s) settles jobs from the state of their command
 
 ## UI
 
-The wizard `frontend/src/components/monitor/cleanup/CleanupWizard.tsx` is a section of the node detail (not of the local desktop
-view), mounted like the benchmark panel by one lazy import and one block in `Dashboard.tsx`, because the panel registry had not
-landed. It follows the confirmation patterns of `WorkloadControls.tsx`:
+The wizard `frontend/src/components/monitor/cleanup/CleanupWizard.tsx` is a registered panel of the node detail
+(`cleanup-panel.ts`, one line in `sections/panels.ts`; see [`frontend-panels.md`](frontend-panels.md)). It reads the
+`cleanupInventory` section, so it is drawn once the host has reported that section, and the local desktop view and a host with an
+older agent do not show it. Like the benchmark panel it sets no `requiresCapability`, so the inventory stays readable and the
+dry run button explains why it is disabled. It follows the confirmation patterns of `WorkloadControls.tsx`:
 
 - the inventory grouped by kind with the summary, the access state of every engine, an explanation for every object that cannot be
   selected, and a notice when the inventory is unknown, stale or incomplete;
@@ -232,14 +234,18 @@ publishes the new inventory a little later) and every 10 s otherwise, only while
 
 ## Process selector
 
-The selection of watched processes for the process panels (open item of the process work) needs the process sample section through
-a section API. That API exists only on an unmerged branch, so the selector is not part of this work package. The cleanup wizard does
-not depend on it.
+`frontend/src/components/monitor/process-watch/` holds the selector of the watched processes of the memory growth rule
+(`/monitor/anomaly/watches`, see [`anomaly.md`](anomaly.md)). It is a registered panel (`watched-processes`, group memory) that
+reads the `processSample` section, so it appears on a host that shares its tasks. It lists the busiest processes of the latest
+sample by name (one row per name, the largest instance, at most 15 rows) with a watch or stop button per row, lists watches whose
+name is not in the sample on their own (a missing process is never treated as exited), and shows the account limit of 20 watches
+with the reason when it is reached. Watches are per account, and a watch of another host never marks a row.
 
 ## Tests
 
 - Unit: `backend/test/cleanup-model.test.mjs`, `backend/test/cleanup-lifecycle.test.mjs`, `frontend/test/cleanup-model.test.mjs`,
-  `frontend/test/operation-gate.test.mjs`.
+  `frontend/test/operation-gate.test.mjs`, `frontend/test/benchmark-cleanup-panels.test.mjs`, `frontend/test/process-watch-model.test.mjs`,
+  `frontend/test/process-watch-panel.test.mjs`.
 - Integration (native PostgreSQL, `ControlTestClient`): `backend/test/integration/cleanup.mjs` covers the dry run, an approval that
   creates one job, a changed inventory, a partial failure with a retry that re-queues only the failed items, an unknown outcome and
   its correction, system logs, capability refusals, the caps and two accounts.

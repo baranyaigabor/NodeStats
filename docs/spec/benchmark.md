@@ -226,9 +226,12 @@ validated again on read, so a corrupted row cannot break the history.
 
 ## UI
 
-The panel `frontend/src/components/monitor/benchmark/BenchmarkPanel.tsx` is a section of the node detail (not of the local
-desktop view). The panel registry of the section framework had not landed when it was written, so it is mounted by one lazy
-`dynamic` import and one JSX block in `Dashboard.tsx` next to the energy cost section. It shows:
+The panel `frontend/src/components/monitor/benchmark/BenchmarkPanel.tsx` is a registered panel of the node detail
+(`benchmark-panel.ts`, one line in `sections/panels.ts`; see [`frontend-panels.md`](frontend-panels.md)). It reads the
+`benchmark` section, so it is drawn once the host has reported that section, and the local desktop view and a host with an
+older agent do not show it. The declaration sets no `requiresCapability` on purpose: the registry would hide the panel on a host
+that does not offer the capability, while the history must stay readable and the start button must say why it is disabled.
+The frame, title and section status come from the registry. It shows:
 
 - the start button, which opens the confirmation (tests, time budget, load statement) and is disabled with an explanation when
   the host does not allow benchmarks, runs an agent without control channel support, is not connected, has not reported yet or
@@ -243,7 +246,7 @@ The history is read every 2 s while a run is active and every 15 s otherwise, on
 ## Tests
 
 - Unit: `backend/test/benchmark-model.test.mjs`, `backend/test/benchmark-lifecycle.test.mjs`, `frontend/test/benchmark-model.test.mjs`,
-  `frontend/test/operation-gate.test.mjs`.
+  `frontend/test/operation-gate.test.mjs`, `frontend/test/benchmark-cleanup-panels.test.mjs`.
 - Integration (native PostgreSQL, `ControlTestClient`): `backend/test/integration/benchmark.mjs` covers start, cancel, restart,
   a full disk, repeated dispatch, the capability refusals, the caps, two accounts and the same-version comparison.
 - Browser (Chromium and WebKit, mock backend): history, comparison, version mismatch, cross-node comparison, confirmation,

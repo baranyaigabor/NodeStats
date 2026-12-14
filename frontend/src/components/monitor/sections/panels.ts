@@ -9,3 +9,6 @@
 export * as memory from '../memory/memory-panel'
 export * as hardware from '../hardware/hardware-panels'
 export * as osLimits from '../os-limits/os-limits-panels'
+export * as benchmark from '../benchmark/benchmark-panel'
+export * as cleanup from '../cleanup/cleanup-panel'
+export * as processWatch from '../process-watch/process-watch-panel'
