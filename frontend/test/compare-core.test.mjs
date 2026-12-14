@@ -267,3 +267,23 @@ test('a single point renders as a dot instead of vanishing', () => {
     const y = chart.linearScale([0, 100], [100, 0])
     assert.match(chart.tracePath(trace, x, y), /^M500\.00 70\.00 h0$/)
 })
+
+test('a target keeps its color in every chart and its extra traces get a dash', () => {
+    const traces = [
+        { id: 'a|cpu', targetId: 'A' },
+        { id: 'a|memory', targetId: 'A' },
+        { id: 'b|cpu', targetId: 'B' },
+    ]
+    const looks = chart.traceAppearances(traces, ['A', 'B'])
+    assert.equal(looks.get('a|cpu').color, chart.targetColor(0))
+    assert.equal(looks.get('a|memory').color, chart.targetColor(0))
+    assert.equal(looks.get('b|cpu').color, chart.targetColor(1))
+    assert.deepEqual(
+        traces.map(({ id }) => looks.get(id).dash),
+        ['', '7 4', ''],
+    )
+    const reordered = chart.traceAppearances([traces[2]], ['B', 'A'])
+    assert.equal(reordered.get('b|cpu').color, chart.targetColor(0))
+    assert.equal(chart.targetColor(-3), chart.targetColor(0))
+    assert.equal(chart.targetColor(chart.TARGET_COLORS.length), chart.targetColor(0))
+})

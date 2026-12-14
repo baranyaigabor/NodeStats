@@ -98,7 +98,12 @@
     color: var(--muted-foreground);
     font-size: 11px;
 }
-.compare-option input {
+.compare-option input[type='checkbox'] {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    min-height: 0;
+    padding: 0;
     accent-color: #ff8248;
 }
 .compare-chips {

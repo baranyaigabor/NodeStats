@@ -10,6 +10,7 @@ const model = loadTsModule(new URL('heatmap-model.ts', dir))
 const view = loadTsModule(new URL('heatmap-view-model.ts', dir))
 const history = loadTsModule(new URL('core-history.ts', dir))
 const layout = loadTsModule(new URL('heatmap-layout.ts', dir))
+const rangeKey = loadTsModule(new URL('range-key.ts', dir))
 
 const START = Date.parse('2026-12-14T10:00:00.000Z')
 const SECOND = 1000
@@ -507,4 +508,12 @@ test('drawn column edges and pointer positions agree for every pixel', () => {
     }
     const geometry = layout.layoutFor(5, 4, 200)
     assert.equal(layout.canvasHeight(geometry), 5 * geometry.rowHeight)
+})
+
+test('equal ranges give equal keys and decode back to the same range', () => {
+    const absolute = { from: '2026-12-14T10:00:00.000Z', to: 'now' }
+    assert.equal(rangeKey.encodeRange({ ...absolute }), rangeKey.encodeRange({ ...absolute }))
+    assert.deepEqual(rangeKey.decodeRange(rangeKey.encodeRange(absolute)), absolute)
+    assert.equal(rangeKey.decodeRange(rangeKey.encodeRange('15m')), '15m')
+    assert.notEqual(rangeKey.encodeRange('15m'), rangeKey.encodeRange('1h'))
 })

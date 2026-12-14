@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { COMPARE_CHANNEL_IDS } from './compare-channels'
 import { loadCompare } from './compare-data'
 import { monitorCompareIo, monitorLogCacheIo } from './compare-io'
@@ -40,12 +40,16 @@ export default function CompareSnapshotExport({
     const [includeLogs, setIncludeLogs] = useState(true)
     const [pending, setPending] = useState(false)
     const [error, setError] = useState('')
+    const running = useRef<AbortController | null>(null)
+
+    useEffect(() => () => running.current?.abort(), [])
 
     async function runExport() {
         if (pending) return
         setError('')
         setPending(true)
         const controller = new AbortController()
+        running.current = controller
         try {
             const load = await loadCompare({
                 targets,
@@ -76,9 +80,12 @@ export default function CompareSnapshotExport({
             saveBinary(snapshot.filename, snapshot.mime, snapshot.archive)
             setOpen(false)
         } catch (failure) {
-            setError(failure instanceof Error ? failure.message : 'The snapshot could not be created.')
+            if (!controller.signal.aborted) {
+                setError(failure instanceof Error ? failure.message : 'The snapshot could not be created.')
+            }
         } finally {
-            setPending(false)
+            if (running.current === controller) running.current = null
+            if (!controller.signal.aborted) setPending(false)
         }
     }
 

@@ -5,6 +5,7 @@ import type { MonitorHistoryRange } from '@fullstack-starter/shared'
 import { isMovingRange } from '../timeRange'
 import { loadCoreHistory, type CoreHistory } from './core-history'
 import { coreHistoryIo } from './core-history-io'
+import { decodeRange, encodeRange } from './range-key'
 import { parseCoreIds } from './core-topology'
 import { planHeatmap, type HeatmapPlan } from './heatmap-plan'
 
@@ -50,13 +51,14 @@ export function useCoreHistory({ enabled, nodeId, local, idsKey, page, range }: 
 } {
     const plan = useMemo(() => planHeatmap(parseCoreIds(idsKey), page), [idsKey, page])
     const pageKey = plan.ids.join(',')
-    const rangeKey = typeof range === 'string' ? range : `${range.from}/${range.to}`
+    const rangeKey = encodeRange(range)
     const scope = `${nodeId}|${Number(local)}|${pageKey}|${rangeKey}`
     const [loaded, setLoaded] = useState<{ scope: string; value: CoreHistoryState }>({ scope: '', value: IDLE })
 
     useEffect(() => {
         if (!enabled || plan.ids.length === 0) return
         const controller = new AbortController()
+        const range = decodeRange(rangeKey)
         let timer: ReturnType<typeof setTimeout> | undefined
         const moving = isMovingRange(range)
         const read = async () => {
@@ -74,7 +76,7 @@ export function useCoreHistory({ enabled, nodeId, local, idsKey, page, range }: 
             controller.abort()
             clearTimeout(timer)
         }
-    }, [enabled, plan, nodeId, local, range, scope])
+    }, [enabled, plan, nodeId, local, rangeKey, scope])
 
     if (!enabled || plan.ids.length === 0) return { plan, state: IDLE }
     return { plan, state: loaded.scope === scope ? loaded.value : LOADING }
