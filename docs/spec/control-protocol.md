@@ -1,0 +1,335 @@
+# Control channel protocol (version 1)
+
+The control channel is a persistent, agent initiated WebSocket between a node agent and the backend. The backend uses it
+to deliver commands (force quit a process, start, stop or restart a workload, read bounded logs) and receives
+acknowledgements, results and capability reports over the same connection. The existing HTTP ingest response path stays
+the fallback for agents that cannot or do not want to hold a socket, and old agents keep working unchanged.
+
+Source of truth for the wire format: `shared/src/monitor-control.ts` (zod schemas) and
+`shared/src/monitor-capabilities.ts`. Server code: `backend/src/monitor/control/`. A small Node reference client lives in
+`backend/test/support/control-client.mjs`; the Rust agent implements this document.
+
+## Transport
+
+| Item           | Value                                                                                                                     |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| URL            | `wss://<host>/api/monitor/control` (`ws://` in development)                                                               |
+| Direction      | The agent connects. The server never connects to an agent.                                                                |
+| Credential     | `Authorization: Bearer ns_<64 hex>`, the same node credential as `POST /api/monitor/ingest`. Never sent in the URL.       |
+| Subprotocol    | The agent offers `nodestats.control.v1`. The server selects it. A connection without it still speaks version 1.           |
+| Frames         | Text frames with one JSON object each. Binary frames are protocol violations. Largest frame: 65 536 bytes, both ways.     |
+| Compression    | Not negotiated (`permessage-deflate` is off).                                                                             |
+| Authentication | The credential is verified during the HTTP upgrade, before a socket exists. A revoked credential never gets a connection. |
+
+Refusals during the upgrade are plain HTTP responses:
+
+| Status | Meaning                                                                        |
+| ------ | ------------------------------------------------------------------------------ |
+| 401    | Missing, malformed, unknown or revoked credential (`WWW-Authenticate: Bearer`) |
+| 429    | More than 20 attempts per credential within 10 seconds (`Retry-After`)         |
+| 503    | The process holds too many connections or pending handshakes (`Retry-After`)   |
+| 500    | The server could not authenticate right now                                    |
+
+Every message is an object with an envelope `{ "v": 1, "type": "<type>", ... }`. A message with another `v` is answered with
+`error` / `unsupportedVersion` and the close code 4426. Unknown fields inside known message objects are ignored by the
+server; unknown `type` values are protocol violations.
+
+## Connection lifecycle
+
+1. The agent opens the socket and sends `hello` within 10 seconds (otherwise close 4408).
+2. The server processes `hello` completely: it stores the capability report, reconciles the commands listed in `resume`,
+   and only then replies with `welcome`. **`welcome` therefore means hello is fully applied.** The agent may send
+   `ping`, `capabilities`, `ack` and `result` after `welcome`; anything but `hello` before it gets `error` / `notReady`.
+3. The server sends `stored` for every id in `hello.resume.unconfirmed` whose result is already persisted, then starts
+   delivering queued commands.
+4. The agent sends `ping` every `heartbeatIntervalMs` (20 s). Any inbound frame counts as a sign of life. After
+   `heartbeatTimeoutMs` (60 s) of silence the server closes with 4410.
+5. A newer connection of the same node replaces the older one, which is closed with 4409. At most one connection per node
+   is live in a process.
+6. On any close the agent reconnects with the backoff below and repeats from step 1.
+
+### Reconnect backoff
+
+`welcome.reconnect` carries the guidance: delay = `min(maxDelayMs, minDelayMs * multiplier^attempt)`, then multiplied by a
+random factor in `[1 - jitterRatio, 1]`. The defaults are 1 s, 60 s, 2 and 0.5. Reset the attempt counter after a connection
+stayed established for one heartbeat window. Honor `Retry-After` on 429 and 503. Close codes 4401 (credential revoked) and 4426
+(unsupported version) must not be retried blindly: re-pair, respectively upgrade the agent.
+
+### Close codes
+
+| Code | Name               | Meaning and agent behavior                                                                                  |
+| ---- | ------------------ | ----------------------------------------------------------------------------------------------------------- |
+| 1001 | going away         | The server shuts down. Reconnect with backoff.                                                              |
+| 1009 | message too big    | A frame exceeded 65 536 bytes. Reconnect, send smaller messages.                                            |
+| 4400 | protocolViolation  | Three malformed messages on one connection. Fix the agent, then reconnect with backoff.                     |
+| 4401 | credentialRevoked  | The node credential was rotated or the node deleted. Stop reconnecting until re-paired.                     |
+| 4408 | helloTimeout       | No `hello` within 10 s. Reconnect.                                                                          |
+| 4409 | replaced           | A newer connection of the same node took over. Do not reconnect from this instance if you opened the other. |
+| 4410 | heartbeatTimeout   | The server heard nothing for 60 s. Reconnect.                                                               |
+| 4426 | unsupportedVersion | The agent speaks a version the server does not. Upgrade or downgrade the agent.                             |
+| 4429 | rateLimited        | More than 60 messages in a burst or 20 per second sustained, or more than 64 unprocessed messages.          |
+| 4430 | backpressure       | The server could not write because the outbound buffer exceeded 256 KiB. Reconnect.                         |
+
+## Messages from the agent
+
+### `hello`
+
+```json
+{
+    "v": 1,
+    "type": "hello",
+    "agentVersion": "0.2.5",
+    "capabilities": { "...": "capability report, see docs/spec/contracts.md" },
+    "resume": { "inflight": ["<command id>"], "unconfirmed": ["<command id>"] }
+}
+```
+
+- `capabilities` is optional. An agent without it keeps the legacy behavior.
+- `resume.inflight` (at most 16 ids): commands the agent still holds and works on or has queued locally.
+- `resume.unconfirmed` (at most 64 ids): commands the agent has a result for but never saw `stored` for.
+- Reconciliation of the server side, for commands delivered over the socket of this node that the agent did not list:
+    - state `sent` (never acknowledged): back to `queued`, redelivered with `attempt + 1`;
+    - state `acked` or `running`: failed with `failureCode: "agentRestarted"`, because the agent lost them;
+    - commands that already have a result are never touched.
+
+### `capabilities`
+
+`{ "v": 1, "type": "capabilities", "capabilities": { ... } }`. Send it after every policy change and at least once per hour.
+The newest `reportedAt` wins; older reports are ignored. Queued commands are re-checked against it immediately.
+
+### `ping`
+
+`{ "v": 1, "type": "ping", "nonce": "optional", "policyRevision": "<sha256 hex>" }`. The server answers `pong`. If the
+`policyRevision` differs from the stored report, the `pong` carries `resync: true` and the agent must send a fresh
+`capabilities` message.
+
+### `ack`
+
+`{ "v": 1, "type": "ack", "commandId": "<uuid>", "status": "accepted" | "running" }`. `accepted`: validated and queued locally.
+`running`: execution started. Both are idempotent. An unknown id (also an id of another account's node) is answered with
+`error` / `unknownCommand`.
+
+### `result`
+
+```json
+{
+    "v": 1,
+    "type": "result",
+    "commandId": "<uuid>",
+    "status": "succeeded",
+    "output": { "logs": "bounded text, at most 12 000 characters" },
+    "error": { "code": "dockerDown", "message": "Docker is not running" }
+}
+```
+
+`status` is `succeeded`, `failed`, `unavailable` (the target is gone or changed), `denied` (the local policy refused) or `expired`
+(the agent refused because `expiresAt` passed). `output.logs` is only meaningful for `workloadLogs`. The server answers every
+`result` with `stored`. **A result is safe to repeat**: the first terminal result wins and later ones only get the same
+`stored` confirmation. One exception: a command the server timed out (`failed` / `timeout`) accepts exactly one late result,
+which replaces the timeout.
+
+### `error`
+
+`{ "v": 1, "type": "error", "code": "...", "message": "...", "commandId": "<uuid, optional>" }`. With a `commandId` it is treated
+as a failed result with that code. Without it the report is only logged.
+
+## Messages from the server
+
+### `welcome`
+
+```json
+{
+    "v": 1,
+    "type": "welcome",
+    "connectionId": "<uuid>",
+    "serverTime": "2026-01-01T00:00:00.000Z",
+    "heartbeatIntervalMs": 20000,
+    "heartbeatTimeoutMs": 60000,
+    "reconnect": { "minDelayMs": 1000, "maxDelayMs": 60000, "multiplier": 2, "jitterRatio": 0.5 },
+    "limits": { "maxMessageBytes": 65536, "maxInflightCommands": 4 }
+}
+```
+
+`serverTime` lets the agent estimate its clock offset. Do not rely on wall clock agreement for `expiresAt`: compare against
+`serverTime` from the same connection, or refuse conservatively.
+
+### `command`
+
+```json
+{
+    "v": 1,
+    "type": "command",
+    "id": "<uuid>",
+    "kind": "processForceQuit",
+    "args": { "pid": 4242, "started": "1700000000" },
+    "issuedAt": "2026-01-01T00:00:00.000Z",
+    "expiresAt": "2026-01-01T00:00:10.000Z",
+    "timeoutMs": 30000,
+    "attempt": 1
+}
+```
+
+| `kind`             | `args`                                                  | Capability                                             | `timeoutMs` |
+| ------------------ | ------------------------------------------------------- | ------------------------------------------------------ | ----------- |
+| `processForceQuit` | `{ pid, started }` as in the Task Manager snapshot      | `processKill`                                          | 30 000      |
+| `workloadAction`   | `{ target, operation: "start" \| "stop" \| "restart" }` | `dockerControl` or `kubernetesControl` (by the target) | 60 000      |
+| `workloadLogs`     | `{ target, maxChars? }` (at most 12 000 characters)     | `logRead`                                              | 30 000      |
+
+`runBenchmark`, `selfUpdate` and `cleanup` are reserved in the schema and rejected by the server until their own work
+packages enable them. There is **no exec, shell or arbitrary command kind**, and `policy.remoteExec` must stay `false`.
+
+The agent must:
+
+- **Deduplicate by `id`.** The server delivers a command at most once per connection and redelivers (with `attempt + 1`) only
+  commands that were never acknowledged. An agent that already knows the `id` must not execute it again; it re-sends its
+  `ack` or `result` instead.
+- **Refuse after `expiresAt`** with `result` / `expired` (or silently drop it). A command that expired while the agent was
+  offline is never delivered by the server in the first place.
+- **Re-check** its local policy, the read-only switch, the target and the freshness before executing, independent of what
+  the server believes.
+- Send `ack` (`accepted`, then `running`) promptly, and a `result` within `timeoutMs` after delivery.
+- Handle at most `limits.maxInflightCommands` commands at the same time; the server never has more delivered but unfinished.
+
+### `stored`
+
+`{ "v": 1, "type": "stored", "commandId": "<uuid>", "state": "succeeded" | "failed" | ... }`. The result is persisted. Only after
+`stored` may the agent forget a result. Results without `stored` go into `hello.resume.unconfirmed` after a reconnect.
+
+### `pong`
+
+`{ "v": 1, "type": "pong", "nonce": "...", "serverTime": "...", "resync": true }`; `nonce` and `resync` are optional.
+
+### `error`
+
+`{ "v": 1, "type": "error", "code": "<code>", "message": "...", "commandId": "<uuid, optional>" }`
+
+| Code                 | Cause                                                                                 |
+| -------------------- | ------------------------------------------------------------------------------------- |
+| `invalidMessage`     | Not JSON, wrong shape, binary frame or unknown `type`. Three of them close with 4400. |
+| `unsupportedVersion` | `v` is not 1. The connection is closed with 4426.                                     |
+| `notReady`           | A message other than `hello` before `welcome`.                                        |
+| `duplicateHello`     | A second `hello` on an established connection.                                        |
+| `rateLimited`        | Reserved. Rate violations close the connection with 4429.                             |
+| `unknownCommand`     | `ack` or `result` for an id this node does not own.                                   |
+| `commandRejected`    | Reserved for a command the server cannot deliver.                                     |
+| `internal`           | The server failed while processing the message. The agent may retry after a pause.    |
+
+## Command lifecycle
+
+States: `queued`, `sent`, `acked`, `running`, `succeeded`, `failed`, `expired`, `cancelled`.
+
+```text
+queued --deliver--> sent --ack(accepted)--> acked --ack(running)--> running --result--> succeeded | failed
+   |                  |  \--disconnect--> queued (attempt + 1)           \--no result in timeoutMs--> failed (timeout)
+   |                  \--- result (any time) --------------------------------------------------------^
+   +--expiresAt passed--> expired            +--capability revoked while queued--> cancelled
+```
+
+- Everything is persisted in the table `monitor_command` before the first byte is sent. The database is the source of truth,
+  so several backend instances can run side by side: a command is claimed by an atomic `queued` to `sent` update under a row
+  lock, exactly once.
+- `expiresAt = createdAt + max(10 s, 2 × the node refresh interval + 6 s)`. Expiry is evaluated on every dispatch, on a
+  one second sweep and when a connection is established, so reconnecting never runs an expired command.
+- `failed` with `failureCode`: `timeout`, `targetUnavailable`, `policyDenied`, `commandExpired`, `agentError`,
+  `agentRestarted`, or a code the agent reported.
+- A command is cancelled (`cancelled`, `failureCode` is the denial reason such as `readOnly` or `capabilityMissing`) when a current
+  capability report no longer allows it before it reached the agent. Commands that already run keep running and their result is stored.
+- Finished commands are kept for 7 days. Log excerpts are never persisted in the database: only their length is, the text
+  lives in the existing short lived log cache.
+
+### Deduplication
+
+- **Per submission:** `POST .../commands` accepts an optional `requestId` (UUID). The pair (node, `requestId`) is unique;
+  repeating it returns the same command, even when it already finished, and never creates a second one.
+- **Per family:** only one active `processForceQuit`, and only one active workload command, per node, as in the original flow.
+- **Per delivery:** the agent deduplicates by command `id`; the server keeps the first terminal result.
+- **Across channels:** a command delivered over HTTP is never also sent over the socket and vice versa. The channel is recorded
+  with the atomic delivery.
+
+## HTTP fallback
+
+Agents without a socket keep using `POST /api/monitor/ingest`:
+
+- The response carries `task` (force quit) or `workloadCommand` from the same `monitor_command` table, in the original shape,
+  and the agent answers in `tasks.result` / `workloadControl.result` of its next sample.
+- When a socket is connected, a queued command is left to the socket for 2.5 seconds. If the socket did not take it by then,
+  the next ingest of the node may hand it out over HTTP (the delivery stays atomic, so it cannot run twice).
+- `GET /tasks` and `GET /workload-actions` keep their shape and project the new states onto the old vocabulary
+  (`queued`, `sent`, `done`, `stopped`, `failed`, `unavailable`, `expired`, `unknown`). `cancelled` maps to `unavailable`.
+
+## Capabilities
+
+The capability report is defined in `docs/spec/contracts.md` and arrives in `hello`, `capabilities` and `MonitorSample.capabilities`.
+
+- The server **recomputes** `effective` from `policy`, `engines` and `readOnly` and never trusts the reported `effective` alone.
+- `logRead` is not a write capability and stays allowed in read-only mode.
+- A node has one of four capability states: `current`, `stale` (the last evidence is older than three hourly report
+  intervals, 3 h), `legacy` (never reported, but a fresh Task Manager or workload snapshot exists, today's behavior) and
+  `unknown`.
+- Refusal reasons: `unknown`, `stale`, `readOnly`, `capabilityMissing`, `engineUnavailable`, `engineDenied`, `engineUnknown`,
+  `notSupported`.
+- The UI enables a control only from `effective`. `shared/src/monitor-capabilities.ts` exports `capabilityGate()`, which hides
+  controls the host never offers (`capabilityMissing`, `notSupported`) and disables the rest with an explanation.
+
+## HTTP API for accounts
+
+All endpoints require a session and only see the nodes of that account; a foreign node or command is a plain `404`.
+
+| Method and path                            | Purpose                                                                      |
+| ------------------------------------------ | ---------------------------------------------------------------------------- |
+| `POST /api/monitor/nodes/:id/commands`     | Submit a command `{ kind, args, requestId? }`. Returns the command status.   |
+| `GET /api/monitor/nodes/:id/commands/:cid` | Read the status of one command (`state`, timestamps, `failureCode`).         |
+| `GET /api/monitor/nodes/:id/control`       | `{ connected, capabilities }`: presence and the capability view of the node. |
+
+The original endpoints (`POST /tasks/force-quit`, `GET /tasks`, `GET /workload-actions`, `POST /workload-actions`) keep their
+contract and now use the same command table.
+
+Refusals carry a stable `code` next to the `message`:
+
+| Status | `code`                                                                           | Meaning                                                      |
+| ------ | -------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| 403    | `CAPABILITY_READ_ONLY`, `CAPABILITY_MISSING`, `ENGINE_DENIED`, `NOT_SUPPORTED`   | The host does not allow the action                           |
+| 409    | `CAPABILITY_UNKNOWN`, `CAPABILITY_STALE`, `ENGINE_UNAVAILABLE`, `ENGINE_UNKNOWN` | The state of the host is unknown or temporarily unusable     |
+| 409    | `AGENT_OFFLINE`, `TARGET_UNAVAILABLE`, `COMMAND_IN_PROGRESS`                     | Offline host, vanished target, another command of the family |
+| 422    | `COMMAND_KIND_RESERVED`                                                          | `runBenchmark`, `selfUpdate` or `cleanup`                    |
+| 429    | `RATE_LIMITED`                                                                   | More than 8 active commands on the node                      |
+
+## Limits and abuse protection
+
+| Limit                                   | Value                                    |
+| --------------------------------------- | ---------------------------------------- |
+| Frame size                              | 65 536 bytes                             |
+| Inbound rate per connection             | burst of 60, then 20 messages per second |
+| Unprocessed inbound messages            | 64                                       |
+| Outbound buffer                         | 256 KiB, then close 4430                 |
+| Connection attempts per credential      | 20 per 10 seconds                        |
+| Connections per process                 | 2 000, at most 100 handshakes in flight  |
+| Delivered but unfinished per connection | 4 (`welcome.limits.maxInflightCommands`) |
+| Active commands per node                | 8                                        |
+| `resume` lists                          | 16 in-flight ids, 64 unconfirmed ids     |
+| Protocol violations per connection      | 3, then close 4400                       |
+| Log excerpt                             | 12 000 characters                        |
+
+A background maintenance pass every 20 seconds re-validates the credential of every live connection (rotation or deletion
+closes it with 4401) and refreshes the presence stamp that `GET .../control` reports as `connected`.
+
+## Deployment notes
+
+- **Reverse proxies and Cloudflare:** the endpoint needs WebSocket upgrades (`Upgrade` and `Connection` headers) and an idle
+  timeout above the 20 second heartbeat interval; the development nginx (`proxy/nginx.conf`, port 8083)
+  forwards the upgrade for this path only and allows an hour of idle time. Intermediaries such as Cloudflare may close silent
+  connections, which the 20 second heartbeat prevents.
+- **Multiple instances:** a connection lives on one instance. Commands submitted on another instance reach the agent within
+  one sweep (about one second) because the database, not memory, holds the queue.
+- **Socket.IO:** the gateway listens on the HTTP server `upgrade` event for exactly `/api/monitor/control`. If a Socket.IO
+  or other WebSocket gateway is added later, it must not destroy upgrades for foreign paths (engine.io does so by default;
+  set `destroyUpgrade: false`), otherwise this endpoint is cut off.
+
+## Agent implementation checklist
+
+1. Connect with the node credential, offering `nodestats.control.v1`; send `hello` with capabilities and `resume` immediately.
+2. Persist the ids of commands in progress and of results without `stored`; list them in `resume` after every reconnect.
+3. Heartbeat every `heartbeatIntervalMs`; resend capabilities on `resync` and at least hourly.
+4. Deduplicate by `id`, refuse after `expiresAt`, re-check local policy, `ack` early, answer with exactly one `result` and wait
+   for `stored`.
+5. Reconnect with exponential backoff and jitter; honor 4401 and 4426; keep the HTTP ingest path working as a fallback.

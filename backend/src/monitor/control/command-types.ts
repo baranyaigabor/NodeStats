@@ -23,8 +23,6 @@ export const FailureCode = {
     commandExpired: 'commandExpired',
     agentError: 'agentError',
     agentRestarted: 'agentRestarted',
-    capabilityRevoked: 'capabilityRevoked',
-    notDelivered: 'notDelivered',
 } as const
 
 /** Command families that may not run twice at once on the same host, as in the original HTTP flow. */
