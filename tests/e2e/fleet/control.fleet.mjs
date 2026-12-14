@@ -90,7 +90,9 @@ test('a container restart from the palette restarts the real container', async (
     const confirmation = page.getByRole('alertdialog')
     await expect(confirmation).toBeVisible()
     await confirmation.getByRole('button', { name: 'Restart', exact: true }).click()
-    await expect.poll(() => containerStartedAt(API_CONTAINER), { timeout: CONTAINER_RESTART_TIMEOUT_MS }).not.toBe(startedAt)
+    await expect
+        .poll(() => containerStartedAt(API_CONTAINER), { timeout: CONTAINER_RESTART_TIMEOUT_MS })
+        .not.toBe(startedAt)
     await shoot(page, info, 'control-container-restarted')
 })
 

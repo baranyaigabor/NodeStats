@@ -21,16 +21,18 @@ async function openCoreMap(page, member) {
 }
 
 async function liveReadings(region) {
-    const labels = await region.getByRole('button', { name: READING }).evaluateAll((tiles) =>
-        tiles.map((tile) => tile.getAttribute('aria-label')),
-    )
+    const labels = await region
+        .getByRole('button', { name: READING })
+        .evaluateAll((tiles) => tiles.map((tile) => tile.getAttribute('aria-label')))
     return labels.map((label) => Number.parseFloat(READING.exec(label)[1].replace(',', '.')))
 }
 
 for (const [member, cores] of Object.entries(CORES)) {
     test(`the core load map of the ${member} agent shows every one of its ${cores} cores`, async ({ page }, info) => {
         const region = await openCoreMap(page, member)
-        await expect(region.getByRole('img', { name: `CPU load of ${cores} cores over time. Hover a cell for its value.` })).toBeVisible()
+        await expect(
+            region.getByRole('img', { name: `CPU load of ${cores} cores over time. Hover a cell for its value.` }),
+        ).toBeVisible()
         await shoot(page, info, `heatmap-history-${member}`)
         await region.getByRole('button', { name: 'Live' }).click()
         await expect(region.getByRole('button', { name: /^Core \d+:/ })).toHaveCount(cores)
@@ -40,7 +42,9 @@ for (const [member, cores] of Object.entries(CORES)) {
     })
 }
 
-test('the live core tiles of the Ubuntu agent turn hot under a real load and cool down again', async ({ page }, info) => {
+test('the live core tiles of the Ubuntu agent turn hot under a real load and cool down again', async ({
+    page,
+}, info) => {
     test.setTimeout(LOAD_TIMEOUT_MS * 3)
     const region = await openCoreMap(page, 'ubuntu')
     await region.getByRole('button', { name: 'Live' }).click()

@@ -19,12 +19,17 @@ const REFUSAL = /invalid, expired or already used/
 const PROBE_SERVICE = 'probe-agent'
 const PROBE_PREFIX = 'e2e/probe-'
 const REPORT_TIMEOUT_MS = 60_000
+const RATE_LIMIT_PATTERN = /limiting enrollment attempts/
+const RATE_LIMIT_PAUSE_MS = 15_000
+const RATE_LIMIT_RETRIES = 6
 const probeDirectories = []
 
 test.afterEach(async ({ page }) => {
     await stopService(PROBE_SERVICE)
     for (const directory of probeDirectories.splice(0)) rmSync(directory, { recursive: true, force: true })
-    for (const id of sql(`select id from monitor_node where workload like '${PROBE_PREFIX}%'`).split('\n').filter(Boolean)) {
+    for (const id of sql(`select id from monitor_node where workload like '${PROBE_PREFIX}%'`)
+        .split('\n')
+        .filter(Boolean)) {
         await api(page, `/monitor/nodes/${id}`, { method: 'DELETE' })
     }
 })
@@ -53,6 +58,19 @@ function enroll(command, directory) {
     ])
 }
 
+async function enrollRefused(command, directory) {
+    let result = enroll(command, directory)
+    for (
+        let attempt = 0;
+        attempt < RATE_LIMIT_RETRIES && RATE_LIMIT_PATTERN.test(result.stderr + result.stdout);
+        attempt += 1
+    ) {
+        await new Promise((resume) => setTimeout(resume, RATE_LIMIT_PAUSE_MS))
+        result = enroll(command, directory)
+    }
+    return result
+}
+
 function reportAsWorkload(directory, workload, command) {
     const enrollment = command ? { NODESTATS_ENROLL_TOKEN: command.token, NODESTATS_SERVER: command.server } : {}
     startService(PROBE_SERVICE, agentBinary(), ['run', '--workload', workload, '--name', workload], {
@@ -75,10 +93,12 @@ function workloadNode(workload) {
 
 async function installCommand(page, info, suffix) {
     await signIn(page, ORIGINS.local)
+    await showFleet(page)
     return generateInstallCommand(page, ORIGINS.local, { tab: 'macos', label: `probe-${suffix}-${info.project.name}` })
 }
 
 test('a token enrolls once, the next run keeps the identity and the used token is refused', async ({ page }, info) => {
+    test.setTimeout(REPORT_TIMEOUT_MS * 3)
     const command = await installCommand(page, info, 'identity')
     await shoot(page, info, 'enrollment-install-command')
     const workload = `${PROBE_PREFIX}${info.project.name}`
@@ -95,7 +115,7 @@ test('a token enrolls once, the next run keeps the identity and the used token i
     expect(workloadNode(workload).id).toBe(first.id)
     expect(identityDigest(directory)).toBe(digest)
     await stopService(PROBE_SERVICE)
-    const reused = enroll(command, probeDirectory())
+    const reused = await enrollRefused(command, probeDirectory())
     expect(reused.status).not.toBe(0)
     expect(reused.stderr + reused.stdout).toMatch(REFUSAL)
     expect(sql(`select count(*) from monitor_node where workload = '${workload}'`)).toBe('1')
@@ -105,7 +125,7 @@ test('an expired token is refused and creates no node', async ({ page }, info) =
     const command = await installCommand(page, info, 'expired')
     sql(`update monitor_enrollment set expires_at = now() - interval '1 minute' where label = '${command.name}'`)
     const directory = probeDirectory()
-    const result = enroll(command, directory)
+    const result = await enrollRefused(command, directory)
     expect(result.status).not.toBe(0)
     expect(result.stderr + result.stdout).toMatch(REFUSAL)
     expect(existsSync(join(directory, 'identity.json'))).toBe(false)
@@ -118,7 +138,7 @@ test('a revoked token is refused and creates no node', async ({ page }, info) =>
     await revokeInstallCommand(page, 'macos')
     await shoot(page, info, 'enrollment-revoked-token')
     const directory = probeDirectory()
-    const result = enroll(command, directory)
+    const result = await enrollRefused(command, directory)
     expect(result.status).not.toBe(0)
     expect(result.stderr + result.stdout).toMatch(REFUSAL)
     expect(existsSync(join(directory, 'identity.json'))).toBe(false)
