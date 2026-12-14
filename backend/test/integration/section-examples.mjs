@@ -6,12 +6,16 @@ import { AuthEventsSink } from '../../dist/monitor/audit-events/audit-sink.js'
 import { AuditStore } from '../../dist/monitor/audit-events/audit-store.js'
 import { DriftRecorder } from '../../dist/monitor/drift/drift-recorder.js'
 import { InventorySink, WorkloadInventorySink } from '../../dist/monitor/drift/drift-sinks.js'
+import { ServiceMapReadService } from '../../dist/monitor/service-map/service-map-read.service.js'
+import { ServiceMapSink } from '../../dist/monitor/service-map/service-map-sink.js'
+import { ServiceMapStore } from '../../dist/monitor/service-map/service-map-store.js'
 import { UptimeChecksSink } from '../../dist/monitor/uptime/uptime-sink.js'
 import { UptimeStore } from '../../dist/monitor/uptime/uptime-store.js'
 import { assertNoSinkFailures, count, createNode, createRegistry, createUser, openDatabase } from './events-harness.mjs'
 
 const EXAMPLES = new URL('../../../docs/spec/sections/examples/', import.meta.url)
 const NAMES = ['authEvents', 'inventory', 'listeners', 'meshVpn', 'uptimeChecks']
+const WORKLOAD_NAMES = ['serviceMap', 'workloadInventory']
 const METRIC = { key: 'cpu.usage', label: 'CPU', unit: '%', value: 1, group: 'cpu' }
 
 const { pool, warnings } = await openDatabase()
@@ -22,6 +26,7 @@ const registry = createRegistry(
     new WorkloadInventorySink(recorder),
     new AuthEventsSink(new AuditStore()),
     new UptimeChecksSink(new UptimeStore()),
+    new ServiceMapSink(new ServiceMapStore()),
 )
 
 /**
@@ -110,6 +115,40 @@ try {
     assert.equal(checks, example('uptimeChecks').checks.length)
     assert.equal(results, checks)
     console.log('PASS the uptimeChecks example reaches the uptime sink with one result per check')
+
+    const workloadNode = await createNode(pool, owner, 'section-examples-workloads')
+    const workloadReceived = new Date(example('serviceMap').collectedAt)
+    await ingestParsed(
+        workloadNode,
+        Object.fromEntries(WORKLOAD_NAMES.map((name) => [name, example(name)])),
+        workloadReceived,
+    )
+    assertNoSinkFailures(warnings)
+    const workloadSections = await pool.query(
+        'SELECT name, status FROM monitor_node_section WHERE node_id=$1 ORDER BY name',
+        [workloadNode],
+    )
+    assert.deepEqual(
+        workloadSections.rows.map(({ name, status }) => [name, status]),
+        WORKLOAD_NAMES.map((name) => [name, 'ok']),
+    )
+    const workloadFacts = await pool.query(
+        "SELECT facts, baseline_complete FROM monitor_drift_state WHERE node_id=$1 AND scope='workloads'",
+        [workloadNode],
+    )
+    assert.equal(workloadFacts.rows.length, 1)
+    assert.equal(workloadFacts.rows[0].baseline_complete, true)
+    assert.equal(Object.keys(workloadFacts.rows[0].facts).length, 20)
+    console.log('PASS the workloadInventory example reaches the drift sink as a whole snapshot with its facts')
+
+    const reader = new ServiceMapReadService({ pool })
+    const wireMap = example('serviceMap')
+    const storedMap = await reader.nodeMap(owner, workloadNode, workloadReceived)
+    assert.equal(storedMap.state, 'ok')
+    assert.equal(storedMap.graph.nodes.length, wireMap.nodes.length)
+    assert.equal(storedMap.graph.edges.length, wireMap.edges.length)
+    assert.equal(storedMap.graph.trafficWindow, null)
+    console.log('PASS the serviceMap example reaches the service map sink with every node and edge')
 
     const bad = example('listeners')
     bad.listeners = 'not a list'

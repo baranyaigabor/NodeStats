@@ -63,7 +63,8 @@ export function planDelivery(
     const built = buildGraph(section, engines, previous?.graph ?? null)
     return {
         state,
-        partial: built.partial || section.partial === true || hasUnreadableEngine(engines),
+        partial:
+            built.partial || section.partial === true || section.complete === false || hasUnreadableEngine(engines),
         engines,
         replacement: {
             graph: built.graph,

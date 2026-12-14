@@ -1,12 +1,15 @@
-import { Injectable, OnModuleDestroy } from '@nestjs/common'
+import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common'
 import { Redis } from 'ioredis'
 
+/** Redis backed cache and rolling window limiter. A lost connection is logged and retried, never fatal. */
 @Injectable()
 export class CacheService implements OnModuleDestroy {
+    private readonly logger = new Logger(CacheService.name)
     public readonly client: Redis
 
     constructor() {
         this.client = new Redis(process.env.CACHE_URL!)
+        this.client.on('error', (error) => this.logger.warn(`Redis connection error: ${error.message}`))
     }
 
     get(key: string) {
