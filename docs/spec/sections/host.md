@@ -179,7 +179,7 @@ different things.
 - Sources overlap: package power contains the cores and the system contains both. A reading with `overlap: true` must never be
   added to another reading. The agent never adds sources up itself.
 - One source is designated for the node so the server accumulates exactly one energy series. The order is system, package,
-  cpu, gpu and battery. Memory and unclassified readings are never designated. `coverage` is `system` only when the
+  cpu, gpu and battery. Memory and unclassified readings are never designated, and neither is the signed battery flow of macOS, which is positive while charging and so never measures consumption. `coverage` is `system` only when the
   designated source measures the whole machine, otherwise `partial`.
 - `energyWh` is the integral of the designated watt series, using the same trapezoid rule and large gap skip as the collector. It
   is monotonic within one `counterEpoch`. The epoch is `{collector start}-{pid}:{designated key}` and changes when the agent
