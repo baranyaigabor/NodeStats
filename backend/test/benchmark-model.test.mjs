@@ -1,0 +1,193 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {
+    BenchmarkReportSchema,
+    BenchmarkStartInputSchema,
+    RunBenchmarkArgsSchema,
+    benchmarkFailureReason,
+    compareBenchmarkRuns,
+    metricDirection,
+} from '@fullstack-starter/shared'
+
+const RUN_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+const RUN_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+const RUN_C = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+const NODE_A = '11111111-1111-4111-8111-111111111111'
+const NODE_B = '22222222-2222-4222-8222-222222222222'
+
+const report = (runId, overrides = {}) => ({
+    version: 1,
+    runId,
+    testVersion: '1',
+    status: 'completed',
+    startedAt: '2026-01-01T00:00:00.000Z',
+    finishedAt: '2026-01-01T00:00:30.000Z',
+    host: { os: 'linux', arch: 'x86_64', logicalCores: 8 },
+    settings: { cases: ['cpu', 'disk'], threads: 4, diskBytes: 134217728 },
+    cases: [
+        {
+            case: 'cpu',
+            status: 'ok',
+            durationMs: 9000,
+            metrics: [
+                { name: 'throughput', value: 120.5, unit: 'Mops/s' },
+                { name: 'elapsed', value: 9.2, unit: 's' },
+            ],
+        },
+        {
+            case: 'disk',
+            status: 'ok',
+            durationMs: 15000,
+            metrics: [{ name: 'sequentialRead', value: 900, unit: 'MiB/s' }],
+            ioMode: { directIo: true, method: 'o_direct' },
+        },
+    ],
+    ...overrides,
+})
+
+const run = (id, nodeId, nodeName, overrides = {}) => {
+    const body = overrides.report === undefined ? report(id) : overrides.report
+    return {
+        id,
+        nodeId,
+        nodeName,
+        status: 'succeeded',
+        finishedAt: '2026-01-01T00:00:30.000Z',
+        ...overrides,
+        report: body,
+    }
+}
+
+test('start input is strict and takes only an optional run id, budget and settings', () => {
+    assert.equal(BenchmarkStartInputSchema.safeParse({}).success, true)
+    assert.equal(BenchmarkStartInputSchema.safeParse({ runId: RUN_A, maxDurationMs: 60_000 }).success, true)
+    assert.equal(BenchmarkStartInputSchema.safeParse({ maxDurationMs: 5_000 }).success, false)
+    assert.equal(BenchmarkStartInputSchema.safeParse({ maxDurationMs: 700_000 }).success, false)
+    assert.equal(BenchmarkStartInputSchema.safeParse({ command: 'rm -rf /' }).success, false)
+    assert.equal(BenchmarkStartInputSchema.safeParse({ settings: { cases: ['cpu', 'cpu'] } }).success, false)
+    assert.equal(BenchmarkStartInputSchema.safeParse({ settings: { cases: [] } }).success, false)
+    assert.equal(BenchmarkStartInputSchema.safeParse({ settings: { cases: ['network'] } }).success, false)
+})
+
+test('the command arguments carry the run id and a bounded budget', () => {
+    assert.equal(RunBenchmarkArgsSchema.safeParse({ runId: RUN_A, maxDurationMs: 30_000 }).success, true)
+    assert.equal(RunBenchmarkArgsSchema.safeParse({ maxDurationMs: 30_000 }).success, false)
+    assert.equal(RunBenchmarkArgsSchema.safeParse({ runId: RUN_A, maxDurationMs: 30_000, shell: 'x' }).success, false)
+})
+
+test('the report parses the agent wire shape and keeps defaults for missing metrics', () => {
+    const parsed = BenchmarkReportSchema.parse(
+        report(RUN_A, { cases: [{ case: 'cpu', status: 'skipped', durationMs: 0 }] }),
+    )
+    assert.deepEqual(parsed.cases[0].metrics, [])
+    assert.equal(BenchmarkReportSchema.safeParse(report('not-a-uuid')).success, false)
+    assert.equal(BenchmarkReportSchema.safeParse(report(RUN_A, { status: 'done' })).success, false)
+})
+
+test('metric direction follows the unit and leaves unknown units unranked', () => {
+    assert.equal(metricDirection('MiB/s'), 'higherIsBetter')
+    assert.equal(metricDirection('ms'), 'lowerIsBetter')
+    assert.equal(metricDirection('widgets'), 'neutral')
+})
+
+test('runs of one test version compare per metric and mark the best run', () => {
+    const faster = report(RUN_B, {
+        cases: report(RUN_B).cases.map((result) => ({
+            ...result,
+            metrics: result.metrics.map((metric) => ({ ...metric, value: metric.value * 2 })),
+        })),
+    })
+    const comparison = compareBenchmarkRuns([
+        run(RUN_A, NODE_A, 'alpha'),
+        run(RUN_B, NODE_B, 'beta', { report: faster }),
+    ])
+    assert.equal(comparison.comparable, true)
+    assert.equal(comparison.reason, null)
+    assert.equal(comparison.testVersion, '1')
+    const throughput = comparison.metrics.find((metric) => metric.name === 'throughput')
+    assert.equal(throughput.bestRunId, RUN_B)
+    assert.deepEqual(
+        throughput.values.map((entry) => entry.value),
+        [120.5, 241],
+    )
+    const elapsed = comparison.metrics.find((metric) => metric.name === 'elapsed')
+    assert.equal(elapsed.bestRunId, RUN_A)
+    assert.deepEqual(comparison.differingSettings, [])
+    assert.equal(comparison.mixedIoModes, false)
+})
+
+test('different test versions are not comparable and carry no metrics', () => {
+    const comparison = compareBenchmarkRuns([
+        run(RUN_A, NODE_A, 'alpha'),
+        run(RUN_B, NODE_B, 'beta', { report: report(RUN_B, { testVersion: '2' }) }),
+    ])
+    assert.equal(comparison.comparable, false)
+    assert.equal(comparison.reason, 'testVersion')
+    assert.deepEqual(comparison.versions, ['1', '2'])
+    assert.equal(comparison.testVersion, null)
+    assert.deepEqual(comparison.metrics, [])
+    assert.equal(comparison.runs.length, 2)
+})
+
+test('settings and I/O mode differences are reported without blocking the comparison', () => {
+    const buffered = report(RUN_B, {
+        settings: { cases: ['cpu', 'disk'], threads: 8, diskBytes: 134217728 },
+        cases: [
+            report(RUN_B).cases[0],
+            {
+                ...report(RUN_B).cases[1],
+                ioMode: { directIo: false, method: 'buffered', fallbackReason: 'direct I/O is not supported' },
+            },
+        ],
+    })
+    const comparison = compareBenchmarkRuns([
+        run(RUN_A, NODE_A, 'alpha'),
+        run(RUN_B, NODE_A, 'alpha', { report: buffered }),
+    ])
+    assert.equal(comparison.comparable, true)
+    assert.deepEqual(comparison.differingSettings, ['threads'])
+    assert.equal(comparison.mixedIoModes, true)
+})
+
+test('runs without a result are listed with a note and a single result is not comparable', () => {
+    const comparison = compareBenchmarkRuns([
+        run(RUN_A, NODE_A, 'alpha'),
+        run(RUN_B, NODE_A, 'alpha', { status: 'failed', report: null }),
+    ])
+    assert.equal(comparison.comparable, false)
+    assert.equal(comparison.reason, 'tooFewRuns')
+    assert.equal(comparison.runs[1].hasResult, false)
+    assert.match(comparison.runs[1].note, /failed/)
+    assert.equal(comparison.metrics.length > 0, true)
+    const empty = compareBenchmarkRuns([run(RUN_C, NODE_A, 'alpha', { status: 'cancelled', report: null })])
+    assert.equal(empty.reason, 'noResults')
+    assert.deepEqual(empty.metrics, [])
+})
+
+test('a case that did not finish contributes no value', () => {
+    const partial = report(RUN_B, {
+        cases: [
+            report(RUN_B).cases[0],
+            { case: 'disk', status: 'failed', reason: 'not enough free space', durationMs: 10, metrics: [] },
+        ],
+    })
+    const comparison = compareBenchmarkRuns([
+        run(RUN_A, NODE_A, 'alpha'),
+        run(RUN_B, NODE_B, 'beta', { report: partial }),
+    ])
+    const read = comparison.metrics.find((metric) => metric.name === 'sequentialRead')
+    assert.deepEqual(
+        read.values.map((entry) => entry.value),
+        [900, null],
+    )
+    assert.equal(read.bestRunId, null)
+})
+
+test('the failure reason names the first case that did not finish', () => {
+    const failed = report(RUN_A, {
+        status: 'failed',
+        cases: [{ case: 'disk', status: 'failed', reason: 'not enough free space', durationMs: 0, metrics: [] }],
+    })
+    assert.equal(benchmarkFailureReason(failed), 'disk: not enough free space')
+    assert.equal(benchmarkFailureReason(report(RUN_A, { status: 'cancelled', cases: [] })), 'The run was cancelled')
+})
