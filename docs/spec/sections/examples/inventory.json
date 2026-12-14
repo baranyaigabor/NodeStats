@@ -18,7 +18,7 @@
         "agentVersion": "0.2.5",
         "hostname": "Debian"
     },
-    "intervalMs": 300000,
+    "intervalMs": 3600000,
     "inventoryVersion": 1,
     "memory": {
         "totalBytes": 4103823360

@@ -38,7 +38,7 @@
     "eventsReason": "stateNotWritable",
     "eventsStatus": "unknown",
     "includeSources": false,
-    "intervalMs": 10000,
+    "intervalMs": 300000,
     "sessions": {
         "status": "unsupported"
     },

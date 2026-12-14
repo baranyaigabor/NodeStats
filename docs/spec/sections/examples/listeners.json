@@ -2,7 +2,7 @@
     "availability": "ok",
     "collectedAt": "2026-12-14T01:34:52.916350621Z",
     "coverage": "partial",
-    "intervalMs": 300000,
+    "intervalMs": 3600000,
     "listeners": [
         {
             "address": "0.0.0.0",

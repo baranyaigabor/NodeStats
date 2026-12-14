@@ -54,7 +54,7 @@
         }
     ],
     "collectedAt": "2026-12-14T01:44:26.526726411Z",
-    "intervalMs": 10000,
+    "intervalMs": 60000,
     "rejected": [],
     "status": "ok",
     "tier": "medium",

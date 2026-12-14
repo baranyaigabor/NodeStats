@@ -117,6 +117,8 @@ The API in `src/sections.rs`:
 
 The payload must be a JSON object of at most 256 KiB serialized. Anything else is dropped and logged once. The registry adds the fields `tier`, `status` (`ok`, `stale`, `unknown`, `denied` or `unsupported`), `collectedAt`, `partial` (only when true) and `intervalMs` to the object and replaces any payload field of the same name. A section is therefore always flat: payload fields and metadata side by side. A value that is older than the freshness window of its tier keeps its original `collectedAt` and reports `stale`. A time field that changes with every collection counts as a change for `OnChange` unless it is listed in `ignore`.
 
+`intervalMs` states the cadence at which the section reaches the server, and the server calls a section stale after three times that value. The registry therefore writes it from the delivery mode, never from the tier alone: `PerCollection` and `Always` advertise the sampling interval of the tier, and `OnChange { refresh }` advertises the larger of the tier interval and `refresh`, because an unchanged section is only sent again after the refresh period. A provider does not set it. The table in "Sample tier metadata" of `docs/spec/contracts.md` lists the value of every standard section, and a test walks all of them against the freshness rule of the server.
+
 `Delivery` decides when a collected section goes into a sample:
 
 | Delivery | The section is sent |

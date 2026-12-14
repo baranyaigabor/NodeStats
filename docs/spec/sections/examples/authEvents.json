@@ -25,7 +25,7 @@
     "eventsDropped": 0,
     "eventsStatus": "ok",
     "includeSources": false,
-    "intervalMs": 10000,
+    "intervalMs": 300000,
     "sessions": {
         "items": [
             {
