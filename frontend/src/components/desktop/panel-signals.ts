@@ -1,9 +1,4 @@
-import {
-    maxActiveAlerts,
-    type ActiveAlert,
-    type ActiveAlertsSource,
-    type SnoozeEndpoint,
-} from '@fullstack-starter/shared/workspace-panel'
+import { maxActiveAlerts, type ActiveAlert, type ActiveAlertsSource } from '@fullstack-starter/shared/workspace-panel'
 
 /** The part of a local alert record the quick panel needs. */
 export type AlertRecord = { id: string; rule: string; status: string }
@@ -28,13 +23,4 @@ export function createLocalActiveAlerts(records: () => readonly AlertRecord[]): 
             return alerts
         },
     }
-}
-
-/**
- * Snooze destination until the alert engine exposes a snooze API. The footer keeps `Snooze 1h` disabled while this
- * endpoint reports itself as unavailable.
- */
-export const unavailableSnooze: SnoozeEndpoint = {
-    available: false,
-    run: () => Promise.reject(new Error('Snoozing alerts is not available yet.')),
 }

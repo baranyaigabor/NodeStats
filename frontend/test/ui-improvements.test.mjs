@@ -1113,6 +1113,8 @@ test('alert runtime runs only in the main desktop workspace, regardless of its r
             './panel-node-details': {},
             './panel-pins': {},
             './panel-signals': {},
+            './panel-snooze': {},
+            './alert-snooze': {},
             '@fullstack-starter/shared': {},
             '@fullstack-starter/shared/workspace-panel': {},
             '@/lib/auth-redirect': {},

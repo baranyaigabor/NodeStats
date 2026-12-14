@@ -31,6 +31,7 @@ export type PaletteIconKey =
     | 'stop'
     | 'restart'
     | 'logs'
+    | 'snooze'
 
 /** Machine readable cause of a disabled entry. Tests and assistive messages rely on the code, not the text. */
 export type PaletteDisabledCode =
