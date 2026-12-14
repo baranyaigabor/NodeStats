@@ -130,7 +130,11 @@ export const SnapshotManifestSchema = z
         })
         manifest.missingMetrics.forEach(({ targetId }, index) => {
             if (!targetIds.has(targetId)) {
-                context.addIssue({ code: 'custom', path: ['missingMetrics', index, 'targetId'], message: 'Unknown target' })
+                context.addIssue({
+                    code: 'custom',
+                    path: ['missingMetrics', index, 'targetId'],
+                    message: 'Unknown target',
+                })
             }
         })
         manifest.logs.forEach((entry, index) => {
