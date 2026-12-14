@@ -1,9 +1,9 @@
 //! The wire types of the cleanup inventory.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// What kind of object a cleanup candidate is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum ResourceKind {
     /// A tagged Docker image.

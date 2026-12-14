@@ -11,6 +11,7 @@ use super::{
     capability_feed::{CapabilitySource, ReportSchedule},
     dispatch::{Dispatcher, Disposition},
     ledger::{Ledger, Phase, Step},
+    log_stream::{LogOpener, StreamSet},
     outcome::Outcome,
     send_budget::SendBudget,
     server_clock::ServerClock,
@@ -18,8 +19,8 @@ use super::{
     transport::Socket,
     tuning::Tuning,
     wire::{
-        AckStatus, AgentMessage, DecodeError, EncodeError, MAX_LOG_CHARS, ServerError,
-        ServerMessage, Welcome, close_code, decode, encode,
+        AckStatus, AgentMessage, DecodeError, EncodeError, FEATURE_LOG_STREAM, MAX_LOG_CHARS,
+        ServerError, ServerMessage, Welcome, close_code, decode, encode,
     },
 };
 use std::{
@@ -51,6 +52,8 @@ pub(crate) struct Environment {
     pub(crate) tuning: Tuning,
     pub(crate) stop: StopSignal,
     pub(crate) enabled: EnabledSwitch,
+    /// Opens the log sources of `logSubscribe`. Without it the agent does not offer log streams.
+    pub(crate) logs: Option<Arc<dyn LogOpener>>,
 }
 
 /// Why a session ended.
@@ -138,6 +141,7 @@ struct Link {
     heartbeat_interval: Duration,
     heartbeat_timeout: Duration,
     announced: HashMap<String, Phase>,
+    streams: StreamSet,
     schedule: ReportSchedule,
     budget: SendBudget,
     last_inbound: Instant,
@@ -162,6 +166,11 @@ impl Session<'_> {
             agent_version: env!("CARGO_PKG_VERSION"),
             capabilities: Some(report.clone()),
             resume: environment.ledger.resume(),
+            features: if environment.logs.is_some() {
+                &[FEATURE_LOG_STREAM]
+            } else {
+                &[]
+            },
         };
         self.send(&hello).map_err(EndReason::Lost)?;
         let deadline = Instant::now() + environment.tuning.welcome_timeout;
@@ -179,6 +188,8 @@ impl Session<'_> {
                         ServerMessage::Pong(_)
                         | ServerMessage::Stored(_)
                         | ServerMessage::Command(_)
+                        | ServerMessage::LogSubscribe(_)
+                        | ServerMessage::LogEnd(_)
                         | ServerMessage::Unknown(_),
                     ) => {}
                     Err(DecodeError::UnsupportedVersion(version)) => {
@@ -228,6 +239,7 @@ impl Session<'_> {
             heartbeat_interval,
             heartbeat_timeout,
             announced,
+            streams: StreamSet::new(self.environment.logs.clone()),
             schedule,
             budget,
             last_inbound: now,
@@ -284,6 +296,10 @@ impl Session<'_> {
                     link.announced.remove(&id);
                 }
             }
+            Ok(ServerMessage::LogSubscribe(subscribe)) => {
+                link.streams.subscribe(subscribe, &link.clock, now);
+            }
+            Ok(ServerMessage::LogEnd(end)) => link.streams.cancel(&end.stream_id),
             Ok(ServerMessage::Error(error)) => log_server_error(&error),
             Ok(ServerMessage::Welcome(_) | ServerMessage::Unknown(_)) => {}
             Err(DecodeError::UnsupportedVersion(version)) => {
@@ -298,6 +314,9 @@ impl Session<'_> {
 
     fn tick(&mut self, link: &mut Link, now: Instant) -> Option<EndReason> {
         if let Err(reason) = self.flush_owed(link, now) {
+            return Some(EndReason::Lost(reason));
+        }
+        if let Err(reason) = self.flush_streams(link, now) {
             return Some(EndReason::Lost(reason));
         }
         if now.saturating_duration_since(link.last_inbound) >= link.heartbeat_timeout {
@@ -350,6 +369,13 @@ impl Session<'_> {
                 self.send_step(&owed.command_id, &step)?;
                 link.announced.insert(owed.command_id.clone(), phase);
             }
+        }
+        Ok(())
+    }
+
+    fn flush_streams(&mut self, link: &mut Link, now: Instant) -> Result<(), String> {
+        for frame in link.streams.collect(now, &mut link.budget) {
+            self.write(frame)?;
         }
         Ok(())
     }

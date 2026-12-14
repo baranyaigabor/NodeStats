@@ -22,11 +22,12 @@ mod scratch;
 mod store;
 
 pub(crate) mod cli;
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod job;
 pub(crate) mod model;
 pub(crate) mod runner;
 pub(crate) mod section;
+
+pub(crate) use self::{control::Cancel, scratch::VolumeSpace, store::Store};
 
 #[cfg(test)]
 mod tests;

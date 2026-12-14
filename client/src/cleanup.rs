@@ -11,13 +11,8 @@
 //! item so a partial failure can be retried item by item.
 
 mod docker;
-/// The engine and its Docker driver are entered by the control channel, which is wired in a later
-/// assignment. Until then only the tests call them.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod engine;
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod executor;
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod job;
 mod journal;
 mod kube;
@@ -35,7 +30,8 @@ use crate::{
     sections::{Delivery, SectionProvider},
     workloads::{output, tool},
 };
-use model::{KindSummary, Resource, ResourceKind};
+pub(crate) use model::ResourceKind;
+use model::{KindSummary, Resource};
 use serde::Serialize;
 use serde_json::Value;
 use std::{collections::BTreeMap, time::Duration};

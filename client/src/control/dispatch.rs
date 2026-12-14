@@ -30,6 +30,11 @@ pub(crate) const DUPLICATE_REQUEST: &str = "duplicateRequest";
 pub(crate) const EXECUTOR_PANICKED: &str = "executorPanicked";
 /// The error code of a command that could not get a worker thread.
 pub(crate) const NO_WORKER: &str = "noWorker";
+/// The error code of a command that was running when the agent stopped and could not be settled.
+pub(crate) const AGENT_RESTARTED: &str = "agentRestarted";
+/// How many commands that were running when the agent stopped are settled in parallel. The rest is
+/// reported as interrupted at once.
+const MAX_RECOVERY_THREADS: usize = 8;
 
 /// What happened to a command the server delivered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,7 +113,7 @@ impl Dispatcher {
                 Outcome::unavailable(AGENT_BUSY, "The agent is running its maximum of commands"),
             );
         }
-        self.ledger.accept(&command.id, request_id);
+        self.ledger.accept(&command.id, request_id, &command.kind);
         let ledger = Arc::clone(&self.ledger);
         let id = command.id.clone();
         let spawned = thread::Builder::new()
@@ -124,9 +129,56 @@ impl Dispatcher {
     }
 
     fn refuse(&self, command: &CommandRequest, outcome: Outcome) -> Disposition {
-        self.ledger
-            .refuse(&command.id, command.request_id.as_deref(), outcome);
+        self.ledger.refuse(
+            &command.id,
+            command.request_id.as_deref(),
+            &command.kind,
+            outcome,
+        );
         Disposition::Refused
+    }
+
+    /// Settles the commands that were running when the agent last stopped.
+    ///
+    /// None of them is executed again. The executor of each kind may know how its command ended,
+    /// see [`CommandExecutor::resume`]. Every other command is reported as failed with
+    /// `agentRestarted`, which tells the server that it may have done part of its work.
+    pub(crate) fn recover(&self) {
+        for (index, orphan) in self.ledger.take_orphans().into_iter().enumerate() {
+            let executor = self.registry.get(&orphan.kind);
+            let ledger = Arc::clone(&self.ledger);
+            let id = orphan.id.clone();
+            let spawned = (index < MAX_RECOVERY_THREADS)
+                .then(|| {
+                    thread::Builder::new()
+                        .name(String::from("nodestats-control-recovery"))
+                        .spawn(move || settle(executor, &ledger, &orphan.id))
+                        .ok()
+                })
+                .flatten();
+            if spawned.is_none() {
+                self.ledger.finish(&id, interrupted());
+            }
+        }
+    }
+}
+
+fn interrupted() -> Outcome {
+    Outcome::failed(
+        AGENT_RESTARTED,
+        "The agent restarted while the command was running and did not run it again",
+    )
+}
+
+fn settle(executor: Option<Arc<dyn CommandExecutor>>, ledger: &Ledger, id: &str) {
+    let resumed = executor.as_ref().and_then(|executor| {
+        panic::catch_unwind(AssertUnwindSafe(|| executor.resume(id)))
+            .ok()
+            .flatten()
+    });
+    ledger.finish(id, resumed.unwrap_or_else(interrupted));
+    if let Some(executor) = executor {
+        let _ = panic::catch_unwind(AssertUnwindSafe(|| executor.settled(id)));
     }
 }
 
@@ -145,8 +197,8 @@ fn run(executor: &dyn CommandExecutor, command: &CommandRequest, ledger: &Ledger
 mod tests {
     use super::*;
     use crate::control::{
-        executor::fakes::{Gated, Panicking, Recording},
-        ledger::{Phase, Step},
+        executor::fakes::{Gated, Panicking, Recording, Resumable},
+        ledger::{Phase, Step, Store},
         outcome::ResultStatus,
     };
     use serde_json::json;
@@ -321,5 +373,159 @@ mod tests {
         let owed = ledger.owed(&HashMap::from([(id(1), Phase::Accepted)]));
         assert_eq!(owed[0].steps, [(Phase::Running, Step::Running)]);
         release.send(()).unwrap();
+    }
+
+    fn restarted(
+        directory: &tempfile::TempDir,
+        executors: Vec<Arc<dyn CommandExecutor>>,
+    ) -> (Dispatcher, Arc<Ledger>, ServerClock) {
+        let ledger = Arc::new(Ledger::persistent(
+            64,
+            Store::in_directory(directory.path()),
+        ));
+        let mut registry = ExecutorRegistry::new();
+        for executor in executors {
+            registry.register(executor).unwrap();
+        }
+        let dispatcher = Dispatcher::new(Arc::clone(&ledger), Arc::new(registry));
+        (dispatcher, ledger, ServerClock::new(at(0), Instant::now()))
+    }
+
+    fn failure_code(outcome: Option<Outcome>) -> Option<String> {
+        outcome
+            .and_then(|outcome| outcome.failure)
+            .map(|failure| failure.code().to_owned())
+    }
+
+    #[test]
+    fn a_command_delivered_again_after_a_restart_is_not_executed_twice() {
+        let directory = tempfile::tempdir().unwrap();
+        let before = Recording::new("cleanup", Outcome::succeeded_with_logs("done".into()));
+        let (dispatcher, ledger, clock) = restarted(&directory, vec![before.clone()]);
+        let now = Instant::now();
+        dispatcher.handle(command(1, "cleanup", 60), &clock, 4, now);
+        wait_until(|| result_of(&ledger, 1).is_some());
+        assert_eq!(before.runs(), 1);
+        drop((dispatcher, ledger));
+
+        let after = Recording::new("cleanup", Outcome::failed("never", "never"));
+        let (dispatcher, ledger, clock) = restarted(&directory, vec![after.clone()]);
+        dispatcher.recover();
+        assert_eq!(
+            dispatcher.handle(command(1, "cleanup", 60), &clock, 4, now),
+            Disposition::Replayed
+        );
+        assert_eq!(after.runs(), 0);
+        assert_eq!(
+            result_of(&ledger, 1),
+            Some(Outcome::succeeded_with_logs("done".into()))
+        );
+    }
+
+    #[test]
+    fn a_request_id_that_ran_before_a_restart_is_still_refused() {
+        let directory = tempfile::tempdir().unwrap();
+        let before = Recording::new("cleanup", Outcome::succeeded());
+        let (dispatcher, ledger, clock) = restarted(&directory, vec![before]);
+        let mut first = command(1, "cleanup", 60);
+        first.request_id = Some(String::from("request-1"));
+        dispatcher.handle(first, &clock, 4, Instant::now());
+        wait_until(|| result_of(&ledger, 1).is_some());
+        drop((dispatcher, ledger));
+
+        let after = Recording::new("cleanup", Outcome::succeeded());
+        let (dispatcher, ledger, clock) = restarted(&directory, vec![after.clone()]);
+        let mut second = command(2, "cleanup", 60);
+        second.request_id = Some(String::from("request-1"));
+        assert_eq!(
+            dispatcher.handle(second, &clock, 4, Instant::now()),
+            Disposition::Refused
+        );
+        assert_eq!(
+            failure_code(result_of(&ledger, 2)).as_deref(),
+            Some(DUPLICATE_REQUEST)
+        );
+        assert_eq!(after.runs(), 0);
+    }
+
+    #[test]
+    fn a_command_that_was_running_at_the_stop_is_reported_as_interrupted_and_never_run_again() {
+        let directory = tempfile::tempdir().unwrap();
+        let (gated, release) = Gated::new("cleanup");
+        let (dispatcher, ledger, clock) = restarted(&directory, vec![gated.clone()]);
+        dispatcher.handle(command(1, "cleanup", 60), &clock, 4, Instant::now());
+        wait_until(|| gated.started() == 1);
+        drop((dispatcher, ledger));
+        release.send(()).unwrap();
+
+        let after = Recording::new("cleanup", Outcome::succeeded());
+        let (dispatcher, ledger, clock) = restarted(&directory, vec![after.clone()]);
+        assert_eq!(ledger.in_flight(), 1);
+        dispatcher.recover();
+        wait_until(|| result_of(&ledger, 1).is_some());
+        assert_eq!(
+            failure_code(result_of(&ledger, 1)).as_deref(),
+            Some(AGENT_RESTARTED)
+        );
+        assert_eq!(
+            dispatcher.handle(command(1, "cleanup", 60), &clock, 4, Instant::now()),
+            Disposition::Replayed
+        );
+        assert_eq!(after.runs(), 0);
+    }
+
+    #[test]
+    fn an_executor_that_survives_the_restart_settles_its_command() {
+        let directory = tempfile::tempdir().unwrap();
+        let ledger = Ledger::persistent(64, Store::in_directory(directory.path()));
+        ledger.accept(&id(1), None, "selfUpdate");
+        ledger.mark_running(&id(1));
+        drop(ledger);
+
+        let executor = Resumable::new("selfUpdate", Some(Outcome::succeeded()));
+        let (dispatcher, ledger, _clock) = restarted(&directory, vec![executor.clone()]);
+        dispatcher.recover();
+        wait_until(|| executor.settled_ids() == [id(1)]);
+        assert_eq!(result_of(&ledger, 1), Some(Outcome::succeeded()));
+        assert_eq!(executor.executed(), 0);
+        assert_eq!(ledger.in_flight(), 0);
+    }
+
+    #[test]
+    fn a_resume_that_panics_or_a_missing_executor_ends_as_interrupted() {
+        let directory = tempfile::tempdir().unwrap();
+        let ledger = Ledger::persistent(64, Store::in_directory(directory.path()));
+        ledger.accept(&id(1), None, "selfUpdate");
+        ledger.accept(&id(2), None, "retired");
+        drop(ledger);
+
+        let executor = Resumable::panicking("selfUpdate");
+        let (dispatcher, ledger, _clock) = restarted(&directory, vec![executor.clone()]);
+        dispatcher.recover();
+        wait_until(|| result_of(&ledger, 1).is_some() && result_of(&ledger, 2).is_some());
+        assert_eq!(
+            failure_code(result_of(&ledger, 1)).as_deref(),
+            Some(AGENT_RESTARTED)
+        );
+        assert_eq!(
+            failure_code(result_of(&ledger, 2)).as_deref(),
+            Some(AGENT_RESTARTED)
+        );
+    }
+
+    #[test]
+    fn more_interrupted_commands_than_recovery_threads_are_all_settled() {
+        let directory = tempfile::tempdir().unwrap();
+        let ledger = Ledger::persistent(64, Store::in_directory(directory.path()));
+        for number in 0..(MAX_RECOVERY_THREADS + 5) {
+            ledger.accept(&id(number), None, "cleanup");
+        }
+        drop(ledger);
+
+        let (dispatcher, ledger, _clock) = restarted(&directory, vec![]);
+        dispatcher.recover();
+        wait_until(|| ledger.in_flight() == 0);
+        assert_eq!(ledger.finished_ids().len(), MAX_RECOVERY_THREADS + 5);
+        dispatcher.recover();
     }
 }
