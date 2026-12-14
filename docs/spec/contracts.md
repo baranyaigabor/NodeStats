@@ -116,6 +116,7 @@ A section is a named, optional, top-level JSON object of a sample. Payload field
 - The section is a JSON object of at most 262 144 bytes serialized (`SECTION_MAX_BYTES`).
 - `status` is one of `ok`, `stale`, `unknown`, `denied`, `unsupported`. An unknown value reads as `unknown`. A section without `status` comes from an old agent and counts as `ok`.
 - **Absent means no change, never a deletion.** A sample without the section, an old agent that never sends it and a section whose `status` is not `ok` all leave the stored state exactly as it is. Stored state is only ever replaced by a fresh value (`status` `ok` or missing), see `sectionIsCurrent`. Removal needs an explicit payload, never an absence.
+- An agent reports a source it may not read as `denied` and a source the machine does not have as `unsupported`. Such a section goes out once with only its metadata, so its payload fields are missing. A sink that wants to record that state declares its payload fields optional and checks `meta.status`. Otherwise the section fails the payload validation and is skipped, which leaves the stored state unchanged as well.
 - A bounded section sets `partial: true`. The server never infers that something is gone because it is missing from a partial section.
 - Stored values are stamped with the server receive time, never with the agent clock, so a stored value that stops arriving ages out instead of staying current for ever.
 
