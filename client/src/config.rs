@@ -3,6 +3,7 @@
 //! One schema serves three sources: the file, `NODESTATS_*` environment variables and the legacy
 //! command-line switches. Unknown keys are rejected so a typo can never silently relax a safeguard.
 
+use crate::hardware::power_devices::nut::NutSettings;
 use serde::Deserialize;
 use std::{
     fs,
@@ -46,6 +47,7 @@ pub(crate) struct FileConfig {
     pub medium_interval_secs: Option<u64>,
     pub slow_interval_secs: Option<u64>,
     pub enable_smart: Option<bool>,
+    pub nut: Option<NutSettings>,
 }
 
 /// The outcome of looking for `config.toml`.
@@ -82,6 +84,7 @@ impl FileConfig {
             medium_interval_secs: seconds("medium_interval_secs")?,
             slow_interval_secs: seconds("slow_interval_secs")?,
             enable_smart: flag("enable_smart")?,
+            nut: NutSettings::from_env(lookup)?,
         })
     }
 }

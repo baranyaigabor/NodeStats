@@ -5,8 +5,9 @@ use x11rb::connection::Connection;
 use x11rb::protocol::{damage, present, Event};
 use x11rb::rust_connection::RustConnection;
 
-use super::FrameRate;
+use super::{FrameRate, FrameReading};
 use crate::desktop_target::FrameTarget;
+use crate::frametime::{FrameStats, FrameWindow};
 
 #[derive(Default)]
 struct FrameTimes {
@@ -34,8 +35,13 @@ impl FrameTimes {
         self.latest = Some(Instant::now());
     }
 
+    fn is_fresh(&self) -> bool {
+        self.latest
+            .is_some_and(|latest| latest.elapsed() <= Duration::from_secs(1))
+    }
+
     fn rate(&self) -> Option<u32> {
-        if self.latest?.elapsed() > Duration::from_secs(1) {
+        if !self.is_fresh() {
             return None;
         }
         let span = self.times.back()? - self.times.front()?;
@@ -45,12 +51,37 @@ impl FrameTimes {
     }
 }
 
+#[derive(Default)]
+struct PresentFrames {
+    times: FrameTimes,
+    window: FrameWindow,
+}
+
+impl PresentFrames {
+    fn record(&mut self, time: u64) {
+        self.times.record(time);
+        self.window.record_timestamp(time);
+    }
+
+    fn rate(&self) -> Option<u32> {
+        self.times.rate()
+    }
+
+    fn stats(&self) -> Option<FrameStats> {
+        if self.times.is_fresh() {
+            self.window.stats()
+        } else {
+            None
+        }
+    }
+}
+
 pub(super) struct Capture {
     connection: RustConnection,
     window: u32,
     present_event: Option<u32>,
     damage_id: Option<u32>,
-    presents: FrameTimes,
+    presents: PresentFrames,
     updates: FrameTimes,
 }
 
@@ -68,7 +99,7 @@ impl Capture {
             window,
             present_event,
             damage_id,
-            presents: FrameTimes::default(),
+            presents: PresentFrames::default(),
             updates: FrameTimes::default(),
         })
     }
@@ -101,7 +132,7 @@ impl Capture {
         Some(id)
     }
 
-    pub(super) fn sample(&mut self) -> Result<Option<FrameRate>, ()> {
+    pub(super) fn sample(&mut self) -> Result<FrameReading, ()> {
         // Bound each drain to keep focus updates responsive even under window redraw floods.
         for _ in 0..4096 {
             let Some(event) = self.connection.poll_for_event().map_err(|_| ())? else {
@@ -140,7 +171,10 @@ impl Capture {
                     estimated: true,
                 })
             });
-        Ok(rate)
+        Ok(FrameReading {
+            rate,
+            stats: self.presents.stats(),
+        })
     }
 }
 
@@ -162,6 +196,25 @@ mod tests {
         assert_eq!(frames.rate(), Some(60));
         frames.record(1);
         assert_eq!(frames.rate(), None);
+    }
+
+    #[test]
+    fn presented_frames_produce_statistics_and_estimates_do_not() {
+        let mut presents = PresentFrames::default();
+        let mut updates = FrameTimes::default();
+        for index in 0..120_u64 {
+            presents.record(1_000_000 + index * 16_667);
+            presents.record(1_000_000 + index * 16_667);
+            updates.record(index * 16_667);
+        }
+        let stats = presents.stats().unwrap();
+        assert_eq!(stats.samples, 119);
+        assert!((stats.p50_ms - 16.667).abs() < 0.001);
+        assert!((stats.avg_fps - 60.0).abs() < 0.1);
+        assert_eq!(updates.rate(), Some(60));
+
+        presents.record(5);
+        assert!(presents.stats().is_none());
     }
 
     #[test]
@@ -224,11 +277,11 @@ mod tests {
             .unwrap();
             std::thread::sleep(Duration::from_millis(17));
         }
-        let rate = capture
-            .sample()
-            .unwrap()
-            .expect("expected presented frames");
+        let reading = capture.sample().unwrap();
+        let rate = reading.rate.expect("expected presented frames");
         assert!(!rate.estimated);
         assert!((20..=120).contains(&rate.value), "{rate:?}");
+        let stats = reading.stats.expect("expected frame intervals");
+        assert!((8.0..=50.0).contains(&stats.p50_ms), "{stats:?}");
     }
 }

@@ -200,5 +200,8 @@ test('trayMetrics and overlayMetrics place network directly below memory metrics
         'temperature',
         'power',
         'displayHz',
+        'frametime',
+        'low1',
+        'low01',
     ])
 })

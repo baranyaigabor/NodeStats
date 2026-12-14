@@ -4,12 +4,15 @@
  * Fullstack application API
  * OpenAPI spec version: 1.0.0
  */
+import type { IngestNodeSampleBodyAppleSilicon } from './ingestNodeSampleBodyAppleSilicon'
 import type { IngestNodeSampleBodyCapabilities } from './ingestNodeSampleBodyCapabilities'
 import type { IngestNodeSampleBodyCpuTopology } from './ingestNodeSampleBodyCpuTopology'
 import type { IngestNodeSampleBodyFailedServices } from './ingestNodeSampleBodyFailedServices'
+import type { IngestNodeSampleBodyGpuDetails } from './ingestNodeSampleBodyGpuDetails'
 import type { IngestNodeSampleBodyMemoryBreakdown } from './ingestNodeSampleBodyMemoryBreakdown'
 import type { IngestNodeSampleBodyMetricsItem } from './ingestNodeSampleBodyMetricsItem'
 import type { IngestNodeSampleBodyOsLimits } from './ingestNodeSampleBodyOsLimits'
+import type { IngestNodeSampleBodyPower } from './ingestNodeSampleBodyPower'
 import type { IngestNodeSampleBodyPowerSources } from './ingestNodeSampleBodyPowerSources'
 import type { IngestNodeSampleBodyProcessSample } from './ingestNodeSampleBodyProcessSample'
 import type { IngestNodeSampleBodySections } from './ingestNodeSampleBodySections'
@@ -34,6 +37,9 @@ export type IngestNodeSampleBody = {
     failedServices?: IngestNodeSampleBodyFailedServices
     memoryBreakdown?: IngestNodeSampleBodyMemoryBreakdown
     powerSources?: IngestNodeSampleBodyPowerSources
+    appleSilicon?: IngestNodeSampleBodyAppleSilicon
+    gpuDetails?: IngestNodeSampleBodyGpuDetails
+    power?: IngestNodeSampleBodyPower
     sections?: IngestNodeSampleBodySections
     [key: string]: unknown
 }

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { AgentCapabilitiesSchema } from './monitor-capabilities.js'
 import { ProcessSampleSchema, SECTION_META_SHAPE, withSectionMeta } from './monitor-sections.js'
+import { AppleSiliconSectionSchema, GpuDetailsSectionSchema, PowerSectionSchema } from './sections/hardware.js'
 import {
     CpuTopologySectionSchema,
     FailedServicesSectionSchema,
@@ -25,6 +26,9 @@ export const SAMPLE_SECTION_SCHEMAS = {
     failedServices: FailedServicesSectionSchema,
     memoryBreakdown: MemoryBreakdownSectionSchema,
     powerSources: PowerSourcesSectionSchema,
+    appleSilicon: withSectionMeta(AppleSiliconSectionSchema),
+    gpuDetails: withSectionMeta(GpuDetailsSectionSchema),
+    power: withSectionMeta(PowerSectionSchema),
 } as const
 
 export type SampleSectionName = keyof typeof SAMPLE_SECTION_SCHEMAS

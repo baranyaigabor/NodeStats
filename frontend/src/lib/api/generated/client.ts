@@ -93,6 +93,8 @@ import type {
     StartNativeAuthBody,
     StartNodePairing201,
     StartNodePairingBody,
+    StreamNodeSummaryFeed200,
+    StreamNodeSummaryFeedParams,
     StreamWorkloadLogsParams,
     SubmitNodeCommand201,
     SubmitNodeCommandBody,
@@ -1539,6 +1541,33 @@ export const clearAlertMute = async (
     return generatedApiRequest<ClearAlertMute200>(getClearAlertMuteUrl(id), {
         ...options,
         method: 'DELETE',
+    })
+}
+
+export const getStreamNodeSummaryFeedUrl = (params?: StreamNodeSummaryFeedParams) => {
+    const normalizedParams = new URLSearchParams()
+
+    Object.entries(params || {}).forEach(([key, value]) => {
+        if (value !== undefined) {
+            normalizedParams.append(key, value === null ? 'null' : String(value))
+        }
+    })
+
+    const stringifiedParams = normalizedParams.toString()
+
+    return stringifiedParams.length > 0 ? `/api/monitor/summary-feed?${stringifiedParams}` : `/api/monitor/summary-feed`
+}
+
+/**
+ * @summary Stream your node summaries as Server-Sent Events
+ */
+export const streamNodeSummaryFeed = async (
+    params?: StreamNodeSummaryFeedParams,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<StreamNodeSummaryFeed200> => {
+    return generatedApiRequest<StreamNodeSummaryFeed200>(getStreamNodeSummaryFeedUrl(params), {
+        ...options,
+        method: 'GET',
     })
 }
 

@@ -1,0 +1,16 @@
+BEGIN LIST VAR rack
+VAR rack battery.charge "100"
+VAR rack battery.charge.low "10"
+VAR rack battery.runtime "2160"
+VAR rack battery.type "PbAc"
+VAR rack battery.voltage "27.3"
+VAR rack device.mfr "American Power Conversion"
+VAR rack device.model "Smart-UPS 1500"
+VAR rack device.type "ups"
+VAR rack input.voltage "230.1"
+VAR rack output.voltage "230.1"
+VAR rack ups.load "18"
+VAR rack ups.mfr "American Power Conversion"
+VAR rack ups.model "Smart-UPS 1500 \"RM\""
+VAR rack ups.status "OL"
+END LIST VAR rack

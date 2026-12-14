@@ -86,6 +86,9 @@ test('the sample schema composes the registered sections and keeps their metadat
         'failedServices',
         'memoryBreakdown',
         'powerSources',
+        'appleSilicon',
+        'gpuDetails',
+        'power',
     ])
     const sample = sampleOf({
         capabilities: { ...capabilityReport(), tier: 'fast', status: 'ok', partial: true, intervalMs: 2000 },
@@ -124,6 +127,23 @@ test('the host sections are typed: values stay, unsupported ones keep only metad
     assert.equal('services' in sample.failedServices, false)
     assert.equal(sample.memoryBreakdown, undefined)
     assert.equal(sample.osLimits, undefined)
+})
+
+test('the hardware sections are typed: a bad field is dropped alone and unsupported ones keep only metadata', () => {
+    const sample = sampleOf({
+        power: { tier: 'medium', status: 'ok', collectedAt: at, powerSource: 'battery', devices: [] },
+        gpuDetails: { tier: 'medium', status: 'ok', partial: true, adapters: 'nonsense', surplus: 1 },
+        appleSilicon: { tier: 'fast', status: 'unsupported' },
+    })
+    assert.deepEqual(roundTrip(sample.power), {
+        tier: 'medium',
+        status: 'ok',
+        collectedAt: at,
+        powerSource: 'battery',
+        devices: [],
+    })
+    assert.deepEqual(roundTrip(sample.gpuDetails), { tier: 'medium', status: 'ok', partial: true })
+    assert.deepEqual(roundTrip(sample.appleSilicon), { tier: 'fast', status: 'unsupported' })
 })
 
 test('the sample schema tolerates unknown sections, unknown keys and malformed typed sections', () => {
