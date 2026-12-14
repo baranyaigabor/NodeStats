@@ -7,6 +7,7 @@ import CoreHeatmapChart from './CoreHeatmapChart'
 import CoreLiveGrid from './CoreLiveGrid'
 import { coreIndex, coreKey, historyCoreIds, joinCoreIds, parseCoreIds, type CoreInfo } from './core-topology'
 import { buildLiveGroups } from './heatmap-view-model'
+import { useCpuTopology } from './useCpuTopology'
 import { useCoreHistory } from './useCoreHistory'
 import './heatmap.css'
 
@@ -25,7 +26,8 @@ const MODES: readonly { id: HeatmapMode; label: string }[] = [
  * @param props.local Whether the node is the local desktop node.
  * @param props.cores Live readings of the logical CPUs.
  * @param props.range Time range of the host view.
- * @param props.topology Optional core classes for P/E grouping.
+ * @param props.topology Optional core classes for P/E grouping. Without it the panel reads the `cpuTopology`
+ *   section of the node.
  * @param props.onPickCore Reports the metric key of a core the viewer clicked.
  */
 export default function CpuCoreHeatmap({
@@ -34,7 +36,7 @@ export default function CpuCoreHeatmap({
     local,
     cores,
     range,
-    topology,
+    topology: topologyOverride,
     onPickCore,
 }: {
     active: boolean
@@ -45,6 +47,8 @@ export default function CpuCoreHeatmap({
     topology?: readonly CoreInfo[]
     onPickCore: (key: string) => void
 }) {
+    const sectionTopology = useCpuTopology(nodeId, active && !local)
+    const topology = topologyOverride ?? sectionTopology
     const [mode, setMode] = useState<HeatmapMode>('history')
     const [page, setPage] = useState(0)
     const liveKey = joinCoreIds(cores.flatMap(({ key }) => coreIndex(key) ?? []))
