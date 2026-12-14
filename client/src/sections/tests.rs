@@ -6,7 +6,12 @@ use crate::{
     scheduler::{Clock, ManualClock},
 };
 use serde_json::json;
-use std::{fs, sync::Mutex, sync::mpsc, thread};
+use std::{
+    fs,
+    io::ErrorKind,
+    sync::{Mutex, mpsc},
+    thread,
+};
 
 const FAST: Duration = Duration::from_secs(1);
 const NEARLY_FAST: Duration = Duration::from_millis(1001);
@@ -546,6 +551,62 @@ fn a_new_provider_plugs_in_with_one_registration_as_the_readme_describes() {
     assert_eq!(section["tier"], "slow");
     assert_eq!(section["status"], "ok");
     assert_eq!(section["intervalMs"], 300_000);
+}
+
+struct Journal {
+    availability: Availability,
+}
+
+impl SectionProvider for Journal {
+    fn name(&self) -> &'static str {
+        "journal"
+    }
+
+    fn tier(&self) -> Tier {
+        Tier::Medium
+    }
+
+    fn availability(&self) -> Availability {
+        self.availability
+    }
+
+    fn collect(&mut self, _context: &Context) -> Option<Value> {
+        match fs::read_dir("/var/log/journal") {
+            Ok(entries) => {
+                self.availability = Availability::Available;
+                Some(json!({"files": entries.count()}))
+            }
+            Err(error) if error.kind() == ErrorKind::PermissionDenied => {
+                self.availability = Availability::Denied;
+                None
+            }
+            Err(_) => {
+                self.availability = Availability::Unsupported;
+                None
+            }
+        }
+    }
+}
+
+#[test]
+fn a_provider_that_reports_its_availability_plugs_in_as_the_readme_describes() {
+    let scheduler = Scheduler::new(FAST, &Sampling::default());
+    let mut registry = Sections::new();
+    let journal = Journal {
+        availability: Availability::Available,
+    };
+    registry.register(&scheduler, journal).unwrap();
+    let read = |registry: &Sections| {
+        registry
+            .pending(Instant::now())
+            .take_sections()
+            .remove("journal")
+    };
+    assert!(eventually(|| read(&registry).is_some()));
+    let section = read(&registry).unwrap();
+    assert_eq!(section["tier"], "medium");
+    assert!(["ok", "denied", "unsupported"].contains(&section["status"].as_str().unwrap()));
+    assert_eq!(section.get("files").is_some(), section["status"] == "ok");
 }
 
 #[test]

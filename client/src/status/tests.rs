@@ -30,8 +30,16 @@ fn publish(directory: &Path, snapshot: &Snapshot) {
     StatusWriter::new(directory.to_path_buf(), true).publish(snapshot);
 }
 
+fn found(cache: &Cache, location: Option<Location>) -> Found {
+    Found {
+        cache: cache.clone(),
+        location,
+        searched: vec![PathBuf::from("/state")],
+    }
+}
+
 fn rendered(cache: &Cache, now: OffsetDateTime) -> (serde_json::Value, u8) {
-    let (output, code) = render(cache, Path::new("/state"), now);
+    let (output, code) = render(&found(cache, None), now);
     (serde_json::to_value(output).unwrap(), code)
 }
 
@@ -368,7 +376,7 @@ fn a_writer_without_permission_to_create_the_directory_stays_silent_and_idle() {
     let mut writer = StatusWriter::new(directory.clone(), false);
     writer.publish(&snapshot());
     assert!(!directory.exists());
-    assert!(!writer.failure_logged);
+    assert!(!writer.targets[0].failure_logged);
 }
 
 #[test]
@@ -386,13 +394,98 @@ fn a_failing_write_is_reported_once_and_recovers() {
     fs::write(&blocker, b"a file, not a directory").unwrap();
     let mut writer = StatusWriter::new(blocker.clone(), true);
     writer.publish(&snapshot());
-    assert!(writer.failure_logged);
+    assert!(writer.targets[0].failure_logged);
     writer.publish(&snapshot());
-    assert!(writer.failure_logged);
+    assert!(writer.targets[0].failure_logged);
     fs::remove_file(&blocker).unwrap();
     writer.publish(&snapshot());
-    assert!(!writer.failure_logged);
+    assert!(!writer.targets[0].failure_logged);
     assert!(status_path(&blocker).is_file());
+}
+
+#[test]
+fn a_system_copy_is_published_next_to_the_private_cache_and_holds_the_same_snapshot() {
+    let parent = tempfile::tempdir().unwrap();
+    let state = parent.path().join("state");
+    let system = parent.path().join("run").join("nodestats");
+    let mut writer = StatusWriter::new(state.clone(), true).with_system_copy(system.clone());
+    writer.publish(&snapshot());
+    assert_eq!(
+        fs::read(status_path(&state)).unwrap(),
+        fs::read(status_path(&system)).unwrap()
+    );
+    assert!(matches!(load(&system, after(1)), Cache::Fresh(_)));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_system_copy_is_readable_by_every_user_and_the_private_cache_is_not() {
+    use std::os::unix::fs::PermissionsExt;
+    let parent = tempfile::tempdir().unwrap();
+    let state = parent.path().join("state");
+    let system = parent.path().join("nodestats");
+    StatusWriter::new(state.clone(), true)
+        .with_system_copy(system.clone())
+        .publish(&snapshot());
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&status_path(&system)), 0o644);
+    assert_eq!(mode(&system), 0o755);
+    assert_eq!(mode(&status_path(&state)), 0o600);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_provisioned_system_directory_keeps_its_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let parent = tempfile::tempdir().unwrap();
+    let system = parent.path().join("nodestats");
+    fs::create_dir(&system).unwrap();
+    fs::set_permissions(&system, fs::Permissions::from_mode(0o750)).unwrap();
+    StatusWriter::new(parent.path().join("state"), true)
+        .with_system_copy(system.clone())
+        .publish(&snapshot());
+    let mode = fs::metadata(&system).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o750);
+    assert!(status_path(&system).is_file());
+}
+
+#[test]
+fn an_unwritable_system_location_never_stops_the_private_cache() {
+    let parent = tempfile::tempdir().unwrap();
+    let state = parent.path().join("state");
+    let blocker = parent.path().join("nodestats");
+    fs::write(&blocker, b"a file, not a directory").unwrap();
+    let mut writer = StatusWriter::new(state.clone(), true).with_system_copy(blocker.clone());
+    writer.publish(&snapshot());
+    assert!(matches!(load(&state, after(1)), Cache::Fresh(_)));
+    assert!(!writer.targets[0].failure_logged);
+    assert!(writer.targets[1].failure_logged);
+    fs::remove_file(&blocker).unwrap();
+    writer.publish(&snapshot());
+    assert!(!writer.targets[1].failure_logged);
+    assert!(status_path(&blocker).is_file());
+}
+
+#[test]
+fn the_output_names_the_place_the_cache_came_from() {
+    let cache = Cache::Fresh(snapshot());
+    for (location, name) in [(Location::State, "state"), (Location::System, "system")] {
+        let (output, _) = render(&found(&cache, Some(location)), after(1));
+        assert_eq!(serde_json::to_value(output).unwrap()["location"], name);
+    }
+}
+
+#[test]
+fn a_missing_cache_names_every_searched_directory() {
+    let nothing = Found {
+        cache: Cache::Missing,
+        location: None,
+        searched: vec![PathBuf::from("/state"), PathBuf::from("/run/nodestats")],
+    };
+    let (output, code) = render(&nothing, after(1));
+    assert_eq!(code, EXIT_MISSING);
+    assert!(output.tooltip.contains("in /state or /run/nodestats."));
+    assert!(output.location.is_none());
 }
 
 #[test]
