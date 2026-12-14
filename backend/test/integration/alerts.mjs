@@ -59,6 +59,23 @@ async function createAccount(pool, id, preferences = {}) {
     await pool.query('INSERT INTO monitor_alert_settings (user_id, preferences) VALUES ($1,$2)', [id, preferences])
 }
 
+/**
+ * The first millisecond at which the evaluation of an account is due. The database stores `next_evaluation_at`
+ * with microseconds, while `Date.now()` is truncated to milliseconds, so a pass that starts in the same
+ * millisecond as the settings update would otherwise find the account not yet due.
+ *
+ * @param {import('pg').Pool} pool The database pool.
+ * @param {string} userId The account to evaluate.
+ * @returns {Promise<number>} Epoch milliseconds that are never earlier than the stored due time or the clock.
+ */
+async function firstEvaluationAt(pool, userId) {
+    const { rows } = await pool.query(
+        'SELECT ceil(extract(epoch FROM next_evaluation_at) * 1000)::float8 AS ms FROM monitor_alert_settings WHERE user_id=$1',
+        [userId],
+    )
+    return Math.max(Date.now(), rows[0].ms)
+}
+
 async function createNode(pool, userId, name = 'Build server', metrics = []) {
     const { rows } = await pool.query(
         `INSERT INTO monitor_node (user_id,name,platform,token_hash,last_seen,sample_at,metrics)
@@ -404,7 +421,7 @@ try {
         assert.equal(enabled.noData.offline, 'resolve')
         assert.equal(enabled.noData.cpu, 'keep')
 
-        const start = Date.now()
+        const start = await firstEvaluationAt(pool, user)
         assert.equal(await evaluator.evaluateDue(start), 1)
         assert.equal(await evaluator.evaluateDue(start + SECOND), 0)
         assert.equal(await evaluator.evaluateDue(start + 5 * SECOND), 1)
