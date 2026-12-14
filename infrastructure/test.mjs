@@ -284,6 +284,11 @@ try {
                     'http',
                     'alerts',
                     'anomaly',
+                    'drift',
+                    'audit',
+                    'uptime',
+                    'service-map',
+                    'events-http',
                     ...(native ? ['native'] : []),
                 ])
                     await run(process.execPath, [`backend/test/integration/${name}.mjs`], { env: testEnv })
