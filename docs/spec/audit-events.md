@@ -39,8 +39,8 @@ routes are bound to the signed-in account and answer `404` for a node of another
 
 ## Not included
 
-The optional rule "failed authentication burst" is not shipped. The counters are available to the alert engine, but a rule
-template needs a decision about the threshold semantics (per bucket or per window) that belongs to the alert engine owner.
+The optional alert rule template for a burst of failed authentications is not implemented. The counters are stored and queryable, so a
+template can be added later through the alert engine in the same way as the uptime rules.
 
 ## Tests
 
