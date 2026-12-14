@@ -38,6 +38,14 @@ export interface SectionPanelProps {
     readonly workload?: WorkloadTarget
 }
 
+/** What the host knows when it decides whether a panel applies to a node. */
+export interface PanelApplicability {
+    /** Platform of the node, for example `macos`, `linux` or `windows`. Absent when the node never reported it. */
+    readonly platform?: string
+    /** Latest value of every section the panel declared. A section that never reported is `unknown`. */
+    readonly sections: Readonly<Record<string, NodeSection>>
+}
+
 /** What the lazy loader of a panel resolves to. */
 export interface SectionPanelModule {
     readonly default: ComponentType<SectionPanelProps>
@@ -55,10 +63,18 @@ export interface SectionPanelDefinition {
     readonly placement: SectionPlacement
     /** Sections the panel reads, one to eight camel case names. */
     readonly sectionNames: readonly string[]
+    /** Extra search terms of the palette entry that jumps to the panel. They never render. */
+    readonly keywords?: readonly string[]
     /** Sort key inside the group, lower first. Defaults to `DEFAULT_PANEL_ORDER`. */
     readonly order?: number
     /** Control capability the panel needs. A host that explicitly lacks it shows the panel as permission missing. */
     readonly requiresCapability?: ControlCapability
+    /**
+     * Decides whether the panel belongs on this node. A panel that does not apply is not drawn at all, not even
+     * its frame, so a Linux server shows no Apple Silicon panel. The host asks only once the sections are read,
+     * and a panel without this check always shows.
+     */
+    readonly appliesTo?: (context: PanelApplicability) => boolean
     /** Loads the component on demand, for example `() => import('./MemoryPanel')`. */
     readonly component: () => Promise<SectionPanelModule>
 }
