@@ -1,0 +1,247 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { NotFoundException } from '@nestjs/common'
+import { Pool } from 'pg'
+import { AUDIT_LIST_MAX, NodeAuditEventsSchema, NodeAuditSummarySchema } from '@fullstack-starter/shared'
+import { AuditReadService } from '../../dist/monitor/audit-events/audit-read.service.js'
+import { AuthEventsSink } from '../../dist/monitor/audit-events/audit-sink.js'
+import { AuditStore } from '../../dist/monitor/audit-events/audit-store.js'
+import {
+    DAY,
+    HOUR,
+    MINUTE,
+    assertNoSinkFailures,
+    count,
+    createNode,
+    createRegistry,
+    createUser,
+    ingest,
+    openDatabase,
+} from './events-harness.mjs'
+
+const { pool, warnings } = await openDatabase()
+const suffix = randomUUID().slice(0, 8)
+const owner = 'audit_owner_' + suffix
+const stranger = 'audit_stranger_' + suffix
+
+const registryOf = () => createRegistry(new AuthEventsSink(new AuditStore()))
+const bucket = (at, kind, count, service = 'sshd') => ({
+    kind,
+    service,
+    bucketStart: new Date(at).toISOString(),
+    count,
+})
+const delivery = (events, overrides = {}) => ({
+    authEvents: {
+        status: 'ok',
+        version: 1,
+        coverage: 'journal',
+        eventsStatus: 'ok',
+        sourceStatus: { journal: 'ok' },
+        lastOkAt: new Date().toISOString(),
+        bucketSeconds: 300,
+        eventsDropped: 0,
+        events,
+        sessions: { status: 'ok', source: 'loginctl', total: 1, items: [{ id: '1', remote: true }] },
+        ...overrides,
+    },
+})
+const stored = async (node) =>
+    (
+        await pool.query(
+            'SELECT bucket_start, kind, service, count FROM monitor_audit_bucket WHERE node_id=$1 ORDER BY bucket_start, kind, service',
+            [node],
+        )
+    ).rows.map((row) => [row.bucket_start.getTime(), row.kind, row.service, row.count])
+
+try {
+    await createUser(pool, owner)
+    await createUser(pool, stranger)
+    const node = await createNode(pool, owner, 'audit-node')
+    const registry = registryOf()
+    const now = Date.now()
+    const base = Math.floor((now - 2 * HOUR) / (5 * MINUTE)) * 5 * MINUTE
+    const t = (index) => base + index * 5 * MINUTE
+
+    const first = [bucket(t(0), 'loginFailure', 4), bucket(t(1), 'loginFailure', 9), bucket(t(1), 'loginSuccess', 1)]
+    await ingest(pool, registry, node, delivery(first), new Date(now - 10 * MINUTE))
+    assert.deepEqual(await stored(node), [
+        [t(0), 'loginFailure', 'sshd', 4],
+        [t(1), 'loginFailure', 'sshd', 9],
+        [t(1), 'loginSuccess', 'sshd', 1],
+    ])
+    console.log('PASS aggregated counters are stored per bucket, kind and service')
+
+    await ingest(pool, registry, node, delivery(first), new Date(now - 9 * MINUTE))
+    await ingest(pool, registry, node, delivery(first), new Date(now - 8 * MINUTE))
+    assert.equal((await stored(node)).length, 3)
+    assert.equal((await stored(node))[1][3], 9)
+    console.log('PASS a repeated ingest never double counts')
+
+    await ingest(
+        pool,
+        registry,
+        node,
+        delivery([bucket(t(1), 'loginFailure', 12), bucket(t(2), 'loginFailure', 2)]),
+        new Date(now - 7 * MINUTE),
+    )
+    await ingest(pool, registry, node, delivery([bucket(t(1), 'loginFailure', 3)]), new Date(now - 6 * MINUTE))
+    assert.deepEqual(
+        (await stored(node)).map((row) => row[3]),
+        [4, 12, 1, 2],
+    )
+    console.log(
+        'PASS a growing bucket is raised and a rebuilt lower count after a restart or a rotation never lowers it',
+    )
+
+    const restarted = registryOf()
+    await ingest(pool, restarted, node, delivery([bucket(t(2), 'loginFailure', 2)]), new Date(now - 5 * MINUTE))
+    assert.equal((await stored(node)).length, 4)
+    console.log('PASS the history survives a restart and a delivery without the old buckets deletes nothing')
+
+    await ingest(
+        pool,
+        registry,
+        node,
+        delivery(
+            [
+                {
+                    ...bucket(t(3), 'loginFailure', 6),
+                    users: [{ name: 'attacker-user', count: 6 }],
+                    addresses: [{ name: '203.0.113.99', count: 6 }],
+                },
+            ],
+            {
+                includeSources: true,
+                sessions: {
+                    status: 'ok',
+                    source: 'loginctl',
+                    total: 2,
+                    items: [{ id: '9', user: 'attacker-user', remoteHost: '203.0.113.99', remote: true }],
+                },
+            },
+        ),
+        new Date(now - 4 * MINUTE),
+    )
+    const dump = JSON.stringify([
+        (await pool.query('SELECT * FROM monitor_audit_bucket WHERE node_id=$1', [node])).rows,
+        (await pool.query('SELECT * FROM monitor_audit_state WHERE node_id=$1', [node])).rows,
+    ])
+    assert.equal(dump.includes('attacker-user') || dump.includes('203.0.113.99'), false)
+    console.log('PASS users, addresses and session details stay hidden even when the agent sends them')
+
+    await ingest(
+        pool,
+        registry,
+        node,
+        delivery([], {
+            coverage: 'none',
+            eventsStatus: 'denied',
+            sourceStatus: { journal: 'denied', authlog: 'unsupported' },
+            sessions: undefined,
+        }),
+        new Date(now - 3 * MINUTE),
+    )
+    const {
+        rows: [denied],
+    } = await pool.query(
+        'SELECT coverage, events_status, journal_status, authlog_status, sessions_total FROM monitor_audit_state WHERE node_id=$1',
+        [node],
+    )
+    assert.deepEqual(
+        [denied.coverage, denied.events_status, denied.journal_status, denied.authlog_status, denied.sessions_total],
+        ['none', 'denied', 'denied', 'unsupported', null],
+    )
+    assert.equal((await stored(node)).length, 5)
+    console.log('PASS missing journal access is stored as denied and keeps the counters')
+
+    await ingest(
+        pool,
+        registry,
+        node,
+        { authEvents: { status: 'stale', events: [bucket(t(4), 'loginFailure', 50)] } },
+        new Date(now - 2 * MINUTE),
+    )
+    const {
+        rows: [afterStale],
+    } = await pool.query('SELECT coverage, events_status FROM monitor_audit_state WHERE node_id=$1', [node])
+    assert.deepEqual([afterStale.coverage, afterStale.events_status], ['none', 'stale'])
+    assert.equal(
+        await count(pool, 'SELECT count(*) FROM monitor_audit_bucket WHERE node_id=$1 AND count=50', [node]),
+        0,
+    )
+    console.log('PASS a stale section updates the status and stores no counters')
+
+    await pool.query(
+        "INSERT INTO monitor_audit_bucket(node_id,bucket_start,kind,service,bucket_seconds,count) VALUES ($1, now() - interval '40 days', 'loginFailure', 'sshd', 300, 1)",
+        [node],
+    )
+    await ingest(
+        pool,
+        registry,
+        node,
+        delivery([bucket(now - 45 * DAY, 'loginFailure', 8), bucket(t(5), 'loginFailure', 1)]),
+        new Date(now - MINUTE),
+    )
+    assert.equal(
+        await count(
+            pool,
+            "SELECT count(*) FROM monitor_audit_bucket WHERE node_id=$1 AND bucket_start < now() - interval '30 days'",
+            [node],
+        ),
+        0,
+    )
+    console.log('PASS counters older than the retention are rejected and pruned')
+
+    const reader = new AuditReadService({ pool })
+    const later = new Date(now)
+    const hourly = NodeAuditEventsSchema.parse(await reader.nodeEvents(owner, node, { granularity: 'hour' }, later))
+    assert.equal(hourly.state.coverage, 'journal')
+    assert.equal(hourly.state.eventsStatus, 'ok')
+    assert.equal(hourly.state.stale, false)
+    const failures = hourly.buckets
+        .filter((row) => row.kind === 'loginFailure')
+        .reduce((sum, row) => sum + row.count, 0)
+    assert.equal(failures, 4 + 12 + 2 + 6 + 1)
+    const raw = await reader.nodeEvents(owner, node, { granularity: 'bucket', kind: 'loginSuccess' }, later)
+    assert.deepEqual(
+        raw.buckets.map((row) => [row.kind, row.service, row.count]),
+        [['loginSuccess', 'sshd', 1]],
+    )
+    const summary = NodeAuditSummarySchema.parse(await reader.nodeSummary(owner, node, { granularity: 'hour' }, later))
+    assert.deepEqual(summary.totals, [
+        { kind: 'loginFailure', service: 'sshd', count: 25 },
+        { kind: 'loginSuccess', service: 'sshd', count: 1 },
+    ])
+    assert.equal(summary.total, 26)
+    assert.equal(summary.firstBucketAt, new Date(t(0)).toISOString())
+    const old = await reader.nodeEvents(owner, node, { granularity: 'hour' }, new Date(now + HOUR))
+    assert.equal(old.state.stale, true)
+    console.log('PASS list and summary aggregate by hour and bucket, filter by kind and flag a stale report')
+
+    await pool.query(
+        `INSERT INTO monitor_audit_bucket(node_id,bucket_start,kind,service,bucket_seconds,count)
+         SELECT $1, now() - interval '3 days' + (g * interval '1 second'), 'invalidUser', 'sshd', 300, 1 FROM generate_series(1, $2) AS g`,
+        [node, AUDIT_LIST_MAX + 50],
+    )
+    const crowded = await reader.nodeEvents(owner, node, { granularity: 'bucket', kind: 'invalidUser' }, later)
+    assert.equal(crowded.buckets.length, AUDIT_LIST_MAX)
+    assert.equal(crowded.truncated, true)
+    console.log('PASS a list is bounded and reports truncation')
+
+    const neverReported = await createNode(pool, owner, 'silent-node')
+    const silent = await reader.nodeEvents(owner, neverReported, { granularity: 'hour' }, later)
+    assert.equal(silent.state, null)
+    assert.deepEqual(silent.buckets, [])
+    await assert.rejects(() => reader.nodeEvents(stranger, node, { granularity: 'hour' }, later), NotFoundException)
+    await assert.rejects(() => reader.nodeSummary(stranger, node, { granularity: 'hour' }, later), NotFoundException)
+    await assert.rejects(() =>
+        reader.nodeEvents(owner, node, { granularity: 'hour', from: new Date(now - 40 * DAY).toISOString() }, later),
+    )
+    console.log('PASS a node without a report has no state, other accounts get 404 and the window is limited')
+
+    assertNoSinkFailures(warnings)
+    console.log('PASS no section sink failed')
+} finally {
+    await pool.end()
+}
