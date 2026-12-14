@@ -1,20 +1,32 @@
-//! The `authEvents` section: active login sessions and aggregated authentication events (Linux).
+//! The `authEvents` section: active login sessions and aggregated authentication events.
 //!
-//! It is a medium tier section and opt-in through the `auditEvents` capability. Events come from
-//! the systemd journal and, when the journal is not readable or holds nothing, from `auth.log` or
-//! `secure`. Both are read incrementally: the journal by a cursor, the log file by inode and byte
-//! offset, and the position is persisted in the agent state directory so a restart resumes without
-//! counting anything twice. Events are reported as absolute counts per five minute bucket over the
-//! last day, with the kind of event and the kind of program only. User names and addresses leave
+//! It is a medium tier section and opt-in through the `auditEvents` capability. Each platform has
+//! its own event source, behind the [`Backend`] trait: the systemd journal and `auth.log` on
+//! Linux, the Security event log on Windows and the unified log on macOS. Every source is read
+//! incrementally and its position is persisted in the agent state directory, so a restart resumes
+//! without counting anything twice. Events are reported as absolute counts per five minute bucket
+//! over the last day, with the kind of event and the channel only. User names and addresses leave
 //! the process only when `audit.include_sources = true` is set in `config.toml`.
 
-mod authlog;
 mod classify;
-mod journal;
 mod ledger;
 mod sessions;
-mod syslog;
 mod tally;
+
+#[cfg(any(target_os = "linux", test))]
+mod authlog;
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+mod clock;
+#[cfg(any(windows, test))]
+mod eventlog;
+#[cfg(any(target_os = "linux", test))]
+mod journal;
+#[cfg(any(target_os = "linux", test))]
+mod linux;
+#[cfg(any(target_os = "linux", test))]
+mod syslog;
+#[cfg(any(target_os = "macos", all(test, unix)))]
+mod unifiedlog;
 
 #[cfg(test)]
 mod tests;
@@ -25,16 +37,21 @@ use crate::{
     section_wire::{SourceStatus, fit_entries},
     sections::{Delivery, SectionProvider},
 };
-use authlog::read_incremental;
 use classify::{Kind, Service};
-use journal::Journal;
 use ledger::Ledger;
 use serde::Serialize;
 use serde_json::Value;
-use sessions::{Inventory, Session, SessionSource, Sessions};
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use sessions::{Inventory, Session, SessionSource};
+use std::{sync::Arc, time::Duration};
 use tally::{BUCKET_SECS, Bucket, Named, WINDOW_SECS};
 use time::OffsetDateTime;
+
+#[cfg(windows)]
+pub(crate) use eventlog::EventLog;
+#[cfg(any(target_os = "linux", test))]
+pub(crate) use linux::Sources;
+#[cfg(target_os = "macos")]
+pub(crate) use unifiedlog::UnifiedLog;
 
 /// The section name used in the sample.
 pub(crate) const SECTION: &str = "authEvents";
@@ -48,123 +65,54 @@ const REFRESH: Duration = Duration::from_secs(300);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Coverage {
+    #[cfg(any(target_os = "linux", test))]
     Journal,
+    #[cfg(any(target_os = "linux", test))]
     Authlog,
+    #[cfg(any(windows, test))]
+    Eventlog,
+    #[cfg(any(target_os = "macos", all(test, unix)))]
+    Unifiedlog,
     None,
 }
 
-/// The places the section reads from.
-pub(crate) struct Sources {
-    journal: Journal,
-    authlog: Vec<PathBuf>,
-    sessions: Sessions,
-}
-
-impl Sources {
-    /// The standard Linux locations.
-    #[cfg(target_os = "linux")]
-    pub(crate) fn system() -> Self {
-        let paths = |list: &[&str]| list.iter().map(PathBuf::from).collect::<Vec<_>>();
-        Self::new(
-            paths(&["/usr/bin/journalctl", "/bin/journalctl"]),
-            paths(&["/var/log/auth.log", "/var/log/secure"]),
-            paths(&["/usr/bin/loginctl", "/bin/loginctl"]),
-            paths(&["/var/run/utmp", "/run/utmp"]),
-        )
-    }
-
-    /// Sources at explicit locations.
-    pub(crate) fn new(
-        journalctl: Vec<PathBuf>,
-        authlog: Vec<PathBuf>,
-        loginctl: Vec<PathBuf>,
-        utmp: Vec<PathBuf>,
-    ) -> Self {
-        Self {
-            journal: Journal::new(journalctl),
-            authlog,
-            sessions: Sessions::new(loginctl, utmp),
-        }
-    }
+/// When a pass over the event sources runs and whether names and addresses are kept.
+#[cfg(any(windows, target_os = "macos", test))]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Pass {
+    pub now: OffsetDateTime,
+    pub with_sources: bool,
 }
 
 /// What one pass over the event sources found out.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Intake {
     pub coverage: Coverage,
     pub status: SourceStatus,
-    pub journal: SourceStatus,
-    pub authlog: Option<SourceStatus>,
+    pub sources: SourceStatuses,
 }
 
-fn combine(journal: SourceStatus, authlog: SourceStatus) -> SourceStatus {
-    if journal == SourceStatus::Denied || authlog == SourceStatus::Denied {
-        SourceStatus::Denied
-    } else if journal == SourceStatus::Unsupported && authlog == SourceStatus::Unsupported {
-        SourceStatus::Unsupported
-    } else {
-        SourceStatus::Unknown
-    }
-}
-
-/// Reads whatever is new from the journal, or from the log file when the journal cannot serve.
-///
-/// The journal is preferred once it has delivered anything. A journal that is readable but has
-/// never held an authentication entry yields to a readable log file.
-pub(crate) fn pull(
-    sources: &Sources,
-    ledger: &mut Ledger,
-    now: OffsetDateTime,
-    with_sources: bool,
-) -> Intake {
-    let journal = sources.journal.read(ledger.journal_cursor());
-    match journal {
-        Ok(entries) if !entries.is_empty() || ledger.journal_cursor().is_some() => {
-            ledger.ingest_journal(&entries, now, with_sources);
-            Intake {
-                coverage: Coverage::Journal,
-                status: SourceStatus::Ok,
-                journal: SourceStatus::Ok,
-                authlog: None,
-            }
-        }
-        other => {
-            let journal_status = other.as_ref().err().copied().unwrap_or(SourceStatus::Ok);
-            match read_incremental(&sources.authlog, ledger.authlog_mark()) {
-                Ok(batch) => {
-                    ledger.ingest_authlog(&batch, now, with_sources);
-                    Intake {
-                        coverage: Coverage::Authlog,
-                        status: SourceStatus::Ok,
-                        journal: journal_status,
-                        authlog: Some(SourceStatus::Ok),
-                    }
-                }
-                Err(authlog_status) => Intake {
-                    coverage: if other.is_ok() {
-                        Coverage::Journal
-                    } else {
-                        Coverage::None
-                    },
-                    status: if other.is_ok() {
-                        SourceStatus::Ok
-                    } else {
-                        combine(journal_status, authlog_status)
-                    },
-                    journal: journal_status,
-                    authlog: Some(authlog_status),
-                },
-            }
-        }
-    }
-}
-
-#[derive(Serialize)]
+/// The state of every event source the platform has. A source the platform does not have is absent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct SourceStatuses {
-    journal: SourceStatus,
+pub(crate) struct SourceStatuses {
     #[serde(skip_serializing_if = "Option::is_none")]
-    authlog: Option<SourceStatus>,
+    pub journal: Option<SourceStatus>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub authlog: Option<SourceStatus>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub eventlog: Option<SourceStatus>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unifiedlog: Option<SourceStatus>,
+}
+
+/// The event sources and the session inventory of one platform.
+pub(crate) trait Backend: Send + 'static {
+    /// Reads what is new since the last pass into the ledger and says how it went.
+    fn pull(&mut self, ledger: &mut Ledger, now: OffsetDateTime, with_sources: bool) -> Intake;
+
+    /// Lists the active sessions, or says why it could not.
+    fn sessions(&self) -> Result<Inventory, SourceStatus>;
 }
 
 #[derive(Serialize)]
@@ -310,22 +258,35 @@ fn sessions_report(
 /// Reports sessions and authentication events while the policy grants `auditEvents`.
 pub(crate) struct AuthEvents {
     policy: Arc<PolicyHandle>,
-    sources: Sources,
+    backend: Box<dyn Backend>,
     ledger: Option<Ledger>,
     last_ok: Option<OffsetDateTime>,
 }
 
 impl AuthEvents {
-    /// A provider over the standard Linux sources and the live policy.
+    /// A provider over the standard sources of this platform and the live policy.
     #[cfg(target_os = "linux")]
     pub(crate) fn new(policy: Arc<PolicyHandle>) -> Self {
         Self::with_sources(policy, Sources::system())
     }
 
-    pub(crate) fn with_sources(policy: Arc<PolicyHandle>, sources: Sources) -> Self {
+    /// A provider over the standard sources of this platform and the live policy.
+    #[cfg(windows)]
+    pub(crate) fn new(policy: Arc<PolicyHandle>) -> Self {
+        Self::with_sources(policy, EventLog::system())
+    }
+
+    /// A provider over the standard sources of this platform and the live policy.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn new(policy: Arc<PolicyHandle>) -> Self {
+        Self::with_sources(policy, UnifiedLog::system())
+    }
+
+    /// A provider over the given sources and the live policy.
+    pub(crate) fn with_sources(policy: Arc<PolicyHandle>, backend: impl Backend) -> Self {
         Self {
             policy,
-            sources,
+            backend: Box::new(backend),
             ledger: None,
             last_ok: None,
         }
@@ -342,7 +303,7 @@ impl AuthEvents {
         if !include_sources {
             ledger.strip_sources();
         }
-        let mut intake = pull(&self.sources, ledger, now, include_sources);
+        let mut intake = self.backend.pull(ledger, now, include_sources);
         if ledger.save().is_err() {
             intake.status = SourceStatus::Unknown;
         }
@@ -351,7 +312,7 @@ impl AuthEvents {
             SourceStatus::Unknown if self.last_ok.is_some() => intake.status = SourceStatus::Stale,
             _ => {}
         }
-        let inventory = self.sources.sessions.read();
+        let inventory = self.backend.sessions();
         let tally = ledger.tally();
         let last_ok_at = self
             .last_ok
@@ -362,10 +323,7 @@ impl AuthEvents {
                 version: SECTION_VERSION,
                 coverage: intake.coverage,
                 events_status: intake.status,
-                source_status: SourceStatuses {
-                    journal: intake.journal,
-                    authlog: intake.authlog,
-                },
+                source_status: intake.sources,
                 last_ok_at,
                 bucket_seconds: BUCKET_SECS,
                 window_seconds: WINDOW_SECS,
