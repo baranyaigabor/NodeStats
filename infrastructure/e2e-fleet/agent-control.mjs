@@ -5,8 +5,7 @@ import { HOSTS } from './config.mjs'
 import { mustRun, run, ssh } from './process-tools.mjs'
 
 const CONFIG_FILE = 'config.toml'
-const SLEEPER_NAME = 'e2e-sleeper'
-const SLEEPER_SECONDS = '86400'
+const SPINNER_NAME = 'e2e-spinner'
 const WINDOWS_PING_COUNT = '86400'
 const SSH_OPTIONS = ['-o', 'BatchMode=yes']
 const LOAD_MAX_SECONDS = '900'
@@ -49,34 +48,35 @@ export function writeAgentConfig(member, content) {
 }
 
 /**
- * Starts a harmless long-running process with a recognisable name that the control channel can end.
+ * Starts a low priority process with a recognisable name that burns a little CPU, so it ranks in the task list the
+ * agent reports and the control channel can end it.
  *
  * @param {string} member Fleet member name.
  * @returns {string} The process name the host reports in its task list.
  */
-export function startSleeper(member) {
+export function startSpinner(member) {
     const directory = agentDirectory(member)
     if (member === 'mac') {
-        const executable = join(directory, SLEEPER_NAME)
-        mustRun('cp', ['/bin/sleep', executable])
+        const executable = join(directory, SPINNER_NAME)
+        mustRun('cp', ['/usr/bin/yes', executable])
         mustRun('codesign', ['--force', '--sign', '-', executable])
-        run('sh', ['-c', `nohup ${executable} ${SLEEPER_SECONDS} >/dev/null 2>&1 &`])
-        return SLEEPER_NAME
+        run('sh', ['-c', `nohup nice -n 19 ${executable} >/dev/null 2>&1 &`])
+        return SPINNER_NAME
     }
     if (member === 'windows') {
-        const executable = remoteWindowsPath(directory, `${SLEEPER_NAME}.exe`)
+        const executable = remoteWindowsPath(directory, `${SPINNER_NAME}.exe`)
         runWindows(
-            `Copy-Item -Force C:\\Windows\\System32\\PING.EXE ${executable}; Start-Process -WindowStyle Hidden -FilePath ${executable} -ArgumentList '-n','${WINDOWS_PING_COUNT}','127.0.0.1'`,
+            `Copy-Item -Force C:\\Windows\\System32\\PING.EXE ${executable}; Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = '${executable} -n ${WINDOWS_PING_COUNT} 127.0.0.1'; CurrentDirectory = '${directory}' } | Out-Null`,
         )
-        return SLEEPER_NAME
+        return SPINNER_NAME
     }
-    const executable = `${directory}/${SLEEPER_NAME}`
+    const executable = `${directory}/${SPINNER_NAME}`
     const result = ssh(
         HOSTS[member].ssh,
-        `cp /bin/sleep ${executable} && (nohup ${executable} ${SLEEPER_SECONDS} >/dev/null 2>&1 </dev/null &)`,
+        `cp /usr/bin/yes ${executable} && (nohup nice -n 19 ${executable} >/dev/null 2>&1 </dev/null &)`,
     )
     if (result.status !== 0) throw new Error(`Cannot start the test process on ${member}: ${result.stderr}`)
-    return SLEEPER_NAME
+    return SPINNER_NAME
 }
 
 /**
@@ -85,17 +85,17 @@ export function startSleeper(member) {
  * @param {string} member Fleet member name.
  * @returns {boolean} True when the process exists.
  */
-export function sleeperRunning(member) {
-    if (member === 'mac') return run('pgrep', ['-x', SLEEPER_NAME]).status === 0
+export function spinnerRunning(member) {
+    if (member === 'mac') return run('pgrep', ['-x', SPINNER_NAME]).status === 0
     if (member === 'windows') {
         const result = run('ssh', [
             ...SSH_OPTIONS,
             HOSTS.windows.ssh,
-            `Get-Process -Name ${SLEEPER_NAME} -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id`,
+            `Get-Process -Name ${SPINNER_NAME} -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id`,
         ])
         return result.stdout.trim().length > 0
     }
-    return ssh(HOSTS[member].ssh, `pgrep -x ${SLEEPER_NAME} >/dev/null && echo yes`).stdout.includes('yes')
+    return ssh(HOSTS[member].ssh, `pgrep -x ${SPINNER_NAME} >/dev/null && echo yes`).stdout.includes('yes')
 }
 
 /**
@@ -104,22 +104,22 @@ export function sleeperRunning(member) {
  * @param {string} member Fleet member name.
  * @returns {void}
  */
-export function removeSleeper(member) {
+export function removeSpinner(member) {
     const directory = agentDirectory(member)
     if (member === 'mac') {
-        run('pkill', ['-x', SLEEPER_NAME])
-        rmSync(join(directory, SLEEPER_NAME), { force: true })
+        run('pkill', ['-x', SPINNER_NAME])
+        rmSync(join(directory, SPINNER_NAME), { force: true })
         return
     }
     if (member === 'windows') {
         run('ssh', [
             ...SSH_OPTIONS,
             HOSTS.windows.ssh,
-            `Get-Process -Name ${SLEEPER_NAME} -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Milliseconds 500; Remove-Item -Force -ErrorAction SilentlyContinue ${remoteWindowsPath(directory, `${SLEEPER_NAME}.exe`)}`,
+            `Get-Process -Name ${SPINNER_NAME} -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Milliseconds 500; Remove-Item -Force -ErrorAction SilentlyContinue ${remoteWindowsPath(directory, `${SPINNER_NAME}.exe`)}`,
         ])
         return
     }
-    ssh(HOSTS[member].ssh, `pkill -x ${SLEEPER_NAME}; rm -f ${directory}/${SLEEPER_NAME}; true`)
+    ssh(HOSTS[member].ssh, `pkill -x ${SPINNER_NAME}; rm -f ${directory}/${SPINNER_NAME}; true`)
 }
 
 /**

@@ -47,6 +47,37 @@ export function containerName(service) {
     return `e2e-fleet-${service}`
 }
 
+/**
+ * Reads one field of the inspected container of a service.
+ *
+ * @param {string} service Compose service name.
+ * @param {string} format Go template applied to the inspect result.
+ * @returns {string} The trimmed field value.
+ */
+function inspectField(service, format) {
+    return mustRun('docker', ['inspect', '--format', format, containerName(service)]).trim()
+}
+
+/**
+ * Full id of the container of a service.
+ *
+ * @param {string} service Compose service name.
+ * @returns {string} The 64 character container id.
+ */
+export function containerId(service) {
+    return inspectField(service, '{{.Id}}')
+}
+
+/**
+ * Time the container of a service was last started, which changes with every restart.
+ *
+ * @param {string} service Compose service name.
+ * @returns {string} The start timestamp reported by Docker.
+ */
+export function containerStartedAt(service) {
+    return inspectField(service, '{{.State.StartedAt}}')
+}
+
 function runWorkload({ service, image, command, dependsOn, memory }) {
     const labels = [
         DOCKER.workloadLabel,
