@@ -177,6 +177,8 @@ The hooks run once per accepted sample inside the transaction that holds the nod
 
 Owned by the backend control-plane work package. The server side (agent initiated WebSocket at `/api/monitor/control`, persistent command queue, deduplication, expiry and limits) is implemented. The versioned wire protocol, close codes, backoff and agent obligations are documented in `docs/spec/control-protocol.md`, which that package keeps current. The agent keeps the existing HTTP ingest-response command path as a fallback.
 
+Log streams (spec 4.3) use the same channel as an optional extension. An agent lists `logStream.v1` in `hello.features`, the server then sends `logSubscribe` and the agent answers with `logChunk` and `logEnd`; the browser follows a read-only stream of one workload over server-sent events (`GET /api/monitor/nodes/:id/logs/stream`). The permission is the existing `logRead` capability, every stream is bounded by window, rate, bytes, subscribers and open streams per account, a flood becomes a `dropped` marker the client sees, and revoked permission, a closed window or an offline node end the stream. The schemas are in `shared/src/monitor-log-stream.ts`, the details in the "Log streams" section of `docs/spec/control-protocol.md`.
+
 ## Time series tiers
 
 Owned by the time series work package. Tier metadata is added to history responses as optional fields.
