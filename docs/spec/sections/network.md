@@ -5,7 +5,7 @@ Five optional sample sections written by the agent (package WP13). They follow t
 ## Conventions
 
 - Wire casing is `camelCase`. Timestamps are RFC 3339 strings with an offset. Sizes are bytes, durations are seconds (`...Seconds`) or milliseconds (`...Ms`), counts are plain integers.
-- Every section carries the metadata the agent registry stamps on it: `tier` (`fast`, `medium`, `slow`), `status`, `collectedAt` (absent when `unknown`), `partial` (only when `true`) and `intervalMs`. They are described in "Sample tier metadata" of `contracts.md`.
+- Every section carries the metadata the agent registry stamps on it: `tier` (`fast`, `medium`, `slow`), `status`, `collectedAt` (absent when `unknown`), `partial` (only when `true`) and `intervalMs`, the cadence at which the section reaches the server. They are described in "Sample tier metadata" of `contracts.md`.
 - Several sections read independent sources, and the registry stamps only one `status` on the whole section, so a section also carries the status of each of its sources inside its own object. The vocabulary is the same everywhere:
 
 | Status        | Meaning                                                                                                                                                                                                       |
@@ -168,7 +168,7 @@ Trimmed payloads captured from real agents (Debian 13, macOS) are in `docs/spec/
         "tier": "slow",
         "status": "ok",
         "collectedAt": "2026-01-01T00:00:00Z",
-        "intervalMs": 300000,
+        "intervalMs": 3600000,
         "version": 1,
         "platform": "linux",
         "availability": "ok",
@@ -192,7 +192,7 @@ Trimmed payloads captured from real agents (Debian 13, macOS) are in `docs/spec/
         "tier": "medium",
         "status": "ok",
         "collectedAt": "2026-01-01T00:00:00Z",
-        "intervalMs": 10000,
+        "intervalMs": 60000,
         "version": 1,
         "checks": [
             {

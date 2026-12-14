@@ -109,6 +109,25 @@ Optional top-level sample fields written by the agent scheduler (WP1):
 ```
 
 - `sections.<name>` carries `tier` (`fast`, `medium`, `slow`), `status`, `collectedAt` (absent when `unknown`), `partial` (only when `true`) and `intervalMs`. A stale value keeps its original `collectedAt`.
+- `intervalMs` is a statement of cadence: the longest time, in milliseconds, that a healthy agent lets pass between two deliveries of the section. The server calls a section stale when `collectedAt` is more than three times `intervalMs` old (`docs/spec/sections.md`), so the value must never be shorter than the real delivery cadence. It is not the sampling interval of the tier.
+    - A section that is delivered with every collection (`PerCollection`, `Always`) advertises the sampling interval of its tier: 2 s, 10 s and 300 s by default, and whatever `medium_interval_secs` (2 to 120 s) and `slow_interval_secs` (60 to 3600 s) set.
+    - A section that is delivered on change (`OnChange`) is only sent again after its refresh period when nothing changed, so it advertises the larger of the tier interval and the refresh period. An hourly refresh means `3600000`.
+    - The registry stamps the value for every provider. A provider cannot set it and does not have to.
+    - A section the agent cannot refresh reports `status: stale` itself. It does not wait for the server to notice the age.
+
+| Section                                                                                     | Delivery                                | `intervalMs` with the default sampling |
+| ------------------------------------------------------------------------------------------- | --------------------------------------- | -------------------------------------- |
+| `processSample`, `memoryBreakdown`, `powerSources`, `gpuDetails`, `power`                   | every medium collection                 | `10000`                                |
+| `appleSilicon`                                                                              | every fast collection                   | `1000`                                 |
+| `osLimits`                                                                                  | every slow collection                   | `300000`                               |
+| `uptimeChecks`                                                                              | on change, refreshed every minute       | `60000`                                |
+| `meshVpn`, `authEvents`, `workloadDeep`                                                     | on change, refreshed every five minutes | `300000`                               |
+| `serviceMap`, `workloadInventory`, `cleanupInventory`                                       | on change, refreshed every 15 minutes   | `900000`                               |
+| `capabilities`, `listeners`, `inventory`, `cpuTopology`, `failedServices`, `imageFreshness` | on change, refreshed every hour         | `3600000`                              |
+| `benchmark`                                                                                 | on change, refreshed every six hours    | `21600000`                             |
+
+A longer sampling interval only raises the value of an `OnChange` section when it exceeds the refresh period. At the longest medium interval (120 s) `uptimeChecks` advertises `120000` while `meshVpn` stays at `300000`.
+
 - `processSample` is a partial snapshot (top N by CPU), never a diff. The server must never infer that a process exited from its absence. The full on-demand Task Manager list stays a separate path.
 - Packages that add telemetry add a named section through the agent section provider API and the backend section sink (see "Adding a sample section").
 

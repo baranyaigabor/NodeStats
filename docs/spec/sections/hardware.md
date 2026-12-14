@@ -1,7 +1,7 @@
 # Hardware sections: `appleSilicon`, `gpuDetails`, `power`
 
 Three optional sample sections that carry hardware detail the metric list cannot express: Apple Silicon chip power and memory pressure, graphics adapters with their processes, and batteries with UPS devices.
-They follow the section rules of `docs/spec/contracts.md` ("Adding a sample section"): a flat JSON object that holds the payload fields next to the registry metadata (`tier`, `status`, `collectedAt`, `partial`, `intervalMs`), a section name that is a camelCase identifier, and the rule that an absent section means no change and never a deletion.
+They follow the section rules of `docs/spec/contracts.md` ("Adding a sample section"): a flat JSON object that holds the payload fields next to the registry metadata (`tier`, `status`, `collectedAt`, `partial`, `intervalMs`, the cadence at which the section reaches the server), a section name that is a camelCase identifier, and the rule that an absent section means no change and never a deletion.
 
 - Agent: `client/src/hardware/` (`apple_silicon`, `gpu_details`, `power_devices`).
 - Wire schemas: `shared/src/sections/hardware.ts` (`HARDWARE_SECTION_PAYLOADS`, one zod object per section, without metadata).

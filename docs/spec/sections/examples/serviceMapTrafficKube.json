@@ -56,7 +56,7 @@
             "status": "ok"
         }
     ],
-    "intervalMs": 300000,
+    "intervalMs": 900000,
     "nodes": [
         {
             "cluster": "_",

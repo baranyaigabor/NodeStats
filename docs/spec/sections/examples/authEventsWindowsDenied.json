@@ -6,7 +6,7 @@
     "eventsDropped": 0,
     "eventsStatus": "denied",
     "includeSources": false,
-    "intervalMs": 10000,
+    "intervalMs": 300000,
     "sessions": {
         "items": [
             {

@@ -127,7 +127,7 @@
         "docker": "available",
         "kubernetes": "available"
     },
-    "intervalMs": 300000,
+    "intervalMs": 900000,
     "status": "ok",
     "tier": "slow",
     "version": 1
