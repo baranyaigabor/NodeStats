@@ -6,6 +6,7 @@
  */
 import type { CreateAuditRuleBodyKindsItem } from './createAuditRuleBodyKindsItem'
 import type { CreateAuditRuleBodyNoData } from './createAuditRuleBodyNoData'
+import type { CreateAuditRuleBodyServicesItem } from './createAuditRuleBodyServicesItem'
 
 export type CreateAuditRuleBody = {
     /**
@@ -23,6 +24,8 @@ export type CreateAuditRuleBody = {
      * @maxItems 2
      */
     kinds?: CreateAuditRuleBodyKindsItem[]
+    /** @maxItems 9 */
+    services?: CreateAuditRuleBodyServicesItem[]
     /**
      * @nullable
      * @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$

@@ -9,8 +9,10 @@ import {
     UptimeCheckResultSchema,
     UptimeChecksSectionSchema,
     WorkloadInventorySectionSchema,
+    authEventsSectionSchema,
 } from '@fullstack-starter/shared'
 import { readBuckets, readState } from '../dist/monitor/audit-events/audit-buckets.js'
+import { auditSourceIsReadable } from '../dist/monitor/audit-events/audit-rule-targets.js'
 import { factKey, inventorySnapshot, workloadSnapshot } from '../dist/monitor/drift/drift-facts.js'
 import { planDelivery } from '../dist/monitor/service-map/service-map-plan.js'
 import { deriveTransitions, normalizeResult } from '../dist/monitor/uptime/uptime-result.js'
@@ -117,6 +119,73 @@ test('a container engine without a version is a fact and an engine of an unknown
     const snapshot = inventorySnapshot(InventorySectionSchema.parse(payload))
     assert.equal(snapshot.facts[factKey('engine', 'podman', 'version')], 'present')
     assert.equal(snapshot.complete, false)
+})
+
+const readAuditExample = (name) => {
+    const raw = example(name)
+    const section = AuthEventsSectionSchema.parse(raw)
+    const received = new Date(raw.collectedAt)
+    return { raw, section, state: readState(section), buckets: readBuckets(section, received), received }
+}
+
+const distinct = (rows, field) => [...new Set(rows.map((row) => row[field]))].sort()
+
+test('the Windows event log example of a real agent keeps its coverage, its source and every counter', () => {
+    const { raw, state, buckets, received } = readAuditExample('authEventsWindows.json')
+    assert.equal(authEventsSectionSchema.safeParse(raw).success, true)
+    assert.deepEqual(
+        [state.coverage, state.eventsStatus, state.eventlogStatus, state.journalStatus, state.unifiedlogStatus],
+        ['eventlog', 'ok', 'ok', null, null],
+    )
+    assert.equal(state.sessionsSource, 'wts')
+    assert.equal(buckets.rejected, 0)
+    assert.equal(buckets.rows.length, raw.events.length)
+    assert.deepEqual(distinct(buckets.rows, 'kind'), ['invalidUser', 'loginFailure', 'loginSuccess', 'logoff'])
+    assert.deepEqual(distinct(buckets.rows, 'service'), ['console', 'network', 'sshd', 'system'])
+    const facts = {
+        nodeId: 'n',
+        nodeName: 'win',
+        coverage: state.coverage,
+        eventsStatus: state.eventsStatus,
+        updatedAt: received,
+    }
+    assert.equal(auditSourceIsReadable(facts, received.getTime()), true)
+})
+
+test('the macOS unified log example of a real agent keeps its coverage, its source and every counter', () => {
+    const { raw, state, buckets, received } = readAuditExample('authEventsMacos.json')
+    assert.equal(authEventsSectionSchema.safeParse(raw).success, true)
+    assert.deepEqual(
+        [state.coverage, state.eventsStatus, state.unifiedlogStatus, state.eventlogStatus],
+        ['unifiedlog', 'ok', 'ok', null],
+    )
+    assert.equal(buckets.rejected, 0)
+    assert.equal(buckets.rows.length, raw.events.length)
+    assert.deepEqual(distinct(buckets.rows, 'kind'), ['loginFailure', 'privilegeUse'])
+    assert.deepEqual(distinct(buckets.rows, 'service'), ['sudo'])
+    const facts = {
+        nodeId: 'n',
+        nodeName: 'mac',
+        coverage: state.coverage,
+        eventsStatus: state.eventsStatus,
+        updatedAt: received,
+    }
+    assert.equal(auditSourceIsReadable(facts, received.getTime()), true)
+})
+
+test('a Windows agent that may not read the event log is denied with its source and never counted as quiet', () => {
+    const { raw, state, buckets, received } = readAuditExample('authEventsWindowsDenied.json')
+    assert.equal(authEventsSectionSchema.safeParse(raw).success, true)
+    assert.deepEqual([state.coverage, state.eventsStatus, state.eventlogStatus], ['none', 'denied', 'denied'])
+    assert.equal(buckets.rows.length, 0)
+    const facts = {
+        nodeId: 'n',
+        nodeName: 'win',
+        coverage: state.coverage,
+        eventsStatus: state.eventsStatus,
+        updatedAt: received,
+    }
+    assert.equal(auditSourceIsReadable(facts, received.getTime()), false)
 })
 
 const METRIC = { key: 'cpu.usage', label: 'CPU', unit: '%', value: 1, group: 'cpu' }
