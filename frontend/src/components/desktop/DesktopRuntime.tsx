@@ -15,6 +15,7 @@ import {
     observableWorkloads,
     localPanelRefreshMs,
     PANEL_IDLE_REFRESH_MS,
+    pollSummaryTree,
     readPanelNodes,
     reconcileOverlayPosition,
     remotePanelRefreshMs,
@@ -35,7 +36,10 @@ import {
 } from './panel-node-details'
 import { connectPanelIntents } from './panel-intents'
 import { createPanelSnooze, createTransientNotice } from './panel-snooze'
-import { createLocalActiveAlerts } from './panel-signals'
+import { createPanelSummary, panelFeedSelection, pollFiringAlerts } from './panel-summary'
+import { createLocalActiveAlerts, createServerActiveAlerts, mergeActiveAlerts } from './panel-signals'
+import { createSummaryFeedClient } from './summary-feed-client'
+import { createSummaryFeedTransport } from './summary-feed-transport'
 import {
     desktopPlatform,
     localNodeId,
@@ -51,7 +55,12 @@ import {
     type TrayNode,
     type TrayState,
 } from '@/lib/native/desktop'
-import { monitorWorkloads, MONITOR_REFRESH_LOCAL_DEFAULT_MS, supportsTaskManager } from '@fullstack-starter/shared'
+import {
+    monitorWorkloads,
+    MONITOR_REFRESH_LOCAL_DEFAULT_MS,
+    supportsTaskManager,
+    type SummaryFeedAlert,
+} from '@fullstack-starter/shared'
 import { useSession } from '@/lib/use-session'
 import { workspacePath } from '@/lib/auth-redirect'
 import { isDesktop } from '@/lib/native/platform'
@@ -129,7 +138,19 @@ function DesktopRuntimeActive() {
     const pairedLocalId = collector?.nodeId
     const code = collector?.status === 'pairing' ? collector.code : undefined
     const incidents = useAlertInbox(user)
-    const activeAlerts = useMemo(() => createLocalActiveAlerts(() => incidents), [incidents])
+    const serverAlerts = useRef<readonly SummaryFeedAlert[]>([])
+    const activeAlerts = useMemo(
+        () =>
+            mergeActiveAlerts(
+                createLocalActiveAlerts(() => incidents),
+                createServerActiveAlerts(
+                    () => serverAlerts.current,
+                    () => pairedLocalId,
+                    localNodeId,
+                ),
+            ),
+        [incidents, pairedLocalId],
+    )
     const firingKey = useMemo(
         () =>
             JSON.stringify(
@@ -362,6 +383,7 @@ function DesktopRuntimeActive() {
         }
 
         publish({ phase: 'loading' })
+        serverAlerts.current = []
 
         const localIntervalMs = localPanelRefreshMs(localRefreshIntervalMs)
         let localInFlight = false
@@ -409,6 +431,10 @@ function DesktopRuntimeActive() {
         }
 
         let remoteIntervalMs = PANEL_IDLE_REFRESH_MS
+        const feed = user
+            ? createSummaryFeedClient({ connect: createSummaryFeedTransport(panelFeedSelection(groups, rules)) })
+            : undefined
+        const summary = createPanelSummary({ feed, pollTree: pollSummaryTree, pollAlerts: pollFiringAlerts })
         const remote = user
             ? createWorkspaceTreePoller({
                   account: user,
@@ -421,12 +447,14 @@ function DesktopRuntimeActive() {
                           groups,
                           alerts: rules,
                           signal: remoteSignal,
+                          readTree: summary.readTree,
                           local: latestLocal
                               ? { pairedId: pairedLocalId, host: localHost, node: latestLocal }
                               : undefined,
                       }),
                   onTree: (snapshot) => {
                       latestRemote = snapshot.filter((entry) => entry.id !== localNodeId)
+                      serverAlerts.current = summary.firingAlerts()
                       observe('remote', latestRemote)
                       hasRemote = true
                       lastRemoteAt = Date.now()
@@ -458,6 +486,8 @@ function DesktopRuntimeActive() {
         }
         void refreshLocal()
         remote?.updateVisibility()
+        const stopFeedUpdates = feed?.subscribe(() => remote?.refresh())
+        feed?.start()
 
         const stopPanelRefresh = platform.onTrayPanelVisible?.((visible) => {
             if (!visible || signal.aborted) return
@@ -474,6 +504,8 @@ function DesktopRuntimeActive() {
             clearTimeout(localTimer)
             stopPanelRefresh?.()
             republishPanel.current = undefined
+            stopFeedUpdates?.()
+            feed?.stop()
             remote?.stop()
             channel?.close()
         }

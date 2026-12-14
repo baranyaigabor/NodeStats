@@ -159,6 +159,14 @@ export function resolvePins(pins: readonly string[], localAliases: ReadonlySet<s
     return [...new Set(pins.map((id) => (localAliases.has(id) ? localNodeId : id)))]
 }
 
+/**
+ * Reads the summary tree through the API. It is the source of the panel whenever the live feed is not available.
+ *
+ * @param signal Cancels the request.
+ * @returns The nodes of the account with their summary readings.
+ */
+export const pollSummaryTree = (signal: AbortSignal) => monitor<Tree>('/tree?summary=1', 'GET', undefined, signal)
+
 export async function readPanelNodes({
     pins,
     favoriteIds,
@@ -166,6 +174,7 @@ export async function readPanelNodes({
     alerts,
     signal,
     local,
+    readTree = pollSummaryTree,
 }: {
     pins: readonly string[]
     favoriteIds: Set<string>
@@ -173,13 +182,14 @@ export async function readPanelNodes({
     alerts: AlertPreferences
     signal: AbortSignal
     local?: { pairedId: string | undefined; host?: MonitorHostIdentity; node: TrayNode }
+    readTree?: (signal: AbortSignal) => Promise<Pick<Tree, 'nodes'>>
 }) {
     const needsUtilization = alerts.cpu || alerts.gpu || alerts.memory
     const needsNetworkRate = (node: Tree['nodes'][number], direction: 'upload' | 'download') =>
         alerts[direction] &&
         (node.readings?.[direction] === undefined || (node.readings[direction] === null && !!node.readings.network))
     const needsReadings = groups.some((group) => extraTrayMetrics.some((metric) => metric === group))
-    const { nodes } = await monitor<Tree>('/tree?summary=1', 'GET', undefined, signal)
+    const { nodes } = await readTree(signal)
     const deduped = deduplicateMonitorNodes(nodes, local?.pairedId)
     const matchedLocal = local
         ? nodes.filter((node) => node.id === local.pairedId || (local.host ? sameMonitorHost(node, local.host) : false))
