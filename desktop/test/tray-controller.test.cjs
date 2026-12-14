@@ -2,64 +2,8 @@
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 
-const { createTray } = require('../src/tray.cjs')
-const { createDisplay, createFakeElectron } = require('./support/fake-electron.cjs')
-
-const settle = () => new Promise((resolve) => setImmediate(resolve))
-const quiet = { error() {}, warn() {} }
-
-function snapshot(cpu = 20, overrides = {}) {
-    return {
-        signedIn: true,
-        phase: 'ready',
-        metrics: ['cpu', 'gpu', 'memory'],
-        nodes: [{ id: 'node-a', name: 'Alpha', status: 'Live', values: { cpu, gpu: 10, memory: 30 } }],
-        ...overrides,
-    }
-}
-
-function hudFixture(overrides = {}) {
-    const calls = []
-    const model = { supported: true, running: false, position: 'top-left', positions: [], ...overrides }
-    return {
-        calls,
-        model,
-        hud: {
-            state: () => model,
-            toggle: async () => calls.push('toggle'),
-            setPosition: async (position) => calls.push(['position', position]),
-        },
-    }
-}
-
-function setup({ platform = 'win32', fake = {}, clock = { time: 1_000_000 }, run, hud, onPanelVisibility } = {}) {
-    const originalError = console.error
-    const originalWarn = console.warn
-    console.error = quiet.error
-    console.warn = quiet.warn
-    const harness = createFakeElectron(fake)
-    const actions = []
-    const tray = createTray({
-        root: '/app',
-        app: { quit: () => actions.push('quit') },
-        open: (path) => actions.push(['open', path]),
-        hud,
-        onPanelVisibility,
-        electron: harness.electron,
-        platform,
-        run,
-        now: () => clock.time,
-    })
-    tray.resize(430)
-    const restore = () => {
-        tray.dispose()
-        console.error = originalError
-        console.warn = originalWarn
-    }
-    return { ...harness, tray, actions, clock, restore }
-}
-
-const channelPayloads = (window, channel) => window.webContents.sent.filter(([name]) => name === channel)
+const { createDisplay } = require('./support/fake-electron.cjs')
+const { channelPayloads, hudFixture, setup, settle, snapshot } = require('./support/tray-harness.cjs')
 
 test('Windows renders a dynamic icon at the display scale and reuses cached images', () => {
     const fake = setup({ fake: { display: createDisplay({ scaleFactor: 1.5 }) } })
