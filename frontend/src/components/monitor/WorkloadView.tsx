@@ -10,6 +10,7 @@ import { dockerService } from './docker-service'
 import { isMovingRange } from './timeRange'
 import { workloadStorageUsage } from './storage-data'
 import WorkloadControls from './WorkloadControls'
+import { MemoryGrowthBadge } from './anomaly/MemoryGrowthChip'
 import dynamic from 'next/dynamic'
 const WorkloadCharts = dynamic(() => import('./WorkloadCharts'))
 const StorageView = dynamic(() => import('./StorageView'))
@@ -212,6 +213,7 @@ export default function WorkloadView({
                     {available ? status : 'Unavailable'}
                 </span>
             </div>
+            {signedIn && !local && <MemoryGrowthBadge nodeId={node.id} workloadId={item.id} />}
             {canManageWorkload(item) && (
                 <WorkloadControls
                     hostId={managementHostId}

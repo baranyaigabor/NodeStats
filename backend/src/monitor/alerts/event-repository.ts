@@ -61,8 +61,8 @@ export async function insertEvent(client: AlertClient, event: Omit<AlertEventRec
     const { rows } = await client.query<{ id: string }>(
         `INSERT INTO monitor_alert_event
              (user_id, node_id, node_name, rule_key, episode, transition, reason, idempotency_key, occurred_at, title,
-              body, suppressed_reason)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+              body, suppressed_reason, data)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
          ON CONFLICT (user_id, idempotency_key) DO NOTHING
          RETURNING id`,
         [
@@ -78,6 +78,7 @@ export async function insertEvent(client: AlertClient, event: Omit<AlertEventRec
             event.title,
             event.body,
             event.suppressedReason,
+            event.data ?? null,
         ],
     )
     return rows[0]?.id ?? null

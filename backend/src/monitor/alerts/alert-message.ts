@@ -1,4 +1,5 @@
 import {
+    MEMORY_GROWTH_ALERT_RULE_PREFIX,
     PROMETHEUS_ALERT_RULE_PREFIX,
     UPTIME_ALERT_RULE_PREFIX,
     type ServerHostAlertRule,
@@ -58,6 +59,7 @@ export function sanitizeText(value: string, limit: number): string {
 
 const RESTART_RULE_LABEL = 'Workload stop/start rate'
 const PROMETHEUS_RULE_LABEL = 'Prometheus alert'
+const MEMORY_GROWTH_RULE_LABEL = 'Sustained memory growth'
 const UPTIME_RULE_LABEL = 'Uptime check'
 
 /**
@@ -70,6 +72,7 @@ export function alertRuleLabel(rule: string, ruleName?: string | null): string {
         return sanitizeText(ruleName ?? PROMETHEUS_RULE_LABEL, NODE_NAME_LIMIT)
     if (rule.startsWith(UPTIME_ALERT_RULE_PREFIX)) return sanitizeText(ruleName ?? UPTIME_RULE_LABEL, NODE_NAME_LIMIT)
     if (rule.startsWith('restart:')) return RESTART_RULE_LABEL
+    if (rule.startsWith(MEMORY_GROWTH_ALERT_RULE_PREFIX)) return MEMORY_GROWTH_RULE_LABEL
     return hostRuleLabels[rule as ServerHostAlertRule] ?? sanitizeText(rule, NODE_NAME_LIMIT)
 }
 
