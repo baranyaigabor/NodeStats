@@ -181,6 +181,7 @@ as a failed result with that code. Without it the report is only logged.
 | `workloadLogs`     | `{ target, maxChars? }` (at most 12 000 characters)     | `logRead`                                              | 30 000                   |
 | `runBenchmark`     | `{ runId, maxDurationMs, settings? }`                   | `benchmark`                                            | `maxDurationMs` + 60 000 |
 | `cancelBenchmark`  | `{ runId }`                                             | `benchmark`                                            | 15 000                   |
+| `cleanup`          | `{ jobId, dryRun, items[] }`                            | `cleanup`                                              | 300 000                  |
 
 `runBenchmark` and `cancelBenchmark` are queued only by the benchmark endpoints (`docs/spec/benchmark.md`) and `cleanup`
 only by the cleanup endpoints (`docs/spec/cleanup.md`), which apply their own limits; the generic command endpoint refuses
