@@ -10,6 +10,8 @@ const POD_KIND: &str = "Pod";
 const SLICE_KIND: &str = "EndpointSlice";
 const SERVICE_NAME_LABEL: &str = "kubernetes.io/service-name";
 const DEFAULT_PROTOCOL: &str = "tcp";
+const HEADLESS_CLUSTER_IP: &str = "None";
+const RUNNING_PHASE: &str = "Running";
 
 type Key = (String, String);
 
@@ -163,8 +165,9 @@ impl<'a> Builder<'a> {
     fn add_pod_edge(&mut self, service_id: &str, key: &Key, endpoint: &Value, ports: &[Port]) {
         let pod = pod_node(self.pods.get(key).copied(), key, self.cluster);
         let base = Edge::configured(service_id, Relation::Serves, &pod.id);
+        let shares_node_address = self.pods.get(key).is_some_and(|pod| is_host_network(pod));
         let served = self.served.entry(pod.id.clone()).or_insert(pod);
-        if let Some(address) = first_address(endpoint) {
+        if let Some(address) = first_address(endpoint).filter(|_| !shares_node_address) {
             served.add_address(self.cluster, address);
         }
         let ready = is_ready(endpoint);
@@ -228,4 +231,65 @@ pub(super) fn graph(objects: &[Value], cluster: &str) -> Graph {
         builder.add_slice(slice);
     }
     builder.finish()
+}
+
+fn is_running(pod: &Value) -> bool {
+    pod["status"]["phase"].as_str() == Some(RUNNING_PHASE)
+}
+
+fn is_host_network(pod: &Value) -> bool {
+    pod["spec"]["hostNetwork"].as_bool() == Some(true)
+}
+
+fn service_addresses(service: &Value) -> Vec<&str> {
+    service["spec"]["clusterIPs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .chain(service["spec"]["clusterIP"].as_str())
+        .filter(|address| !address.is_empty() && *address != HEADLESS_CLUSTER_IP)
+        .collect()
+}
+
+fn pod_addresses(pod: &Value) -> Vec<&str> {
+    pod["status"]["podIPs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry["ip"].as_str())
+        .chain(pod["status"]["podIP"].as_str())
+        .filter(|address| !address.is_empty())
+        .collect()
+}
+
+fn with_addresses(mut node: Node, cluster: &str, addresses: Vec<&str>) -> Option<Node> {
+    if addresses.is_empty() {
+        return None;
+    }
+    for address in addresses {
+        node.add_address(cluster, address.to_owned());
+    }
+    Some(node)
+}
+
+/// Builds the nodes the traffic summary maps connection addresses to.
+///
+/// A Service answers on its cluster addresses and a running Pod on its Pod addresses, both inside
+/// the cluster. A Pod that is not running has given its address back, and a host network Pod
+/// answers on the address of its node, which it shares with the node itself, so neither is a
+/// candidate. These nodes only join the graph when an observed edge ends
+/// at them, which keeps the configured graph independent of the traffic summary.
+pub(super) fn candidates(objects: &[Value], cluster: &str) -> Vec<Node> {
+    let services = of_kind(objects, SERVICE_KIND).filter_map(|service| {
+        let node = service_node(service, &key_of(service)?, cluster);
+        with_addresses(node, cluster, service_addresses(service))
+    });
+    let pods = of_kind(objects, POD_KIND)
+        .filter(|pod| !is_host_network(pod) && is_running(pod))
+        .filter_map(|pod| {
+            let node = pod_node(Some(pod), &key_of(pod)?, cluster);
+            with_addresses(node, cluster, pod_addresses(pod))
+        });
+    services.chain(pods).collect()
 }

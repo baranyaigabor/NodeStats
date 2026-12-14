@@ -6,6 +6,7 @@
  */
 import type { UpdateAuditRule200KindsItem } from './updateAuditRule200KindsItem'
 import type { UpdateAuditRule200NoData } from './updateAuditRule200NoData'
+import type { UpdateAuditRule200ServicesItem } from './updateAuditRule200ServicesItem'
 
 export type UpdateAuditRule200 = {
     /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
@@ -21,6 +22,7 @@ export type UpdateAuditRule200 = {
      */
     windowMinutes: number
     kinds: UpdateAuditRule200KindsItem[]
+    services: UpdateAuditRule200ServicesItem[]
     /**
      * @nullable
      * @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$

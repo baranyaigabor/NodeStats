@@ -1,12 +1,16 @@
 //! The wire types of the service map.
 
-use crate::engine_access::{Access, Engine, object_id};
+use crate::engine_access::{Access, Engine, NO_NAMESPACE, object_id};
 use serde::Serialize;
 
 /// The longest name a node carries.
 pub(super) const MAX_NAME_CHARS: usize = 253;
+/// The only transport the traffic summary reads.
+pub(super) const OBSERVED_PROTOCOL: &str = "tcp";
 /// The longest state text a node carries.
 pub(super) const MAX_STATE_CHARS: usize = 64;
+/// The engine segment of the nodes that stand for endpoints outside every known network.
+pub(super) const EXTERNAL_ENGINE: &str = "external";
 
 /// What a node of the graph stands for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -20,6 +24,8 @@ pub(super) enum NodeKind {
     Service,
     /// A Kubernetes Pod that a Service serves through.
     Pod,
+    /// A class of endpoints outside every known network, such as the public internet.
+    External,
 }
 
 impl NodeKind {
@@ -30,6 +36,7 @@ impl NodeKind {
             Self::Container => "container",
             Self::Service => "service",
             Self::Pod => "pod",
+            Self::External => "endpoint",
         }
     }
 }
@@ -94,6 +101,45 @@ impl Node {
         }
     }
 
+    /// The node that stands for one class of endpoints outside every known network.
+    pub(super) fn external(class: &str) -> Self {
+        Self {
+            id: [
+                EXTERNAL_ENGINE,
+                NO_NAMESPACE,
+                NO_NAMESPACE,
+                "endpoint",
+                class,
+            ]
+            .join("/"),
+            kind: NodeKind::External,
+            engine: EXTERNAL_ENGINE,
+            cluster: NO_NAMESPACE.to_owned(),
+            namespace: NO_NAMESPACE.to_owned(),
+            name: class.to_owned(),
+            instances: Vec::new(),
+            addresses: Vec::new(),
+            state: None,
+            driver: None,
+            subnets: Vec::new(),
+            service_type: None,
+            unresolved_endpoints: None,
+        }
+    }
+
+    /// Takes over what another description of the same node knows and this one lacks.
+    pub(super) fn absorb(&mut self, other: Self) {
+        for address in other.addresses {
+            self.add_address(&address.network, address.address);
+        }
+        if self.instances.is_empty() {
+            self.instances = other.instances;
+        }
+        if self.state.is_none() {
+            self.state = other.state;
+        }
+    }
+
     /// Remembers an address of the node once, keeping the addresses in canonical order.
     pub(super) fn add_address(&mut self, network: &str, address: String) {
         let entry = Address {
@@ -107,11 +153,13 @@ impl Node {
 }
 
 /// Whether an edge comes from the configured topology or from measured traffic.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) enum EdgeKind {
     /// Declared by the engine: network membership or a Service endpoint.
     Configured,
+    /// Seen as at least one established connection while the traffic was sampled.
+    Observed,
 }
 
 /// How the source of an edge relates to its target.
@@ -131,8 +179,9 @@ pub(super) struct Port {
     pub protocol: Option<String>,
 }
 
-/// A connection between two nodes. It carries no traffic or error counters: those would need an
-/// attributable measurement, and there is none.
+/// A connection between two nodes. It carries no request, error or byte counters: those would
+/// need a measurement that is attributable to the edge. An observed edge only counts the
+/// established connections it was seen with.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Edge {
@@ -141,13 +190,16 @@ pub(super) struct Edge {
     pub to: String,
     #[serde(rename = "type")]
     pub kind: EdgeKind,
-    pub relation: Relation,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relation: Option<Relation>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub protocol: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ready: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connections: Option<u32>,
 }
 
 impl Edge {
@@ -162,10 +214,26 @@ impl Edge {
             from: from.to_owned(),
             to: to.to_owned(),
             kind: EdgeKind::Configured,
-            relation,
+            relation: Some(relation),
             protocol: None,
             port: None,
             ready: None,
+            connections: None,
+        }
+    }
+
+    /// An observed TCP edge to `port` of the target, counting the connections it was seen with.
+    pub(super) fn observed(from: &str, to: &str, port: u16, connections: u32) -> Self {
+        Self {
+            id: format!("{from}>observed>{to}:{OBSERVED_PROTOCOL}/{port}"),
+            from: from.to_owned(),
+            to: to.to_owned(),
+            kind: EdgeKind::Observed,
+            relation: None,
+            protocol: Some(OBSERVED_PROTOCOL.to_owned()),
+            port: Some(port),
+            ready: None,
+            connections: Some(connections),
         }
     }
 
