@@ -5,6 +5,7 @@ import { LuZap } from 'react-icons/lu'
 import { cn } from '@/lib/utils'
 import type { EnergyTotals } from '@fullstack-starter/shared'
 import { costTile, currentPeriod, sourceNotice, type CoverageTone } from './energy-format'
+import PowerSourceInfo from './hardware/PowerSourceInfo'
 import { useEnergyCost, type EnergyReports } from './useEnergyCost'
 
 const TARIFF_SETTINGS_HREF = '/desktop#energy'
@@ -111,6 +112,7 @@ export default function EnergyCost({ nodeId, active }: { nodeId: string; active:
                 </p>
             )}
             {state.status === 'ready' && <EnergyBody reports={state.reports} />}
+            <PowerSourceInfo nodeId={nodeId} active={active} tariffHref={TARIFF_SETTINGS_HREF} />
         </section>
     )
 }

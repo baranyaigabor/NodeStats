@@ -7,6 +7,8 @@ import { Pool } from 'pg'
 import {
     AccountDriftSchema,
     AccountUptimeSchema,
+    AuditRuleListSchema,
+    AuditRuleSchema,
     NodeAuditEventsSchema,
     NodeAuditSummarySchema,
     NodeDriftSchema,
@@ -244,6 +246,35 @@ try {
     assert.deepEqual([removed.status, removed.body], [200, { ok: true }])
     assert.deepEqual(UptimeRuleListSchema.parse(await read(owner, '/uptime/rules')).rules, [])
     console.log('PASS the uptime rules are created, changed and deleted over HTTP and stay private to the account')
+
+    const burst = await call(owner, 'POST', '/audit/rules', { threshold: 8, windowMinutes: 15, nodeId: node })
+    assert.equal(burst.status, 201)
+    const burstRule = AuditRuleSchema.parse(burst.body)
+    assert.deepEqual(
+        [burstRule.threshold, burstRule.windowMinutes, burstRule.kinds, burstRule.nodeId, burstRule.noData],
+        [8, 15, ['loginFailure'], node, 'keep'],
+    )
+    const burstChanged = await call(owner, 'PUT', `/audit/rules/${burstRule.id}`, {
+        kinds: ['loginFailure', 'invalidUser'],
+        noData: 'resolve',
+        enabled: false,
+    })
+    assert.equal(burstChanged.status, 200)
+    assert.deepEqual(
+        [AuditRuleSchema.parse(burstChanged.body).kinds, AuditRuleSchema.parse(burstChanged.body).enabled],
+        [['loginFailure', 'invalidUser'], false],
+    )
+    assert.equal(AuditRuleListSchema.parse(await read(owner, '/audit/rules')).rules.length, 1)
+    for (const bad of [{ threshold: 0 }, { windowMinutes: 1 }, { kinds: [] }, { kinds: ['loginSuccess'] }])
+        assert.equal((await call(owner, 'POST', '/audit/rules', bad)).status, 400, JSON.stringify(bad))
+    assert.equal((await call(stranger, 'POST', '/audit/rules', { nodeId: node })).status, 404)
+    assert.equal((await call(stranger, 'PUT', `/audit/rules/${burstRule.id}`, {})).status, 404)
+    assert.equal((await call(stranger, 'DELETE', `/audit/rules/${burstRule.id}`)).status, 404)
+    assert.deepEqual(AuditRuleListSchema.parse(await read(stranger, '/audit/rules')).rules, [])
+    const burstRemoved = await call(owner, 'DELETE', `/audit/rules/${burstRule.id}`)
+    assert.deepEqual([burstRemoved.status, burstRemoved.body], [200, { ok: true }])
+    assert.deepEqual(AuditRuleListSchema.parse(await read(owner, '/audit/rules')).rules, [])
+    console.log('PASS the authentication burst rules are created, changed and deleted over HTTP and stay private')
 
     const latest = NodeServiceMapSchema.parse(await read(owner, `/nodes/${node}/service-map`))
     assert.deepEqual([latest.state, latest.graph.nodes.length], ['ok', 2])

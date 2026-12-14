@@ -5,10 +5,12 @@
  * OpenAPI spec version: 1.0.0
  */
 import type { IngestNodeSampleBodyAppleSilicon } from './ingestNodeSampleBodyAppleSilicon'
+import type { IngestNodeSampleBodyAuthEvents } from './ingestNodeSampleBodyAuthEvents'
 import type { IngestNodeSampleBodyCapabilities } from './ingestNodeSampleBodyCapabilities'
 import type { IngestNodeSampleBodyCpuTopology } from './ingestNodeSampleBodyCpuTopology'
 import type { IngestNodeSampleBodyFailedServices } from './ingestNodeSampleBodyFailedServices'
 import type { IngestNodeSampleBodyGpuDetails } from './ingestNodeSampleBodyGpuDetails'
+import type { IngestNodeSampleBodyInventory } from './ingestNodeSampleBodyInventory'
 import type { IngestNodeSampleBodyListeners } from './ingestNodeSampleBodyListeners'
 import type { IngestNodeSampleBodyMemoryBreakdown } from './ingestNodeSampleBodyMemoryBreakdown'
 import type { IngestNodeSampleBodyMeshVpn } from './ingestNodeSampleBodyMeshVpn'
@@ -19,6 +21,7 @@ import type { IngestNodeSampleBodyPowerSources } from './ingestNodeSampleBodyPow
 import type { IngestNodeSampleBodyProcessSample } from './ingestNodeSampleBodyProcessSample'
 import type { IngestNodeSampleBodySections } from './ingestNodeSampleBodySections'
 import type { IngestNodeSampleBodyTasks } from './ingestNodeSampleBodyTasks'
+import type { IngestNodeSampleBodyUptimeChecks } from './ingestNodeSampleBodyUptimeChecks'
 import type { IngestNodeSampleBodyWorkloadControl } from './ingestNodeSampleBodyWorkloadControl'
 
 export type IngestNodeSampleBody = {
@@ -44,6 +47,9 @@ export type IngestNodeSampleBody = {
     power?: IngestNodeSampleBodyPower
     listeners?: IngestNodeSampleBodyListeners
     meshVpn?: IngestNodeSampleBodyMeshVpn
+    authEvents?: IngestNodeSampleBodyAuthEvents
+    uptimeChecks?: IngestNodeSampleBodyUptimeChecks
+    inventory?: IngestNodeSampleBodyInventory
     sections?: IngestNodeSampleBodySections
     [key: string]: unknown
 }

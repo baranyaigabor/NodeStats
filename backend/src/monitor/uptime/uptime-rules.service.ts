@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common'
 import {
+    UPTIME_ALERT_RULE_PREFIX,
     UPTIME_MAX_RULES,
     type UptimeRule,
     type UptimeRuleInput,
@@ -11,7 +12,7 @@ import { DatabaseService } from '../../database/database.service.js'
 import { AlertEngine } from '../alerts/alert-engine.js'
 import { toIso } from '../event-support/iso.js'
 import { requireOwnedNode } from '../event-support/owned-node.js'
-import { closeIncidents, uptimeIncidentKeys } from './uptime-incidents.js'
+import { closeIncidents, forgetIncidents, ruleIncidentKeys } from '../event-support/rule-incidents.js'
 import { ruleIdOfKey } from './uptime-rule-targets.js'
 
 type RuleRecord = {
@@ -134,7 +135,9 @@ export class UptimeRulesService {
      */
     async remove(userId: string, id: string, now = Date.now()): Promise<void> {
         await this.find(userId, id)
-        await closeIncidents(this.engine, userId, await this.keysOf(userId, id), now)
+        const keys = await this.keysOf(userId, id)
+        await closeIncidents(this.engine, userId, keys, now)
+        await forgetIncidents(this.engine, userId, keys)
         await this.database.pool.query('DELETE FROM monitor_uptime_rule WHERE id = $1 AND user_id = $2', [id, userId])
     }
 
@@ -153,7 +156,7 @@ export class UptimeRulesService {
     }
 
     private async keysOf(userId: string, ruleId: string): Promise<string[]> {
-        const keys = await uptimeIncidentKeys(this.database.pool, userId, false)
+        const keys = await ruleIncidentKeys(this.database.pool, userId, UPTIME_ALERT_RULE_PREFIX, false)
         return keys.filter((key) => ruleIdOfKey(key) === ruleId)
     }
 }

@@ -407,7 +407,9 @@ function NodeView({
         : (configuredRefreshMs ?? MONITOR_REFRESH_DEFAULT_MS)
     const sectionScope = {
         nodeId: node.id,
+        nodeName: node.name,
         local: isLocal,
+        platform: node.platform,
         capabilities: node.capabilities,
         active,
         refreshIntervalMs: effectiveRefreshMs,

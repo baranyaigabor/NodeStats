@@ -1,6 +1,7 @@
 import { UPTIME_ALERT_RULE_PREFIX, type AlertNoDataBehavior, type UptimeRuleKind } from '@fullstack-starter/shared'
 import type { AlertTarget } from '../alerts/alert-types.js'
 import type { AlertObservation } from '../alerts/state-machine.js'
+import { ruleIdOfTemplateKey } from '../event-support/rule-incidents.js'
 import { certificateDaysLeft, resultIsStale } from './uptime-result.js'
 
 /** An uptime alert rule as the evaluator needs it. */
@@ -32,7 +33,6 @@ export const UPTIME_RULE_MAX_GAP_MS = 300_000
 
 const MS_PER_MINUTE = 60_000
 const MS_PER_DAY = 86_400_000
-const KEY_PART_COUNT = 3
 
 /**
  * Builds the rule key under which the alert engine tracks one rule on one check.
@@ -49,8 +49,7 @@ export function uptimeRuleKey(ruleId: string, checkId: string): string {
  * @returns The rule id, or null when the key is not an uptime rule key.
  */
 export function ruleIdOfKey(key: string): string | null {
-    const parts = key.split(':')
-    return parts.length === KEY_PART_COUNT && `${parts[0]}:` === UPTIME_ALERT_RULE_PREFIX ? (parts[1] ?? null) : null
+    return ruleIdOfTemplateKey(UPTIME_ALERT_RULE_PREFIX, key)
 }
 
 /**

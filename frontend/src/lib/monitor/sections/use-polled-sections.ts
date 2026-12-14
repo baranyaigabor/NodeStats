@@ -15,6 +15,8 @@ export interface SectionHookOptions {
     enabled?: boolean
     /** Refresh interval of the visible node that the cadence follows. Defaults to the node default. */
     refreshMs?: number
+    /** Reads the local desktop machine through the desktop shell instead of the section API. Defaults to `false`. */
+    local?: boolean
 }
 
 /** Refresh settings a poller reads lazily, so a changed interval does not restart it. */
