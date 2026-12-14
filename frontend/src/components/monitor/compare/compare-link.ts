@@ -115,6 +115,15 @@ export function compareHref(state: CompareState): string {
     return `${COMPARE_PATH}?${encodeCompareQuery(state)}`
 }
 
+/**
+ * Builds the login address that returns to the same comparison after signing in.
+ * @param query Query string of the open comparison page, without the leading question mark.
+ */
+export function compareLoginHref(query: string): string {
+    const target = query ? `${COMPARE_PATH}?${query}` : COMPARE_PATH
+    return `/login?${new URLSearchParams({ redirectTo: target })}`
+}
+
 function parseTarget(raw: string): CompareTarget | null {
     const [node, workload, ...rest] = raw.split(WORKLOAD_SEPARATOR)
     if (rest.length || !nodeIdSchema.safeParse(node).success) return null
