@@ -1,0 +1,37 @@
+{
+    "adapters": [
+        {
+            "kind": "wireguard",
+            "status": "unsupported"
+        },
+        {
+            "backendState": "running",
+            "kind": "tailscale",
+            "peers": [
+                {
+                    "handshake": "never",
+                    "name": "device-of-shared-to-user",
+                    "online": true,
+                    "path": "derp",
+                    "peerId": "1575d777986888d7b0ac0c48",
+                    "relay": "hel"
+                },
+                {
+                    "handshake": "never",
+                    "name": "device-of-shared-to-user",
+                    "online": true,
+                    "path": "derp",
+                    "peerId": "1cb18f9249ce5f4c04261e32",
+                    "relay": "hel"
+                }
+            ],
+            "status": "ok",
+            "total": 53
+        }
+    ],
+    "collectedAt": "2026-12-14T01:30:20.058253Z",
+    "intervalMs": 10000,
+    "status": "ok",
+    "tier": "medium",
+    "version": 1
+}
