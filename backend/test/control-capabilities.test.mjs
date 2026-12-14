@@ -4,6 +4,7 @@ import {
     AgentCapabilitiesSchema,
     GATED_CAPABILITIES,
     SECTION_CAPABILITIES,
+    TRAFFIC_SUMMARY_CAPABILITY,
     computeEffectiveCapabilities,
     capabilityGate,
 } from '@fullstack-starter/shared'
@@ -289,4 +290,34 @@ test('the policy keeps an absent section capability absent and the agent effecti
         capabilityReport({ policy: { vpnInventory: true }, effective: { vpnInventory: false } }),
     )
     assert.equal(computeEffectiveCapabilities(denied).vpnInventory, false)
+})
+
+test('trafficSummary is an opt-in read capability that is off by default and survives read-only mode', () => {
+    assert.equal(SECTION_CAPABILITIES.includes(TRAFFIC_SUMMARY_CAPABILITY), true)
+    assert.equal(GATED_CAPABILITIES.includes(TRAFFIC_SUMMARY_CAPABILITY), true)
+    const view = (report) => statusOf(reported(report))
+    const old = view(capabilityReport())
+    assert.deepEqual([old.effective.trafficSummary, old.reasons.trafficSummary], [false, 'notSupported'])
+    const off = view(capabilityReport({ policy: { trafficSummary: false } }))
+    assert.deepEqual([off.effective.trafficSummary, off.reasons.trafficSummary], [false, 'capabilityMissing'])
+    assert.equal(capabilityGate(off, 'trafficSummary').visible, false)
+    const granted = view(capabilityReport({ readOnly: true, policy: { trafficSummary: true } }))
+    assert.deepEqual([granted.effective.trafficSummary, granted.reasons.trafficSummary], [true, undefined])
+    assert.deepEqual(capabilityGate(granted, 'trafficSummary'), { visible: true, enabled: true })
+    assert.equal(granted.effective.networkInventory, false)
+})
+
+test('the policy of the agent report carries trafficSummary and the reported effective flag cannot grant it', () => {
+    const parsed = AgentCapabilitiesSchema.parse(capabilityReport({ policy: { trafficSummary: true } }))
+    assert.equal(parsed.policy.trafficSummary, true)
+    assert.equal(computeEffectiveCapabilities(parsed).trafficSummary, true)
+    const withheld = AgentCapabilitiesSchema.parse(
+        capabilityReport({ policy: { trafficSummary: true }, effective: { trafficSummary: false } }),
+    )
+    assert.equal(withheld.effective.trafficSummary, false)
+    assert.equal(computeEffectiveCapabilities(withheld).trafficSummary, false)
+    const claimed = AgentCapabilitiesSchema.parse(
+        capabilityReport({ policy: { trafficSummary: false }, effective: { trafficSummary: true } }),
+    )
+    assert.equal(computeEffectiveCapabilities(claimed).trafficSummary, false)
 })

@@ -1604,6 +1604,7 @@
                                                             "networkInventory": { "type": "boolean" },
                                                             "vpnInventory": { "type": "boolean" },
                                                             "auditEvents": { "type": "boolean" },
+                                                            "trafficSummary": { "type": "boolean" },
                                                             "remoteExec": {
                                                                 "default": false,
                                                                 "type": "boolean",
@@ -1666,7 +1667,8 @@
                                                             "cleanup": { "default": false, "type": "boolean" },
                                                             "networkInventory": { "type": "boolean" },
                                                             "vpnInventory": { "type": "boolean" },
-                                                            "auditEvents": { "type": "boolean" }
+                                                            "auditEvents": { "type": "boolean" },
+                                                            "trafficSummary": { "type": "boolean" }
                                                         }
                                                     },
                                                     "reportedAt": {
@@ -4188,6 +4190,767 @@
                                             }
                                         ]
                                     },
+                                    "workloadDeep": {
+                                        "anyOf": [
+                                            {
+                                                "type": "object",
+                                                "properties": {
+                                                    "version": {
+                                                        "type": "integer",
+                                                        "minimum": 1,
+                                                        "maximum": 9007199254740991
+                                                    },
+                                                    "engines": {
+                                                        "type": "object",
+                                                        "properties": {
+                                                            "docker": {
+                                                                "default": "unknown",
+                                                                "type": "string",
+                                                                "enum": [
+                                                                    "available",
+                                                                    "unavailable",
+                                                                    "denied",
+                                                                    "unsupported",
+                                                                    "unknown"
+                                                                ]
+                                                            },
+                                                            "kubernetes": {
+                                                                "default": "unknown",
+                                                                "type": "string",
+                                                                "enum": [
+                                                                    "available",
+                                                                    "unavailable",
+                                                                    "denied",
+                                                                    "unsupported",
+                                                                    "unknown"
+                                                                ]
+                                                            }
+                                                        }
+                                                    },
+                                                    "complete": { "type": "boolean" },
+                                                    "containers": {
+                                                        "maxItems": 200,
+                                                        "type": "array",
+                                                        "items": {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "id": {
+                                                                    "type": "string",
+                                                                    "minLength": 1,
+                                                                    "maxLength": 512
+                                                                },
+                                                                "engine": { "type": "string", "maxLength": 32 },
+                                                                "namespace": { "type": "string", "maxLength": 512 },
+                                                                "name": { "type": "string", "maxLength": 512 },
+                                                                "instance": { "type": "string", "maxLength": 512 },
+                                                                "state": {
+                                                                    "default": "unknown",
+                                                                    "type": "string",
+                                                                    "enum": [
+                                                                        "created",
+                                                                        "running",
+                                                                        "paused",
+                                                                        "restarting",
+                                                                        "waiting",
+                                                                        "terminated",
+                                                                        "exited",
+                                                                        "dead",
+                                                                        "removing",
+                                                                        "unknown"
+                                                                    ]
+                                                                },
+                                                                "restartCount": {
+                                                                    "type": "integer",
+                                                                    "minimum": 0,
+                                                                    "maximum": 9007199254740991
+                                                                },
+                                                                "startedAt": {
+                                                                    "type": "string",
+                                                                    "format": "date-time",
+                                                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                                },
+                                                                "waiting": {
+                                                                    "type": "object",
+                                                                    "properties": {
+                                                                        "reason": {
+                                                                            "type": "string",
+                                                                            "maxLength": 512
+                                                                        },
+                                                                        "message": {
+                                                                            "type": "string",
+                                                                            "maxLength": 512
+                                                                        }
+                                                                    },
+                                                                    "required": ["reason"]
+                                                                },
+                                                                "lastExit": {
+                                                                    "type": "object",
+                                                                    "properties": {
+                                                                        "code": {
+                                                                            "type": "integer",
+                                                                            "minimum": -9007199254740991,
+                                                                            "maximum": 9007199254740991
+                                                                        },
+                                                                        "reason": {
+                                                                            "type": "string",
+                                                                            "maxLength": 512
+                                                                        },
+                                                                        "oomKilled": { "type": "boolean" },
+                                                                        "signal": {
+                                                                            "type": "integer",
+                                                                            "minimum": -9007199254740991,
+                                                                            "maximum": 9007199254740991
+                                                                        },
+                                                                        "message": {
+                                                                            "type": "string",
+                                                                            "maxLength": 512
+                                                                        },
+                                                                        "finishedAt": {
+                                                                            "type": "string",
+                                                                            "format": "date-time",
+                                                                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                                        }
+                                                                    },
+                                                                    "required": ["code", "reason", "oomKilled"]
+                                                                }
+                                                            },
+                                                            "required": ["id"]
+                                                        }
+                                                    },
+                                                    "claims": {
+                                                        "maxItems": 60,
+                                                        "type": "array",
+                                                        "items": {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "id": {
+                                                                    "type": "string",
+                                                                    "minLength": 1,
+                                                                    "maxLength": 512
+                                                                },
+                                                                "namespace": { "type": "string", "maxLength": 512 },
+                                                                "name": { "type": "string", "maxLength": 512 },
+                                                                "phase": { "type": "string", "maxLength": 512 },
+                                                                "mounted": { "type": "boolean" },
+                                                                "storageClass": { "type": "string", "maxLength": 512 },
+                                                                "requestedBytes": {
+                                                                    "type": "integer",
+                                                                    "minimum": 0,
+                                                                    "maximum": 9007199254740991
+                                                                },
+                                                                "provisionedBytes": {
+                                                                    "type": "integer",
+                                                                    "minimum": 0,
+                                                                    "maximum": 9007199254740991
+                                                                },
+                                                                "usage": {
+                                                                    "type": "object",
+                                                                    "properties": {
+                                                                        "state": {
+                                                                            "default": "unknown",
+                                                                            "type": "string",
+                                                                            "enum": [
+                                                                                "measured",
+                                                                                "notMounted",
+                                                                                "unavailable",
+                                                                                "unknown"
+                                                                            ]
+                                                                        },
+                                                                        "usedBytes": {
+                                                                            "type": "integer",
+                                                                            "minimum": 0,
+                                                                            "maximum": 9007199254740991
+                                                                        },
+                                                                        "capacityBytes": {
+                                                                            "type": "integer",
+                                                                            "minimum": 0,
+                                                                            "maximum": 9007199254740991
+                                                                        },
+                                                                        "availableBytes": {
+                                                                            "type": "integer",
+                                                                            "minimum": 0,
+                                                                            "maximum": 9007199254740991
+                                                                        },
+                                                                        "percent": {
+                                                                            "type": "number",
+                                                                            "minimum": 0,
+                                                                            "maximum": 100
+                                                                        }
+                                                                    },
+                                                                    "required": ["state"]
+                                                                }
+                                                            },
+                                                            "required": ["id"]
+                                                        }
+                                                    },
+                                                    "tier": { "type": "string", "enum": ["fast", "medium", "slow"] },
+                                                    "status": {
+                                                        "default": "unknown",
+                                                        "type": "string",
+                                                        "enum": ["ok", "stale", "unknown", "denied", "unsupported"]
+                                                    },
+                                                    "collectedAt": {
+                                                        "type": "string",
+                                                        "format": "date-time",
+                                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                    },
+                                                    "partial": { "type": "boolean" },
+                                                    "intervalMs": {
+                                                        "type": "integer",
+                                                        "minimum": 0,
+                                                        "exclusiveMinimum": true,
+                                                        "maximum": 86400000
+                                                    }
+                                                }
+                                            },
+                                            {
+                                                "type": "object",
+                                                "properties": {
+                                                    "tier": { "type": "string", "enum": ["fast", "medium", "slow"] },
+                                                    "status": {
+                                                        "type": "string",
+                                                        "enum": ["stale", "unknown", "denied", "unsupported"]
+                                                    },
+                                                    "collectedAt": {
+                                                        "type": "string",
+                                                        "format": "date-time",
+                                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                    },
+                                                    "partial": { "type": "boolean" },
+                                                    "intervalMs": {
+                                                        "type": "integer",
+                                                        "minimum": 0,
+                                                        "exclusiveMinimum": true,
+                                                        "maximum": 86400000
+                                                    }
+                                                },
+                                                "required": ["status"]
+                                            }
+                                        ]
+                                    },
+                                    "cleanupInventory": {
+                                        "anyOf": [
+                                            {
+                                                "type": "object",
+                                                "properties": {
+                                                    "version": {
+                                                        "type": "integer",
+                                                        "minimum": 1,
+                                                        "maximum": 9007199254740991
+                                                    },
+                                                    "engines": {
+                                                        "type": "object",
+                                                        "properties": {
+                                                            "docker": {
+                                                                "default": "unknown",
+                                                                "type": "string",
+                                                                "enum": [
+                                                                    "available",
+                                                                    "unavailable",
+                                                                    "denied",
+                                                                    "unsupported",
+                                                                    "unknown"
+                                                                ]
+                                                            },
+                                                            "kubernetes": {
+                                                                "default": "unknown",
+                                                                "type": "string",
+                                                                "enum": [
+                                                                    "available",
+                                                                    "unavailable",
+                                                                    "denied",
+                                                                    "unsupported",
+                                                                    "unknown"
+                                                                ]
+                                                            }
+                                                        }
+                                                    },
+                                                    "complete": { "type": "boolean" },
+                                                    "systemLog": {
+                                                        "default": "unknown",
+                                                        "type": "string",
+                                                        "enum": [
+                                                            "available",
+                                                            "unavailable",
+                                                            "denied",
+                                                            "unsupported",
+                                                            "unknown"
+                                                        ]
+                                                    },
+                                                    "summary": {
+                                                        "maxItems": 8,
+                                                        "type": "array",
+                                                        "items": {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "kind": {
+                                                                    "type": "string",
+                                                                    "enum": [
+                                                                        "image",
+                                                                        "danglingLayer",
+                                                                        "volume",
+                                                                        "buildCache",
+                                                                        "stoppedContainer",
+                                                                        "unusedClaim",
+                                                                        "finishedPod",
+                                                                        "systemLog"
+                                                                    ]
+                                                                },
+                                                                "count": {
+                                                                    "type": "integer",
+                                                                    "minimum": 0,
+                                                                    "maximum": 9007199254740991
+                                                                },
+                                                                "inUseCount": {
+                                                                    "type": "integer",
+                                                                    "minimum": 0,
+                                                                    "maximum": 9007199254740991
+                                                                },
+                                                                "reclaimableBytes": {
+                                                                    "type": "integer",
+                                                                    "minimum": 0,
+                                                                    "maximum": 9007199254740991
+                                                                }
+                                                            },
+                                                            "required": ["kind", "count"]
+                                                        }
+                                                    },
+                                                    "resources": {
+                                                        "maxItems": 300,
+                                                        "type": "array",
+                                                        "items": {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "id": {
+                                                                    "type": "string",
+                                                                    "minLength": 1,
+                                                                    "maxLength": 512
+                                                                },
+                                                                "kind": {
+                                                                    "type": "string",
+                                                                    "enum": [
+                                                                        "image",
+                                                                        "danglingLayer",
+                                                                        "volume",
+                                                                        "buildCache",
+                                                                        "stoppedContainer",
+                                                                        "unusedClaim",
+                                                                        "finishedPod",
+                                                                        "systemLog"
+                                                                    ]
+                                                                },
+                                                                "engine": { "type": "string", "maxLength": 32 },
+                                                                "name": { "type": "string", "maxLength": 512 },
+                                                                "instance": { "type": "string", "maxLength": 512 },
+                                                                "estimatedBytes": {
+                                                                    "type": "integer",
+                                                                    "minimum": 0,
+                                                                    "maximum": 9007199254740991
+                                                                },
+                                                                "inUse": { "type": "boolean" },
+                                                                "executable": { "type": "boolean" }
+                                                            },
+                                                            "required": ["id", "kind"]
+                                                        }
+                                                    },
+                                                    "tier": { "type": "string", "enum": ["fast", "medium", "slow"] },
+                                                    "status": {
+                                                        "default": "unknown",
+                                                        "type": "string",
+                                                        "enum": ["ok", "stale", "unknown", "denied", "unsupported"]
+                                                    },
+                                                    "collectedAt": {
+                                                        "type": "string",
+                                                        "format": "date-time",
+                                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                    },
+                                                    "partial": { "type": "boolean" },
+                                                    "intervalMs": {
+                                                        "type": "integer",
+                                                        "minimum": 0,
+                                                        "exclusiveMinimum": true,
+                                                        "maximum": 86400000
+                                                    }
+                                                }
+                                            },
+                                            {
+                                                "type": "object",
+                                                "properties": {
+                                                    "tier": { "type": "string", "enum": ["fast", "medium", "slow"] },
+                                                    "status": {
+                                                        "type": "string",
+                                                        "enum": ["stale", "unknown", "denied", "unsupported"]
+                                                    },
+                                                    "collectedAt": {
+                                                        "type": "string",
+                                                        "format": "date-time",
+                                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                    },
+                                                    "partial": { "type": "boolean" },
+                                                    "intervalMs": {
+                                                        "type": "integer",
+                                                        "minimum": 0,
+                                                        "exclusiveMinimum": true,
+                                                        "maximum": 86400000
+                                                    }
+                                                },
+                                                "required": ["status"]
+                                            }
+                                        ]
+                                    },
+                                    "imageFreshness": {
+                                        "anyOf": [
+                                            {
+                                                "type": "object",
+                                                "properties": {
+                                                    "version": {
+                                                        "type": "integer",
+                                                        "minimum": 1,
+                                                        "maximum": 9007199254740991
+                                                    },
+                                                    "enabled": { "type": "boolean" },
+                                                    "intervalSeconds": {
+                                                        "type": "integer",
+                                                        "minimum": 1,
+                                                        "maximum": 31536000
+                                                    },
+                                                    "complete": { "type": "boolean" },
+                                                    "images": {
+                                                        "maxItems": 100,
+                                                        "type": "array",
+                                                        "items": {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "reference": { "type": "string", "maxLength": 512 },
+                                                                "state": {
+                                                                    "default": "unknown",
+                                                                    "type": "string",
+                                                                    "enum": ["current", "outdated", "unknown"]
+                                                                },
+                                                                "reason": {
+                                                                    "default": "notChecked",
+                                                                    "type": "string",
+                                                                    "enum": [
+                                                                        "registryUnreachable",
+                                                                        "authRequired",
+                                                                        "notFound",
+                                                                        "rateLimited",
+                                                                        "unsupportedRegistry",
+                                                                        "unexpectedResponse",
+                                                                        "noRunningDigest",
+                                                                        "notChecked"
+                                                                    ]
+                                                                },
+                                                                "runningDigests": {
+                                                                    "maxItems": 32,
+                                                                    "type": "array",
+                                                                    "items": { "type": "string", "maxLength": 512 }
+                                                                },
+                                                                "registryDigest": {
+                                                                    "type": "string",
+                                                                    "maxLength": 512
+                                                                },
+                                                                "checkedAt": {
+                                                                    "type": "string",
+                                                                    "format": "date-time",
+                                                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                                },
+                                                                "workloads": {
+                                                                    "type": "integer",
+                                                                    "minimum": 0,
+                                                                    "maximum": 9007199254740991
+                                                                }
+                                                            },
+                                                            "required": ["reference", "state"]
+                                                        }
+                                                    },
+                                                    "tier": { "type": "string", "enum": ["fast", "medium", "slow"] },
+                                                    "status": {
+                                                        "default": "unknown",
+                                                        "type": "string",
+                                                        "enum": ["ok", "stale", "unknown", "denied", "unsupported"]
+                                                    },
+                                                    "collectedAt": {
+                                                        "type": "string",
+                                                        "format": "date-time",
+                                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                    },
+                                                    "partial": { "type": "boolean" },
+                                                    "intervalMs": {
+                                                        "type": "integer",
+                                                        "minimum": 0,
+                                                        "exclusiveMinimum": true,
+                                                        "maximum": 86400000
+                                                    }
+                                                }
+                                            },
+                                            {
+                                                "type": "object",
+                                                "properties": {
+                                                    "tier": { "type": "string", "enum": ["fast", "medium", "slow"] },
+                                                    "status": {
+                                                        "type": "string",
+                                                        "enum": ["stale", "unknown", "denied", "unsupported"]
+                                                    },
+                                                    "collectedAt": {
+                                                        "type": "string",
+                                                        "format": "date-time",
+                                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                    },
+                                                    "partial": { "type": "boolean" },
+                                                    "intervalMs": {
+                                                        "type": "integer",
+                                                        "minimum": 0,
+                                                        "exclusiveMinimum": true,
+                                                        "maximum": 86400000
+                                                    }
+                                                },
+                                                "required": ["status"]
+                                            }
+                                        ]
+                                    },
+                                    "benchmark": {
+                                        "anyOf": [
+                                            {
+                                                "type": "object",
+                                                "properties": {
+                                                    "version": {
+                                                        "type": "integer",
+                                                        "minimum": 1,
+                                                        "maximum": 9007199254740991
+                                                    },
+                                                    "lastResult": {
+                                                        "nullable": true,
+                                                        "type": "object",
+                                                        "properties": {
+                                                            "version": {
+                                                                "type": "integer",
+                                                                "minimum": 1,
+                                                                "maximum": 9007199254740991
+                                                            },
+                                                            "runId": {
+                                                                "type": "string",
+                                                                "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                                            },
+                                                            "testVersion": {
+                                                                "type": "string",
+                                                                "minLength": 1,
+                                                                "maxLength": 16
+                                                            },
+                                                            "status": {
+                                                                "type": "string",
+                                                                "enum": ["completed", "cancelled", "failed"]
+                                                            },
+                                                            "startedAt": {
+                                                                "type": "string",
+                                                                "format": "date-time",
+                                                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                            },
+                                                            "finishedAt": {
+                                                                "type": "string",
+                                                                "format": "date-time",
+                                                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                            },
+                                                            "host": {
+                                                                "type": "object",
+                                                                "properties": {
+                                                                    "os": { "type": "string", "maxLength": 32 },
+                                                                    "arch": { "type": "string", "maxLength": 32 },
+                                                                    "logicalCores": {
+                                                                        "type": "integer",
+                                                                        "minimum": 1,
+                                                                        "maximum": 4096
+                                                                    }
+                                                                },
+                                                                "required": ["os", "arch", "logicalCores"]
+                                                            },
+                                                            "settings": {
+                                                                "type": "object",
+                                                                "properties": {
+                                                                    "cases": {
+                                                                        "minItems": 1,
+                                                                        "maxItems": 3,
+                                                                        "type": "array",
+                                                                        "items": {
+                                                                            "type": "string",
+                                                                            "enum": ["cpu", "memory", "disk"]
+                                                                        }
+                                                                    },
+                                                                    "cpuIterations": {
+                                                                        "type": "integer",
+                                                                        "minimum": 0,
+                                                                        "maximum": 9007199254740991
+                                                                    },
+                                                                    "threads": {
+                                                                        "type": "integer",
+                                                                        "minimum": 1,
+                                                                        "maximum": 64
+                                                                    },
+                                                                    "memoryBytes": {
+                                                                        "type": "integer",
+                                                                        "minimum": 0,
+                                                                        "maximum": 9007199254740991
+                                                                    },
+                                                                    "diskBytes": {
+                                                                        "type": "integer",
+                                                                        "minimum": 0,
+                                                                        "maximum": 9007199254740991
+                                                                    },
+                                                                    "blockBytes": {
+                                                                        "type": "integer",
+                                                                        "minimum": 0,
+                                                                        "maximum": 9007199254740991
+                                                                    },
+                                                                    "randomReads": {
+                                                                        "type": "integer",
+                                                                        "minimum": 0,
+                                                                        "maximum": 9007199254740991
+                                                                    }
+                                                                },
+                                                                "required": [
+                                                                    "cases",
+                                                                    "cpuIterations",
+                                                                    "threads",
+                                                                    "memoryBytes",
+                                                                    "diskBytes",
+                                                                    "blockBytes",
+                                                                    "randomReads"
+                                                                ]
+                                                            },
+                                                            "cases": {
+                                                                "maxItems": 3,
+                                                                "type": "array",
+                                                                "items": {
+                                                                    "type": "object",
+                                                                    "properties": {
+                                                                        "case": {
+                                                                            "type": "string",
+                                                                            "enum": ["cpu", "memory", "disk"]
+                                                                        },
+                                                                        "status": {
+                                                                            "type": "string",
+                                                                            "enum": [
+                                                                                "ok",
+                                                                                "skipped",
+                                                                                "failed",
+                                                                                "cancelled"
+                                                                            ]
+                                                                        },
+                                                                        "reason": {
+                                                                            "type": "string",
+                                                                            "maxLength": 512
+                                                                        },
+                                                                        "durationMs": {
+                                                                            "type": "integer",
+                                                                            "minimum": 0,
+                                                                            "maximum": 9007199254740991
+                                                                        },
+                                                                        "metrics": {
+                                                                            "maxItems": 16,
+                                                                            "type": "array",
+                                                                            "items": {
+                                                                                "type": "object",
+                                                                                "properties": {
+                                                                                    "name": {
+                                                                                        "type": "string",
+                                                                                        "minLength": 1,
+                                                                                        "maxLength": 64
+                                                                                    },
+                                                                                    "value": {
+                                                                                        "type": "number",
+                                                                                        "minimum": 0
+                                                                                    },
+                                                                                    "unit": {
+                                                                                        "type": "string",
+                                                                                        "minLength": 1,
+                                                                                        "maxLength": 16
+                                                                                    }
+                                                                                },
+                                                                                "required": ["name", "value", "unit"]
+                                                                            }
+                                                                        },
+                                                                        "ioMode": {
+                                                                            "type": "object",
+                                                                            "properties": {
+                                                                                "directIo": { "type": "boolean" },
+                                                                                "method": {
+                                                                                    "type": "string",
+                                                                                    "minLength": 1,
+                                                                                    "maxLength": 32
+                                                                                },
+                                                                                "fallbackReason": {
+                                                                                    "type": "string",
+                                                                                    "maxLength": 512
+                                                                                }
+                                                                            },
+                                                                            "required": ["directIo", "method"]
+                                                                        },
+                                                                        "checksum": {
+                                                                            "type": "string",
+                                                                            "maxLength": 64
+                                                                        }
+                                                                    },
+                                                                    "required": ["case", "status", "durationMs"]
+                                                                }
+                                                            }
+                                                        },
+                                                        "required": [
+                                                            "version",
+                                                            "runId",
+                                                            "testVersion",
+                                                            "status",
+                                                            "startedAt",
+                                                            "finishedAt",
+                                                            "host",
+                                                            "settings",
+                                                            "cases"
+                                                        ]
+                                                    },
+                                                    "tier": { "type": "string", "enum": ["fast", "medium", "slow"] },
+                                                    "status": {
+                                                        "default": "unknown",
+                                                        "type": "string",
+                                                        "enum": ["ok", "stale", "unknown", "denied", "unsupported"]
+                                                    },
+                                                    "collectedAt": {
+                                                        "type": "string",
+                                                        "format": "date-time",
+                                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                    },
+                                                    "partial": { "type": "boolean" },
+                                                    "intervalMs": {
+                                                        "type": "integer",
+                                                        "minimum": 0,
+                                                        "exclusiveMinimum": true,
+                                                        "maximum": 86400000
+                                                    }
+                                                }
+                                            },
+                                            {
+                                                "type": "object",
+                                                "properties": {
+                                                    "tier": { "type": "string", "enum": ["fast", "medium", "slow"] },
+                                                    "status": {
+                                                        "type": "string",
+                                                        "enum": ["stale", "unknown", "denied", "unsupported"]
+                                                    },
+                                                    "collectedAt": {
+                                                        "type": "string",
+                                                        "format": "date-time",
+                                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                    },
+                                                    "partial": { "type": "boolean" },
+                                                    "intervalMs": {
+                                                        "type": "integer",
+                                                        "minimum": 0,
+                                                        "exclusiveMinimum": true,
+                                                        "maximum": 86400000
+                                                    }
+                                                },
+                                                "required": ["status"]
+                                            }
+                                        ]
+                                    },
                                     "sections": {
                                         "type": "object",
                                         "additionalProperties": {
@@ -4346,7 +5109,8 @@
                                                                     "cleanup": { "default": false, "type": "boolean" },
                                                                     "networkInventory": { "type": "boolean" },
                                                                     "vpnInventory": { "type": "boolean" },
-                                                                    "auditEvents": { "type": "boolean" }
+                                                                    "auditEvents": { "type": "boolean" },
+                                                                    "trafficSummary": { "type": "boolean" }
                                                                 },
                                                                 "required": [
                                                                     "processKill",
@@ -4480,6 +5244,19 @@
                                                                         ]
                                                                     },
                                                                     "auditEvents": {
+                                                                        "type": "string",
+                                                                        "enum": [
+                                                                            "unknown",
+                                                                            "stale",
+                                                                            "readOnly",
+                                                                            "capabilityMissing",
+                                                                            "engineUnavailable",
+                                                                            "engineDenied",
+                                                                            "engineUnknown",
+                                                                            "notSupported"
+                                                                        ]
+                                                                    },
+                                                                    "trafficSummary": {
                                                                         "type": "string",
                                                                         "enum": [
                                                                             "unknown",
@@ -5713,7 +6490,8 @@
                                                         "cleanup": { "default": false, "type": "boolean" },
                                                         "networkInventory": { "type": "boolean" },
                                                         "vpnInventory": { "type": "boolean" },
-                                                        "auditEvents": { "type": "boolean" }
+                                                        "auditEvents": { "type": "boolean" },
+                                                        "trafficSummary": { "type": "boolean" }
                                                     },
                                                     "required": [
                                                         "processKill",
@@ -5847,6 +6625,19 @@
                                                             ]
                                                         },
                                                         "auditEvents": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        },
+                                                        "trafficSummary": {
                                                             "type": "string",
                                                             "enum": [
                                                                 "unknown",
@@ -6305,7 +7096,8 @@
                                                         "cleanup": { "default": false, "type": "boolean" },
                                                         "networkInventory": { "type": "boolean" },
                                                         "vpnInventory": { "type": "boolean" },
-                                                        "auditEvents": { "type": "boolean" }
+                                                        "auditEvents": { "type": "boolean" },
+                                                        "trafficSummary": { "type": "boolean" }
                                                     },
                                                     "required": [
                                                         "processKill",
@@ -6439,6 +7231,19 @@
                                                             ]
                                                         },
                                                         "auditEvents": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        },
+                                                        "trafficSummary": {
                                                             "type": "string",
                                                             "enum": [
                                                                 "unknown",
@@ -8104,7 +8909,8 @@
                                                         "cleanup": { "default": false, "type": "boolean" },
                                                         "networkInventory": { "type": "boolean" },
                                                         "vpnInventory": { "type": "boolean" },
-                                                        "auditEvents": { "type": "boolean" }
+                                                        "auditEvents": { "type": "boolean" },
+                                                        "trafficSummary": { "type": "boolean" }
                                                     },
                                                     "required": [
                                                         "processKill",
@@ -8238,6 +9044,19 @@
                                                             ]
                                                         },
                                                         "auditEvents": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        },
+                                                        "trafficSummary": {
                                                             "type": "string",
                                                             "enum": [
                                                                 "unknown",
@@ -14095,7 +14914,8 @@
                                                                             },
                                                                             "networkInventory": { "type": "boolean" },
                                                                             "vpnInventory": { "type": "boolean" },
-                                                                            "auditEvents": { "type": "boolean" }
+                                                                            "auditEvents": { "type": "boolean" },
+                                                                            "trafficSummary": { "type": "boolean" }
                                                                         },
                                                                         "required": [
                                                                             "processKill",
@@ -14229,6 +15049,19 @@
                                                                                 ]
                                                                             },
                                                                             "auditEvents": {
+                                                                                "type": "string",
+                                                                                "enum": [
+                                                                                    "unknown",
+                                                                                    "stale",
+                                                                                    "readOnly",
+                                                                                    "capabilityMissing",
+                                                                                    "engineUnavailable",
+                                                                                    "engineDenied",
+                                                                                    "engineUnknown",
+                                                                                    "notSupported"
+                                                                                ]
+                                                                            },
+                                                                            "trafficSummary": {
                                                                                 "type": "string",
                                                                                 "enum": [
                                                                                     "unknown",
@@ -14603,7 +15436,8 @@
                                                                             },
                                                                             "networkInventory": { "type": "boolean" },
                                                                             "vpnInventory": { "type": "boolean" },
-                                                                            "auditEvents": { "type": "boolean" }
+                                                                            "auditEvents": { "type": "boolean" },
+                                                                            "trafficSummary": { "type": "boolean" }
                                                                         },
                                                                         "required": [
                                                                             "processKill",
@@ -14737,6 +15571,19 @@
                                                                                 ]
                                                                             },
                                                                             "auditEvents": {
+                                                                                "type": "string",
+                                                                                "enum": [
+                                                                                    "unknown",
+                                                                                    "stale",
+                                                                                    "readOnly",
+                                                                                    "capabilityMissing",
+                                                                                    "engineUnavailable",
+                                                                                    "engineDenied",
+                                                                                    "engineUnknown",
+                                                                                    "notSupported"
+                                                                                ]
+                                                                            },
+                                                                            "trafficSummary": {
                                                                                 "type": "string",
                                                                                 "enum": [
                                                                                     "unknown",
@@ -26241,6 +27088,11 @@
                                                                 "type": "string",
                                                                 "enum": ["configured", "observed"]
                                                             },
+                                                            "relation": {
+                                                                "type": "string",
+                                                                "minLength": 1,
+                                                                "maxLength": 32
+                                                            },
                                                             "protocol": {
                                                                 "type": "string",
                                                                 "minLength": 1,
@@ -26250,6 +27102,11 @@
                                                                 "type": "integer",
                                                                 "minimum": 0,
                                                                 "maximum": 65535
+                                                            },
+                                                            "connections": {
+                                                                "type": "integer",
+                                                                "minimum": 0,
+                                                                "maximum": 9007199254740991
                                                             },
                                                             "requests": {
                                                                 "type": "integer",
@@ -26271,6 +27128,18 @@
                                                         "additionalProperties": false
                                                     }
                                                 },
+                                                "trafficAccess": {
+                                                    "default": null,
+                                                    "nullable": true,
+                                                    "type": "string",
+                                                    "enum": [
+                                                        "available",
+                                                        "unavailable",
+                                                        "denied",
+                                                        "unsupported",
+                                                        "unknown"
+                                                    ]
+                                                },
                                                 "trafficWindow": {
                                                     "nullable": true,
                                                     "type": "object",
@@ -26288,9 +27157,85 @@
                                                     },
                                                     "required": ["from", "to"],
                                                     "additionalProperties": false
+                                                },
+                                                "traffic": {
+                                                    "default": null,
+                                                    "nullable": true,
+                                                    "type": "object",
+                                                    "properties": {
+                                                        "method": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "procNetTcp",
+                                                                "netstat",
+                                                                "lsof",
+                                                                "extendedTcpTable",
+                                                                "none"
+                                                            ]
+                                                        },
+                                                        "attribution": {
+                                                            "type": "string",
+                                                            "enum": ["supported", "unsupported"]
+                                                        },
+                                                        "workloads": {
+                                                            "type": "integer",
+                                                            "minimum": 0,
+                                                            "maximum": 9007199254740991
+                                                        },
+                                                        "unobserved": {
+                                                            "type": "integer",
+                                                            "minimum": 0,
+                                                            "maximum": 9007199254740991
+                                                        },
+                                                        "connections": {
+                                                            "type": "integer",
+                                                            "minimum": 0,
+                                                            "maximum": 9007199254740991
+                                                        },
+                                                        "attributed": {
+                                                            "type": "integer",
+                                                            "minimum": 0,
+                                                            "maximum": 9007199254740991
+                                                        },
+                                                        "inbound": {
+                                                            "type": "integer",
+                                                            "minimum": 0,
+                                                            "maximum": 9007199254740991
+                                                        },
+                                                        "internal": {
+                                                            "type": "integer",
+                                                            "minimum": 0,
+                                                            "maximum": 9007199254740991
+                                                        },
+                                                        "unattributed": {
+                                                            "type": "integer",
+                                                            "minimum": 0,
+                                                            "maximum": 9007199254740991
+                                                        },
+                                                        "ambiguous": {
+                                                            "type": "integer",
+                                                            "minimum": 0,
+                                                            "maximum": 9007199254740991
+                                                        },
+                                                        "truncated": { "type": "boolean" }
+                                                    },
+                                                    "required": [
+                                                        "method",
+                                                        "attribution",
+                                                        "workloads",
+                                                        "unobserved",
+                                                        "connections",
+                                                        "attributed",
+                                                        "inbound",
+                                                        "internal",
+                                                        "unattributed",
+                                                        "ambiguous",
+                                                        "truncated"
+                                                    ],
+                                                    "additionalProperties": false
                                                 }
                                             },
-                                            "required": ["nodes", "edges", "trafficWindow"],
+                                            "required": ["nodes", "edges", "trafficAccess", "trafficWindow", "traffic"],
                                             "additionalProperties": false
                                         }
                                     },

@@ -6,6 +6,8 @@
  */
 import type { GetNodeServiceMap200GraphEdgesItem } from './getNodeServiceMap200GraphEdgesItem'
 import type { GetNodeServiceMap200GraphNodesItem } from './getNodeServiceMap200GraphNodesItem'
+import type { GetNodeServiceMap200GraphTraffic } from './getNodeServiceMap200GraphTraffic'
+import type { GetNodeServiceMap200GraphTrafficAccess } from './getNodeServiceMap200GraphTrafficAccess'
 import type { GetNodeServiceMap200GraphTrafficWindow } from './getNodeServiceMap200GraphTrafficWindow'
 
 /**
@@ -15,5 +17,9 @@ export type GetNodeServiceMap200Graph = {
     nodes: GetNodeServiceMap200GraphNodesItem[]
     edges: GetNodeServiceMap200GraphEdgesItem[]
     /** @nullable */
+    trafficAccess: GetNodeServiceMap200GraphTrafficAccess
+    /** @nullable */
     trafficWindow: GetNodeServiceMap200GraphTrafficWindow
+    /** @nullable */
+    traffic: GetNodeServiceMap200GraphTraffic
 } | null

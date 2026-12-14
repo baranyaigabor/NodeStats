@@ -14,6 +14,7 @@ import {
 import { readBuckets, readState } from '../dist/monitor/audit-events/audit-buckets.js'
 import { auditSourceIsReadable } from '../dist/monitor/audit-events/audit-rule-targets.js'
 import { factKey, inventorySnapshot, workloadSnapshot } from '../dist/monitor/drift/drift-facts.js'
+import { topologyGraph, topologyHash } from '../dist/monitor/service-map/service-map-build.js'
 import { planDelivery } from '../dist/monitor/service-map/service-map-plan.js'
 import { deriveTransitions, normalizeResult } from '../dist/monitor/uptime/uptime-result.js'
 import { serviceMapWire, workloadInventoryWire } from './support/workload-wire.mjs'
@@ -224,6 +225,56 @@ test('the service map example of a real agent is delivered whole with every node
             ['kubernetes', 'ok'],
         ],
     )
+})
+
+const TRAFFIC_EXAMPLES = [
+    ['serviceMapTraffic', { access: 'available', observed: 2, external: 1, attribution: 'supported' }],
+    ['serviceMapTrafficKube', { access: 'available', observed: 4, external: 1, attribution: 'supported' }],
+    ['serviceMapTrafficUnattributed', { access: 'available', observed: 0, external: 0, attribution: 'unsupported' }],
+    ['serviceMapTrafficDenied', { access: 'denied', observed: 0, external: 0, attribution: undefined }],
+]
+
+for (const [name, expected] of TRAFFIC_EXAMPLES) {
+    test(`the ${name} example of a real agent keeps its observed edges and its traffic fields`, () => {
+        const raw = example(`${name}.json`)
+        const delivery = plan(raw)
+        const { graph } = delivery.replacement
+        assert.equal(delivery.state, 'ok')
+        assert.equal(delivery.partial, false)
+        assert.equal(graph.nodes.length, raw.nodes.length)
+        assert.equal(graph.edges.length, raw.edges.length)
+        const observed = graph.edges.filter((edge) => edge.type === 'observed')
+        assert.equal(observed.length, expected.observed)
+        for (const edge of observed) {
+            assert.deepEqual([edge.protocol, typeof edge.port, typeof edge.connections], ['tcp', 'number', 'number'])
+            assert.deepEqual(
+                ['bytes', 'errors', 'requests', 'relation'].filter((field) => field in edge),
+                [],
+            )
+        }
+        assert.ok(graph.edges.filter((edge) => edge.type === 'configured').every((edge) => edge.relation !== undefined))
+        assert.equal(graph.trafficAccess, expected.access)
+        assert.equal(graph.traffic?.attribution, expected.attribution)
+        assert.deepEqual(graph.trafficWindow, raw.trafficWindow ?? null)
+        assert.equal(graph.nodes.filter((node) => node.kind === 'external').length, expected.external)
+        const topology = topologyGraph(graph)
+        assert.equal(topology.nodes.length, raw.nodes.length - expected.external)
+        assert.ok(topology.edges.every((edge) => edge.type === 'configured'))
+    })
+}
+
+test('the observed edges of a real agent never change the topology hash of its configured map', () => {
+    const hashes = ['serviceMapTraffic', 'serviceMapTrafficUnattributed', 'serviceMapTrafficDenied'].map((name) =>
+        topologyHash(plan(example(`${name}.json`)).replacement.graph),
+    )
+    assert.equal(new Set(hashes).size, 1)
+    assert.notEqual(topologyHash(plan(example('serviceMapTrafficKube.json')).replacement.graph), hashes[0])
+})
+
+test('the unattributed traffic of a real agent counts connections but names no edge', () => {
+    const { traffic } = plan(example('serviceMapTrafficUnattributed.json')).replacement.graph
+    assert.deepEqual([traffic.method, traffic.attribution, traffic.attributed], ['netstat', 'unsupported', 0])
+    assert.equal(traffic.unattributed, traffic.connections)
 })
 
 test('the workload inventory example of a real agent is a whole snapshot of both engines', () => {

@@ -1,12 +1,48 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { ServiceMapSectionSchema } from '@fullstack-starter/shared'
+import {
+    SERVICE_MAP_MAX_OBSERVED_EDGES,
+    ServiceMapGraphSchema,
+    ServiceMapSectionSchema,
+} from '@fullstack-starter/shared'
 import { buildGraph, edgeKey, topologyGraph, topologyHash } from '../dist/monitor/service-map/service-map-build.js'
 import { compareGraphs } from '../dist/monitor/service-map/service-map-compare.js'
 import { stateOfEngines } from '../dist/monitor/service-map/service-map-engines.js'
 import { planDelivery } from '../dist/monitor/service-map/service-map-plan.js'
 
 const RECEIVED_AT = new Date('2026-12-14T10:00:00.000Z')
+const WINDOW = { from: '2026-12-14T09:59:00.000Z', to: '2026-12-14T10:00:00.000Z' }
+const EXTERNAL_PUBLIC = 'external/_/_/endpoint/public'
+const OBSERVED = { type: 'observed', protocol: 'tcp' }
+const TRAFFIC = {
+    method: 'procNetTcp',
+    attribution: 'supported',
+    workloads: 2,
+    unobserved: 0,
+    connections: 5,
+    attributed: 3,
+    inbound: 2,
+    internal: 0,
+    unattributed: 0,
+    ambiguous: 0,
+    truncated: false,
+}
+const externalNode = {
+    id: EXTERNAL_PUBLIC,
+    kind: 'external',
+    name: 'public',
+    engine: 'external',
+    cluster: '_',
+    namespace: '_',
+}
+const toExternal = (from, overrides = {}) => ({
+    from: `docker/-/shop/${from}`,
+    to: EXTERNAL_PUBLIC,
+    ...OBSERVED,
+    port: 443,
+    connections: 2,
+    ...overrides,
+})
 
 const service = (name, overrides = {}) => ({
     id: `docker/-/shop/${name}`,
@@ -115,23 +151,30 @@ test('traffic counts exist only when they were reported', () => {
     assert.equal(graph.trafficWindow, null)
 })
 
-test('the topology hash ignores traffic, instances and addresses but not services or edges', () => {
-    const base = build([service('web'), service('api')], [edge('web', 'api', { type: 'observed', requests: 1 })]).graph
+test('the topology hash ignores traffic, instances and addresses but not services or configured edges', () => {
+    const base = build([service('web'), service('api')], [edge('web', 'api', { relation: 'serves' })]).graph
     const busier = build(
         [service('web', { instances: ['web-2'], addresses: [{ network: 'n', address: '1' }] }), service('api')],
-        [edge('web', 'api', { type: 'observed', requests: 900 })],
+        [
+            edge('web', 'api', { relation: 'serves' }),
+            edge('web', 'api', { type: 'observed', protocol: 'tcp', port: 80, connections: 900 }),
+        ],
+        { trafficAccess: 'available', trafficWindow: WINDOW },
     ).graph
     assert.equal(topologyHash(base), topologyHash(busier))
-    const renamed = build(
-        [service('web', { name: 'storefront' }), service('api')],
-        [edge('web', 'api', { type: 'observed' })],
-    )
+    const renamed = build([service('web', { name: 'storefront' }), service('api')], [edge('web', 'api')])
     assert.notEqual(topologyHash(base), topologyHash(renamed.graph))
     const extra = build([service('web'), service('api')], [edge('web', 'api'), edge('api', 'web')])
     assert.notEqual(topologyHash(base), topologyHash(extra.graph))
-    const earlier = topologyGraph(base)
+    const earlier = topologyGraph(busier)
     assert.equal(earlier.trafficWindow, null)
-    assert.equal('requests' in earlier.edges[0], false)
+    assert.equal(earlier.traffic, null)
+    assert.equal(earlier.trafficAccess, null)
+    assert.deepEqual(
+        earlier.edges.map((entry) => entry.type),
+        ['configured'],
+    )
+    assert.equal('connections' in earlier.edges[0], false)
 })
 
 test('nodes of an engine that could not be read are carried over and never dropped', () => {
@@ -226,7 +269,7 @@ test('the comparison reports what changed and skips engines that were not readab
     ).graph
     const currentGraph = build(
         [service('web', { instances: ['web-9'] }), service('api', { name: 'api-v2' }), service('fresh')],
-        [edge('web', 'api'), edge('web', 'fresh', { type: 'observed', requests: 3 })],
+        [edge('web', 'api'), edge('web', 'fresh')],
     ).graph
     const difference = compareGraphs(
         {
@@ -273,4 +316,186 @@ test('the comparison reports what changed and skips engines that were not readab
         ['docker/-/shop/old'],
     )
     assert.equal(JSON.stringify(difference).includes('requests'), false, 'the comparison carries no traffic')
+})
+
+test('an observed edge keeps its protocol, port and connections and a configured edge its relation', () => {
+    const { graph, partial } = build(
+        [service('web'), service('api'), externalNode],
+        [
+            edge('web', 'api', { relation: 'serves' }),
+            edge('web', 'api', { ...OBSERVED, port: 8080, connections: 3 }),
+            edge('web', 'api', { ...OBSERVED, port: 9090, connections: 1 }),
+            toExternal('web'),
+        ],
+        { trafficAccess: 'available', trafficWindow: WINDOW, traffic: TRAFFIC },
+    )
+    assert.equal(partial, false)
+    assert.equal(graph.edges.length, 4)
+    const configured = graph.edges.find((entry) => entry.type === 'configured')
+    assert.equal(configured.relation, 'serves')
+    assert.equal('connections' in configured, false)
+    const api = graph.edges.find((entry) => entry.port === 8080)
+    assert.deepEqual(api, { ...edge('web', 'api'), ...OBSERVED, port: 8080, connections: 3, type: 'observed' })
+    for (const entry of graph.edges.filter((candidate) => candidate.type === 'observed')) {
+        assert.deepEqual(
+            ['bytes', 'errors', 'requests'].filter((field) => field in entry),
+            [],
+        )
+    }
+    assert.deepEqual([graph.trafficAccess, graph.trafficWindow, graph.traffic], ['available', WINDOW, TRAFFIC])
+})
+
+test('the same observed flow reported twice keeps the larger count whatever the order', () => {
+    const flows = [
+        edge('web', 'api', { ...OBSERVED, port: 80, connections: 2 }),
+        edge('web', 'api', { ...OBSERVED, port: 80, connections: 7 }),
+    ]
+    const forward = build([service('web'), service('api')], flows).graph
+    const backward = build([service('web'), service('api')], [...flows].reverse()).graph
+    assert.deepEqual(forward, backward)
+    assert.deepEqual(
+        forward.edges.map((entry) => entry.connections),
+        [7],
+    )
+})
+
+test('a graph without traffic fields reads them as null, also when it was stored before they existed', () => {
+    const { graph } = build([service('web')], [])
+    assert.deepEqual([graph.trafficAccess, graph.trafficWindow, graph.traffic], [null, null, null])
+    const legacy = ServiceMapGraphSchema.parse({ nodes: [], edges: [], trafficWindow: null })
+    assert.deepEqual([legacy.trafficAccess, legacy.traffic], [null, null])
+})
+
+test('the section drops a broken traffic summary and an unknown access, never the section', () => {
+    const broken = section([service('web')], [], { traffic: { method: 'carrierPigeon' }, trafficAccess: 'sometimes' })
+    assert.equal(broken.traffic, undefined)
+    assert.equal(broken.trafficAccess, 'unknown')
+    assert.equal(broken.nodes.length, 1)
+    const limited = build(
+        [service('web'), service('api')],
+        [edge('web', 'api', { ...OBSERVED, type: 'sampled' }), edge('web', 'api', { ...OBSERVED, port: 80 })],
+    )
+    assert.equal(limited.graph.edges.length, 1)
+    assert.equal(limited.partial, true)
+})
+
+test('observed edges and external nodes are no topology: hash, earlier topology and comparison ignore them', () => {
+    const quiet = build([service('web'), service('api')], [edge('web', 'api')]).graph
+    const busy = build(
+        [service('web'), service('api'), externalNode],
+        [edge('web', 'api'), edge('web', 'api', { ...OBSERVED, port: 80, connections: 4 }), toExternal('web')],
+        { trafficAccess: 'available', trafficWindow: WINDOW, traffic: TRAFFIC },
+    ).graph
+    assert.equal(topologyHash(quiet), topologyHash(busy))
+    const earlier = topologyGraph(busy)
+    assert.deepEqual(
+        earlier.nodes.map((node) => node.name),
+        ['api', 'web'],
+    )
+    assert.deepEqual(
+        earlier.edges.map((entry) => entry.type),
+        ['configured'],
+    )
+    const engines = [{ engine: 'docker', status: 'ok' }]
+    const difference = compareGraphs({ graph: quiet, engines }, { graph: busy, engines })
+    assert.deepEqual([difference.nodes.added, difference.nodes.removed, difference.nodes.changed], [[], [], []])
+    assert.deepEqual([difference.edges.added, difference.edges.removed], [[], []])
+    const reverse = compareGraphs({ graph: busy, engines }, { graph: quiet, engines })
+    assert.deepEqual([reverse.nodes.removed, reverse.edges.removed], [[], []])
+})
+
+test('a delivery with other observed edges replaces the graph without changing the topology hash', () => {
+    const first = planDelivery(
+        null,
+        section([service('web'), service('api'), externalNode], [edge('web', 'api'), toExternal('web')], {
+            trafficAccess: 'available',
+            trafficWindow: WINDOW,
+            traffic: TRAFFIC,
+        }),
+        RECEIVED_AT,
+    )
+    const previous = stored(first.replacement.graph)
+    assert.equal(previous.graphHash, first.replacement.hash)
+    const second = planDelivery(
+        previous,
+        section(
+            [service('web'), service('api')],
+            [edge('web', 'api'), edge('web', 'api', { ...OBSERVED, port: 80, connections: 1 })],
+            { trafficAccess: 'available', trafficWindow: WINDOW, traffic: TRAFFIC },
+        ),
+        RECEIVED_AT,
+    )
+    assert.equal(second.replacement.hash, previous.graphHash)
+    assert.deepEqual(
+        second.replacement.graph.edges.map((entry) => entry.type),
+        ['configured', 'observed'],
+    )
+    const denied = planDelivery(
+        stored(second.replacement.graph),
+        section([service('web'), service('api')], [edge('web', 'api')], { trafficAccess: 'denied' }),
+        RECEIVED_AT,
+    )
+    assert.equal(denied.replacement.hash, previous.graphHash)
+    assert.deepEqual(
+        denied.replacement.graph.edges.map((entry) => entry.type),
+        ['configured'],
+    )
+    assert.deepEqual([denied.replacement.graph.trafficAccess, denied.replacement.graph.traffic], ['denied', null])
+    assert.equal(denied.partial, false)
+})
+
+test('a delivery that is not current keeps the graph with the traffic fields it was stored with', () => {
+    const known = build(
+        [service('web'), service('api')],
+        [edge('web', 'api'), edge('web', 'api', { ...OBSERVED, port: 80, connections: 2 })],
+        { trafficAccess: 'available', trafficWindow: WINDOW, traffic: TRAFFIC },
+    ).graph
+    const plan = planDelivery(stored(known), section(undefined, undefined, { status: 'denied' }), RECEIVED_AT)
+    assert.equal(plan.replacement, null)
+})
+
+test('configured edges of an unreadable engine are carried over and observed edges are not', () => {
+    const kubernetes = (name) => service(name, { engine: 'kubernetes', cluster: 'prod' })
+    const before = build(
+        [service('web'), service('api'), kubernetes('db'), kubernetes('cache')],
+        [
+            edge('db', 'cache'),
+            edge('db', 'cache', { ...OBSERVED, port: 5432, connections: 4 }),
+            edge('web', 'api', { ...OBSERVED, port: 80, connections: 2 }),
+        ],
+    ).graph
+    const engines = [
+        { engine: 'docker', status: 'ok' },
+        { engine: 'kubernetes', cluster: 'prod', status: 'denied' },
+    ]
+    const after = build([service('web'), service('api')], [edge('web', 'api')], { engines }, before)
+    assert.deepEqual(
+        after.graph.edges.map((entry) => [entry.type, entry.port ?? null]),
+        [
+            ['configured', null],
+            ['configured', null],
+        ],
+    )
+    assert.deepEqual(
+        after.graph.nodes.map((node) => node.name),
+        ['api', 'cache', 'db', 'web'],
+    )
+    assert.deepEqual([after.graph.trafficAccess, after.graph.traffic], [null, null])
+})
+
+test('only the busiest observed edges are kept up to the bound and configured edges are never cut', () => {
+    const extra = 5
+    const targets = Array.from({ length: SERVICE_MAP_MAX_OBSERVED_EDGES + extra }, (_, index) => `target-${index}`)
+    const { graph, partial } = build(
+        [service('web'), ...targets.map((name) => service(name))],
+        [
+            edge('web', 'target-0'),
+            ...targets.map((name, index) => edge('web', name, { ...OBSERVED, port: 80, connections: index + 1 })),
+        ],
+    )
+    const observed = graph.edges.filter((entry) => entry.type === 'observed')
+    assert.equal(observed.length, SERVICE_MAP_MAX_OBSERVED_EDGES)
+    assert.equal(Math.min(...observed.map((entry) => entry.connections)), extra + 1)
+    assert.equal(graph.edges.filter((entry) => entry.type === 'configured').length, 1)
+    assert.equal(partial, true)
 })
