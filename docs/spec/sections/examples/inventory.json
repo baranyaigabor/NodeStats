@@ -15,7 +15,7 @@
         }
     ],
     "host": {
-        "agentVersion": "0.2.5",
+        "agentVersion": "0.3.0",
         "hostname": "Debian"
     },
     "intervalMs": 3600000,

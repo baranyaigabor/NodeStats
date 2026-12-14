@@ -78,7 +78,7 @@ stayed established for one heartbeat window. Honor `Retry-After` on 429 and 503.
 {
     "v": 1,
     "type": "hello",
-    "agentVersion": "0.2.5",
+    "agentVersion": "0.3.0",
     "capabilities": { "...": "capability report, see docs/spec/contracts.md" },
     "resume": { "inflight": ["<command id>"], "unconfirmed": ["<command id>"] },
     "features": ["logStream.v1"]
