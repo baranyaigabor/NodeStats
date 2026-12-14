@@ -1,4 +1,4 @@
-use crate::scheduler::{Context, Provider};
+use crate::scheduler::{Availability, Context, Provider};
 use crate::workload_control::Engine;
 use crate::{disk_activity::Baselines, metrics::Metric, platform::probe};
 use serde_json::Value;
@@ -392,6 +392,17 @@ impl Discovery {
         }
     }
 
+    fn has_workload_tooling(&self) -> bool {
+        [
+            &self.docker_cli,
+            &self.kube_cli,
+            &self.multipass,
+            &self.libvirt,
+        ]
+        .into_iter()
+        .any(Option::is_some)
+    }
+
     fn engine_rows(&mut self, max_gap: Duration) -> Vec<Workload> {
         let docker_state = Engine::configured("docker").and_then(Engine::running);
         let kube_state = Engine::configured("kubernetes").and_then(Engine::running);
@@ -459,6 +470,14 @@ impl Provider for Discovery {
             .chain(domains)
             .flat_map(|workload| workload.readings(cpu, memory))
             .collect()
+    }
+
+    fn availability(&self) -> Availability {
+        if self.has_workload_tooling() {
+            Availability::Available
+        } else {
+            Availability::Unsupported
+        }
     }
 }
 
@@ -1221,6 +1240,34 @@ fn virtual_machines(cli: &str) -> Vec<Workload> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn discovery_with(docker: Option<&str>, libvirt: Option<&str>) -> Discovery {
+        let mut discovery = Discovery::new(1., 1.);
+        discovery.docker_cli = docker.map(str::to_string);
+        discovery.kube_cli = None;
+        discovery.multipass = None;
+        discovery.libvirt = libvirt.map(str::to_string);
+        discovery
+    }
+
+    #[test]
+    fn a_host_without_any_workload_tooling_is_unsupported() {
+        assert_eq!(
+            discovery_with(None, None).availability(),
+            Availability::Unsupported
+        );
+    }
+
+    #[test]
+    fn a_host_with_one_workload_tool_stays_available() {
+        for discovery in [
+            discovery_with(Some("/usr/bin/docker"), None),
+            discovery_with(None, Some("/usr/bin/virsh")),
+        ] {
+            assert_eq!(discovery.availability(), Availability::Available);
+        }
+    }
+
     #[test]
     fn stopped_engine_remains_in_inventory_with_controls() {
         let mut rows = Vec::new();
