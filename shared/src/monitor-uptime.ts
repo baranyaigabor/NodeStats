@@ -14,9 +14,6 @@ export const UPTIME_EVENT_KINDS = ['down', 'recovered', 'tls_error', 'tls_ok', '
 /** Kinds of alert rules that watch the checks. */
 export const UPTIME_RULE_KINDS = ['tls-expiry', 'check-down'] as const
 
-/** Prefix of the rule keys of the uptime alert rules. A key is `uptime:<rule id>:<check id>`. */
-export const UPTIME_ALERT_RULE_PREFIX = 'uptime:'
-
 /** Most checks one node may report. */
 export const UPTIME_MAX_CHECKS_PER_NODE = 64
 

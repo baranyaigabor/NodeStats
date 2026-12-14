@@ -82,9 +82,13 @@ export const InventorySectionSchema = withSectionMeta(
 )
 export type InventorySection = z.infer<typeof InventorySectionSchema>
 
+/** Longest workload or container name the agent sends (a Kubernetes object name), and most containers of one deployment. */
+const WORKLOAD_NAME_MAX = 253
+const WORKLOAD_CONTAINERS_MAX = 128
+
 /** One container of a Kubernetes deployment or of a container engine with its image reference. */
 export const WorkloadImageSchema = z.object({
-    name: text(128),
+    name: text(WORKLOAD_NAME_MAX),
     image: text(256),
     tag: lenient(text(128)),
     digest: lenient(text(160)),
@@ -94,8 +98,8 @@ export const WorkloadImageSchema = z.object({
 export const WorkloadDeploymentSchema = z.object({
     cluster: lenient(text(128)),
     namespace: text(128),
-    name: text(128),
-    containers: z.array(WorkloadImageSchema).max(32),
+    name: text(WORKLOAD_NAME_MAX),
+    containers: z.array(WorkloadImageSchema).max(WORKLOAD_CONTAINERS_MAX),
 })
 
 /** One container of a local container engine. The name is the identity, the container id changes on recreate. */

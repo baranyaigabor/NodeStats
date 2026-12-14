@@ -3,8 +3,9 @@ import { UPTIME_ALERT_RULE_PREFIX, type AlertNoDataBehavior, type UptimeRuleKind
 import { DatabaseService } from '../../database/database.service.js'
 import { AlertEngine } from '../alerts/alert-engine.js'
 import { PeriodicTask } from '../alerts/periodic-task.js'
-import { closeIncidents, uptimeIncidentKeys } from './uptime-incidents.js'
-import { uptimeTargets, type UptimeCheckFacts, type UptimeRuleSpec } from './uptime-rule-targets.js'
+import { nextAccountPage } from '../event-support/account-paging.js'
+import { closeIncidents, forgetIncidents, ruleIncidentKeys } from '../event-support/rule-incidents.js'
+import { ruleIdOfKey, uptimeTargets, type UptimeCheckFacts, type UptimeRuleSpec } from './uptime-rule-targets.js'
 
 type RuleRecord = {
     id: string
@@ -130,26 +131,47 @@ export class UptimeRuleWorker implements OnModuleInit, OnModuleDestroy {
     }
 
     private async closeOrphans(userId: string, expected: ReadonlySet<string>, now: number): Promise<void> {
-        const keys = await uptimeIncidentKeys(this.database.pool, userId, false)
-        const orphans = keys.filter((key) => !expected.has(key) && key.startsWith(UPTIME_ALERT_RULE_PREFIX))
+        const keys = await ruleIncidentKeys(this.database.pool, userId, UPTIME_ALERT_RULE_PREFIX, false)
+        const orphans = keys.filter((key) => !expected.has(key))
+        if (!orphans.length) return
         await closeIncidents(this.engine, userId, orphans, now)
+        const existing = await this.ruleIds(userId)
+        await forgetIncidents(
+            this.engine,
+            userId,
+            orphans.filter((key) => !existing.has(ruleIdOfKey(key) ?? '')),
+        )
+    }
+
+    private async ruleIds(userId: string): Promise<Set<string>> {
+        const { rows } = await this.database.pool.query<{ id: string }>(
+            'SELECT id FROM monitor_uptime_rule WHERE user_id = $1',
+            [userId],
+        )
+        return new Set(rows.map((row) => row.id))
     }
 
     private async nextAccounts(): Promise<string[]> {
-        const fetch = (after: string) =>
-            this.database.pool.query<{ user_id: string }>(
-                `SELECT user_id FROM (
-                     SELECT user_id FROM monitor_uptime_rule WHERE enabled
-                     UNION
-                     SELECT user_id FROM monitor_alert_state
-                     WHERE rule_key LIKE $3 AND state IN ('pending', 'firing')
-                 ) due WHERE user_id > $1 ORDER BY user_id LIMIT $2`,
-                [after, MAX_UPTIME_ACCOUNTS_PER_PASS, `${UPTIME_ALERT_RULE_PREFIX}%`],
-            )
-        const { rows } = await fetch(this.cursor)
-        const batch = rows.length ? rows : (await fetch('')).rows
-        this.cursor = batch.length === MAX_UPTIME_ACCOUNTS_PER_PASS ? (batch[batch.length - 1]?.user_id ?? '') : ''
-        return batch.map((row) => row.user_id)
+        const page = await nextAccountPage(
+            (after) => this.accountsAfter(after),
+            this.cursor,
+            MAX_UPTIME_ACCOUNTS_PER_PASS,
+        )
+        this.cursor = page.cursor
+        return page.accounts
+    }
+
+    private async accountsAfter(after: string): Promise<string[]> {
+        const { rows } = await this.database.pool.query<{ user_id: string }>(
+            `SELECT user_id FROM (
+                 SELECT user_id FROM monitor_uptime_rule WHERE enabled
+                 UNION
+                 SELECT user_id FROM monitor_alert_state
+                 WHERE rule_key LIKE $3 AND state IN ('pending', 'firing')
+             ) due WHERE user_id > $1 ORDER BY user_id LIMIT $2`,
+            [after, MAX_UPTIME_ACCOUNTS_PER_PASS, `${UPTIME_ALERT_RULE_PREFIX}%`],
+        )
+        return rows.map((row) => row.user_id)
     }
 
     private async rules(userId: string): Promise<UptimeRuleSpec[]> {

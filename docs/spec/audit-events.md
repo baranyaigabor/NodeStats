@@ -38,12 +38,51 @@ Fields that identify people or hosts are not read. An agent whose administrator 
 Query: `from`, `to` (at most 31 days, default the last 7 days), `kind` and `granularity` (`bucket`, `hour` or `day`, default `hour`). At most 2000 rows are returned. The state reports `stale` when the latest delivery is older than 30 minutes. Both
 routes are bound to the signed-in account and answer `404` for a node of another account.
 
-## Not included
+## Failed authentication burst rule
 
-The optional alert rule template for a burst of failed authentications is not implemented. The counters are stored and queryable, so a
-template can be added later through the alert engine in the same way as the uptime rules.
+A rule template of the shared alert engine (`docs/spec/alerts.md`), so events, deduplication, quiet hours, channels, snoozes and
+the no-data policy behave like every other rule. The rule fires for a node when the counted events of that node reach a
+threshold inside a sliding window.
+
+| Field           | Meaning                                                                                 |
+| --------------- | --------------------------------------------------------------------------------------- |
+| `threshold`     | 1 to 100000, default 20. The rule fires when the count is at least the threshold.       |
+| `windowMinutes` | 5 to 1440, default 10. The sliding window that ends now.                                |
+| `kinds`         | A unique, non-empty subset of `loginFailure` and `invalidUser`, default `loginFailure`. |
+| `nodeId`        | One node of the account, or `null` for every node that reports authentication events.   |
+| `noData`        | `keep` (default) or `resolve`, the policy for a source that cannot be read.             |
+| `enabled`       | Disabled rules do not evaluate and close their incidents.                               |
+
+- **Counting.** The agent reports buckets, so a bucket counts when any part of it lies inside the window. A burst is therefore
+  never missed at a bucket edge, and the window can be up to one bucket (at most one hour, usually five minutes) wider than
+  configured. Kinds that are not selected never count, so a sudden `loginSuccess` or `privilegeUse` is not a burst. One failed
+  attempt can appear as both `loginFailure` and `invalidUser` in the logs, so the default counts only `loginFailure`.
+- **One incident per rule and node** (key `auth:<rule id>:<node id>`, label `Failed authentication burst`). The detail names the
+  count, the window and the threshold. The incident fires on the first evaluation that reaches the threshold and resolves when the
+  count leaves the window below it.
+- **Unknown data.** A node counts as unknown when its source status is not `ok`, the coverage is `none` or the last report is
+  older than 30 minutes. A silent agent never fires or resolves an incident: with `keep` the incident stays, with `resolve` it
+  closes with the reason `no-data`. Nodes that never reported authentication events have no incident.
+- **Snoozes.** Node and account snoozes apply. A snooze of one rule uses the rule scope `auth:<rule id>`, which covers every node of
+  that rule (see `docs/spec/alerts.md`).
+- **Closing.** Disabling a rule closes its incidents with a recovery and keeps the state with the episode counter, so enabling it
+  again fires anew. Deleting a rule closes and drops them. The server delivers these incidents itself, whatever `server_evaluation`
+  says, because the counters exist only on the server.
+- **Limits.** At most 50 rules per account. The worker evaluates every minute, at most 100 accounts, 1000 nodes and 2000
+  incidents per account and pass. Every query reads only the buckets of the account that can overlap the window.
+
+| Route                                 | Answer                                        |
+| ------------------------------------- | --------------------------------------------- |
+| `GET /api/monitor/audit/rules`        | `AuditRuleList`.                              |
+| `POST /api/monitor/audit/rules`       | Creates a rule (`201`), `400` above 50 rules. |
+| `PUT /api/monitor/audit/rules/:id`    | Replaces a rule.                              |
+| `DELETE /api/monitor/audit/rules/:id` | Deletes a rule and closes its incidents.      |
+
+All routes are bound to the signed-in account and answer `404` for a node or rule of another account.
 
 ## Tests
 
-`backend/test/audit.test.mjs` (schema and bucket reading), `backend/test/integration/audit.mjs` (Postgres: idempotency,
-GREATEST, source state, hidden fields, retention, isolation) and `backend/test/integration/events-http.mjs`.
+`backend/test/audit.test.mjs` (schema, bucket reading, burst observation and targets), `backend/test/integration/audit.mjs`
+(Postgres: idempotency, GREATEST, source state, hidden fields, retention, isolation), `backend/test/integration/audit-rules.mjs`
+(Postgres: burst, window, kinds, no-data policy, disable and enable, scope, isolation, snooze, limit) and
+`backend/test/integration/events-http.mjs`.

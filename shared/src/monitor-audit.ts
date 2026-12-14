@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { alertNoDataBehaviorSchema } from './alerts.js'
 import { SectionStatusSchema, withSectionMeta } from './monitor-sections.js'
 
 /** Where the authentication events of a node come from. `none` means that no source could be read. */
@@ -29,10 +30,31 @@ export const AUDIT_DEFAULT_RANGE_DAYS = 7
 /** Age in seconds after which the latest audit report of a node counts as stale. */
 export const AUDIT_STALE_AFTER_SECONDS = 1800
 
+/** Most failed authentication burst rules one account keeps. */
+export const AUDIT_MAX_RULES = 50
+
+/** Event kinds a failed authentication burst rule can count. */
+export const AUDIT_BURST_KINDS = ['loginFailure', 'invalidUser'] as const
+
+/** Default kinds a failed authentication burst rule counts. */
+export const AUDIT_BURST_DEFAULT_KINDS: readonly AuditBurstKind[] = ['loginFailure']
+
+/** Default and limits of the number of failed attempts at which a burst rule fires. */
+export const AUDIT_BURST_DEFAULT_THRESHOLD = 20
+export const AUDIT_BURST_MIN_THRESHOLD = 1
+export const AUDIT_BURST_MAX_THRESHOLD = 100_000
+
+/** Default and limits of the sliding window in minutes in which a burst rule counts attempts. */
+export const AUDIT_BURST_DEFAULT_WINDOW_MINUTES = 10
+export const AUDIT_BURST_MIN_WINDOW_MINUTES = 5
+export const AUDIT_BURST_MAX_WINDOW_MINUTES = 1440
+
 export const AuditCoverageSchema = z.enum(AUDIT_COVERAGES)
 export const AuditGranularitySchema = z.enum(AUDIT_GRANULARITIES)
 export type AuditCoverage = z.infer<typeof AuditCoverageSchema>
 export type AuditGranularity = z.infer<typeof AuditGranularitySchema>
+export const AuditBurstKindSchema = z.enum(AUDIT_BURST_KINDS)
+export type AuditBurstKind = z.infer<typeof AuditBurstKindSchema>
 
 const lenient = <Schema extends z.ZodType>(schema: Schema) => schema.optional().catch(undefined)
 const token = z.string().regex(/^[A-Za-z][A-Za-z0-9]{0,31}$/)
@@ -148,3 +170,51 @@ export const NodeAuditSummarySchema = z.object({
     lastBucketAt: timestamp.nullable(),
 })
 export type NodeAuditSummary = z.infer<typeof NodeAuditSummarySchema>
+
+/**
+ * Input of a failed authentication burst rule. The rule fires for a node when the counted events of the node reach the
+ * threshold inside the sliding window. A rule without a node covers every node that reports authentication events and
+ * each covered node is its own incident. The counters come in buckets of the agent, so a bucket counts when any part of
+ * it lies inside the window.
+ */
+export const AuditRuleInputSchema = z.object({
+    threshold: z
+        .number()
+        .int()
+        .min(AUDIT_BURST_MIN_THRESHOLD)
+        .max(AUDIT_BURST_MAX_THRESHOLD)
+        .default(AUDIT_BURST_DEFAULT_THRESHOLD),
+    windowMinutes: z
+        .number()
+        .int()
+        .min(AUDIT_BURST_MIN_WINDOW_MINUTES)
+        .max(AUDIT_BURST_MAX_WINDOW_MINUTES)
+        .default(AUDIT_BURST_DEFAULT_WINDOW_MINUTES),
+    kinds: z
+        .array(AuditBurstKindSchema)
+        .min(1)
+        .max(AUDIT_BURST_KINDS.length)
+        .refine((kinds) => new Set(kinds).size === kinds.length, 'Kinds must be unique.')
+        .default([...AUDIT_BURST_DEFAULT_KINDS]),
+    nodeId: z.uuid().nullable().default(null),
+    noData: alertNoDataBehaviorSchema.default('keep'),
+    enabled: z.boolean().default(true),
+})
+export type AuditRuleInput = z.infer<typeof AuditRuleInputSchema>
+
+/** One stored failed authentication burst rule. */
+export const AuditRuleSchema = z.object({
+    id: z.uuid(),
+    threshold: z.number().int(),
+    windowMinutes: z.number().int(),
+    kinds: z.array(AuditBurstKindSchema),
+    nodeId: z.uuid().nullable(),
+    noData: alertNoDataBehaviorSchema,
+    enabled: z.boolean(),
+    createdAt: timestamp,
+    updatedAt: timestamp,
+})
+export type AuditRule = z.infer<typeof AuditRuleSchema>
+
+export const AuditRuleListSchema = z.object({ rules: z.array(AuditRuleSchema) })
+export type AuditRuleList = z.infer<typeof AuditRuleListSchema>
