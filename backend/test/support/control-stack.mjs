@@ -12,6 +12,7 @@ import { NodeControlStore } from '../../dist/monitor/control/node-control-store.
 import { LogStreamManager } from '../../dist/monitor/log-streams/log-stream-manager.js'
 import { DEFAULT_LOG_STREAM_POLICY } from '../../dist/monitor/log-streams/log-stream-policy.js'
 import { CapabilitiesSink } from '../../dist/monitor/sections/capabilities-sink.js'
+import { OptInGate } from '../../dist/monitor/sections/opt-in-gate.js'
 import { SectionDrops } from '../../dist/monitor/sections/section-drops.js'
 import { sectionPolicyFromEnvironment } from '../../dist/monitor/sections/section-policy.js'
 import { SectionReader } from '../../dist/monitor/sections/section-reader.js'
@@ -54,9 +55,10 @@ export function createControlStack(pool, options = {}) {
     const sectionPolicy = options.sectionPolicy ?? sectionPolicyFromEnvironment({})
     const sectionStore = new SectionStore(database, sectionPolicy)
     const sectionDrops = new SectionDrops()
-    const sections = new SampleSectionRegistry(sectionStore, sectionDrops)
-    sections.register(new CapabilitiesSink(nodes))
-    const sectionReader = new SectionReader(sectionStore, sections)
+    const gate = new OptInGate(nodes, database)
+    const sections = new SampleSectionRegistry(sectionStore, sectionDrops, gate)
+    sections.register(new CapabilitiesSink(nodes, sections))
+    const sectionReader = new SectionReader(sectionStore, sections, gate)
     const logPolicy = { ...TEST_LOG_POLICY, ...options.logPolicy }
     const logStreams = new LogStreamManager(database, nodes, registry, logHub, logPolicy)
     return {

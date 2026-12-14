@@ -10,6 +10,7 @@ import {
     HOUR,
     MINUTE,
     assertNoSinkFailures,
+    capabilitiesSection,
     count,
     createNode,
     createRegistry,
@@ -381,6 +382,42 @@ try {
         reader.nodeEvents(owner, node, { granularity: 'hour', from: new Date(now - 40 * DAY).toISOString() }, later),
     )
     console.log('PASS a node without a report has no state, other accounts get 404 and the window is limited')
+
+    const revoked = await createNode(pool, owner, 'audit-revoked')
+    const at = (minutes) => new Date(now - minutes * MINUTE)
+    await ingest(
+        pool,
+        registry,
+        revoked,
+        { ...capabilitiesSection({ auditEvents: true }, at(30)), ...delivery(first) },
+        at(29),
+    )
+    assert.equal((await stored(revoked)).length, 3)
+    const hasState = () => count(pool, 'SELECT count(*) FROM monitor_audit_state WHERE node_id=$1', [revoked])
+    assert.equal(await hasState(), 1)
+    await ingest(pool, registry, revoked, capabilitiesSection({ auditEvents: false }, at(28)), at(28))
+    assert.deepEqual(await stored(revoked), [])
+    assert.equal(await hasState(), 0)
+    const sectionRow = () =>
+        pool
+            .query("SELECT status, payload FROM monitor_node_section WHERE node_id=$1 AND name='authEvents'", [revoked])
+            .then(({ rows }) => rows[0])
+    assert.deepEqual(await sectionRow(), { status: 'denied', payload: null })
+    assert.equal((await reader.nodeEvents(owner, revoked, { granularity: 'bucket' }, later)).state, null)
+    await ingest(pool, registry, revoked, delivery(first), at(27))
+    assert.deepEqual([await stored(revoked), await hasState()], [[], 0])
+    assert.deepEqual(await sectionRow(), { status: 'denied', payload: null })
+    await ingest(pool, registry, revoked, capabilitiesSection({ auditEvents: false }, at(26)), at(26))
+    await ingest(
+        pool,
+        registry,
+        revoked,
+        { ...capabilitiesSection({ auditEvents: true }, at(25)), ...delivery(first) },
+        at(25),
+    )
+    assert.equal((await stored(revoked)).length, 3)
+    assert.equal(await hasState(), 1)
+    console.log('PASS switching the audit capability off deletes the counters and state and refuses later deliveries')
 
     assertNoSinkFailures(warnings)
     console.log('PASS no section sink failed')

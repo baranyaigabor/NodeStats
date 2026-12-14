@@ -11,6 +11,7 @@ import { AuditStore } from '../../dist/monitor/audit-events/audit-store.js'
 import {
     MINUTE,
     assertNoSinkFailures,
+    capabilitiesSection,
     createNode,
     createRegistry,
     createUser,
@@ -263,6 +264,29 @@ try {
     const [snoozedFiring] = await events(sleeper, snoozed.id)
     assert.deepEqual([snoozedFiring.transition, snoozedFiring.suppressed_reason], ['firing', 'snoozed'])
     console.log('PASS a snooze of one authentication rule silences its incidents')
+
+    const optional = await createNode(pool, owner, 'edge-optional')
+    const optionalRule = await rules.create(owner, input({ threshold: 1, nodeId: optional }))
+    const optInReport = (minutes, granted) =>
+        ingest(
+            pool,
+            registry,
+            optional,
+            capabilitiesSection({ auditEvents: granted }, new Date(at(minutes))),
+            new Date(at(minutes)),
+        )
+    await optInReport(89, true)
+    await report(optional, 90, [bucket(at(90), 'loginFailure', 9)])
+    await worker.evaluateAccount(owner, at(91))
+    assert.deepEqual(await transitions(owner, optionalRule.id), ['firing'])
+    await optInReport(92, false)
+    await worker.evaluateAccount(owner, at(93))
+    assert.deepEqual(await transitions(owner, optionalRule.id), ['firing', 'resolved'])
+    assert.deepEqual(await openStates(owner, optionalRule.id), [])
+    await report(optional, 94, [bucket(at(94), 'loginFailure', 9)])
+    await worker.evaluateAccount(owner, at(95))
+    assert.deepEqual(await transitions(owner, optionalRule.id), ['firing', 'resolved'])
+    console.log('PASS switching the audit capability off closes the incident and a late delivery fires no rule')
 
     for (let index = (await rules.list(owner)).rules.length; index < AUDIT_MAX_RULES; index += 1)
         await rules.create(owner, input({ threshold: index + 1 }))

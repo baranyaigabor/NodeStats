@@ -25,7 +25,9 @@ import { DatabaseModule } from '../../dist/database/database.module.js'
 import { runMigrations } from '../../dist/database/migrations.js'
 import { AuditModule } from '../../dist/monitor/audit-events/audit.module.js'
 import { DriftModule } from '../../dist/monitor/drift/drift.module.js'
+import { NodeControlStore } from '../../dist/monitor/control/node-control-store.js'
 import { MonitorModule } from '../../dist/monitor/monitor.module.js'
+import { OptInGate } from '../../dist/monitor/sections/opt-in-gate.js'
 import { SectionDrops } from '../../dist/monitor/sections/section-drops.js'
 import { SECTION_POLICY, sectionPolicyFromEnvironment } from '../../dist/monitor/sections/section-policy.js'
 import { SampleSectionDiscovery, SampleSectionRegistry } from '../../dist/monitor/sections/section-sink.js'
@@ -62,6 +64,8 @@ Module({
         { provide: SECTION_POLICY, useValue: sectionPolicyFromEnvironment({}) },
         SectionDrops,
         SectionStore,
+        NodeControlStore,
+        OptInGate,
         SampleSectionRegistry,
         SampleSectionDiscovery,
     ],

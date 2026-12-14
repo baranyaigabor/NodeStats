@@ -514,11 +514,12 @@ test('the drop counters stay bounded whatever section names arrive', () => {
 
 test('the capabilities sink keeps the report in the node row and skips the generic store', async () => {
     const stored = []
-    const capabilities = new CapabilitiesSink({
-        recordCapabilities: async (_client, nodeId, report) => void stored.push([nodeId, report.version]),
-    })
-    assert.equal(capabilities.persist, false)
     const { registry, store } = setup()
+    const capabilities = new CapabilitiesSink(
+        { recordCapabilities: async (_client, nodeId, report) => void stored.push([nodeId, report.version]) },
+        registry,
+    )
+    assert.equal(capabilities.persist, false)
     registry.register(capabilities)
     const base = { ...capabilityReport(), tier: 'fast', intervalMs: 2000 }
     await registry.ingest(ingestInput(sampleOf({ capabilities: { ...base, status: 'stale' } })))
