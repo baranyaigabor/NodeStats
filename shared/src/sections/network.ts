@@ -113,9 +113,28 @@ export type MeshPeer = z.infer<typeof meshPeerSchema>
 export type MeshAdapter = z.infer<typeof meshAdapterSchema>
 export type MeshVpnSection = z.infer<typeof meshVpnSectionSchema>
 
-export const AUTH_EVENT_KINDS = ['loginSuccess', 'loginFailure', 'invalidUser', 'privilegeUse'] as const
-export const AUTH_EVENT_SERVICES = ['sshd', 'sudo', 'su', 'login'] as const
-export const AUTH_COVERAGES = ['journal', 'authlog', 'none'] as const
+export const AUTH_EVENT_KINDS = [
+    'loginSuccess',
+    'loginFailure',
+    'invalidUser',
+    'privilegeUse',
+    'logoff',
+    'logCleared',
+] as const
+export const AUTH_EVENT_SERVICES = [
+    'sshd',
+    'sudo',
+    'su',
+    'login',
+    'console',
+    'rdp',
+    'network',
+    'system',
+    'other',
+] as const
+export const AUTH_COVERAGES = ['journal', 'authlog', 'eventlog', 'unifiedlog', 'none'] as const
+export const AUTH_SESSION_SOURCES = ['loginctl', 'utmp', 'who', 'wts'] as const
+export const AUTH_EVENTS_REASONS = ['stateNotWritable'] as const
 
 export const authNamedCountSchema = z.object({
     name: z.string().max(128),
@@ -142,20 +161,23 @@ export const authSessionSchema = z.object({
 })
 export const authSessionsSchema = z.object({
     status: statusSchema.optional(),
-    source: z.enum(['loginctl', 'utmp']).optional(),
+    source: z.enum(AUTH_SESSION_SOURCES).optional(),
     total: count.optional(),
     items: z.array(authSessionSchema).max(NETWORK_SECTION_LIMITS.authSessions).optional(),
 })
-/** The `authEvents` section: login sessions and aggregated authentication events, Linux, opt-in `auditEvents`. */
+/** The `authEvents` section: login sessions and aggregated authentication events, Linux, Windows and macOS, opt-in `auditEvents`. */
 export const authEventsSectionSchema = z.object({
     ...sectionMetadata,
     version: z.number().int().min(1).optional(),
     coverage: z.enum(AUTH_COVERAGES).optional(),
     eventsStatus: statusSchema.optional(),
+    eventsReason: z.enum(AUTH_EVENTS_REASONS).optional(),
     sourceStatus: z
         .object({
             journal: statusSchema.optional(),
             authlog: statusSchema.optional(),
+            eventlog: statusSchema.optional(),
+            unifiedlog: statusSchema.optional(),
         })
         .optional(),
     lastOkAt: timestamp.optional(),

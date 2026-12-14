@@ -1,14 +1,18 @@
-#[cfg(any(target_os = "linux", test))]
 mod auth_events;
+mod benchmark;
 mod capabilities;
+mod cleanup;
 mod config;
 mod control;
 mod devices;
 mod disk_activity;
+mod engine_access;
 mod engines;
 mod enroll;
 mod hardware;
 mod host;
+mod image_freshness;
+mod image_reference;
 mod io_metrics;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -28,6 +32,7 @@ mod section_command;
 mod section_wire;
 mod sections;
 mod service;
+mod service_map;
 mod smart;
 mod status;
 mod system_inventory;
@@ -37,6 +42,9 @@ mod uptime_checks;
 #[cfg(target_os = "windows")]
 mod windows;
 mod workload_control;
+mod workload_deep;
+mod workload_inventory;
+mod workload_sections;
 mod workloads;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -80,6 +88,10 @@ enum Cmd {
         name: Option<String>,
         #[arg(long, env = "NODESTATS_STATE_DIR")]
         state_dir: Option<PathBuf>,
+        /// Windows only: also add the service account to the Event Log Readers group, so the
+        /// authEvents section can read the Security log.
+        #[arg(long)]
+        audit_log_access: bool,
     },
     /// Show the background agent's status.
     Status {
@@ -100,7 +112,7 @@ enum Cmd {
     Update(update::cli::Options),
     /// Start the configured background agent.
     Start,
-    /// Stop the background agent until the next start or reboot.
+    /// Stop the background agent until the next start. Linux and macOS also start it at the next boot.
     Stop,
     #[cfg(target_os = "windows")]
     #[command(hide = true)]
@@ -109,6 +121,8 @@ enum Cmd {
     Run(RunOptions),
     /// Collect and print one local sample without pairing or uploading.
     Snapshot,
+    /// Run the fixed processor, memory and disk benchmark, or compare stored results.
+    Benchmark(benchmark::cli::BenchmarkArgs),
     /// Stream local samples and respond to process requests over standard I/O.
     #[command(hide = true)]
     DesktopLocal {
@@ -627,7 +641,12 @@ fn load_identity(
     }
 }
 
-fn setup(server: Option<String>, name: Option<String>, state: Option<PathBuf>) -> Result<()> {
+fn setup(
+    server: Option<String>,
+    name: Option<String>,
+    state: Option<PathBuf>,
+    audit_log_access: bool,
+) -> Result<()> {
     let manager = service::Manager::detect()?;
     manager.check_setup()?;
     let dir = resolve_state_dir(state)?;
@@ -658,7 +677,7 @@ fn setup(server: Option<String>, name: Option<String>, state: Option<PathBuf>) -
     anstream::println!(
         "Setting up automatic startup. Your operating system may ask for administrator approval."
     );
-    manager.install(&dir)?;
+    manager.install(&dir, audit_log_access)?;
     anstream::println!("\x1b[32mReady\x1b[0m  Background agent started and enabled at boot.");
     #[cfg(target_os = "windows")]
     println!("You can close this window. Use the NodeStats startup task to check the agent.");
@@ -776,6 +795,8 @@ fn control_settings(
     access: Option<&AccessCredentials>,
     host: bool,
     state_dir: &Path,
+    managed: bool,
+    desktop: bool,
 ) -> control::Settings {
     control::Settings {
         server: identity.server.clone(),
@@ -788,6 +809,8 @@ fn control_settings(
             }),
         host,
         state_dir: state_dir.to_path_buf(),
+        managed,
+        desktop,
     }
 }
 
@@ -923,7 +946,14 @@ fn run(options: RunOptions) -> Result<()> {
         && workload_name(workload_for_tasks).is_none();
     let (mut registry, engines) = sections::standard_with_engines(&scheduler, &policy, host);
     let control = control::ControlChannel::start(
-        control_settings(&identity, access.as_ref(), host, &dir),
+        control_settings(
+            &identity,
+            access.as_ref(),
+            host,
+            &dir,
+            managed,
+            desktop_events || desktop_samples,
+        ),
         Arc::clone(&policy),
         engines,
     );
@@ -1342,7 +1372,8 @@ fn main() -> Result<()> {
             server,
             name,
             state_dir,
-        } => setup(server, name, state_dir),
+            audit_log_access,
+        } => setup(server, name, state_dir, audit_log_access),
         Cmd::Status {
             json: true,
             state_dir,
@@ -1367,6 +1398,7 @@ fn main() -> Result<()> {
             state_dir,
             read_only,
         } => desktop_local(server, interval_ms, state_dir, read_only),
+        Cmd::Benchmark(args) => benchmark::cli::execute(args),
         Cmd::Snapshot => {
             let interval = sample_interval(platform_name(), false, desktop_app_installed());
             let mut c = Collector::new(

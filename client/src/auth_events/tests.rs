@@ -1,10 +1,11 @@
 use super::{
-    authlog::{FIRST_READ_BYTES, Mark, read_incremental},
+    authlog::{FIRST_READ_BYTES, read_incremental},
     classify::{Kind, Service, classify},
+    clock::local_epoch,
     journal::{classify_failure, parse_entries},
-    ledger::Ledger,
+    ledger::{Ledger, Mark},
     sessions::{SessionSource, Sessions, parse_list, parse_show, parse_utmp},
-    syslog::{local_epoch, parse_line},
+    syslog::parse_line,
     tally::{BUCKET_SECS, Tally, WINDOW_SECS},
     *,
 };
@@ -318,6 +319,7 @@ fn a_log_is_read_incrementally_and_a_partial_line_waits_for_its_newline() {
     assert!(idle.lines.is_empty());
 }
 
+#[cfg(unix)]
 #[test]
 fn rotation_reads_the_old_tail_first_and_then_the_new_file() {
     let dir = tempfile::tempdir().unwrap();
@@ -335,6 +337,7 @@ fn rotation_reads_the_old_tail_first_and_then_the_new_file() {
     assert!(next.lines.is_empty());
 }
 
+#[cfg(unix)]
 #[test]
 fn rotation_with_a_dated_name_is_found_by_its_identity() {
     let dir = tempfile::tempdir().unwrap();
@@ -349,6 +352,7 @@ fn rotation_with_a_dated_name_is_found_by_its_identity() {
     assert_eq!(texts(&after), ["s2", "s3"]);
 }
 
+#[cfg(unix)]
 #[test]
 fn a_vanished_old_file_or_a_truncated_log_restarts_from_the_beginning() {
     let dir = tempfile::tempdir().unwrap();
@@ -452,6 +456,7 @@ fn journal_entries_are_counted_per_bucket_and_a_replay_adds_nothing() {
     assert!(buckets.iter().all(|bucket| bucket.start % BUCKET_SECS == 0));
 }
 
+#[cfg(unix)]
 #[test]
 fn log_lines_replayed_after_a_rotation_are_not_counted_again() {
     let dir = tempfile::tempdir().unwrap();
@@ -725,6 +730,38 @@ fn the_log_file_serves_when_there_is_no_journal_and_stays_free_of_sources_by_def
     let text = section.to_string();
     assert!(!text.contains("mallory") && !text.contains("203.0.113.9"));
     assert_eq!(provider.collect_at(now()).unwrap()["events"][0]["count"], 1);
+}
+
+#[test]
+fn a_state_file_that_cannot_be_written_makes_the_status_unknown_with_a_reason() {
+    let rig = Rig::new(ENABLED);
+    fs::create_dir(rig.dir.path().join("auth-events.json")).unwrap();
+    write_lines(
+        &rig.dir.path().join("auth.log"),
+        &[
+            "2026-12-14T11:55:00+00:00 host sshd[1]: Failed password for mallory from 203.0.113.9 port 22 ssh2",
+        ],
+    );
+    let section = rig
+        .provider("journalctl", "auth.log")
+        .collect_at(now())
+        .unwrap();
+    assert_eq!(section["eventsStatus"], "unknown");
+    assert_eq!(section["eventsReason"], "stateNotWritable");
+    assert_eq!(section["coverage"], "authlog");
+    let healthy = Rig::new(ENABLED);
+    write_lines(
+        &healthy.dir.path().join("auth.log"),
+        &[
+            "2026-12-14T11:55:00+00:00 host sshd[1]: Failed password for mallory from 203.0.113.9 port 22 ssh2",
+        ],
+    );
+    let section = healthy
+        .provider("journalctl", "auth.log")
+        .collect_at(now())
+        .unwrap();
+    assert_eq!(section["eventsStatus"], "ok");
+    assert!(section.get("eventsReason").is_none());
 }
 
 #[test]
@@ -1010,3 +1047,8 @@ fn marks_carry_the_inode_and_the_offset() {
         json!({"inode": 7, "offset": 9})
     );
 }
+
+mod eventlog;
+mod sessions;
+#[cfg(unix)]
+mod unifiedlog;

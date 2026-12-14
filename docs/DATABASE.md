@@ -185,6 +185,7 @@ double counts.
 | `monitor_drift_event`          | Recorded configuration changes (old and new value).                                  | 400 days and 5000 rows per node.          |
 | `monitor_audit_state`          | Coverage and source status of the authentication events of a node.                   | Kept as long as the node.                 |
 | `monitor_audit_bucket`         | Aggregated authentication counters per bucket, kind and service (`GREATEST` upsert). | 30 days.                                  |
+| `monitor_audit_rule`           | Failed authentication burst alert rule templates of an account.                      | 50 rules per account.                     |
 | `monitor_uptime_check`         | Latest state, certificate expiry and sanitized target of every check.                | Kept until the check disappears.          |
 | `monitor_uptime_result`        | Recent results of a check.                                                           | 14 days and 2000 rows per check.          |
 | `monitor_uptime_event`         | Down, recovered and certificate events of a check.                                   | 90 days and 500 rows per check.           |
@@ -193,6 +194,22 @@ double counts.
 | `monitor_service_map_snapshot` | Earlier topologies, added only when the topology changes.                            | 30 days and 20 per node, newest two kept. |
 
 The specifications are `docs/spec/drift.md`, `docs/spec/audit-events.md`, `docs/spec/uptime.md` and `docs/spec/service-map.md`.
+
+## Benchmark runs and cleanup jobs
+
+Migration `0019_benchmark_cleanup` adds four tables. All of them reference `monitor_node` and are deleted with the node (and with the
+account). They are written by the benchmark and cleanup services in short transactions that lock the row they settle, so any
+backend instance may settle any run or job with the same outcome.
+
+| Table                       | Holds                                                                              | Retention                                         |
+| --------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------- |
+| `monitor_benchmark_run`     | One row per run: status, test version, settings, report, failure, lease.           | 100 runs per node, active runs are never trimmed. |
+| `monitor_cleanup_inventory` | The newest cleanup inventory of a node: revision, engine access, summary, objects. | Overwritten by every current delivery.            |
+| `monitor_cleanup_job`       | Dry runs and cleanup jobs (`retry_of`, `dry_run_id`, inventory revision, failure). | 50 jobs per node, active jobs are never trimmed.  |
+| `monitor_cleanup_item`      | One row per object of a job with status, attempts, bytes and message.              | Deleted with its job.                             |
+
+A partial unique index on `monitor_cleanup_job (node_id, dry_run_id)` makes an approval create exactly one job. The specifications
+are `docs/spec/benchmark.md` and `docs/spec/cleanup.md`.
 
 ## Backups and recovery
 

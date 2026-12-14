@@ -18,6 +18,7 @@ import { sectionPolicyFromEnvironment } from '../dist/monitor/sections/section-p
 import { SampleSectionDiscovery, SampleSectionRegistry, SectionSink } from '../dist/monitor/sections/section-sink.js'
 import { toNodeSection, unreportedSection } from '../dist/monitor/sections/section-view.js'
 import { capabilityReport } from './support/control-client.mjs'
+import { benchmarkReport, workloadSectionPayloads } from './support/workload-section-payloads.mjs'
 
 const metric = { key: 'cpu.usage', label: 'CPU', unit: '%', value: 1, group: 'cpu' }
 const at = '2026-01-01T00:00:00Z'
@@ -91,6 +92,13 @@ test('the sample schema composes the registered sections and keeps their metadat
         'power',
         'listeners',
         'meshVpn',
+        'authEvents',
+        'uptimeChecks',
+        'inventory',
+        'workloadDeep',
+        'cleanupInventory',
+        'imageFreshness',
+        'benchmark',
     ])
     const sample = sampleOf({
         capabilities: { ...capabilityReport(), tier: 'fast', status: 'ok', partial: true, intervalMs: 2000 },
@@ -148,7 +156,7 @@ test('the hardware sections are typed: a bad field is dropped alone and unsuppor
     assert.deepEqual(roundTrip(sample.appleSilicon), { tier: 'fast', status: 'unsupported' })
 })
 
-test('the network sections without a sink are typed and the ones with a sink pass through untouched', () => {
+test('the network sections are typed, strip unknown keys and drop a malformed section alone', () => {
     const listeners = {
         tier: 'slow',
         status: 'ok',
@@ -157,12 +165,63 @@ test('the network sections without a sink are typed and the ones with a sink pas
         partialReasons: ['permission'],
         listeners: [{ protocol: 'tcp', family: 'ipv4', address: '0.0.0.0', port: 22, surplus: true }],
     }
-    const inventory = { tier: 'slow', status: 'ok', collectedAt: at, engines: [{ name: 'docker' }], kernel: '6.1' }
-    const sample = sampleOf({ listeners, meshVpn: { tier: 'medium', status: 'denied' }, inventory })
+    const sample = sampleOf({
+        listeners,
+        meshVpn: { tier: 'medium', status: 'denied' },
+        inventory: { tier: 'slow', status: 'ok', collectedAt: at, host: { hostname: 'h' }, surplus: 1 },
+        authEvents: { tier: 'medium', status: 'ok', events: 'nonsense' },
+        uptimeChecks: { tier: 'medium', status: 'unsupported' },
+    })
     assert.equal(roundTrip(sample.listeners).coverage, 'partial')
     assert.equal(Object.hasOwn(roundTrip(sample.listeners).listeners[0], 'surplus'), false)
     assert.deepEqual(roundTrip(sample.meshVpn), { tier: 'medium', status: 'denied' })
-    assert.deepEqual(roundTrip(sample.inventory), inventory)
+    assert.deepEqual(roundTrip(sample.inventory), {
+        tier: 'slow',
+        status: 'ok',
+        collectedAt: at,
+        host: { hostname: 'h' },
+    })
+    assert.equal(sample.authEvents, undefined)
+    assert.deepEqual(roundTrip(sample.uptimeChecks), { tier: 'medium', status: 'unsupported' })
+})
+
+test('the workload sections are typed: values stay, a bad field is dropped alone and unsupported ones keep only metadata', () => {
+    const payloads = workloadSectionPayloads()
+    payloads.workloadDeep.containers[0].surplus = true
+    payloads.imageFreshness.images[1].reason = 'madeUpReason'
+    const sample = sampleOf(payloads)
+    assert.equal(Object.hasOwn(roundTrip(sample.workloadDeep).containers[0], 'surplus'), false)
+    assert.equal(sample.workloadDeep.containers[0].lastExit.oomKilled, true)
+    assert.equal(sample.workloadDeep.engines.kubernetes, 'unsupported')
+    assert.equal(sample.cleanupInventory.resources[0].kind, 'image')
+    assert.equal(sample.imageFreshness.images[0].state, 'outdated')
+    assert.equal(sample.imageFreshness.images[1].reason, 'notChecked')
+    assert.equal(sample.benchmark.lastResult.cases[1].status, 'skipped')
+    assert.deepEqual(roundTrip(sample.benchmark.lastResult), benchmarkReport())
+
+    const partial = sampleOf({
+        workloadDeep: { tier: 'medium', status: 'denied', engines: { docker: 'denied' } },
+        cleanupInventory: { tier: 'slow', status: 'unsupported' },
+        imageFreshness: { tier: 'slow', status: 'ok', enabled: true, images: 'nonsense' },
+        benchmark: { tier: 'slow', status: 'ok', lastResult: { runId: 'bad id with spaces' } },
+    })
+    assert.deepEqual(roundTrip(partial.workloadDeep), {
+        tier: 'medium',
+        status: 'denied',
+        engines: { docker: 'denied' },
+    })
+    assert.deepEqual(roundTrip(partial.cleanupInventory), { tier: 'slow', status: 'unsupported' })
+    assert.equal(partial.imageFreshness, undefined)
+    assert.equal(partial.benchmark, undefined)
+    assert.equal(sampleOf({ benchmark: { tier: 'slow', status: 'ok', lastResult: null } }).benchmark.lastResult, null)
+})
+
+test('serviceMap and workloadInventory stay with their sinks and pass through the sample untouched', () => {
+    const serviceMap = { tier: 'slow', status: 'ok', collectedAt: at, nodes: [], edges: [], unrecognized: 1 }
+    const sample = sampleOf({ serviceMap, workloadInventory: { tier: 'slow', status: 'ok' } })
+    assert.equal(Object.hasOwn(SAMPLE_SECTION_SCHEMAS, 'serviceMap'), false)
+    assert.equal(Object.hasOwn(SAMPLE_SECTION_SCHEMAS, 'workloadInventory'), false)
+    assert.deepEqual(roundTrip(sample.serviceMap), serviceMap)
 })
 
 test('the sample schema tolerates unknown sections, unknown keys and malformed typed sections', () => {

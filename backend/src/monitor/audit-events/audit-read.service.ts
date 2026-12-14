@@ -22,8 +22,11 @@ import { resolveWindow, type TimeWindow } from '../event-support/time-window.js'
 type StateRecord = {
     coverage: AuditCoverage | null
     events_status: SectionStatus
+    events_reason: string | null
     journal_status: SectionStatus | null
     authlog_status: SectionStatus | null
+    eventlog_status: SectionStatus | null
+    unifiedlog_status: SectionStatus | null
     last_ok_at: Date | null
     bucket_seconds: number | null
     events_dropped: number
@@ -41,6 +44,10 @@ type RangeRecord = { first: Date | null; last: Date | null }
 const WINDOW_RULE = { defaultDays: AUDIT_DEFAULT_RANGE_DAYS, maxDays: AUDIT_MAX_RANGE_DAYS }
 const MS_PER_SECOND = 1000
 
+/** Row filter shared by the audit queries: node, half-open time window, and the optional kind and service. */
+const COUNTER_FILTER = `node_id = $1 AND bucket_start >= $2 AND bucket_start < $3
+               AND ($4::text IS NULL OR kind = $4::text) AND ($5::text IS NULL OR service = $5::text)`
+
 const BUCKET_EXPRESSION: Record<AuditGranularity, string> = {
     bucket: 'bucket_start',
     hour: "date_trunc('hour', bucket_start, 'UTC')",
@@ -51,8 +58,11 @@ function toState(record: StateRecord, now: Date): AuditState {
     return {
         coverage: record.coverage,
         eventsStatus: record.events_status,
+        eventsReason: record.events_reason,
         journalStatus: record.journal_status,
         authlogStatus: record.authlog_status,
+        eventlogStatus: record.eventlog_status,
+        unifiedlogStatus: record.unifiedlog_status,
         lastOkAt: toIsoOrNull(record.last_ok_at),
         bucketSeconds: record.bucket_seconds,
         eventsDropped: record.events_dropped,
@@ -69,6 +79,26 @@ function toState(record: StateRecord, now: Date): AuditState {
 
 function toService(service: string): string | null {
     return service === '' ? null : service
+}
+
+/**
+ * Builds the parameters of {@link COUNTER_FILTER}.
+ * @param nodeId Node id.
+ * @param window Resolved time window.
+ * @param query Validated query.
+ */
+/**
+ * Builds the parameters of {@link COUNTER_FILTER}.
+ * @param nodeId Node id.
+ * @param window Resolved time window.
+ * @param query Validated query.
+ */
+function counterFilter(
+    nodeId: string,
+    window: TimeWindow,
+    query: AuditQuery,
+): [string, Date, Date, string | null, string | null] {
+    return [nodeId, window.from, window.to, query.kind ?? null, query.service ?? null]
 }
 
 /** Reads the audit events of the account. Every query is bound to the owner of the node. */
@@ -127,8 +157,9 @@ export class AuditReadService {
 
     private async state(nodeId: string, now: Date): Promise<AuditState | null> {
         const { rows } = await this.database.pool.query<StateRecord>(
-            `SELECT coverage, events_status, journal_status, authlog_status, last_ok_at, bucket_seconds, events_dropped,
-                    sessions_status, sessions_source, sessions_total, sessions_remote, updated_at
+            `SELECT coverage, events_status, events_reason, journal_status, authlog_status, eventlog_status,
+                    unifiedlog_status, last_ok_at, bucket_seconds, events_dropped, sessions_status, sessions_source,
+                    sessions_total, sessions_remote, updated_at
              FROM monitor_audit_state WHERE node_id = $1`,
             [nodeId],
         )
@@ -140,11 +171,11 @@ export class AuditReadService {
         const { rows } = await this.database.pool.query<BucketRecord>(
             `SELECT ${bucket} AS bucket_start, kind, service, sum(count)::bigint AS count
              FROM monitor_audit_bucket
-             WHERE node_id = $1 AND bucket_start >= $2 AND bucket_start < $3 AND ($4::text IS NULL OR kind = $4::text)
+             WHERE ${COUNTER_FILTER}
              GROUP BY 1, kind, service
              ORDER BY 1 DESC, kind, service
-             LIMIT $5`,
-            [nodeId, window.from, window.to, query.kind ?? null, AUDIT_LIST_MAX + 1],
+             LIMIT $6`,
+            [...counterFilter(nodeId, window, query), AUDIT_LIST_MAX + 1],
         )
         return rows.map((row) => ({
             bucketStart: toIso(row.bucket_start),
@@ -158,9 +189,9 @@ export class AuditReadService {
         const { rows } = await this.database.pool.query<TotalRecord>(
             `SELECT kind, service, sum(count)::bigint AS count
              FROM monitor_audit_bucket
-             WHERE node_id = $1 AND bucket_start >= $2 AND bucket_start < $3 AND ($4::text IS NULL OR kind = $4::text)
+             WHERE ${COUNTER_FILTER}
              GROUP BY kind, service ORDER BY kind, service`,
-            [nodeId, window.from, window.to, query.kind ?? null],
+            counterFilter(nodeId, window, query),
         )
         return rows.map((row) => ({ kind: row.kind, service: toService(row.service), count: Number(row.count) }))
     }
@@ -169,8 +200,8 @@ export class AuditReadService {
         const { rows } = await this.database.pool.query<RangeRecord>(
             `SELECT min(bucket_start) AS first, max(bucket_start) AS last
              FROM monitor_audit_bucket
-             WHERE node_id = $1 AND bucket_start >= $2 AND bucket_start < $3 AND ($4::text IS NULL OR kind = $4::text)`,
-            [nodeId, window.from, window.to, query.kind ?? null],
+             WHERE ${COUNTER_FILTER}`,
+            counterFilter(nodeId, window, query),
         )
         return rows[0] ?? { first: null, last: null }
     }

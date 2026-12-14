@@ -1,0 +1,134 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { type BenchmarkRun, type BenchmarkStartInput } from '@fullstack-starter/shared'
+import { activeRunOf, pollDelayMs } from './benchmark-model'
+import { cancelBenchmark, readBenchmarkHistory, startBenchmark } from './benchmark-client'
+
+/** What the panel can be showing of the history. */
+export type BenchmarkHistoryState =
+    { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; runs: BenchmarkRun[] }
+
+type Keyed = { nodeId: string; value: BenchmarkHistoryState }
+
+/** The history of a node together with the actions on it. */
+export type BenchmarkController = {
+    history: BenchmarkHistoryState
+    activeRun: BenchmarkRun | undefined
+    busy: boolean
+    actionError: string
+    start: (input: BenchmarkStartInput) => Promise<boolean>
+    cancel: (runId: string) => Promise<void>
+}
+
+function failure(cause: unknown, fallback: string): string {
+    return cause instanceof Error ? cause.message : fallback
+}
+
+function merge(runs: readonly BenchmarkRun[], run: BenchmarkRun): BenchmarkRun[] {
+    return runs.some((entry) => entry.id === run.id)
+        ? runs.map((entry) => (entry.id === run.id ? run : entry))
+        : [run, ...runs]
+}
+
+/**
+ * Reads the benchmark history of a node while the workspace is visible, faster while a run is active, and
+ * starts and cancels runs. A failed refresh keeps the history already shown, and the history of one node or
+ * account is never shown for another.
+ * @param nodeId The node to follow.
+ * @param active Whether the workspace is visible and should poll.
+ */
+export function useBenchmark(nodeId: string, active: boolean): BenchmarkController {
+    const [state, setState] = useState<Keyed>({ nodeId, value: { status: 'loading' } })
+    const [busy, setBusy] = useState(false)
+    const [actionError, setActionError] = useState('')
+    const refresh = useRef<() => void>(() => undefined)
+
+    useEffect(() => {
+        if (!active) return
+        const controller = new AbortController()
+        let timer: ReturnType<typeof setTimeout> | undefined
+        let latest: BenchmarkRun[] = []
+        async function read() {
+            try {
+                latest = (await readBenchmarkHistory(nodeId, controller.signal)).runs
+                setState({ nodeId, value: { status: 'ready', runs: latest } })
+            } catch (cause) {
+                if (controller.signal.aborted) return
+                setState((previous) =>
+                    previous.nodeId === nodeId && previous.value.status === 'ready'
+                        ? previous
+                        : {
+                              nodeId,
+                              value: { status: 'error', message: failure(cause, 'Could not load the history.') },
+                          },
+                )
+            }
+            const delay = pollDelayMs(latest, document.hidden)
+            if (!controller.signal.aborted) timer = setTimeout(read, delay ?? 15_000)
+        }
+        refresh.current = () => {
+            clearTimeout(timer)
+            void read()
+        }
+        void read()
+        return () => {
+            controller.abort()
+            clearTimeout(timer)
+        }
+    }, [nodeId, active])
+
+    const start = useCallback(
+        async (input: BenchmarkStartInput) => {
+            setBusy(true)
+            setActionError('')
+            try {
+                const run = await startBenchmark(nodeId, input)
+                setState((previous) => ({
+                    nodeId,
+                    value: {
+                        status: 'ready',
+                        runs: merge(previous.value.status === 'ready' ? previous.value.runs : [], run),
+                    },
+                }))
+                refresh.current()
+                return true
+            } catch (cause) {
+                setActionError(failure(cause, 'Could not start the benchmark.'))
+                return false
+            } finally {
+                setBusy(false)
+            }
+        },
+        [nodeId],
+    )
+
+    const cancel = useCallback(
+        async (runId: string) => {
+            setBusy(true)
+            setActionError('')
+            try {
+                const run = await cancelBenchmark(nodeId, runId)
+                setState((previous) =>
+                    previous.value.status === 'ready'
+                        ? { nodeId, value: { status: 'ready', runs: merge(previous.value.runs, run) } }
+                        : previous,
+                )
+                refresh.current()
+            } catch (cause) {
+                setActionError(failure(cause, 'Could not cancel the benchmark.'))
+            } finally {
+                setBusy(false)
+            }
+        },
+        [nodeId],
+    )
+
+    const history: BenchmarkHistoryState = state.nodeId === nodeId ? state.value : { status: 'loading' }
+    return {
+        history,
+        activeRun: history.status === 'ready' ? activeRunOf(history.runs) : undefined,
+        busy,
+        actionError,
+        start,
+        cancel,
+    }
+}

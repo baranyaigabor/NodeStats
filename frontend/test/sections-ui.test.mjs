@@ -18,6 +18,7 @@ const replacements = {
     './section-http': { httpSectionTransport: transport },
     '@/components/monitor/useWorkspaceVisibility': { useWorkspaceVisibility: () => true },
     '@/lib/use-session': { useSession: () => ({ data: null }) },
+    '../../palette/palette-context': { usePaletteProvider() {} },
 }
 const load = (name) => loadTsModule(new URL(name, dir), replacements)
 
@@ -412,7 +413,35 @@ test('a placement renders only its own panels in display order, each in its own 
     assert.ok(html.indexOf('Memory panel') < html.indexOf('Storage panel'))
     assert.doesNotMatch(html, /Workload panel/)
     assert.equal(html.match(/<section /g).length, 2)
-    assert.doesNotMatch(host({ placement: 'node', registry: created, ...scope({ local: true }) }), /Memory panel/)
+    assert.match(host({ placement: 'node', registry: created, ...scope({ local: true }) }), /Memory panel/)
+})
+
+test('a server backed panel of the local machine says what it requires and never loads its code', () => {
+    let loads = 0
+    const created = registry.createPanelRegistry([
+        panel({
+            id: 'server-panel',
+            title: 'Server panel',
+            requiresServer: true,
+            component: async () => {
+                loads += 1
+                return { default: () => null }
+            },
+        }),
+        panel({ id: 'memory-panel', title: 'Memory panel' }),
+    ])
+    const local = host({ placement: 'node', registry: created, ...scope({ local: true }) })
+    assert.match(local, /Server panel/)
+    assert.match(local, /Requires a connected server and a paired agent\./)
+    assert.match(local, /Not available/)
+    assert.doesNotMatch(local, /Could not reach the server/)
+    assert.equal(local.match(/data-body="empty"/g).length, 1)
+    assert.equal(local.match(/<section /g).length, 2)
+    assert.match(local, /data-body="empty"/)
+    assert.equal(loads, 0)
+    const remote = host({ placement: 'node', registry: created, ...scope() })
+    assert.doesNotMatch(remote, /Requires a connected server/)
+    assert.match(remote, /data-body="loading"/)
 })
 
 test('a panel loads its code only once it has data, so a panel that is still reading never imports', () => {
@@ -478,7 +507,8 @@ test('a view tab appears for each registered view the host offers and marks the 
     assert.match(html, /Memory map/)
     assert.match(html, /aria-pressed="true"/)
     assert.doesNotMatch(html, /Hidden view|Node card/)
-    assert.equal(render(createElement(tabs, { view: 'overview', local: true, onSelect() {}, registry: created })), '')
+    const localTabs = render(createElement(tabs, { view: 'overview', local: true, onSelect() {}, registry: created }))
+    assert.match(localTabs, /Memory map/)
 })
 
 test('the error boundary swaps a failed panel for a message with a retry and logs no panel data', () => {

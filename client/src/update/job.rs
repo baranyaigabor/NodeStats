@@ -41,10 +41,6 @@ const LOCK_ATTEMPTS: u32 = 10;
 const LOCK_RETRY_DELAY: Duration = Duration::from_millis(25);
 
 /// Exit code of a service process that leaves so its supervisor starts the staged update.
-#[expect(
-    dead_code,
-    reason = "The control channel executor leaves through exit_for_restart"
-)]
 pub const RESTART_EXIT_CODE: i32 = 75;
 
 /// Arguments of the `selfUpdate` command. There is deliberately no URL: where releases come from
@@ -203,10 +199,6 @@ pub enum Execution {
 }
 
 /// A settled job whose result still has to reach the server.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "The control channel executor reports it")
-)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Report {
     /// The identifier of the command that started the job.
@@ -494,10 +486,6 @@ fn result_of(record: &Record) -> Option<JobResult> {
 }
 
 /// The settled job whose result has not been reported yet, if any.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "The control channel executor reports it")
-)]
 pub fn unreported(directory: &Path) -> Option<Report> {
     let record = read_record(directory).filter(|record| !record.reported)?;
     Some(Report {
@@ -507,10 +495,6 @@ pub fn unreported(directory: &Path) -> Option<Report> {
 }
 
 /// Records that the result of a job reached the server, so it is not reported again.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "The control channel executor acknowledges it")
-)]
 pub fn mark_reported(directory: &Path, command_id: &str) {
     if let Some(mut record) = read_record(directory)
         && record.command_id == command_id
@@ -527,10 +511,6 @@ pub fn latest(directory: &Path) -> Option<JobResult> {
 }
 
 /// Leaves the process so the supervisor of the managed service starts the staged update.
-#[expect(
-    dead_code,
-    reason = "The control channel executor calls it after a staged job"
-)]
 pub fn exit_for_restart() -> ! {
     std::process::exit(RESTART_EXIT_CODE)
 }

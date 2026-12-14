@@ -1,5 +1,8 @@
 const nodeIdPattern = /^[a-z0-9_-]{1,128}$/i
 const maxAccountLength = 128
+const maxLinkLength = 8192
+const maxCompareQueryLength = 2048
+const compareParameters = new Set(['t', 'from', 'to', 'ch', 'u'])
 
 /**
  * Builds the workspace path that opens the detail page of one node.
@@ -15,6 +18,29 @@ function workspaceNodePath({ nodeId, account }) {
     const query = new URLSearchParams({ node: nodeId })
     if (typeof account === 'string' && account && account.length <= maxAccountLength) query.set('account', account)
     return '/?' + query.toString()
+}
+
+/**
+ * Tells whether a parsed application link opens a comparison.
+ *
+ * Only the structure is checked here: the host, the absence of credentials, path and fragment, the length of the
+ * query, and that every parameter is a known comparison parameter used once. The page validates the values and the
+ * account when it opens, so a damaged or foreign link never loads data.
+ *
+ * @param {URL} url The parsed link.
+ * @param {string} value The link as it was received.
+ * @returns {boolean} `true` when the link is a well formed comparison link.
+ */
+function isCompareLink(url, value) {
+    if (url.host !== 'compare' || url.username || url.password || url.hash) return false
+    if (
+        !['', '/'].includes(url.pathname) ||
+        value.length > maxLinkLength ||
+        url.search.length > maxCompareQueryLength + 1
+    )
+        return false
+    const names = [...url.searchParams.keys()]
+    return names.every((name) => compareParameters.has(name)) && new Set(names).size === names.length
 }
 
 function createDeepLinks(scheme, deliver) {
@@ -33,8 +59,8 @@ function createDeepLinks(scheme, deliver) {
             !url.password &&
             !url.hash &&
             ['', '/'].includes(url.pathname) &&
-            value.length <= 8192
-        if (!workspace && !['auth', 'reset'].includes(url.hostname)) return false
+            value.length <= maxLinkLength
+        if (!workspace && !isCompareLink(url, value) && !['auth', 'reset'].includes(url.hostname)) return false
         if (!deliver(value)) pending.push(value)
         return true
     }
@@ -44,4 +70,4 @@ function createDeepLinks(scheme, deliver) {
         hasPending: () => pending.length > 0,
     }
 }
-module.exports = { createDeepLinks, workspaceNodePath }
+module.exports = { createDeepLinks, isCompareLink, workspaceNodePath }

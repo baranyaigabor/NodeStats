@@ -19,6 +19,7 @@ import { z } from 'zod'
 import { DatabaseService } from '../../database/database.service.js'
 import { toIso, toIsoOrNull } from '../event-support/iso.js'
 import { requireOwnedNode } from '../event-support/owned-node.js'
+import { topologyGraph } from './service-map-build.js'
 import { compareGraphs } from './service-map-compare.js'
 
 const MS_PER_SECOND = 1000
@@ -136,7 +137,8 @@ export class ServiceMapReadService {
     }
 
     /**
-     * Compares an earlier topology with the latest service map.
+     * Compares an earlier topology with the topology of the latest service map. The observed edges and the traffic
+     * summary of the latest map are measurements and are not compared.
      * @param userId Owner account.
      * @param nodeId Node id.
      * @param query The earlier snapshot. Without it the newest snapshot before the latest one is used.
@@ -150,6 +152,7 @@ export class ServiceMapReadService {
         const base = await this.loadBase(nodeId, latest.snapshot_id, query.base)
         const baseGraph = parseGraph(base.graph)
         if (!baseGraph) throw new NotFoundException('The earlier topology is not readable')
+        const topology = topologyGraph(current)
         const difference = compareGraphs(
             { graph: baseGraph, engines: parseEngines(base.engines) },
             { graph: current, engines: parseEngines(latest.engines) },
@@ -160,8 +163,8 @@ export class ServiceMapReadService {
                 id: latest.snapshot_id ?? '',
                 collectedAt: toIsoOrNull(latest.collected_at),
                 receivedAt: toIso(latest.received_at),
-                nodeCount: current.nodes.length,
-                edgeCount: current.edges.length,
+                nodeCount: topology.nodes.length,
+                edgeCount: topology.edges.length,
                 partial: latest.partial,
             },
             ...difference,

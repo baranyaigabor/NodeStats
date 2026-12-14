@@ -58,6 +58,7 @@ const EnergyCost = dynamic(() => import('./EnergyCost'))
 import { useAlertInbox } from '@/components/desktop/alert-inbox'
 import { useStorageViewPalette, useWorkspacePalette } from '@/components/palette/palette-hooks'
 import { useMemoryGrowthPalette } from './anomaly/useMemoryGrowthPalette'
+import { useInsightsPalette } from './insights/use-insights-palette'
 import { parseDriftHostEvents } from './drift-events'
 import { operationEvent, sampleEvents, workspaceHostEventHistory, type HostEventHistory } from './host-events'
 import { timeRangeBounds } from './timeRange'
@@ -399,6 +400,15 @@ function NodeView({
         available: canShowStorage,
         open: openNodeStorage,
     })
+    useInsightsPalette({
+        nodeId: node.id,
+        nodeName: node.name,
+        local: isLocal,
+        folderName,
+        capabilities: node.capabilities,
+        workloadOpen: Boolean(workload),
+        openView: setView,
+    })
     const graph = useRef<HTMLDivElement>(null)
     const configuredRefreshMs =
         node.refreshIntervalMs !== undefined ? node.refreshIntervalMs : remoteSample?.refreshIntervalMs
@@ -407,7 +417,9 @@ function NodeView({
         : (configuredRefreshMs ?? MONITOR_REFRESH_DEFAULT_MS)
     const sectionScope = {
         nodeId: node.id,
+        nodeName: node.name,
         local: isLocal,
+        platform: node.platform,
         capabilities: node.capabilities,
         active,
         refreshIntervalMs: effectiveRefreshMs,

@@ -6,9 +6,11 @@
  */
 import type { GetNodeAuditEvents200StateAuthlogStatus } from './getNodeAuditEvents200StateAuthlogStatus'
 import type { GetNodeAuditEvents200StateCoverage } from './getNodeAuditEvents200StateCoverage'
+import type { GetNodeAuditEvents200StateEventlogStatus } from './getNodeAuditEvents200StateEventlogStatus'
 import type { GetNodeAuditEvents200StateEventsStatus } from './getNodeAuditEvents200StateEventsStatus'
 import type { GetNodeAuditEvents200StateJournalStatus } from './getNodeAuditEvents200StateJournalStatus'
 import type { GetNodeAuditEvents200StateSessions } from './getNodeAuditEvents200StateSessions'
+import type { GetNodeAuditEvents200StateUnifiedlogStatus } from './getNodeAuditEvents200StateUnifiedlogStatus'
 
 /**
  * @nullable
@@ -18,9 +20,15 @@ export type GetNodeAuditEvents200State = {
     coverage: GetNodeAuditEvents200StateCoverage
     eventsStatus: GetNodeAuditEvents200StateEventsStatus
     /** @nullable */
+    eventsReason: string | null
+    /** @nullable */
     journalStatus: GetNodeAuditEvents200StateJournalStatus
     /** @nullable */
     authlogStatus: GetNodeAuditEvents200StateAuthlogStatus
+    /** @nullable */
+    eventlogStatus: GetNodeAuditEvents200StateEventlogStatus
+    /** @nullable */
+    unifiedlogStatus: GetNodeAuditEvents200StateUnifiedlogStatus
     /**
      * @nullable
      * @pattern ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|([+-](?:[01]\d|2[0-3]):[0-5]\d)))$

@@ -8,8 +8,11 @@ const MS_PER_DAY = 86_400_000
 type StateRecord = {
     coverage: AuditStateRow['coverage']
     events_status: AuditStateRow['eventsStatus']
+    events_reason: string | null
     journal_status: AuditStateRow['journalStatus']
     authlog_status: AuditStateRow['authlogStatus']
+    eventlog_status: AuditStateRow['eventlogStatus']
+    unifiedlog_status: AuditStateRow['unifiedlogStatus']
     last_ok_at: Date | null
     bucket_seconds: number | null
     events_dropped: number
@@ -23,8 +26,11 @@ function toStateRow(record: StateRecord): AuditStateRow {
     return {
         coverage: record.coverage,
         eventsStatus: record.events_status,
+        eventsReason: record.events_reason,
         journalStatus: record.journal_status,
         authlogStatus: record.authlog_status,
+        eventlogStatus: record.eventlog_status,
+        unifiedlogStatus: record.unifiedlog_status,
         lastOkAt: record.last_ok_at,
         bucketSeconds: record.bucket_seconds,
         eventsDropped: record.events_dropped,
@@ -67,8 +73,9 @@ export class AuditStore {
 
     private async loadState(client: PoolClient, nodeId: string): Promise<AuditStateRow | null> {
         const { rows } = await client.query<StateRecord>(
-            `SELECT coverage, events_status, journal_status, authlog_status, last_ok_at, bucket_seconds, events_dropped,
-                    sessions_status, sessions_source, sessions_total, sessions_remote
+            `SELECT coverage, events_status, events_reason, journal_status, authlog_status, eventlog_status,
+                    unifiedlog_status, last_ok_at, bucket_seconds, events_dropped, sessions_status, sessions_source,
+                    sessions_total, sessions_remote
              FROM monitor_audit_state WHERE node_id = $1 FOR UPDATE`,
             [nodeId],
         )
@@ -78,12 +85,15 @@ export class AuditStore {
     private async saveState(client: PoolClient, nodeId: string, state: AuditStateRow, at: Date): Promise<void> {
         await client.query(
             `INSERT INTO monitor_audit_state
-                 (node_id, coverage, events_status, journal_status, authlog_status, last_ok_at, bucket_seconds,
-                  events_dropped, sessions_status, sessions_source, sessions_total, sessions_remote, updated_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                 (node_id, coverage, events_status, events_reason, journal_status, authlog_status, eventlog_status,
+                  unifiedlog_status, last_ok_at, bucket_seconds, events_dropped, sessions_status, sessions_source,
+                  sessions_total, sessions_remote, updated_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
              ON CONFLICT (node_id) DO UPDATE SET
                  coverage = EXCLUDED.coverage, events_status = EXCLUDED.events_status,
+                 events_reason = EXCLUDED.events_reason,
                  journal_status = EXCLUDED.journal_status, authlog_status = EXCLUDED.authlog_status,
+                 eventlog_status = EXCLUDED.eventlog_status, unifiedlog_status = EXCLUDED.unifiedlog_status,
                  last_ok_at = EXCLUDED.last_ok_at, bucket_seconds = EXCLUDED.bucket_seconds,
                  events_dropped = EXCLUDED.events_dropped, sessions_status = EXCLUDED.sessions_status,
                  sessions_source = EXCLUDED.sessions_source, sessions_total = EXCLUDED.sessions_total,
@@ -92,8 +102,11 @@ export class AuditStore {
                 nodeId,
                 state.coverage,
                 state.eventsStatus,
+                state.eventsReason,
                 state.journalStatus,
                 state.authlogStatus,
+                state.eventlogStatus,
+                state.unifiedlogStatus,
                 state.lastOkAt,
                 state.bucketSeconds,
                 state.eventsDropped,

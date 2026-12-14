@@ -5,15 +5,22 @@
  * OpenAPI spec version: 1.0.0
  */
 import type {
+    ApproveCleanup202,
+    ApproveCleanupBody,
     ApproveNodePairing201,
     ApproveNodePairingBody,
     AuthorizeNativeAuth201,
     AuthorizeNativeAuthBody,
+    CancelBenchmarkRun202,
     ClearAlertMute200,
+    CompareBenchmarkRuns200,
+    CompareBenchmarkRunsParams,
     CompareServiceMap200,
     CompareServiceMapParams,
     ConsumeNativeWebHandoff201,
     ConsumeNativeWebHandoffBody,
+    CreateAuditRule200,
+    CreateAuditRuleBody,
     CreateCheckoutSession201,
     CreateCheckoutSessionBody,
     CreateEnergyTariff201,
@@ -27,6 +34,7 @@ import type {
     CreatePrometheusAlertBody,
     CreateUptimeRule200,
     CreateUptimeRuleBody,
+    DeleteAuditRule200,
     DeleteEnergyTariff200,
     DeleteNode200,
     DeleteNodeFolder200,
@@ -46,6 +54,9 @@ import type {
     GetAlertOverview200,
     GetAlertOverviewParams,
     GetAlertSettings200,
+    GetBenchmarkRun200,
+    GetCleanupInventory200,
+    GetCleanupJob200,
     GetCurrentUserProfile200,
     GetHealth200,
     GetLiveNode200,
@@ -88,6 +99,9 @@ import type {
     IngestNodeSampleBody,
     IssueMetricsToken201,
     ListAlertMutes200,
+    ListAuditRules200,
+    ListBenchmarkRuns200,
+    ListCleanupJobs200,
     ListEnergyTariffs200,
     ListNodeEnrollments200,
     ListNodeSections200,
@@ -110,6 +124,8 @@ import type {
     RequestWorkloadActionBody,
     ResetNativeAuth201,
     ResetNativeAuthBody,
+    RetryCleanup202,
+    RetryCleanupBody,
     RevokeMetricsToken200,
     RevokeNodeEnrollment200,
     SaveNotificationChannel200,
@@ -118,6 +134,10 @@ import type {
     SetAlertMuteBody,
     SetNodeEnergySource200,
     SetNodeEnergySourceBody,
+    StartBenchmarkRun202,
+    StartBenchmarkRunBody,
+    StartCleanupDryRun202,
+    StartCleanupDryRunBody,
     StartNativeAuth201,
     StartNativeAuthBody,
     StartNodePairing201,
@@ -131,6 +151,8 @@ import type {
     UnwatchProcessMemory200,
     UpdateAlertSettings200,
     UpdateAlertSettingsBody,
+    UpdateAuditRule200,
+    UpdateAuditRuleBody,
     UpdateCurrentUserProfile200,
     UpdateCurrentUserProfileBody,
     UpdateEnergyTariff200,
@@ -1862,6 +1884,277 @@ export const unwatchProcessMemory = async (
     })
 }
 
+export const getListBenchmarkRunsUrl = (id: string) => {
+    return `/api/monitor/nodes/${id}/benchmarks`
+}
+
+/**
+ * @summary List the benchmark runs of a node, newest first
+ */
+export const listBenchmarkRuns = async (
+    id: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<ListBenchmarkRuns200> => {
+    return generatedApiRequest<ListBenchmarkRuns200>(getListBenchmarkRunsUrl(id), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getStartBenchmarkRunUrl = (id: string) => {
+    return `/api/monitor/nodes/${id}/benchmarks`
+}
+
+/**
+ * @summary Start one benchmark run on a node. Repeating a run id changes nothing
+ */
+export const startBenchmarkRun = async (
+    id: string,
+    startBenchmarkRunBody: StartBenchmarkRunBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<StartBenchmarkRun202> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<StartBenchmarkRun202>(getStartBenchmarkRunUrl(id), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(startBenchmarkRunBody),
+    })
+}
+
+export const getGetBenchmarkRunUrl = (id: string, runId: string) => {
+    return `/api/monitor/nodes/${id}/benchmarks/${runId}`
+}
+
+/**
+ * @summary Read one benchmark run with its report
+ */
+export const getBenchmarkRun = async (
+    id: string,
+    runId: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetBenchmarkRun200> => {
+    return generatedApiRequest<GetBenchmarkRun200>(getGetBenchmarkRunUrl(id, runId), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getCancelBenchmarkRunUrl = (id: string, runId: string) => {
+    return `/api/monitor/nodes/${id}/benchmarks/${runId}/cancel`
+}
+
+/**
+ * @summary Ask a queued or running benchmark to stop
+ */
+export const cancelBenchmarkRun = async (
+    id: string,
+    runId: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<CancelBenchmarkRun202> => {
+    return generatedApiRequest<CancelBenchmarkRun202>(getCancelBenchmarkRunUrl(id, runId), {
+        ...options,
+        method: 'POST',
+    })
+}
+
+export const getCompareBenchmarkRunsUrl = (params: CompareBenchmarkRunsParams) => {
+    const normalizedParams = new URLSearchParams()
+
+    Object.entries(params || {}).forEach(([key, value]) => {
+        if (value !== undefined) {
+            normalizedParams.append(key, value === null ? 'null' : String(value))
+        }
+    })
+
+    const stringifiedParams = normalizedParams.toString()
+
+    return stringifiedParams.length > 0
+        ? `/api/monitor/benchmarks/compare?${stringifiedParams}`
+        : `/api/monitor/benchmarks/compare`
+}
+
+/**
+ * @summary Compare the results of benchmark runs of one test version
+ */
+export const compareBenchmarkRuns = async (
+    params: CompareBenchmarkRunsParams,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<CompareBenchmarkRuns200> => {
+    return generatedApiRequest<CompareBenchmarkRuns200>(getCompareBenchmarkRunsUrl(params), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getGetCleanupInventoryUrl = (id: string) => {
+    return `/api/monitor/nodes/${id}/cleanup/inventory`
+}
+
+/**
+ * @summary Read the objects the agent offers for cleanup, each with the reason it cannot be selected
+ */
+export const getCleanupInventory = async (
+    id: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetCleanupInventory200> => {
+    return generatedApiRequest<GetCleanupInventory200>(getGetCleanupInventoryUrl(id), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getListCleanupJobsUrl = (id: string) => {
+    return `/api/monitor/nodes/${id}/cleanup/jobs`
+}
+
+/**
+ * @summary List the cleanup jobs of a node, newest first
+ */
+export const listCleanupJobs = async (
+    id: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<ListCleanupJobs200> => {
+    return generatedApiRequest<ListCleanupJobs200>(getListCleanupJobsUrl(id), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getGetCleanupJobUrl = (id: string, jobId: string) => {
+    return `/api/monitor/nodes/${id}/cleanup/jobs/${jobId}`
+}
+
+/**
+ * @summary Read one cleanup job with the result of every item
+ */
+export const getCleanupJob = async (
+    id: string,
+    jobId: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetCleanupJob200> => {
+    return generatedApiRequest<GetCleanupJob200>(getGetCleanupJobUrl(id, jobId), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getStartCleanupDryRunUrl = (id: string) => {
+    return `/api/monitor/nodes/${id}/cleanup/dry-runs`
+}
+
+/**
+ * @summary Start a dry run of objects selected one by one. Nothing is removed
+ */
+export const startCleanupDryRun = async (
+    id: string,
+    startCleanupDryRunBody: StartCleanupDryRunBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<StartCleanupDryRun202> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<StartCleanupDryRun202>(getStartCleanupDryRunUrl(id), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(startCleanupDryRunBody),
+    })
+}
+
+export const getApproveCleanupUrl = (id: string) => {
+    return `/api/monitor/nodes/${id}/cleanup/approvals`
+}
+
+/**
+ * @summary Approve a fresh dry run and create the one job that removes what it would remove
+ */
+export const approveCleanup = async (
+    id: string,
+    approveCleanupBody: ApproveCleanupBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<ApproveCleanup202> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<ApproveCleanup202>(getApproveCleanupUrl(id), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(approveCleanupBody),
+    })
+}
+
+export const getRetryCleanupUrl = (id: string, jobId: string) => {
+    return `/api/monitor/nodes/${id}/cleanup/jobs/${jobId}/retry`
+}
+
+/**
+ * @summary Retry only the failed items of a partial or failed cleanup job
+ */
+export const retryCleanup = async (
+    id: string,
+    jobId: string,
+    retryCleanupBody: RetryCleanupBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<RetryCleanup202> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<RetryCleanup202>(getRetryCleanupUrl(id, jobId), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(retryCleanupBody),
+    })
+}
+
 export const getListEnergyTariffsUrl = () => {
     return `/api/monitor/energy/tariffs`
 }
@@ -2167,6 +2460,106 @@ export const getNodeAuditSummary = async (
     return generatedApiRequest<GetNodeAuditSummary200>(getGetNodeAuditSummaryUrl(id, params), {
         ...options,
         method: 'GET',
+    })
+}
+
+export const getListAuditRulesUrl = () => {
+    return `/api/monitor/audit/rules`
+}
+
+/**
+ * @summary List the failed authentication burst alert rules of your account
+ */
+export const listAuditRules = async (
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<ListAuditRules200> => {
+    return generatedApiRequest<ListAuditRules200>(getListAuditRulesUrl(), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getCreateAuditRuleUrl = () => {
+    return `/api/monitor/audit/rules`
+}
+
+/**
+ * @summary Create a failed authentication burst alert rule
+ */
+export const createAuditRule = async (
+    createAuditRuleBody: CreateAuditRuleBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<CreateAuditRule200> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<CreateAuditRule200>(getCreateAuditRuleUrl(), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(createAuditRuleBody),
+    })
+}
+
+export const getUpdateAuditRuleUrl = (id: string) => {
+    return `/api/monitor/audit/rules/${id}`
+}
+
+/**
+ * @summary Replace a failed authentication burst alert rule
+ */
+export const updateAuditRule = async (
+    id: string,
+    updateAuditRuleBody: UpdateAuditRuleBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<UpdateAuditRule200> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<UpdateAuditRule200>(getUpdateAuditRuleUrl(id), {
+        ...options,
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(updateAuditRuleBody),
+    })
+}
+
+export const getDeleteAuditRuleUrl = (id: string) => {
+    return `/api/monitor/audit/rules/${id}`
+}
+
+/**
+ * @summary Delete a failed authentication burst alert rule and close its incidents
+ */
+export const deleteAuditRule = async (
+    id: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<DeleteAuditRule200> => {
+    return generatedApiRequest<DeleteAuditRule200>(getDeleteAuditRuleUrl(id), {
+        ...options,
+        method: 'DELETE',
     })
 }
 

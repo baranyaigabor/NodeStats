@@ -6,4 +6,15 @@
  * `docs/spec/frontend-panels.md`.
  * @module
  */
-export {}
+export * as network from '../network/network-panels'
+export * as uptime from '../uptime/uptime-panels'
+export * as drift from '../drift/drift-panels'
+export * as serviceMap from '../service-map/service-map-panels'
+export * as workloadDeep from '../workload-deep/workload-deep-panels'
+export * as memory from '../memory/memory-panel'
+export * as hardware from '../hardware/hardware-panels'
+export * as osLimits from '../os-limits/os-limits-panels'
+export * as benchmark from '../benchmark/benchmark-panel'
+export * as cleanup from '../cleanup/cleanup-panel'
+export * as processWatch from '../process-watch/process-watch-panel'
+export * as logs from '../logs/logs-panel'

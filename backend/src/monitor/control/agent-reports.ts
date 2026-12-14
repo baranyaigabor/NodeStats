@@ -1,6 +1,7 @@
 import { Injectable, Optional } from '@nestjs/common'
 import type { AgentCapabilities, ControlResultStatus, HelloMessage } from '@fullstack-starter/shared'
 import { WorkloadLogCache } from '../workload-log-cache.js'
+import { CommandOutputRegistry, type CommandOutput } from './command-output.js'
 import { CommandDispatcher } from './command-dispatcher.js'
 import { isTerminal } from './command-lifecycle.js'
 import { LogStreamHub } from './log-stream-hub.js'
@@ -14,6 +15,7 @@ export type ReportedResult = {
     status: ControlResultStatus
     error?: { code: string; message: string }
     logs?: string
+    output?: CommandOutput
 }
 
 /** What a reconnecting agent says it still holds. */
@@ -31,6 +33,7 @@ export class AgentReports {
         private readonly dispatcher: CommandDispatcher,
         @Optional() private readonly workloadLogs?: WorkloadLogCache,
         @Optional() private readonly logStreams?: LogStreamHub,
+        @Optional() private readonly outputs?: CommandOutputRegistry,
     ) {}
 
     /** Stores a capability report and lets the dispatcher re-check the queue against it. */
@@ -61,9 +64,17 @@ export class AgentReports {
             ...(result.error ? { error: result.error } : {}),
             ...(result.logs === undefined ? {} : { logChars: result.logs.length }),
         } as const
-        const outcome = await this.store.transaction((client) =>
-            this.store.apply(client, nodeId, result.commandId, event),
-        )
+        const outcome = await this.store.transaction(async (client) => {
+            const applied = await this.store.apply(client, nodeId, result.commandId, event)
+            if (applied.outcome === 'applied') {
+                await this.outputs?.deliver(client, {
+                    record: applied.record,
+                    output: result.output,
+                    logs: result.logs,
+                })
+            }
+            return applied
+        })
         if (outcome.outcome === 'applied') {
             await this.keepLogs(outcome.record, result.logs)
             this.dispatcher.kick(nodeId)

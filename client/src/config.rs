@@ -4,6 +4,7 @@
 //! command-line switches. Unknown keys are rejected so a typo can never silently relax a safeguard.
 
 use crate::hardware::power_devices::nut::NutSettings;
+use crate::image_freshness::RegistryCheck;
 use crate::network_config::{AuditFileConfig, UptimeFileConfig, VpnFileConfig};
 use serde::Deserialize;
 use std::{
@@ -52,10 +53,12 @@ pub(crate) struct FileConfig {
     pub allow_network_inventory: Option<bool>,
     pub allow_vpn_inventory: Option<bool>,
     pub allow_audit_events: Option<bool>,
+    pub allow_traffic_summary: Option<bool>,
     pub vpn: Option<VpnFileConfig>,
     pub audit: Option<AuditFileConfig>,
     pub uptime: Option<UptimeFileConfig>,
     pub nut: Option<NutSettings>,
+    pub registry_check: Option<RegistryCheck>,
 }
 
 /// The outcome of looking for `config.toml`.
@@ -96,6 +99,7 @@ impl FileConfig {
             allow_network_inventory: flag("allow_network_inventory")?,
             allow_vpn_inventory: flag("allow_vpn_inventory")?,
             allow_audit_events: flag("allow_audit_events")?,
+            allow_traffic_summary: flag("allow_traffic_summary")?,
             nut: NutSettings::from_env(lookup)?,
             ..Self::default()
         })
@@ -182,6 +186,7 @@ pub(crate) struct Sampling {
     pub medium: Duration,
     pub slow: Duration,
     pub smart: bool,
+    pub registry_check: RegistryCheck,
 }
 
 impl Default for Sampling {
@@ -190,6 +195,7 @@ impl Default for Sampling {
             medium: MEDIUM_INTERVAL_DEFAULT,
             slow: SLOW_INTERVAL_DEFAULT,
             smart: false,
+            registry_check: RegistryCheck::default(),
         }
     }
 }
@@ -206,6 +212,9 @@ impl Sampling {
         }
         if let Some(enabled) = layer.enable_smart {
             self.smart = enabled;
+        }
+        if let Some(check) = layer.registry_check {
+            self.registry_check = check;
         }
     }
 

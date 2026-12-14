@@ -19,6 +19,7 @@ import { AlertSettingsService } from './monitor/alerts/alert-settings.service.js
 import { AlertsController } from './monitor/alerts/alerts.controller.js'
 import { AuditController } from './monitor/audit-events/audit.controller.js'
 import { AuditReadService } from './monitor/audit-events/audit-read.service.js'
+import { AuditRulesService } from './monitor/audit-events/audit-rules.service.js'
 import { auditOperations } from './monitor/audit-events/audit-openapi.js'
 import { DriftController } from './monitor/drift/drift.controller.js'
 import { DriftReadService } from './monitor/drift/drift-read.service.js'
@@ -31,6 +32,12 @@ import { UptimeReadService } from './monitor/uptime/uptime-read.service.js'
 import { UptimeRulesService } from './monitor/uptime/uptime-rules.service.js'
 import { uptimeOperations } from './monitor/uptime/uptime-openapi.js'
 import { AnomalyController } from './monitor/anomaly/anomaly.controller.js'
+import { BenchmarkController } from './monitor/benchmark/benchmark.controller.js'
+import { benchmarkOperations } from './monitor/benchmark/benchmark-openapi.js'
+import { BenchmarkService } from './monitor/benchmark/benchmark.service.js'
+import { CleanupController } from './monitor/cleanup/cleanup.controller.js'
+import { cleanupOperations } from './monitor/cleanup/cleanup-openapi.js'
+import { CleanupService } from './monitor/cleanup/cleanup.service.js'
 import { AnomalyRulesService } from './monitor/anomaly/anomaly-rules.service.js'
 import { AnomalyService } from './monitor/anomaly/anomaly.service.js'
 import { MetricsExportController } from './monitor/metrics-export.controller.js'
@@ -151,6 +158,8 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         AlertsController,
         SummaryFeedController,
         AnomalyController,
+        BenchmarkController,
+        CleanupController,
         EnergyController,
         DriftController,
         AuditController,
@@ -183,10 +192,13 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         SummaryFeedService,
         AnomalyRulesService,
         AnomalyService,
+        BenchmarkService,
+        CleanupService,
         EnergyService,
         TariffService,
         DriftReadService,
         AuditReadService,
+        AuditRulesService,
         UptimeReadService,
         UptimeRulesService,
         ServiceMapReadService,
@@ -736,6 +748,8 @@ const operations: Record<
         ],
     },
     ...energyOperations(monitorOperation, nodeParam, schema),
+    ...benchmarkOperations(monitorOperation, nodeParam),
+    ...cleanupOperations(monitorOperation, nodeParam),
     ...logOperations(nodeParam, problem, schema),
     ...driftOperations(monitorOperation, nodeParam, schema),
     ...auditOperations(monitorOperation, nodeParam, schema),

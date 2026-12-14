@@ -218,6 +218,149 @@ try {
     assert.equal(old.state.stale, true)
     console.log('PASS list and summary aggregate by hour and bucket, filter by kind and flag a stale report')
 
+    const windows = await createNode(pool, owner, 'audit-windows')
+    await ingest(
+        pool,
+        registry,
+        windows,
+        delivery(
+            [
+                bucket(t(0), 'loginFailure', 6, 'rdp'),
+                bucket(t(0), 'loginFailure', 30, 'system'),
+                bucket(t(1), 'logoff', 12, 'console'),
+                bucket(t(1), 'logCleared', 1, 'system'),
+                bucket(t(1), 'loginSuccess', 3, 'other'),
+            ],
+            {
+                coverage: 'eventlog',
+                sourceStatus: { eventlog: 'ok' },
+                sessions: { status: 'ok', source: 'wts', total: 1 },
+            },
+        ),
+        new Date(now - 5 * MINUTE),
+    )
+    const windowsList = NodeAuditEventsSchema.parse(
+        await reader.nodeEvents(owner, windows, { granularity: 'bucket' }, later),
+    )
+    assert.deepEqual(
+        [
+            windowsList.state.coverage,
+            windowsList.state.eventlogStatus,
+            windowsList.state.journalStatus,
+            windowsList.state.unifiedlogStatus,
+        ],
+        ['eventlog', 'ok', null, null],
+    )
+    assert.equal(windowsList.state.sessions.source, 'wts')
+    const onlyRdp = await reader.nodeEvents(owner, windows, { granularity: 'bucket', service: 'rdp' }, later)
+    assert.deepEqual(
+        onlyRdp.buckets.map((row) => [row.kind, row.service, row.count]),
+        [['loginFailure', 'rdp', 6]],
+    )
+    const cleared = NodeAuditSummarySchema.parse(
+        await reader.nodeSummary(owner, windows, { granularity: 'hour', kind: 'logCleared' }, later),
+    )
+    assert.deepEqual(cleared.totals, [{ kind: 'logCleared', service: 'system', count: 1 }])
+    const systemOnly = NodeAuditSummarySchema.parse(
+        await reader.nodeSummary(owner, windows, { granularity: 'hour', service: 'system' }, later),
+    )
+    assert.deepEqual(
+        systemOnly.totals.map((entry) => [entry.kind, entry.count]),
+        [
+            ['logCleared', 1],
+            ['loginFailure', 30],
+        ],
+    )
+    assert.equal(systemOnly.total, 31)
+    const mac = await createNode(pool, owner, 'audit-macos')
+    await ingest(
+        pool,
+        registry,
+        mac,
+        delivery([bucket(t(0), 'privilegeUse', 15, 'sudo')], {
+            coverage: 'unifiedlog',
+            sourceStatus: { unifiedlog: 'ok' },
+        }),
+        new Date(now - 5 * MINUTE),
+    )
+    const macState = (await reader.nodeEvents(owner, mac, { granularity: 'hour' }, later)).state
+    assert.deepEqual(
+        [macState.coverage, macState.unifiedlogStatus, macState.eventlogStatus],
+        ['unifiedlog', 'ok', null],
+    )
+    await ingest(
+        pool,
+        registry,
+        windows,
+        delivery(undefined, {
+            coverage: 'none',
+            eventsStatus: 'denied',
+            sourceStatus: { eventlog: 'denied' },
+            sessions: undefined,
+        }),
+        new Date(now - 4 * MINUTE),
+    )
+    const deniedState = (await reader.nodeEvents(owner, windows, { granularity: 'bucket' }, later)).state
+    assert.deepEqual(
+        [deniedState.coverage, deniedState.eventsStatus, deniedState.eventlogStatus],
+        ['none', 'denied', 'denied'],
+    )
+    assert.equal(await count(pool, 'SELECT count(*) FROM monitor_audit_bucket WHERE node_id=$1', [windows]), 5)
+    console.log('PASS Windows and macOS counters, sources and the service filter reach the list and the summary')
+
+    const service = await createNode(pool, owner, 'audit-windows-service')
+    const unconfirmed = (extra = {}) =>
+        delivery([bucket(t(0), 'loginFailure', 3, 'rdp')], {
+            coverage: 'eventlog',
+            eventsStatus: 'unknown',
+            eventsReason: 'stateNotWritable',
+            sourceStatus: { eventlog: 'ok' },
+            sessions: undefined,
+            ...extra,
+        })
+    const reasonOf = async () =>
+        (await pool.query('SELECT events_status, events_reason FROM monitor_audit_state WHERE node_id=$1', [service]))
+            .rows[0]
+    const apiStateOf = async () =>
+        NodeAuditEventsSchema.parse(await reader.nodeEvents(owner, service, { granularity: 'bucket' }, later)).state
+    await ingest(pool, registry, service, unconfirmed(), new Date(now - 6 * MINUTE))
+    assert.deepEqual(await reasonOf(), { events_status: 'unknown', events_reason: 'stateNotWritable' })
+    assert.deepEqual(await stored(service), [[t(0), 'loginFailure', 'rdp', 3]])
+    const unconfirmedState = await apiStateOf()
+    assert.deepEqual(
+        [unconfirmedState.eventsStatus, unconfirmedState.eventsReason, unconfirmedState.eventlogStatus],
+        ['unknown', 'stateNotWritable', 'ok'],
+    )
+    await ingest(
+        pool,
+        registry,
+        service,
+        { authEvents: { status: 'stale', eventsStatus: 'stale', eventsReason: 'stateNotWritable', events: [] } },
+        new Date(now - 5 * MINUTE),
+    )
+    assert.deepEqual(await reasonOf(), { events_status: 'stale', events_reason: 'stateNotWritable' })
+    assert.equal((await apiStateOf()).coverage, 'eventlog')
+    await ingest(pool, registry, service, { authEvents: { status: 'stale', events: [] } }, new Date(now - 4 * MINUTE))
+    assert.deepEqual(await reasonOf(), { events_status: 'stale', events_reason: null })
+    await ingest(pool, registry, service, unconfirmed({ eventsReason: 'diskFull' }), new Date(now - 3 * MINUTE))
+    assert.equal((await apiStateOf()).eventsReason, 'diskFull')
+    await ingest(pool, registry, service, unconfirmed({ eventsReason: 'not a token' }), new Date(now - 2 * MINUTE))
+    assert.deepEqual(await reasonOf(), { events_status: 'unknown', events_reason: null })
+    await ingest(pool, registry, service, unconfirmed(), new Date(now - 90 * 1000))
+    await ingest(
+        pool,
+        registry,
+        service,
+        unconfirmed({ eventsStatus: 'ok', eventsReason: undefined }),
+        new Date(now - 60 * 1000),
+    )
+    assert.deepEqual(await reasonOf(), { events_status: 'ok', events_reason: null })
+    assert.equal((await apiStateOf()).eventsReason, null)
+    assert.deepEqual(await stored(service), [[t(0), 'loginFailure', 'rdp', 3]])
+    console.log(
+        'PASS the reason of an events status is stored, listed, replaced by every delivery and never lowers a counter',
+    )
+
     await pool.query(
         `INSERT INTO monitor_audit_bucket(node_id,bucket_start,kind,service,bucket_seconds,count)
          SELECT $1, now() - interval '3 days' + (g * interval '1 second'), 'invalidUser', 'sshd', 300, 1 FROM generate_series(1, $2) AS g`,

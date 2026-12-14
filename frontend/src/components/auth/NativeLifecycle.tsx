@@ -6,6 +6,7 @@ import { authClient } from '@/lib/auth-client'
 import { useSession } from '@/lib/use-session'
 import { desktopPlatform } from '@/lib/native/desktop'
 import { desktopWorkspacePath } from '@/components/monitor/saved-view'
+import { desktopComparePath } from '@/components/desktop/compare-deep-link'
 import { handleNativeDeepLink } from '@/lib/native/auth'
 import { apiErrorMessage } from '@/lib/api/errors'
 import { isNative, nativePlatform } from '@/lib/native/platform'
@@ -32,6 +33,13 @@ export default function NativeLifecycle() {
             queue = queue.then(async () => {
                 if (disposed) return
                 try {
+                    const compare =
+                        desktopPlatform() && desktopComparePath(url, process.env.NEXT_PUBLIC_NATIVE_SCHEME, Date.now())
+                    if (compare) {
+                        if (compare.ok) router.replace(compare.path)
+                        else toast.error(compare.error)
+                        return
+                    }
                     const workspace =
                         desktopPlatform() && desktopWorkspacePath(url, process.env.NEXT_PUBLIC_NATIVE_SCHEME)
                     if (workspace) {

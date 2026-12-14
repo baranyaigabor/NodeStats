@@ -1,10 +1,10 @@
 //! The result an executor reports for one command.
 
 use super::wire::{MAX_ERROR_CODE_CHARS, MAX_ERROR_MESSAGE_CHARS, MAX_LOG_CHARS};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// The final state of a command in the vocabulary of the protocol.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum ResultStatus {
     /// The command did what was asked.
@@ -33,7 +33,7 @@ impl ResultStatus {
 }
 
 /// A stable error code with a human readable explanation.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Failure {
     code: String,
     message: String,
@@ -52,17 +52,23 @@ impl Failure {
     pub(crate) fn code(&self) -> &str {
         &self.code
     }
+
+    /// The human readable explanation.
+    #[cfg(test)]
+    pub(crate) fn message(&self) -> &str {
+        &self.message
+    }
 }
 
 /// The payload a command may return besides its status.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Output {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) logs: Option<String>,
 }
 
 /// What an executor reports for one command.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Outcome {
     pub(crate) status: ResultStatus,
     pub(crate) output: Option<Output>,
@@ -119,6 +125,25 @@ impl Outcome {
             output: None,
             failure: Some(Failure::new(code, message)),
         }
+    }
+
+    /// The same outcome with every text cut to the limits of the protocol.
+    ///
+    /// An outcome read back from the disk is never trusted to be within them.
+    pub(crate) fn bounded(mut self) -> Self {
+        self.failure = self
+            .failure
+            .map(|failure| Failure::new(&failure.code, &failure.message));
+        if let Some(logs) = self.output.as_mut().and_then(|output| output.logs.as_mut()) {
+            *logs = tail(logs, MAX_LOG_CHARS);
+        }
+        self
+    }
+
+    /// The same outcome without the payload, which is only worth keeping until the server stored it.
+    pub(crate) fn without_output(mut self) -> Self {
+        self.output = None;
+        self
     }
 
     /// The same outcome with the log excerpt cut to its last `max_chars` characters.

@@ -16,6 +16,7 @@
 //! - [`executor`] is the extension point: later packages register their own
 //!   [`CommandExecutor`](executor::CommandExecutor) in [`standard_registry`]. The executors of
 //!   this package are in [`executors`].
+//! - [`log_stream`] serves the read-only log streams of `logStream.v1`.
 //! - [`capability_feed`] reports the policy and engine reachability, [`inventory`] hands the
 //!   workload inventory of the sampling loop to the workload executors.
 
@@ -27,6 +28,7 @@ mod executor;
 mod executors;
 mod inventory;
 mod ledger;
+mod log_stream;
 mod manager;
 mod outcome;
 mod send_budget;
@@ -45,11 +47,15 @@ use self::{
     executor::ExecutorRegistry,
     executors::{
         Gate,
+        benchmark::{LocalMeasure, Measure, RunBenchmark},
+        cleanup::{Cleanup, DockerCleaner},
         process::ProcessForceQuit,
+        update::{BuildJob, SelfUpdate, UpdateJob},
         workload::{WorkloadAction, WorkloadLogs},
     },
     inventory::WorkloadInventory,
-    ledger::Ledger,
+    ledger::{Ledger, Store},
+    log_stream::{DockerLogs, LogOpener},
     manager::Manager,
     session::{EnabledSwitch, Environment},
     stop::StopSignal,
@@ -93,8 +99,12 @@ pub(crate) struct Settings {
     pub(crate) access: Option<AccessCredentials>,
     /// Whether the agent runs on a host and not inside a container.
     pub(crate) host: bool,
-    /// The state directory that holds `config.toml`.
+    /// The state directory that holds `config.toml` and the ledger of the commands.
     pub(crate) state_dir: PathBuf,
+    /// Whether a service supervisor starts the agent again when it exits, which an update needs.
+    pub(crate) managed: bool,
+    /// Whether the agent runs for the desktop app, which updates itself.
+    pub(crate) desktop: bool,
 }
 
 /// A running control channel. Dropping it closes the connection and joins its thread.
@@ -125,15 +135,28 @@ impl ControlChannel {
             }
         };
         let inventory = Arc::new(WorkloadInventory::new());
-        let registry =
-            standard_registry(Gate::system(Arc::clone(&policy), settings.host), &inventory);
+        let gate = Gate::system(Arc::clone(&policy), settings.host);
+        let logs: Arc<dyn LogOpener> =
+            Arc::new(DockerLogs::new(gate.clone(), Arc::clone(&inventory)));
+        let registry = standard_registry(
+            gate,
+            &inventory,
+            BuildJob::new(
+                settings.state_dir.clone(),
+                settings.managed,
+                settings.desktop,
+            ),
+            LocalMeasure::new(settings.state_dir.clone()),
+        );
         let state_dir = settings.state_dir;
         let parts = Parts {
             target,
             registry,
+            ledger: Ledger::persistent(LEDGER_CAPACITY, Store::in_directory(&state_dir)),
             capabilities: Arc::new(LiveCapabilities::new(policy, engines)),
             tuning: Tuning::default(),
             enabled: config_switch(state_dir),
+            logs: Some(logs),
             inventory,
         };
         match spawn(parts) {
@@ -179,14 +202,16 @@ impl Drop for ControlChannel {
 struct Parts {
     target: Target,
     registry: ExecutorRegistry,
+    ledger: Ledger,
     capabilities: Arc<dyn CapabilitySource>,
     tuning: Tuning,
     enabled: EnabledSwitch,
+    logs: Option<Arc<dyn LogOpener>>,
     inventory: Arc<WorkloadInventory>,
 }
 
 fn spawn(parts: Parts) -> io::Result<ControlChannel> {
-    let ledger = Arc::new(Ledger::new(LEDGER_CAPACITY));
+    let ledger = Arc::new(parts.ledger);
     let stop = StopSignal::new();
     let environment = Environment {
         dispatcher: Dispatcher::new(Arc::clone(&ledger), Arc::new(parts.registry)),
@@ -195,12 +220,14 @@ fn spawn(parts: Parts) -> io::Result<ControlChannel> {
         tuning: parts.tuning,
         stop: stop.clone(),
         enabled: parts.enabled,
+        logs: parts.logs,
     };
     eprintln!(
         "Control channel starting for {} (commands: {}).",
         parts.target.display_url(),
         environment.dispatcher.kinds().join(", ")
     );
+    environment.dispatcher.recover();
     let manager = Manager::new(parts.target, environment, Box::new(SystemJitter::new()));
     let thread = thread::Builder::new()
         .name(String::from(THREAD_NAME))
@@ -215,14 +242,21 @@ fn spawn(parts: Parts) -> io::Result<ControlChannel> {
 
 /// The executors of this agent.
 ///
-/// A later work package adds its executor here with one `register` call, for example the
-/// benchmark, the cleanup, the self update or a log stream.
-fn standard_registry(gate: Gate, inventory: &Arc<WorkloadInventory>) -> ExecutorRegistry {
+/// A later work package adds its executor here with one `register` call.
+fn standard_registry(
+    gate: Gate,
+    inventory: &Arc<WorkloadInventory>,
+    update: impl UpdateJob,
+    measure: impl Measure,
+) -> ExecutorRegistry {
     let mut registry = ExecutorRegistry::new();
-    let executors: [Arc<dyn executor::CommandExecutor>; 3] = [
+    let executors: [Arc<dyn executor::CommandExecutor>; 6] = [
         Arc::new(ProcessForceQuit::new(gate.clone())),
         Arc::new(WorkloadAction::new(gate.clone(), Arc::clone(inventory))),
-        Arc::new(WorkloadLogs::new(gate, Arc::clone(inventory))),
+        Arc::new(WorkloadLogs::new(gate.clone(), Arc::clone(inventory))),
+        Arc::new(SelfUpdate::new(gate.clone(), update)),
+        Arc::new(RunBenchmark::new(gate.clone(), measure)),
+        Arc::new(Cleanup::new(gate, DockerCleaner)),
     ];
     for executor in executors {
         if let Err(error) = registry.register(executor) {

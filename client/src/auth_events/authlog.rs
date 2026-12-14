@@ -7,8 +7,8 @@
 //! between two passes, which cannot be told apart from an append. Only complete lines are
 //! consumed, so a line that is still being written is read on the next pass.
 
+use super::ledger::Mark;
 use crate::section_wire::SourceStatus;
-use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, Metadata},
     io::{self, Read, Seek, SeekFrom},
@@ -21,13 +21,6 @@ pub(crate) const MAX_READ_BYTES: u64 = 2 * 1024 * 1024;
 pub(crate) const FIRST_READ_BYTES: u64 = 1024 * 1024;
 const MAX_SIBLINGS: usize = 64;
 const COMPRESSED_SUFFIXES: [&str; 5] = [".gz", ".xz", ".bz2", ".zst", ".lz4"];
-
-/// A reading position inside one log file.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Mark {
-    pub inode: u64,
-    pub offset: u64,
-}
 
 /// One complete line with the position of its first byte.
 #[derive(Debug, PartialEq, Eq)]

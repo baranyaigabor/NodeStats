@@ -1,8 +1,29 @@
 import { z } from 'zod'
+import { alertNoDataBehaviorSchema } from './alerts.js'
 import { SectionStatusSchema, withSectionMeta } from './monitor-sections.js'
+import { AUTH_COVERAGES, AUTH_EVENT_KINDS, AUTH_EVENT_SERVICES, AUTH_EVENTS_REASONS } from './sections/network.js'
 
-/** Where the authentication events of a node come from. `none` means that no source could be read. */
-export const AUDIT_COVERAGES = ['journal', 'authlog', 'none'] as const
+/**
+ * Where the authentication events of a node come from: the systemd journal or the auth log of Linux, the Windows
+ * event log or the macOS unified log. `none` means that no source could be read.
+ */
+export const AUDIT_COVERAGES = AUTH_COVERAGES
+
+/**
+ * Event kinds the agent aggregates. The server stores every other well-formed kind as it is, so a kind of a newer agent
+ * is kept and listed, but only these are named in the documentation and the filters of the server.
+ */
+export const AUDIT_EVENT_KINDS = AUTH_EVENT_KINDS
+
+/** Services the agent names on an event: the process on Linux and macOS, the logon type on Windows. */
+export const AUDIT_EVENT_SERVICES = AUTH_EVENT_SERVICES
+
+/**
+ * Reasons the agent gives for an `eventsStatus` that is not the plain result of reading the source. `stateNotWritable`
+ * means that the agent could not save its reading position and counts, so its status is `unknown` or `stale` instead of
+ * `ok`. The server stores every other well-formed reason as it is, so a reason of a newer agent is kept.
+ */
+export const AUDIT_EVENTS_REASONS = AUTH_EVENTS_REASONS
 
 /** Time resolutions of an audit event list. */
 export const AUDIT_GRANULARITIES = ['bucket', 'hour', 'day'] as const
@@ -29,10 +50,33 @@ export const AUDIT_DEFAULT_RANGE_DAYS = 7
 /** Age in seconds after which the latest audit report of a node counts as stale. */
 export const AUDIT_STALE_AFTER_SECONDS = 1800
 
+/** Most failed authentication burst rules one account keeps. */
+export const AUDIT_MAX_RULES = 50
+
+/** Event kinds a failed authentication burst rule can count. */
+export const AUDIT_BURST_KINDS = ['loginFailure', 'invalidUser'] as const
+
+/** Default kinds a failed authentication burst rule counts. */
+export const AUDIT_BURST_DEFAULT_KINDS: readonly AuditBurstKind[] = ['loginFailure']
+
+/** Default and limits of the number of failed attempts at which a burst rule fires. */
+export const AUDIT_BURST_DEFAULT_THRESHOLD = 20
+export const AUDIT_BURST_MIN_THRESHOLD = 1
+export const AUDIT_BURST_MAX_THRESHOLD = 100_000
+
+/** Default and limits of the sliding window in minutes in which a burst rule counts attempts. */
+export const AUDIT_BURST_DEFAULT_WINDOW_MINUTES = 10
+export const AUDIT_BURST_MIN_WINDOW_MINUTES = 5
+export const AUDIT_BURST_MAX_WINDOW_MINUTES = 1440
+
 export const AuditCoverageSchema = z.enum(AUDIT_COVERAGES)
+export const AuditEventServiceSchema = z.enum(AUDIT_EVENT_SERVICES)
 export const AuditGranularitySchema = z.enum(AUDIT_GRANULARITIES)
 export type AuditCoverage = z.infer<typeof AuditCoverageSchema>
+export type AuditEventService = z.infer<typeof AuditEventServiceSchema>
 export type AuditGranularity = z.infer<typeof AuditGranularitySchema>
+export const AuditBurstKindSchema = z.enum(AUDIT_BURST_KINDS)
+export type AuditBurstKind = z.infer<typeof AuditBurstKindSchema>
 
 const lenient = <Schema extends z.ZodType>(schema: Schema) => schema.optional().catch(undefined)
 const token = z.string().regex(/^[A-Za-z][A-Za-z0-9]{0,31}$/)
@@ -68,8 +112,14 @@ export const AuthEventsSectionSchema = withSectionMeta(
         version: lenient(z.number().int().min(1).max(1000)),
         coverage: lenient(AuditCoverageSchema),
         eventsStatus: lenient(SectionStatusSchema),
+        eventsReason: lenient(token),
         sourceStatus: lenient(
-            z.object({ journal: lenient(SectionStatusSchema), authlog: lenient(SectionStatusSchema) }),
+            z.object({
+                journal: lenient(SectionStatusSchema),
+                authlog: lenient(SectionStatusSchema),
+                eventlog: lenient(SectionStatusSchema),
+                unifiedlog: lenient(SectionStatusSchema),
+            }),
         ),
         lastOkAt: lenient(timestamp),
         bucketSeconds: lenient(z.number().int().min(AUDIT_BUCKET_SECONDS_MIN).max(AUDIT_BUCKET_SECONDS_MAX)),
@@ -80,12 +130,19 @@ export const AuthEventsSectionSchema = withSectionMeta(
 )
 export type AuthEventsSection = z.infer<typeof AuthEventsSectionSchema>
 
-/** What the server knows about the audit sources of one node. */
+/**
+ * What the server knows about the audit sources of one node. `eventsReason` explains an `eventsStatus` that is not the
+ * plain result of reading the source (`stateNotWritable`). The counters of such a report are stored like any other, but
+ * the agent does not vouch for them and no rule evaluates a node whose status is not `ok`.
+ */
 export const AuditStateSchema = z.object({
     coverage: AuditCoverageSchema.nullable(),
     eventsStatus: SectionStatusSchema,
+    eventsReason: z.string().nullable(),
     journalStatus: SectionStatusSchema.nullable(),
     authlogStatus: SectionStatusSchema.nullable(),
+    eventlogStatus: SectionStatusSchema.nullable(),
+    unifiedlogStatus: SectionStatusSchema.nullable(),
     lastOkAt: timestamp.nullable(),
     bucketSeconds: z.number().int().nullable(),
     eventsDropped: z.number().int().nonnegative(),
@@ -114,6 +171,7 @@ export const AuditQuerySchema = z.object({
     from: timestamp.optional(),
     to: timestamp.optional(),
     kind: token.optional(),
+    service: token.optional(),
     granularity: AuditGranularitySchema.default('hour'),
 })
 export type AuditQuery = z.infer<typeof AuditQuerySchema>
@@ -148,3 +206,58 @@ export const NodeAuditSummarySchema = z.object({
     lastBucketAt: timestamp.nullable(),
 })
 export type NodeAuditSummary = z.infer<typeof NodeAuditSummarySchema>
+
+/**
+ * Input of a failed authentication burst rule. The rule fires for a node when the counted events of the node reach the
+ * threshold inside the sliding window. A rule without a node covers every node that reports authentication events and
+ * each covered node is its own incident. A rule without services counts the events of every service, otherwise only
+ * those of the listed ones, for example the logon types `rdp` and `network` of a Windows host. The counters come in
+ * buckets of the agent, so a bucket counts when any part of it lies inside the window.
+ */
+export const AuditRuleInputSchema = z.object({
+    threshold: z
+        .number()
+        .int()
+        .min(AUDIT_BURST_MIN_THRESHOLD)
+        .max(AUDIT_BURST_MAX_THRESHOLD)
+        .default(AUDIT_BURST_DEFAULT_THRESHOLD),
+    windowMinutes: z
+        .number()
+        .int()
+        .min(AUDIT_BURST_MIN_WINDOW_MINUTES)
+        .max(AUDIT_BURST_MAX_WINDOW_MINUTES)
+        .default(AUDIT_BURST_DEFAULT_WINDOW_MINUTES),
+    kinds: z
+        .array(AuditBurstKindSchema)
+        .min(1)
+        .max(AUDIT_BURST_KINDS.length)
+        .refine((kinds) => new Set(kinds).size === kinds.length, 'Kinds must be unique.')
+        .default([...AUDIT_BURST_DEFAULT_KINDS]),
+    services: z
+        .array(AuditEventServiceSchema)
+        .max(AUDIT_EVENT_SERVICES.length)
+        .refine((services) => new Set(services).size === services.length, 'Services must be unique.')
+        .default([]),
+    nodeId: z.uuid().nullable().default(null),
+    noData: alertNoDataBehaviorSchema.default('keep'),
+    enabled: z.boolean().default(true),
+})
+export type AuditRuleInput = z.infer<typeof AuditRuleInputSchema>
+
+/** One stored failed authentication burst rule. */
+export const AuditRuleSchema = z.object({
+    id: z.uuid(),
+    threshold: z.number().int(),
+    windowMinutes: z.number().int(),
+    kinds: z.array(AuditBurstKindSchema),
+    services: z.array(AuditEventServiceSchema),
+    nodeId: z.uuid().nullable(),
+    noData: alertNoDataBehaviorSchema,
+    enabled: z.boolean(),
+    createdAt: timestamp,
+    updatedAt: timestamp,
+})
+export type AuditRule = z.infer<typeof AuditRuleSchema>
+
+export const AuditRuleListSchema = z.object({ rules: z.array(AuditRuleSchema) })
+export type AuditRuleList = z.infer<typeof AuditRuleListSchema>

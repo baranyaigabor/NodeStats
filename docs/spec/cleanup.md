@@ -1,0 +1,260 @@
+# Cleanup wizard
+
+This document specifies the cleanup wizard (section 4.4): a user frees disk space on a host by selecting unused container
+and cluster objects one by one, looking at a dry run, approving it and reading what happened to every single object. The
+wire contract lives in `shared/src/monitor-cleanup.ts`, the backend in `backend/src/monitor/cleanup/`, the tables are part of
+migration `0019_benchmark_cleanup` and the UI in `frontend/src/components/monitor/cleanup/`. The agent implements the
+`cleanupInventory` section and the `cleanup` command below; the control channel that carries it is specified in
+`docs/spec/control-protocol.md`.
+
+## Principles
+
+- **Never "prune all".** Objects are selected one by one. There is no route, button or command argument that removes a kind
+  of object as a whole, and an id that is not an inventory object id is refused by the schema.
+- **Dry run first, then one approval.** A dry run changes nothing. Only the explicit approval of a successful, fresh dry run
+  creates the one job that removes objects.
+- **The user approves what they saw.** The inventory is read again at the approval. A selection that moved is refused with the
+  list of changes, the wizard shows them and the user selects again.
+- **The agent decides last.** The agent validates every item again right before it acts (still there, same runtime object, not
+  in use, supported) and reports a result per item.
+- **Capability gated, default off.** The effective `cleanup` capability of the node gates both the dry run and the removal. A
+  refusal carries the exact reason from the capability gate and stores nothing.
+- **System logs are never deleted here.** Log files are rotated by their provider (`logrotate`, `journald`, the container log
+  driver). The inventory lists them read-only, the server refuses them, and no path ever travels from the browser to the
+  agent: items are opaque ids resolved against the stored inventory.
+
+## Limits
+
+| Limit                                         | Value  | Constant                          |
+| --------------------------------------------- | ------ | --------------------------------- |
+| Items in one job                              | 64     | `CLEANUP_MAX_ITEMS_PER_JOB`       |
+| Attempts per item (first run and retries)     | 3      | `CLEANUP_MAX_ATTEMPTS`            |
+| Time a successful dry run may be approved     | 15 min | `CLEANUP_APPROVAL_WINDOW_MS`      |
+| Age after which the inventory counts as stale | 1 h    | `CLEANUP_INVENTORY_STALE_MS`      |
+| Jobs kept per node                            | 50     | `CLEANUP_JOBS_PER_NODE`           |
+| Resources of one inventory                    | 300    | `CLEANUP_INVENTORY_MAX_RESOURCES` |
+| Time the agent gets for one job               | 5 min  | `CLEANUP_EXECUTION_TIMEOUT_MS`    |
+| Active jobs per node                          | 1      | `CLEANUP_IN_PROGRESS` (409)       |
+
+## Inventory
+
+The agent publishes the `cleanupInventory` sample section:
+
+```json
+{
+    "version": 1,
+    "engines": { "docker": "available", "kubernetes": "denied" },
+    "systemLog": "available",
+    "complete": true,
+    "summary": [{ "kind": "image", "count": 12, "inUseCount": 9, "reclaimableBytes": 2147483648 }],
+    "resources": [
+        {
+            "id": "docker/local/_/image/registry.example.com_app_web:1.4",
+            "kind": "image",
+            "engine": "docker",
+            "name": "registry.example.com/app/web:1.4",
+            "instance": "sha256:0f3a9c",
+            "estimatedBytes": 1073741824,
+            "inUse": false,
+            "executable": true
+        }
+    ]
+}
+```
+
+- `id` is `engine/cluster/namespace/kind/name` with `engine` one of `docker`, `kubernetes`, `system` and `kind` one of `image`,
+  `danglingLayer`, `volume`, `buildCache`, `stoppedContainer`, `unusedClaim`, `finishedPod`, `systemLog`. The agent shortens a
+  segment to 96 characters and replaces every `/` and control character with `_`, so an id can be split and is never a path. A
+  local Docker object has the cluster `local` and the namespace placeholder `_`, the journal is `system/local/_/systemLog/journald`.
+  The server accepts exactly this shape and refuses everything else.
+- `instance` is the runtime identity of the object (image digest, volume creation id, container id). A recreated object keeps its
+  `id` and gets a new `instance`, which is how a swap between selection and approval is noticed.
+- `inUse` is the agent's view at collection time. `executable` is `false` for objects the agent lists but would not remove.
+- `summary` covers every candidate, `resources` at most 300 of them. A resource that does not parse is dropped, the rest of the
+  section is kept. `complete` is `false` when the collection was cut short.
+- An access value is `available`, `unavailable`, `denied`, `unsupported` or `unknown` and is shown per engine, so a host without
+  Kubernetes access never looks like a host with nothing to clean.
+
+The server keeps the newest inventory per node. A section that is not current (stale, denied, unsupported) never clears it. The
+inventory is `unknown` when the node never reported one, `stale` after one hour (listed, but no object can be selected) and
+`available` otherwise. Its `revision` is a hash of the object ids, their instances, their use flag and whether they are executable; sizes are left out, so a
+growing build cache does not look like a change.
+
+## Job lifecycle
+
+| Status      | Meaning                                                                              |
+| ----------- | ------------------------------------------------------------------------------------ |
+| `queued`    | Stored and handed to the control channel.                                            |
+| `running`   | The agent acknowledged or started the command.                                       |
+| `succeeded` | No item is failed or cancelled: every item is done, would be removed or was skipped. |
+| `partial`   | Some items are done or skipped, some are failed.                                     |
+| `failed`    | Every item failed, or the job itself failed (`failure.code`).                        |
+| `expired`   | The command expired before the agent picked it up.                                   |
+| `cancelled` | The command was cancelled before delivery.                                           |
+
+The status of a finished job is derived from the totals of its items (`cleanupStatusFromTotals`), never reported by the agent.
+
+Item statuses: `pending`, `removed` (shown as "done"), `wouldRemove` (dry run), `skippedInUse` ("skipped: in use"),
+`skippedMissing` ("skipped: no longer present"), `unsupported` ("skipped: not supported"), `failed` ("failed: reason") and `cancelled`. An item the agent leaves out
+of its outcome is `failed` with the reason "The agent reported no result for this item" and is retryable. `reclaimedBytes` is what
+the agent measured (for the whole job: the per item figure is its share and the UI shows it with a `~`), `estimatedBytes` what the inventory promised; they are never mixed.
+
+An unknown outcome (`timeout`, `agentRestarted`) fails the job with that code. The control channel accepts one late result for a
+timed out command, and the late outcome corrects the job. Any other failure is final. The attempts of an item are counted by the
+server (the agent does not know them), and an item that failed for a reason a retry cannot change (`notSupported`,
+`invalidArguments`, an outcome that did not parse) is not retryable.
+
+### Flow
+
+1. **Select.** The user selects objects in the inventory. Objects that are in use, read-only or system logs cannot be selected and
+   show why.
+2. **Dry run.** `POST .../cleanup/dry-runs` stores a job in mode `dryRun` and queues a `cleanup` command with `dryRun: true`. The
+   server refuses the request when a selected object is missing, was recreated, is now in use or cannot be selected
+   (`INVENTORY_CHANGED` with the changes), when no inventory exists (`INVENTORY_UNKNOWN`) or when it is stale (`INVENTORY_STALE`).
+3. **Review.** The wizard shows what would be removed with the estimated size, and what would be skipped and why.
+4. **Approve.** `POST .../cleanup/approvals` names the dry run. The server checks that it succeeded (`DRY_RUN_NOT_READY`), is at
+   most 15 minutes old (`DRY_RUN_EXPIRED`), has something to remove (`NOTHING_TO_REMOVE`) and compares the items to the current
+   inventory. The changes are refused with `INVENTORY_CHANGED`. Otherwise **exactly one** job in mode `execute` is created for the
+   items the dry run would remove. A second approval of the same dry run returns the job of the first one (unique `(node, dryRun)`).
+5. **Result.** The wizard polls the job and shows the result of every item. A job with failed items is `partial` (or `failed`).
+6. **Retry.** `POST .../cleanup/jobs/:jobId/retry` creates a new job for the failed items worth a retry only (`retryable` and fewer
+   than 3 attempts). Items that were done or skipped are not touched again. The results of the retry are carried back to the
+   source job, so one row of the history shows the final state of every item (`retryJobIds` lists the attempts).
+   `NOT_RETRYABLE` and `NOTHING_TO_RETRY` refuse a retry that makes no sense.
+
+Every start takes a lock of the node, so two requests cannot create two active jobs (`CLEANUP_IN_PROGRESS`). Repeating a job id
+returns the stored job and queues nothing.
+
+## API
+
+All routes are account scoped. A node or job of another account is `404`.
+
+| Route                                                   | Purpose                                                           |
+| ------------------------------------------------------- | ----------------------------------------------------------------- |
+| `GET  /api/monitor/nodes/:id/cleanup/inventory`         | The inventory with `selectable` and `blockedReason` per object.   |
+| `GET  /api/monitor/nodes/:id/cleanup/jobs`              | Jobs of the node, newest first, with every item.                  |
+| `GET  /api/monitor/nodes/:id/cleanup/jobs/:jobId`       | One job.                                                          |
+| `POST /api/monitor/nodes/:id/cleanup/dry-runs`          | Body `{ jobId?, items: [{ id, instance }] }`. `202` with the job. |
+| `POST /api/monitor/nodes/:id/cleanup/approvals`         | Body `{ jobId?, dryRunId }`. `202` with the job.                  |
+| `POST /api/monitor/nodes/:id/cleanup/jobs/:jobId/retry` | Body `{ jobId? }`. `202` with the new job.                        |
+
+A job carries `canApprove` (a successful dry run inside its window with something to remove and no active job), `approvableUntil`,
+`canRetry`, `retryOf`, `approvedJobId`, `retryJobIds`, the `totals` and the `items`. Refusals are `403` and `409` capability codes,
+`409` with the codes above, `404`, and `400` for a body that does not match the schema (an unknown key, a duplicate item, more
+than 64 items, an id that is not an inventory object id).
+
+## Agent contract
+
+The agent side is specified in `docs/spec/sections/workloads.md` (`cleanupInventory`) and implemented in `client/src/cleanup/`
+(`cleanup::job::execute` and `retry` are its authorized entries for the control channel). The wire shape of the section is
+`CleanupInventorySectionSchema` of `shared/src/sections/workloads.ts`; the server reads it through the stricter
+`CleanupInventoryPayloadSchema`, which drops a resource that does not parse.
+
+The command `cleanup` carries `{ dryRun, items: [{ id, kind, name, instance }] }` and nothing else (the agent refuses unknown
+keys) and is only queued by the endpoints above. The job is found again by the request key of the command, which is the job id.
+The agent:
+
+- authorizes the `cleanup` capability **and**, when the job contains Docker objects, the `dockerControl` capability and the
+  reachability of the Docker daemon at the moment of execution, and refuses the whole job otherwise (result `denied`). The dry run
+  needs the same grants. The server checks both capabilities before it queues anything, so a missing grant is a `403` with the
+  reason of the capability gate ("Removing Docker objects also needs container engine control: …") and no job is stored;
+- accepts at most 200 items (the server sends at most 64) and refuses a duplicate id;
+- probes every item again right before acting: the object exists, its runtime identity equals `instance`, it is not in use;
+  otherwise the item is `skippedMissing` or `skippedInUse` and is never removed;
+- with `dryRun: true` removes nothing and reports `wouldRemove` with `estimatedBytes` for items that pass the checks;
+- removes exactly the selected object with exact-target commands, without a shell and without `--force` (a build cache record with
+  `docker builder prune --force --filter id=<one id>`); a failure of one item never stops the others;
+- lists Kubernetes claims and finished pods and the system log read-only (`executable: false`) and reports them `unsupported` if a
+  job names them anyway; it never touches system logs, never accepts a path and never runs a shell;
+- reports one result per item as text (below); the server counts the attempts and stops after 3 per item;
+- delivers the `cleanupInventory` section on change and at the latest every 15 minutes, sorted so the reclaimable objects come first.
+  `estimatedBytes` is an estimate (Docker reports decimal human sizes); the freed bytes are reported once per job.
+
+The result carries the report as text in `output.logs` (the agent keeps the last 12 000 characters), in three shapes the server
+reads with `cleanup-report.ts`:
+
+- **`succeeded`**: one line per item, `<label>: <id>` with an optional `(<message>)`, and a last line of counts under the heading
+  `Dry run` or `Cleanup`:
+
+    ```text
+    removed: docker/local/_/image/registry.example.com_app_web:1.4
+    skipped, in use: docker/local/_/volume/build_cache (Mounted by a container)
+    Cleanup: 1 removed (1073741824 bytes reclaimed), 0 would be removed, 1 skipped in use, 0 skipped missing, 0 unsupported, 0 failed, 0 cancelled
+    ```
+
+    The labels are `removed`, `would remove`, `skipped, in use`, `skipped, missing`, `unsupported`, `failed` and `cancelled`.
+
+- **`failed` / `cleanupFailed`** (some item failed): the message is the counts line, `. ` and the first three failed items
+  (`failed: <id> (<message>)`) joined by `; `. The listed items get their reason. The other items are placed only when the counts
+  leave exactly one possible status for all of them (for example `1 removed, 1 failed` with one failed item listed), otherwise
+  they are not reported and settle as "The agent reported no result for this item", which a retry runs again harmlessly (an
+  object that is already gone is `skipped, missing`).
+- **`unavailable` / `notSupported`** (items the machine cannot clean up): the same, listing `unsupported` items. A message without
+  counts fails the whole job with the reason of the agent.
+
+The text is only matched against the ids of the job: a line for an object the job did not name is ignored, a report of the other
+kind (`Cleanup` for a dry run) or without the counts line is not a report and fails the job with `invalidOutcome`. The agent states
+the reclaimed bytes for the whole job, so the server splits them over the removed items in proportion to their estimated sizes
+(the sum is exact, a single removed item gets all of it).
+
+An agent may instead send the typed `output.cleanup` (`CleanupOutcomeSchema`: `{ dryRun, results: [{ id, status, attempts?,
+retryable?, estimatedBytes?, reclaimedBytes?, message? }] }`), which wins over the text when it parses; a result for an id that is
+not in the job is ignored and an outcome whose `dryRun` does not match the job is ignored.
+
+A command that succeeds without an applicable report fails the job with `invalidOutcome`. The reasons shown for whole-job failures
+are `commandExpired`, `dispatchLost`, `policyDenied`, `targetUnavailable`, `agentError`, `invalidOutcome`, `capabilityRevoked`,
+`cancelledByUser`, `timeout` and `agentRestarted`. The engine codes of the agent (`engineUnavailable`, `engineUnknown`,
+`engineDenied`) arrive as `targetUnavailable` or `policyDenied` with the message of the agent.
+
+## Database
+
+| Table                       | Holds                                                                                               |
+| --------------------------- | --------------------------------------------------------------------------------------------------- |
+| `monitor_cleanup_inventory` | The newest inventory of a node (primary key `node_id`): revision, access states, summary, objects.  |
+| `monitor_cleanup_job`       | Jobs (primary key `(node_id, id)`): mode, status, `retry_of`, `dry_run_id`, the inventory revision. |
+| `monitor_cleanup_item`      | The items of a job with status, attempts, `retryable`, estimated and reclaimed bytes, message.      |
+
+A partial unique index on `(node_id, dry_run_id)` is what makes an approval create one job. All three tables are deleted with the
+node. A settlement pass (every 2 s) settles jobs from the state of their commands, so an expired, lost or timed out job never stays
+`queued` or `running`.
+
+## UI
+
+The wizard `frontend/src/components/monitor/cleanup/CleanupWizard.tsx` is a registered panel of the node detail
+(`cleanup-panel.ts`, one line in `sections/panels.ts`; see [`frontend-panels.md`](frontend-panels.md)). It reads the
+`cleanupInventory` section, so it is drawn once the host has reported that section, and a host with an older agent does not show
+it. Like the benchmark panel it sets `requiresServer`, so on the local desktop machine its frame says "Requires a connected
+server and a paired agent." instead of the wizard calling the server, and it sets no `requiresCapability`, so the inventory stays readable and the
+dry run button explains why it is disabled. It follows the confirmation patterns of `WorkloadControls.tsx`:
+
+- the inventory grouped by kind with the summary, the access state of every engine, an explanation for every object that cannot be
+  selected, and a notice when the inventory is unknown, stale or incomplete;
+- the selection with a count and an estimated size, and a button that starts the dry run (disabled with an explanation when the
+  host does not allow cleanup, is not connected, runs an agent without support or has not reported yet);
+- the dry run result, the changes found since the selection (a banner with every object that moved) and the approval dialog that
+  states how many objects are removed and that this cannot be undone;
+- the job with the result of every item and a retry button for the failed items; the history of earlier jobs.
+
+The wizard reads the inventory and the jobs every 2 s while a job is active (and for 30 s after it finished, because the agent
+publishes the new inventory a little later) and every 10 s otherwise, only while the workspace is visible.
+
+## Process selector
+
+`frontend/src/components/monitor/process-watch/` holds the selector of the watched processes of the memory growth rule
+(`/monitor/anomaly/watches`, see [`anomaly.md`](anomaly.md)). It is a registered panel (`watched-processes`, group memory) that
+reads the `processSample` section, so it appears on a host that shares its tasks. It lists the busiest processes of the latest
+sample by name (one row per name, the largest instance, at most 15 rows) with a watch or stop button per row, lists watches whose
+name is not in the sample on their own (a missing process is never treated as exited), and shows the account limit of 20 watches
+with the reason when it is reached. Watches are per account, and a watch of another host never marks a row. The watches live on the server, so the panel sets `requiresServer`
+and the local desktop machine shows "Requires a connected server and a paired agent." instead.
+
+## Tests
+
+- Unit: `backend/test/cleanup-model.test.mjs`, `backend/test/cleanup-lifecycle.test.mjs`, `frontend/test/cleanup-model.test.mjs`,
+  `frontend/test/operation-gate.test.mjs`, `frontend/test/benchmark-cleanup-panels.test.mjs`, `frontend/test/process-watch-model.test.mjs`,
+  `frontend/test/process-watch-panel.test.mjs`.
+- Integration (native PostgreSQL, `ControlTestClient`): `backend/test/integration/cleanup.mjs` covers the dry run, an approval that
+  creates one job, a changed inventory, a partial failure with a retry that re-queues only the failed items, an unknown outcome and
+  its correction, system logs, capability refusals, the caps and two accounts.
+- Browser (Chromium and WebKit, mock backend): selection item by item, dry run, changed inventory, approval, partial failure,
+  retry, disabled states and account isolation.

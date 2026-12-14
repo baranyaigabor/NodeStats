@@ -1,0 +1,151 @@
+.memory-panel {
+    display: grid;
+    gap: 12px;
+}
+.memory-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 14px;
+    color: var(--soft);
+    font: 11px var(--mono);
+}
+.memory-summary b {
+    color: var(--foreground);
+    font: 500 15px var(--font-ui);
+    letter-spacing: -0.03em;
+}
+.treemap {
+    width: 100%;
+    min-width: 0;
+}
+.treemap svg {
+    display: block;
+    max-width: 100%;
+}
+.treemap-tile {
+    outline: none;
+}
+.treemap-tile[data-activatable='true'] {
+    cursor: pointer;
+}
+.treemap-tile .treemap-outline {
+    fill: none;
+    stroke: rgba(20, 21, 24, 0.6);
+    stroke-width: 1;
+}
+.treemap-tile:hover .treemap-outline,
+.treemap-tile:focus-visible .treemap-outline {
+    stroke: #f2f3f6;
+    stroke-width: 2.5;
+}
+.treemap-text text {
+    fill: #15161a;
+    font: 600 12px var(--font-ui);
+    paint-order: stroke;
+    stroke: rgba(255, 255, 255, 0.45);
+    stroke-width: 2.5px;
+    pointer-events: none;
+}
+.treemap-text .treemap-detail {
+    font: 11px var(--mono);
+    font-weight: 500;
+}
+.swatch-definitions {
+    position: absolute;
+}
+.swatch-icon {
+    flex: none;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    border-radius: 4px;
+}
+.memory-legend {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+    gap: 6px 14px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.memory-legend li {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+    font-size: 12px;
+}
+.memory-legend .swatch-icon {
+    align-self: center;
+}
+.memory-legend-name {
+    min-width: 0;
+    flex: 1;
+    overflow-wrap: anywhere;
+}
+.memory-legend-name small {
+    display: block;
+    color: var(--muted-foreground);
+    font-size: 10.5px;
+}
+.memory-legend b {
+    font: 11px var(--mono);
+    white-space: nowrap;
+}
+.memory-legend-share {
+    min-width: 4ch;
+    color: var(--soft);
+    font: 10.5px var(--mono);
+    text-align: right;
+}
+.memory-drill {
+    display: grid;
+    gap: 14px;
+}
+.memory-drill-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 16px;
+    color: var(--soft);
+    font: 11px var(--mono);
+}
+.memory-back {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border: 1px solid #44464a;
+    border-radius: 7px;
+    background: #26272a;
+    color: var(--foreground);
+    font: 12px var(--font-ui);
+}
+.memory-back:hover {
+    background: #303134;
+}
+.memory-back svg {
+    width: 13px;
+    height: 13px;
+}
+.memory-group {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+}
+.memory-group h3 {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 10px;
+    font-size: 14px;
+    font-weight: 550;
+}
+.memory-group h3 span {
+    color: var(--soft);
+    font: 11px var(--mono);
+}
+.memory-group-note,
+.memory-group-empty {
+    color: var(--muted-foreground);
+    font-size: 11px;
+}

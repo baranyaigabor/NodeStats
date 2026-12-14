@@ -39,6 +39,8 @@ pub(crate) enum Capability {
     NetworkInventory,
     VpnInventory,
     AuditEvents,
+    /// Reads the established TCP connections of the workloads to draw observed service map edges.
+    TrafficSummary,
 }
 
 impl Capability {
@@ -57,7 +59,8 @@ impl Capability {
             | Self::LogRead
             | Self::NetworkInventory
             | Self::VpnInventory
-            | Self::AuditEvents => false,
+            | Self::AuditEvents
+            | Self::TrafficSummary => false,
         }
     }
 
@@ -79,7 +82,8 @@ impl Capability {
             | Self::RemoteExec
             | Self::NetworkInventory
             | Self::VpnInventory
-            | Self::AuditEvents => None,
+            | Self::AuditEvents
+            | Self::TrafficSummary => None,
         }
     }
 
@@ -99,6 +103,7 @@ impl Capability {
             Self::NetworkInventory => "networkInventory",
             Self::VpnInventory => "vpnInventory",
             Self::AuditEvents => "auditEvents",
+            Self::TrafficSummary => "trafficSummary",
         }
     }
 }
@@ -149,6 +154,7 @@ pub(crate) struct Grants {
     pub network_inventory: bool,
     pub vpn_inventory: bool,
     pub audit_events: bool,
+    pub traffic_summary: bool,
 }
 
 impl Grants {
@@ -183,6 +189,7 @@ impl Grants {
             Capability::NetworkInventory => self.network_inventory,
             Capability::VpnInventory => self.vpn_inventory,
             Capability::AuditEvents => self.audit_events,
+            Capability::TrafficSummary => self.traffic_summary,
         }
     }
 
@@ -201,6 +208,7 @@ impl Grants {
             Capability::NetworkInventory => self.network_inventory = value,
             Capability::VpnInventory => self.vpn_inventory = value,
             Capability::AuditEvents => self.audit_events = value,
+            Capability::TrafficSummary => self.traffic_summary = value,
         }
     }
 
@@ -235,6 +243,7 @@ impl Grants {
             (Capability::NetworkInventory, layer.allow_network_inventory),
             (Capability::VpnInventory, layer.allow_vpn_inventory),
             (Capability::AuditEvents, layer.allow_audit_events),
+            (Capability::TrafficSummary, layer.allow_traffic_summary),
         ] {
             if let Some(value) = value {
                 self.set(capability, value);
@@ -442,6 +451,11 @@ impl PolicyHandle {
         })
     }
 
+    /// The state directory the policy and the agent's own files live in, when there is one.
+    pub(crate) fn state_dir(&self) -> Option<&Path> {
+        self.state_dir.as_deref()
+    }
+
     /// The policy, re-read from disk when the cached copy is older than a couple of seconds.
     pub(crate) fn current(&self) -> Arc<Policy> {
         let mut cached = self.cached.lock().unwrap();
@@ -476,12 +490,6 @@ impl PolicyHandle {
             self.reload(&mut cached);
         }
         cached.nut.clone()
-    }
-
-    /// The agent state directory, when the entry point has one.
-    #[cfg(any(target_os = "linux", test))]
-    pub(crate) fn state_dir(&self) -> Option<&Path> {
-        self.state_dir.as_deref()
     }
 
     /// The policy, re-read from disk right now. Execution paths use this one.

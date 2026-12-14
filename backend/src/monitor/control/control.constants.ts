@@ -1,7 +1,11 @@
 import {
+    BENCHMARK_LEASE_GRACE_MS,
+    BENCHMARK_RUN_BUDGET_MS,
+    CLEANUP_EXECUTION_TIMEOUT_MS,
     CONTROL_HEARTBEAT_INTERVAL_MS,
     CONTROL_HEARTBEAT_TIMEOUT_FACTOR,
     MONITOR_REFRESH_DEFAULT_MS,
+    type ControlCommandRequest,
     type SupportedCommandKind,
 } from '@fullstack-starter/shared'
 
@@ -23,6 +27,14 @@ export const COMMAND_EXECUTION_TIMEOUT_MS: Record<SupportedCommandKind, number> 
     workloadAction: 60_000,
     workloadLogs: 30_000,
     selfUpdate: 900_000,
+    runBenchmark: BENCHMARK_RUN_BUDGET_MS + BENCHMARK_LEASE_GRACE_MS,
+    cancelBenchmark: 15_000,
+    cleanup: CLEANUP_EXECUTION_TIMEOUT_MS,
+}
+
+/** Time an agent gets for one command after delivery. */
+export function executionTimeoutMs(request: Pick<ControlCommandRequest, 'kind'>): number {
+    return COMMAND_EXECUTION_TIMEOUT_MS[request.kind]
 }
 
 /** How long finished commands stay available before they are purged. */
