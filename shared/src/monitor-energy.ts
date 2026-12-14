@@ -7,6 +7,9 @@ export const ENERGY_MAX_TARIFFS = 50
 /** Highest accepted unit price in the tariff currency per kWh. */
 export const ENERGY_MAX_PRICE_PER_KWH = 1_000_000
 
+/** Lowest accepted unit price in the tariff currency per kWh, the resolution at which prices are stored. */
+export const ENERGY_MIN_PRICE_PER_KWH = 0.000001
+
 /** Most periods one energy response contains. */
 export const ENERGY_MAX_PERIODS = 400
 
@@ -56,7 +59,7 @@ export const EnergyTimeZoneSchema = z.string().min(1).max(64).refine(isValidTime
 export const EnergyTariffInputSchema = z.object({
     effectiveFrom: timestamp,
     currency: EnergyCurrencySchema,
-    pricePerKwh: z.number().positive().max(ENERGY_MAX_PRICE_PER_KWH),
+    pricePerKwh: z.number().min(ENERGY_MIN_PRICE_PER_KWH).max(ENERGY_MAX_PRICE_PER_KWH),
     billingTimeZone: EnergyTimeZoneSchema,
 })
 

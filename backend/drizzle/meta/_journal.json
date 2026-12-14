@@ -64,6 +64,13 @@
       "when": 1797206630667,
       "tag": "0008_tsdb_rollup_tiers",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797208586369,
+      "tag": "0009_energy_cost",
+      "breakpoints": true
     }
   ]
 }
