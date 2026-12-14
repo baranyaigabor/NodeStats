@@ -982,7 +982,12 @@ app.whenReady().then(async () => {
         })
     })
     try {
-        tray = createTray({ root, app, open: openWorkspace })
+        tray = createTray({
+            root,
+            app,
+            open: openWorkspace,
+            onPanelVisibility: (visible) => send('desktop:tray-panel-visible', visible),
+        })
     } catch (error) {
         console.error('Could not create system tray', error)
     }

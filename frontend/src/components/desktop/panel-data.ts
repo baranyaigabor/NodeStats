@@ -23,6 +23,19 @@ import type { AlertPreferences } from '@fullstack-starter/shared/workspace-panel
 
 export const PANEL_IDLE_REFRESH_MS = 10_000
 export const PANEL_REMOTE_MIN_REFRESH_MS = 5000
+export const PANEL_OPEN_REFRESH_MIN_GAP_MS = 2000
+
+/**
+ * Decides whether opening the quick panel should fetch a fresh snapshot instead of showing the cached one.
+ *
+ * @param lastPublishedAt Epoch milliseconds of the last snapshot sent to the tray.
+ * @param now Current epoch milliseconds.
+ * @returns True when the cached snapshot is older than the minimum gap or the clock moved backwards.
+ */
+export function shouldRefreshOnPanelOpen(lastPublishedAt: number, now: number): boolean {
+    const age = now - lastPublishedAt
+    return !(age >= 0 && age < PANEL_OPEN_REFRESH_MIN_GAP_MS)
+}
 
 export function localPanelRefreshMs(localRefreshIntervalMs?: number | null): number {
     const base = localRefreshIntervalMs ?? MONITOR_REFRESH_LOCAL_DEFAULT_MS

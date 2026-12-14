@@ -14,6 +14,7 @@ import {
     PANEL_IDLE_REFRESH_MS,
     readPanelNodes,
     remotePanelRefreshMs,
+    shouldRefreshOnPanelOpen,
     utilization,
 } from './panel-data'
 import {
@@ -230,9 +231,13 @@ function DesktopRuntimeActive() {
         publish({ phase: 'loading' })
 
         const localIntervalMs = localPanelRefreshMs(localRefreshIntervalMs)
+        let localInFlight = false
+        let lastLocalAt = 0
+        let lastRemoteAt = 0
 
         async function refreshLocal() {
             const started = Date.now()
+            localInFlight = true
             try {
                 const local = await platform.localSnapshot()
                 if (signal.aborted) return
@@ -257,10 +262,12 @@ function DesktopRuntimeActive() {
                     readings: live ? extraReadings(local.sample.metrics) : undefined,
                 }
                 observe('local', [latestLocal])
+                lastLocalAt = Date.now()
                 publishCombined('ready')
             } catch {
                 observe('local', latestLocal ? [latestLocal] : [], true)
             } finally {
+                localInFlight = false
                 if (!signal.aborted) {
                     localTimer = setTimeout(refreshLocal, Math.max(0, localIntervalMs - (Date.now() - started)))
                 }
@@ -288,6 +295,7 @@ function DesktopRuntimeActive() {
                       latestRemote = snapshot.filter((entry) => entry.id !== localNodeId)
                       observe('remote', latestRemote)
                       hasRemote = true
+                      lastRemoteAt = Date.now()
                       remoteIntervalMs = remotePanelRefreshMs(latestRemote)
                       publishCombined('ready')
                   },
@@ -313,9 +321,20 @@ function DesktopRuntimeActive() {
         void refreshLocal()
         remote?.updateVisibility()
 
+        const stopPanelRefresh = platform.onTrayPanelVisible?.((visible) => {
+            if (!visible || signal.aborted) return
+            const now = Date.now()
+            if (!localInFlight && shouldRefreshOnPanelOpen(lastLocalAt, now)) {
+                clearTimeout(localTimer)
+                void refreshLocal()
+            }
+            if (shouldRefreshOnPanelOpen(lastRemoteAt, now)) remote?.refresh()
+        })
+
         return () => {
             controller.abort()
             clearTimeout(localTimer)
+            stopPanelRefresh?.()
             remote?.stop()
             channel?.close()
         }

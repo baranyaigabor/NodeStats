@@ -54,6 +54,7 @@ contextBridge.exposeInMainWorld('nodeStatsDesktop', {
     onLocalRefreshInterval: (listener) => subscribe('desktop:local-refresh-interval', listener),
     workspaceVisible: () => ipcRenderer.invoke('desktop:workspace-visible'),
     onWorkspaceVisible: (listener) => subscribe('desktop:workspace-visible', listener),
+    onTrayPanelVisible: (listener) => subscribe('desktop:tray-panel-visible', listener),
     localSnapshot: () => ipcRenderer.invoke('desktop:local-snapshot'),
     localSeries: (start, end, keys, relative) => ipcRenderer.invoke('desktop:local-series', start, end, keys, relative),
     setLocalWorkloadManagement: (enabled) => ipcRenderer.invoke('desktop:local-workload-management', enabled),

@@ -207,6 +207,7 @@ interface DesktopPlatform {
     onLocalRefreshInterval?(listener: (intervalMs: number | null) => void): () => void
     workspaceVisible?(): Promise<boolean>
     onWorkspaceVisible?(listener: (visible: boolean) => void): () => void
+    onTrayPanelVisible?(listener: (visible: boolean) => void): () => void
     localSnapshot(): Promise<LocalSnapshot>
     localSeries(start: number, end: number, keys: string[], relative: boolean): Promise<MonitorSeries>
     setLocalWorkloadManagement?(enabled: boolean): Promise<void>
