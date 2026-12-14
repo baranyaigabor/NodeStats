@@ -2,7 +2,7 @@ import type { MonitorTier } from '@fullstack-starter/shared'
 import { HOUR_BUCKET_MS, MINUTE_BUCKET_MS } from '../rollup/bucket-stats.js'
 import type { RetentionPolicy } from '../rollup/retention-policy.js'
 
-/** Coarsest-to-finest list of output resolutions in seconds that automatic selection chooses from. */
+/** Finest-to-coarsest list of output resolutions in seconds that automatic selection chooses from. */
 export const HISTORY_RESOLUTION_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600, 7200, 14_400] as const
 
 /** Most points that automatic resolution selection aims for in one series. */
