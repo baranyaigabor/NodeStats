@@ -13,4 +13,7 @@ export type GetWorkloadActions200CapabilitiesEffective = {
     benchmark: boolean
     updater: boolean
     cleanup: boolean
+    networkInventory?: boolean
+    vpnInventory?: boolean
+    auditEvents?: boolean
 }

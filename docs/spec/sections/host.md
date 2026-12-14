@@ -67,7 +67,7 @@ different things.
     },
     "fileDescriptors": {
         "state": "ok",
-        "system": { "used": 5120, "limit": 9223372036854775807, "unlimited": true },
+        "system": { "used": 5120, "unlimited": true },
         "processes": [{ "pid": 812, "name": "postgres", "used": 900, "limit": 1024, "percent": 87.89 }],
         "scanned": 214,
         "unreadable": 12
