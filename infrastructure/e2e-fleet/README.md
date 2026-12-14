@@ -101,3 +101,7 @@ node infrastructure/e2e-fleet/fleet.mjs down --purge    # services, Postgres, th
 Afterwards no process listens on `41800` to `41899`, no `e2e-fleet-*` container, network or image exists, and the
 state directory and the directories on the hosts are gone. The cargo target directory of the bed is kept so that the
 next build is fast; delete `~/.cache/nodestats-targets/enroll-update` to get the disk space back.
+
+Two things the teardown does not do for you. `down --purge` deletes the evidence of the run (`evidence/` in the state
+directory) together with the state, so copy it first. The `topology` spec pulls `nginx:1.29-alpine` to change the image
+tag of the `web` container; remove it with `docker rmi nginx:1.29-alpine` when no other project on the machine uses it.
