@@ -42,7 +42,7 @@ test('MonitorService persists per-node refresh intervals, returns them on ingest
             if (q.startsWith('SELECT id,refresh_interval_ms FROM monitor_node WHERE id=$1 AND user_id=$2')) {
                 return { rowCount: 1, rows: [{ id: 'node-1', refresh_interval_ms: storedRefresh }] }
             }
-            if (q.startsWith('SELECT platform,workload,task_state,refresh_interval_ms FROM monitor_node')) {
+            if (q.startsWith('SELECT platform,workload,task_state,refresh_interval_ms,')) {
                 return {
                     rowCount: 1,
                     rows: [
@@ -63,9 +63,7 @@ test('MonitorService persists per-node refresh intervals, returns them on ingest
                 updates.push(params)
                 return { rowCount: 1, rows: [] }
             }
-            if (
-                q.startsWith('SELECT id,platform,workload,task_state,sample_at,refresh_interval_ms FROM monitor_node')
-            ) {
+            if (q.startsWith('SELECT id,platform,workload,task_state,sample_at,refresh_interval_ms,')) {
                 return {
                     rowCount: 1,
                     rows: [
@@ -110,7 +108,13 @@ test('MonitorService persists per-node refresh intervals, returns them on ingest
         forget() {},
     }
 
-    const service = new MonitorService({ pool }, quota)
+    const control = {
+        handleSample: async () => ({}),
+        capabilityView: () => undefined,
+        taskJob: async () => null,
+    }
+    const sections = { ingest: async () => {} }
+    const service = new MonitorService({ pool }, quota, control, sections)
     const authHeader = 'Bearer ns_' + 'a'.repeat(64)
     const now = Date.now()
     const makeSample = (offsetMs) =>

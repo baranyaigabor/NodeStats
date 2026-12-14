@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { NodeCapabilityStatusSchema } from './monitor-capabilities.js'
 import { WorkloadCommandSchema } from './monitor-workload-actions.js'
 
 export const MonitorTaskPlatformSchema = z.enum(['linux', 'macos', 'windows'])
@@ -47,6 +48,7 @@ export const MonitorTasksSchema = z.object({
     processes: z.array(MonitorTaskProcessSchema),
     job: MonitorTaskJobSchema.nullable(),
     refreshIntervalMs: z.number().int().min(10).max(60_000).nullable().optional(),
+    capabilities: NodeCapabilityStatusSchema.optional(),
 })
 export const MonitorIngestResultSchema = z.object({
     ok: z.literal(true),

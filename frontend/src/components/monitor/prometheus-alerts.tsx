@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type SubmitEvent } from 'react'
 import { LuBell, LuPencil, LuPlus } from 'react-icons/lu'
+import { DEFAULT_PROMETHEUS_ALERT_NO_DATA } from '@fullstack-starter/shared'
 import {
     parsePrometheusAlertRule,
     type PrometheusAlert,
@@ -13,6 +14,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Combobox } from '@/components/ui/combobox'
 import { Input } from '@/components/ui/input'
+import { NoDataSelect } from './anomaly/NoDataSelect'
 import { isDesktop } from '@/lib/native/platform'
 import { useSession } from '@/lib/use-session'
 import { monitor } from './data'
@@ -291,6 +293,12 @@ function AlertWorkspace({
                                 />
                             </label>
                         </div>
+                        <NoDataSelect
+                            label='When the query returns no data'
+                            value={draft.noData ?? DEFAULT_PROMETHEUS_ALERT_NO_DATA}
+                            onChange={(noData) => setDraft({ ...draft, noData })}
+                            disabled={busy}
+                        />
                         <div className='flex flex-wrap gap-2'>
                             <Button disabled={busy} type='submit'>
                                 Save alert

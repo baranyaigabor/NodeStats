@@ -19,7 +19,9 @@ try {
     $identity = Join-Path $state 'identity.json'
     $lock = Join-Path $state 'agent.lock'
     $access = Join-Path $state 'cloudflare-access.json'
-    foreach ($path in @($root, $agent, $state, $identity, $lock, $access)) {
+    $statusRoot = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'NodeStats'
+    $status = Join-Path $statusRoot 'status'
+    foreach ($path in @($root, $agent, $state, $identity, $lock, $access, $statusRoot, $status)) {
         Assert-RegularPath $path
     }
 
@@ -36,6 +38,10 @@ try {
     $service = '*S-1-5-19'
     Set-Access $root @("${admins}:(OI)(CI)F", "${system}:(OI)(CI)F", "${service}:(OI)(CI)RX")
     Set-Access $state @("${admins}:(OI)(CI)F", "${system}:(OI)(CI)F", "${service}:(OI)(CI)RX")
+
+    $users = '*S-1-5-32-545'
+    New-Item -ItemType Directory -Path $status -Force | Out-Null
+    Set-Access $status @("${admins}:(OI)(CI)F", "${system}:(OI)(CI)F", "${service}:(OI)(CI)M", "${users}:(OI)(CI)RX")
     Copy-Item -LiteralPath $sourceBinary -Destination $agent -Force
     Copy-Item -LiteralPath $sourceIdentity -Destination $identity -Force
     if (Test-Path -LiteralPath $sourceAccess) { Copy-Item -LiteralPath $sourceAccess -Destination $access -Force }

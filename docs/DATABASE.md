@@ -38,6 +38,14 @@ reads combine all tiers in one statement, so a window that crosses a boundary ne
 Allowed values: raw 15 to 60 minutes, minute 1 to 30 days, hour 90 to 730 days. An out of range value stops the
 backend at start-up with an error that names the variable. The history API accepts windows of up to 90 days.
 
+### Memory growth history
+
+The memory growth detection keeps its own bounded series (`monitor_memory_subject` and `monitor_memory_point`, migration
+`0013_memory_anomaly`) because per-container byte readings are not part of the rollups. It is configured by
+`NODESTATS_ANOMALY_RETENTION_HOURS` (6 to 168, default 24), `NODESTATS_ANOMALY_SAMPLE_SECONDS` (30 to 600, default 60),
+`NODESTATS_ANOMALY_MAX_POINTS` (100 to 20000, default 2000) and `NODESTATS_ANOMALY_SUBJECTS_PER_NODE` (8 to 256, default 64).
+The rollup worker expires old points and silent series in its `expireMemoryHistory` step. See `docs/spec/anomaly.md`.
+
 Every rollup bucket stores the sum and count of its readings (averages are always `sum / count`), the minimum,
 the maximum and a compact quantile sketch. Buckets are keyed by node, metric key and a UTC aligned start
 (`monitor_rollup_{minute,hour}_node_id_key_bucket_start_pk`); CHECK constraints reject a bucket that is not aligned
@@ -89,6 +97,81 @@ compatible; remove it in a later contract release.
   eight days ago, returns no points and reports the whole window as a gap, because a rollup bucket is only used when it ends
   inside the window.
 - Back up the database as usual; all tiers live in the same database and are included.
+
+## Energy and cost
+
+Migration `0012_energy_cost` adds four tables. Energy is accounted on the server from the node's history tiers, so
+it does not depend on any client being open.
+
+| Table                   | Holds                                                                                            |
+| ----------------------- | ------------------------------------------------------------------------------------------------ |
+| `monitor_energy_hour`   | One row per node and UTC hour: `energy_wh`, `covered_seconds`, `expected_seconds`.               |
+| `monitor_energy_cursor` | One row per tracked node: the accounted source, the last consumed instant and the baseline.      |
+| `monitor_energy_source` | The optional per node override of the power source (`power_key`).                                |
+| `monitor_energy_tariff` | Price periods of an account: `effective_from`, `currency`, `price_per_kwh`, `billing_time_zone`. |
+
+Hour rows are keyed `(node_id, bucket_start)`; a CHECK rejects a bucket that is not aligned to a UTC hour and a
+negative amount. Deleting a node or an account deletes its energy rows.
+
+### Energy worker
+
+`EnergyWorkerService` runs every 30 seconds (every 100 ms while a node still has a backlog). It scans the nodes
+that have an override, a cursor or a power metric, in id order and in batches of 50. Each node is accounted in its
+own transaction under the advisory lock `519250023` (key `hashtext(node_id)`), taken with `pg_try_advisory_xact_lock`,
+so several backend replicas never account the same node at the same time and a node that is locked is skipped.
+
+A pass reads the readings after the cursor in one statement over the hour tier, the minute tier and the raw samples
+(at most 2,000 rows per tier), up to 15 seconds before now. Integrating that stream and adding the result to the hour
+rows happens in the same transaction that advances the cursor. This gives the guarantees the cost figures rely on:
+
+- re-running the worker never adds an interval twice, because the cursor only moves together with the hour rows;
+- a failed pass rolls back completely and is repeated;
+- a node that was not accounted before is backfilled from the tiers that still exist, so history older than the
+  cold tier retention can never be reconstructed;
+- several workers produce the same hour rows as one worker.
+
+Integration rules:
+
+- Power (`W`): trapezoid rule between consecutive readings. An interval longer than `max(8 s, 2 x refresh interval + 4 s)`
+  is a gap: it adds no energy and no covered time. Warm and cold buckets contribute their mean power for the part of
+  the bucket the node reported.
+- Energy counters (`Wh`): the difference between consecutive readings. A decrease is a counter reset: it adds nothing
+  and the new value becomes the baseline. Counters are only used when selected by hand and only from raw samples.
+- A reading above 100,000 W is implausible and is skipped.
+- `expected_seconds` is the time the node should have reported since it was first tracked, `covered_seconds` the time
+  the accounted intervals actually span. Coverage is the ratio of the two.
+
+### Power source rule
+
+One designated source per node, chosen once and kept while it keeps reporting:
+
+1. the override set with `PUT /api/monitor/nodes/{id}/energy/source`, honoured strictly (no fallback);
+2. `power.system.load`;
+3. the first host scoped `W` meter, in key order, that names no component (never `power.rapl.*`, `power.soc.*` or a
+   label for a GPU, CPU, package, core, DRAM, SoC, ANE or battery);
+4. the first non-battery `W` reading flagged `partial`, reported with `completeness: "partial"`.
+
+Changing or clearing the override changes the effective source key. The node's accounted hours and cursor are
+deleted in one transaction and the worker rebuilds them from the tiers that still exist.
+
+### Cost
+
+Cost is priced per piece: every hour is cut at the boundaries of tariff periods and billing periods, and each piece is
+priced with the tariff valid at its start. Billing days and months are local calendar periods in the tariff's
+`billing_time_zone`, including 23 and 25 hour days at DST changes and half hour offsets. Without a tariff the report
+zone is UTC.
+
+All tariff periods of an account share one currency and one time zone (`409` otherwise; a single remaining period may
+be changed freely). An account keeps at most 50 periods, enforced under the advisory lock `519250024`. Prices are
+stored as `numeric(14,6)` and must be positive.
+
+### Limitations
+
+- A reading that arrives after the cursor already passed its time (a backdated upload) is not added to the energy.
+- Coverage is measured from the first reading the worker tracked, not from the start of the period.
+- A node that stays silent keeps accumulating expected time, in steps of at least 5 minutes, until it reports again.
+- Tier buckets assume the node's current refresh interval when estimating how much of a bucket it reported.
+- Switching the source discards hours older than the tier retention, because they cannot be rebuilt.
 
 ## Backups and recovery
 

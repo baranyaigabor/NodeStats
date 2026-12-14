@@ -5,57 +5,10 @@ const { join } = require('node:path')
 const { test } = require('node:test')
 const vm = require('node:vm')
 
+const { createFakeDocument } = require('./support/fake-dom.cjs')
+
 const panelRoot = join(__dirname, '..', '..', 'frontend', 'public', 'desktop-panel')
 const readAsset = (name) => readFileSync(join(panelRoot, name), 'utf8')
-
-class FakeElement {
-    constructor(tag = 'div') {
-        this.tag = tag
-        this.dataset = {}
-        this.style = {}
-        this.children = []
-        this.replaceCalls = 0
-        this.named = new Map()
-        this.textContent = ''
-        this.hidden = false
-    }
-
-    append(...children) {
-        this.children.push(...children)
-    }
-
-    replaceChildren(...children) {
-        this.replaceCalls += 1
-        this.children = children
-    }
-
-    setAttribute() {}
-
-    addEventListener() {}
-
-    querySelector(selector) {
-        if (!this.named.has(selector)) this.named.set(selector, new FakeElement(selector))
-        return this.named.get(selector)
-    }
-
-    querySelectorAll() {
-        return []
-    }
-
-    closest() {
-        return null
-    }
-
-    focus() {}
-
-    getBoundingClientRect() {
-        return { height: 100 }
-    }
-
-    set innerHTML(_markup) {
-        this.firstElementChild = new FakeElement('section')
-    }
-}
 
 class FakeResizeObserver {
     constructor(callback) {
@@ -76,31 +29,35 @@ FakeResizeObserver.instances = []
 
 function loadPanel() {
     FakeResizeObserver.instances = []
-    const sections = [new FakeElement('header'), new FakeElement('list')]
-    const host = new FakeElement('host')
+    const { document, body } = createFakeDocument()
+    const host = document.createElement('div')
+    host.id = 'panel'
+    body.append(host)
     const suspensions = []
-    const document = {
-        activeElement: null,
-        body: { classList: { toggle: (name, force) => suspensions.push([name, force]) } },
-        createElement: (tag) => new FakeElement(tag),
-        querySelector: () => host,
-        querySelectorAll: () => sections,
-    }
+    body.classList = { toggle: (name, force) => suspensions.push([name, force]) }
     const listeners = {}
     const resizes = []
     const bridge = {
         onState: (listener) => (listeners.state = listener),
+        onDetails: (listener) => (listeners.details = listener),
         onVisibility: (listener) => (listeners.visibility = listener),
         resize: (height) => resizes.push(height),
         action() {},
+        intent() {},
         close() {},
     }
     const sandbox = { document, ResizeObserver: FakeResizeObserver, nodeStatsPanel: bridge }
     sandbox.window = sandbox
     vm.createContext(sandbox)
-    vm.runInContext(readAsset('panel-lifecycle.js'), sandbox)
-    vm.runInContext(readAsset('panel.js'), sandbox)
-    const nodes = host.firstElementChild.querySelector('#nodes')
+    for (const file of ['panel-lifecycle.js', 'panel-rows.js', 'panel.js']) vm.runInContext(readAsset(file), sandbox)
+    const nodes = host.querySelector('#nodes')
+    const replace = nodes.replaceChildren.bind(nodes)
+    nodes.replaceCalls = 0
+    nodes.replaceChildren = (...children) => {
+        nodes.replaceCalls += 1
+        replace(...children)
+    }
+    const sections = document.querySelectorAll('.quick-view header, .panel-list, .quick-view footer')
     return { sandbox, listeners, resizes, suspensions, nodes, observer: FakeResizeObserver.instances[0], sections }
 }
 
@@ -109,7 +66,23 @@ function state(name) {
         phase: 'ready',
         hudFontSize: 13,
         metrics: [],
-        nodes: [{ id: name, name, status: 'Live', favorite: false, readings: {} }],
+        pins: [],
+        pinLimit: 3,
+        alertActive: false,
+        snoozeAvailable: false,
+        hud: { supported: false, running: false },
+        nodes: [
+            {
+                id: name,
+                name,
+                status: 'Live',
+                statusText: 'Live',
+                favorite: false,
+                pinned: false,
+                alerting: false,
+                readings: {},
+            },
+        ],
     }
 }
 
@@ -120,7 +93,7 @@ test('the page starts suspended and only watches layout while the window is visi
 
     panel.listeners.visibility(true)
     assert.deepEqual(panel.suspensions.at(-1), ['panel-suspended', false])
-    assert.equal(panel.observer.observed.size, 2)
+    assert.equal(panel.observer.observed.size, 3)
 
     panel.listeners.visibility(false)
     assert.deepEqual(panel.suspensions.at(-1), ['panel-suspended', true])
@@ -137,7 +110,7 @@ test('snapshots that arrive while hidden are not rendered and the latest one is 
     panel.listeners.visibility(true)
     assert.equal(panel.nodes.replaceCalls, 1)
     assert.equal(panel.nodes.children[0].dataset.id, 'second')
-    assert.deepEqual(panel.resizes, [200])
+    assert.deepEqual(panel.resizes, [120])
 })
 
 test('after the window is hidden again no further rendering or layout work happens', () => {
