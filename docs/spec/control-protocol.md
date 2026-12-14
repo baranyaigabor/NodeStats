@@ -221,6 +221,10 @@ stream it, or reading failed. The server does not answer.
 | `cancelBenchmark`  | `{ runId }`                                             | `benchmark`                                            | 15 000      |
 | `cleanup`          | `{ dryRun, items[] }`                                   | `cleanup`                                              | 300 000     |
 
+The **Capability** column is what the server checks before it dispatches a command. It is not a statement about the agent: the agent
+runs `cancelBenchmark` without any capability (it only stops work the local policy allowed to start, so it also works in read-only
+mode) and the server alone refuses to send it when the effective `benchmark` capability of the node is gone.
+
 `runBenchmark` and `cancelBenchmark` are queued only by the benchmark endpoints (`docs/spec/benchmark.md`) and `cleanup`
 only by the cleanup endpoints (`docs/spec/cleanup.md`), which apply their own limits; the generic command endpoint refuses
 them with `COMMAND_KIND_DEDICATED`. They are delivered over the control channel only: a node without a connected channel is
