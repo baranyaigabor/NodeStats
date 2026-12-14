@@ -7,3 +7,4 @@
  * @module
  */
 export * as network from '../network/network-panels'
+export * as uptime from '../uptime/uptime-panels'
