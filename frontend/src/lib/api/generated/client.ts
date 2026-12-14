@@ -15,6 +15,8 @@ import type {
     CreateCheckoutSession201,
     CreateCheckoutSessionBody,
     CreateNativeWebHandoff201,
+    CreateNodeEnrollment201,
+    CreateNodeEnrollmentBody,
     CreateNodeFolder201,
     CreateNodeFolderBody,
     CreatePrometheusAlert201,
@@ -54,6 +56,7 @@ import type {
     IngestNodeSampleBody,
     IssueMetricsToken201,
     ListAlertMutes200,
+    ListNodeEnrollments200,
     ListNotificationChannels200,
     ListPrometheusAlerts200Item,
     PollNodePairing201,
@@ -64,11 +67,14 @@ import type {
     QueryPrometheusSourceBody,
     QuickMuteAlerts200,
     QuickMuteAlertsBody,
+    RedeemNodeEnrollment201,
+    RedeemNodeEnrollmentBody,
     RequestWorkloadAction201,
     RequestWorkloadActionBody,
     ResetNativeAuth201,
     ResetNativeAuthBody,
     RevokeMetricsToken200,
+    RevokeNodeEnrollment200,
     SaveNotificationChannel200,
     SaveNotificationChannelBody,
     SetAlertMute200,
@@ -921,6 +927,105 @@ export const getNodeControl = async (
     return generatedApiRequest<GetNodeControl200>(getGetNodeControlUrl(id), {
         ...options,
         method: 'GET',
+    })
+}
+
+export const getCreateNodeEnrollmentUrl = () => {
+    return `/api/monitor/enrollments`
+}
+
+/**
+ * @summary Create a short lived, single use enrollment for installing an agent
+ */
+export const createNodeEnrollment = async (
+    createNodeEnrollmentBody: CreateNodeEnrollmentBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<CreateNodeEnrollment201> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<CreateNodeEnrollment201>(getCreateNodeEnrollmentUrl(), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(createNodeEnrollmentBody),
+    })
+}
+
+export const getListNodeEnrollmentsUrl = () => {
+    return `/api/monitor/enrollments`
+}
+
+/**
+ * @summary List the enrollments that can still be redeemed
+ */
+export const listNodeEnrollments = async (
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<ListNodeEnrollments200> => {
+    return generatedApiRequest<ListNodeEnrollments200>(getListNodeEnrollmentsUrl(), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getRevokeNodeEnrollmentUrl = (id: string) => {
+    return `/api/monitor/enrollments/${id}`
+}
+
+/**
+ * @summary Revoke a pending enrollment
+ */
+export const revokeNodeEnrollment = async (
+    id: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<RevokeNodeEnrollment200> => {
+    return generatedApiRequest<RevokeNodeEnrollment200>(getRevokeNodeEnrollmentUrl(id), {
+        ...options,
+        method: 'DELETE',
+    })
+}
+
+export const getRedeemNodeEnrollmentUrl = () => {
+    return `/api/monitor/enroll/redeem`
+}
+
+/**
+ * @summary Exchange an enrollment token for a node credential
+ */
+export const redeemNodeEnrollment = async (
+    redeemNodeEnrollmentBody: RedeemNodeEnrollmentBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<RedeemNodeEnrollment201> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<RedeemNodeEnrollment201>(getRedeemNodeEnrollmentUrl(), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(redeemNodeEnrollmentBody),
     })
 }
 

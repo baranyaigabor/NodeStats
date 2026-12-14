@@ -33,6 +33,11 @@ import {
     CheckoutSessionSchema,
     ControlCommandStatusSchema,
     ControlCommandSubmitSchema,
+    EnrollmentCreateSchema,
+    EnrollmentCreatedSchema,
+    EnrollmentListSchema,
+    EnrollmentRedeemResultSchema,
+    EnrollmentRedeemSchema,
     MonitorIdentitySchema,
     MonitorSampleSchema,
     MonitorIngestResultSchema,
@@ -79,6 +84,8 @@ import { StorageController } from './storage/storage.controller.js'
 import { StorageService } from './storage/storage.service.js'
 import { CommandService } from './monitor/control/command-service.js'
 import { ControlController } from './monitor/control/control.controller.js'
+import { EnrollmentController } from './monitor/enrollment/enrollment.controller.js'
+import { EnrollmentService } from './monitor/enrollment/enrollment.service.js'
 import { MonitorController } from './monitor/monitor.controller.js'
 import { MonitorService } from './monitor/monitor.service.js'
 import { UserController } from './user/user.controller.js'
@@ -93,6 +100,7 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         UserController,
         MonitorController,
         ControlController,
+        EnrollmentController,
         MetricsExportController,
         PrometheusController,
         PrometheusAlertsController,
@@ -112,6 +120,7 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         UserService,
         MonitorService,
         CommandService,
+        EnrollmentService,
         RateLimitService,
         PrometheusAlertsService,
         NotificationChannelsService,
@@ -431,6 +440,31 @@ const operations: Record<
         nodeId,
         z.object({ code: z.string() }),
         undefined,
+        201,
+    ),
+    'post /api/monitor/enrollments': monitorOperation(
+        'createNodeEnrollment',
+        'Create a short lived, single use enrollment for installing an agent',
+        EnrollmentCreatedSchema,
+        EnrollmentCreateSchema,
+        undefined,
+        201,
+    ),
+    'get /api/monitor/enrollments': monitorOperation(
+        'listNodeEnrollments',
+        'List the enrollments that can still be redeemed',
+        EnrollmentListSchema,
+    ),
+    'delete /api/monitor/enrollments/{id}': {
+        ...monitorOperation('revokeNodeEnrollment', 'Revoke a pending enrollment', ok),
+        parameters: [nodeParam],
+    },
+    'post /api/monitor/enroll/redeem': commandOperation(
+        'redeemNodeEnrollment',
+        'Exchange an enrollment token for a node credential',
+        EnrollmentRedeemResultSchema,
+        EnrollmentRedeemSchema,
+        [],
         201,
     ),
     'post /api/monitor/samples': monitorOperation(
