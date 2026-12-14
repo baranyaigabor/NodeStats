@@ -8,6 +8,7 @@ import type { HostView } from '../monitor-queries'
 import type { WorkloadTarget } from '../workload-hierarchy'
 import PanelErrorBoundary from './PanelErrorBoundary'
 import { panelAccess } from './panel-access'
+import { readsCapabilityView, storedSectionNames } from './capability-view'
 import { panelElementId } from './panel-palette'
 import { lazyPanelComponent, resetLazyPanel } from './panel-lazy'
 import { panelRegistry, type PanelRegistry } from './registry'
@@ -63,7 +64,7 @@ function panelProps(definition: SectionPanelDefinition, { scope, resource, nowMs
         nodeName: scope.nodeName,
         capabilities: scope.capabilities,
         sections: Object.fromEntries(
-            definition.sectionNames.map((name) => [name, sectionByName(resource.sections, name)]),
+            storedSectionNames(definition).map((name) => [name, sectionByName(resource.sections, name)]),
         ),
         observation: resource.observation,
         nowMs,
@@ -100,6 +101,7 @@ function RegisteredPanel({ definition, context }: { definition: SectionPanelDefi
         observation: context.resource.observation,
         nowMs: context.nowMs,
         capability: definition.requiresCapability,
+        mountsWithoutData: readsCapabilityView(definition),
     })
     return (
         <SectionPanelFrame title={definition.title} summary={summary} elementId={elementId}>

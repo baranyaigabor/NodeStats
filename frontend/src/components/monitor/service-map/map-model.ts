@@ -14,7 +14,7 @@ import type {
     ServiceMapNode,
     ServiceMapState,
 } from '@fullstack-starter/shared'
-import { edgeKey, type EdgeIdentity, type GraphLayout, type PlacedEdge } from './graph-layout'
+import { edgeKey, type EdgeIdentity, type GraphLayout, type PlacedEdge, type PlacedNode } from './graph-layout'
 
 /** Weight of a state or an engine. */
 export type MapTone = 'ok' | 'warn' | 'danger' | 'muted'
@@ -309,4 +309,58 @@ const ELLIPSIS = '…'
  */
 export function truncateLabel(text: string, maxLength: number): string {
     return text.length <= maxLength ? text : `${text.slice(0, Math.max(1, maxLength - 1))}${ELLIPSIS}`
+}
+
+/**
+ * The node with the most edges, which is where a graph too large to be seen at once is best started from. Ties go to
+ * the node that comes first in the layout, so the start is the same on every read.
+ * @param layout The layout.
+ */
+export function busiestNode(layout: GraphLayout): PlacedNode | undefined {
+    const degree = new Map<string, number>()
+    for (const { edge } of layout.edges) {
+        degree.set(edge.from, (degree.get(edge.from) ?? 0) + 1)
+        degree.set(edge.to, (degree.get(edge.to) ?? 0) + 1)
+    }
+    let busiest: PlacedNode | undefined
+    for (const placed of layout.nodes) {
+        if (busiest === undefined || (degree.get(placed.node.id) ?? 0) > (degree.get(busiest.node.id) ?? 0)) {
+            busiest = placed
+        }
+    }
+    return busiest
+}
+
+/** The nodes a search found, best first, and how many matched in all. */
+export interface NodeMatches {
+    readonly matches: readonly PlacedNode[]
+    readonly total: number
+}
+
+function searchText(node: ServiceMapNode): string {
+    return [nodeTitle(node), nodeSubtitle(node), node.id].join(' ').toLowerCase()
+}
+
+/**
+ * Finds the nodes that contain every word of a search in their name, kind, namespace, engine or id. A node whose
+ * name starts with the first word comes first, the others follow by name, and a blank search finds nothing.
+ * @param nodes Placed nodes of the graph.
+ * @param query Text the user typed.
+ * @param limit Most nodes to return.
+ */
+export function findNodes(nodes: readonly PlacedNode[], query: string, limit: number): NodeMatches {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+    if (words.length === 0) return { matches: [], total: 0 }
+    const matching = nodes.filter(({ node }) => {
+        const text = searchText(node)
+        return words.every((word) => text.includes(word))
+    })
+    const rank = ({ node }: PlacedNode) => (nodeTitle(node).toLowerCase().startsWith(words[0]) ? 0 : 1)
+    const ordered = [...matching].sort(
+        (left, right) =>
+            rank(left) - rank(right) ||
+            nodeTitle(left.node).localeCompare(nodeTitle(right.node)) ||
+            left.node.id.localeCompare(right.node.id),
+    )
+    return { matches: ordered.slice(0, limit), total: matching.length }
 }

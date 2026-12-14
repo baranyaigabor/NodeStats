@@ -39,11 +39,12 @@ const text = (html) =>
         .replace(/<[^>]+>/g, ' ')
         .replace(/\s+/g, ' ')
         .trim()
-const render = (Component, sections, overrides = {}) =>
+const render = (Component, { capabilities, ...sections }, overrides = {}) =>
     renderToStaticMarkup(
         createElement(Component, {
             nodeId: 'node-1',
             sections,
+            capabilities,
             nowMs: SAMPLE_TIME,
             refreshIntervalMs: 10_000,
             active: true,
@@ -52,7 +53,17 @@ const render = (Component, sections, overrides = {}) =>
     )
 const rendered = (Component, sections, overrides) => text(render(Component, sections, overrides))
 const missing = (name, freshness) => section(name, undefined, { freshness })
-const policy = (flags) => section('capabilities', { policy: flags })
+const OPT_IN_FLAGS = ['networkInventory', 'vpnInventory', 'auditEvents', 'trafficSummary']
+const policy = (flags) => ({
+    state: 'current',
+    connected: true,
+    effective: Object.fromEntries(OPT_IN_FLAGS.map((flag) => [flag, flags[flag] === true])),
+    reasons: Object.fromEntries(
+        OPT_IN_FLAGS.map((flag) => [flag, flags[flag] === false ? 'capabilityMissing' : 'notSupported']).filter(
+            ([flag]) => flags[flag] !== true,
+        ),
+    ),
+})
 
 test('listening ports show the partial example with owners, exposure, the reason and the unlisted rest', () => {
     const output = rendered(Listeners, {
@@ -428,6 +439,30 @@ test('a current service map draws its nodes as selectable elements and says that
     assert.equal((html.match(/tabindex="0"/g) ?? []).length, 1)
     assert.match(html, /aria-label="Zoom in"/)
     assert.match(html, /aria-label="Fit the whole graph"/)
+})
+
+const manyNodes = (count) =>
+    Array.from({ length: count }, (_, index) => ({
+        id: `docker/local/_/container/worker-${String(index).padStart(3, '0')}`,
+        kind: 'container',
+        name: `worker-${String(index).padStart(3, '0')}`,
+        engine: 'docker',
+    }))
+
+test('a map of many nodes offers a finder and a small one does not', () => {
+    const large = render(ServiceMap, mapSections({ engines: MAP_ENGINE_OK, nodes: manyNodes(40), edges: [] }))
+    assert.match(large, /role="search"/)
+    assert.match(large, /Find a node/)
+    assert.match(large, /Find one of 40 nodes/)
+    assert.doesNotMatch(render(ServiceMap, mapSections(GRAPH)), /Find a node/)
+    assert.doesNotMatch(
+        render(ServiceMap, mapSections({ engines: MAP_ENGINE_OK, nodes: manyNodes(11), edges: [] })),
+        /Find a node/,
+    )
+    assert.match(
+        render(ServiceMap, mapSections({ engines: MAP_ENGINE_OK, nodes: manyNodes(12), edges: [] })),
+        /Find one of 12 nodes/,
+    )
 })
 
 test('on the local machine the service map is the report of the agent and no stored map is awaited', () => {

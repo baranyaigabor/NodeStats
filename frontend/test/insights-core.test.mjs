@@ -21,7 +21,6 @@ const section = (overrides = {}) => ({
     payload: {},
     ...overrides,
 })
-const capabilities = (policy) => section({ name: 'capabilities', payload: { policy } })
 
 test('lenient drops a field that does not parse instead of failing the object', () => {
     const schema = z.object({ count: tolerant.lenient(z.number()), name: z.string() })
@@ -85,6 +84,20 @@ test('wholeDaysBetween rounds down and stays negative for the past', () => {
     assert.equal(format.wholeDaysBetween(NOW, NOW - day - 1), -2)
 })
 
+const FLAGS = ['networkInventory', 'vpnInventory', 'auditEvents', 'trafficSummary']
+const capabilities = (flags, overrides = {}) => ({
+    state: 'current',
+    connected: true,
+    effective: Object.fromEntries(FLAGS.map((flag) => [flag, flags[flag] === true])),
+    reasons: Object.fromEntries(
+        FLAGS.filter((flag) => flags[flag] !== true).map((flag) => [
+            flag,
+            flags[flag] === false ? 'capabilityMissing' : 'notSupported',
+        ]),
+    ),
+    ...overrides,
+})
+
 test('a policy flag is on, off or unreported, and a missing flag is never read as off', () => {
     assert.equal(optIn.readPolicyFlag(capabilities({ networkInventory: true }), 'networkInventory'), 'on')
     assert.equal(optIn.readPolicyFlag(capabilities({ networkInventory: false }), 'networkInventory'), 'off')
@@ -92,13 +105,16 @@ test('a policy flag is on, off or unreported, and a missing flag is never read a
     assert.equal(optIn.readPolicyFlag(undefined, 'auditEvents'), 'unreported')
     assert.equal(optIn.readPolicyFlag(capabilities({ trafficSummary: true }), 'trafficSummary'), 'on')
     assert.equal(optIn.readPolicyFlag(capabilities({ trafficSummary: false }), 'trafficSummary'), 'off')
-    assert.equal(
-        optIn.readPolicyFlag(
-            section({ name: 'capabilities', freshness: 'unknown', payload: undefined }),
-            'auditEvents',
-        ),
-        'unreported',
-    )
+})
+
+test('a capability view that is not current says nothing about the policy, whatever it lists', () => {
+    for (const state of ['stale', 'legacy', 'unknown']) {
+        const view = capabilities({ networkInventory: false, auditEvents: true }, { state })
+        assert.equal(optIn.readPolicyFlag(view, 'networkInventory'), 'unreported', state)
+        assert.equal(optIn.readPolicyFlag(view, 'auditEvents'), 'unreported', state)
+    }
+    const readOnly = capabilities({ networkInventory: false }, { reasons: { networkInventory: 'readOnly' } })
+    assert.equal(optIn.readPolicyFlag(readOnly, 'networkInventory'), 'unreported')
 })
 
 const gap = (overrides = {}) => ({

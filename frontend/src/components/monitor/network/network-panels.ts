@@ -1,6 +1,6 @@
 import { definePanel } from '../sections/section-types'
 
-/** Listening ports of a node, its own view. Reads the opt-in `listeners` section and the policy in `capabilities`. */
+/** Listening ports of a node, its own view. Reads the opt-in `listeners` section and the capability view of the node. */
 export const listeningPortsPanel = definePanel({
     id: 'listening-ports',
     title: 'Listening ports',
@@ -11,7 +11,7 @@ export const listeningPortsPanel = definePanel({
     component: () => import('./ListenersPanel'),
 })
 
-/** VPN and mesh peers of a node. Reads the opt-in `meshVpn` section and the policy in `capabilities`. */
+/** VPN and mesh peers of a node. Reads the opt-in `meshVpn` section and the capability view of the node. */
 export const meshVpnPanel = definePanel({
     id: 'mesh-vpn',
     title: 'VPN and mesh',
@@ -22,7 +22,7 @@ export const meshVpnPanel = definePanel({
     component: () => import('./MeshVpnPanel'),
 })
 
-/** Login and audit events of a node on Linux, macOS or Windows. Reads the opt-in `authEvents` section and the policy in `capabilities`. */
+/** Login and audit events of a node on Linux, macOS or Windows. Reads the opt-in `authEvents` section and the capability view of the node. */
 export const auditEventsPanel = definePanel({
     id: 'audit-events',
     title: 'Audit events',
