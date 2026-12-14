@@ -1,41 +1,7 @@
-import {
-    HARDWARE_SECTION_PAYLOADS,
-    HostSectionsSchema,
-    SAMPLE_SECTION_SCHEMAS,
-    SectionMetaMapSchema,
-    networkSectionsSchema,
-    withSectionMeta,
-} from '../../shared/dist/index.js'
+import { SAMPLE_SECTION_SCHEMAS, SectionMetaMapSchema } from '../../shared/dist/index.js'
 
 const ENVELOPE_FIELDS = new Set(['node', 'status', 'sample'])
 const MAX_REPORTED_PATHS = 5
-
-/**
- * Collects the schemas of the optional section fields of a zod object shape.
- *
- * @param {import('zod').ZodObject} objectSchema an object schema whose fields are all optional sections
- * @returns {Record<string, import('zod').ZodType>} the unwrapped section schemas by section name
- */
-function unwrapOptionalFields(objectSchema) {
-    return Object.fromEntries(Object.entries(objectSchema.shape).map(([name, schema]) => [name, schema.unwrap()]))
-}
-
-/**
- * Builds the registry of every section schema the shared package defines.
- *
- * @returns {Record<string, import('zod').ZodType>} the schema of each section by section name
- */
-export function sectionSchemas() {
-    const hardware = Object.fromEntries(
-        Object.entries(HARDWARE_SECTION_PAYLOADS).map(([name, schema]) => [name, withSectionMeta(schema)]),
-    )
-    return {
-        ...SAMPLE_SECTION_SCHEMAS,
-        ...hardware,
-        ...unwrapOptionalFields(HostSectionsSchema),
-        ...unwrapOptionalFields(networkSectionsSchema),
-    }
-}
 
 /**
  * Lists the places where parsing changed a value. Parsing drops unknown fields and lets tolerant fields fall
@@ -89,7 +55,7 @@ function emptyReport() {
 
 function recordSources(report, payload) {
     const sources = payload?.sources
-    if (sources === null || typeof sources !== 'object') {
+    if (sources === null || typeof sources !== 'object' || Array.isArray(sources)) {
         return
     }
     for (const [name, source] of Object.entries(sources)) {
@@ -130,17 +96,16 @@ function recordIssues(report, error) {
 /**
  * Validates one section payload against its schema and records the outcome.
  *
- * @param {Record<string, import('zod').ZodType>} schemas the schema registry
  * @param {Record<string, ReturnType<typeof emptyReport>>} reports the reports collected so far by section name
  * @param {string} name the section name
  * @param {unknown} payload the section as the agent sent it
  */
-function validateSection(schemas, reports, name, payload) {
+function validateSection(reports, name, payload) {
     const report = (reports[name] ??= emptyReport())
     report.samples += 1
     recordStatus(report, payload)
     recordSources(report, payload)
-    const schema = schemas[name]
+    const schema = SAMPLE_SECTION_SCHEMAS[name]
     if (!schema) {
         report.unvalidated = true
         return
@@ -180,11 +145,10 @@ function validateMetadataMap(reports, sectionsMap) {
  * @returns {Record<string, ReturnType<typeof emptyReport>>} one report per section name
  */
 export function validateRun(lines) {
-    const schemas = sectionSchemas()
     const reports = {}
     for (const line of lines) {
         for (const name of sectionNamesOf(line)) {
-            validateSection(schemas, reports, name, line[name])
+            validateSection(reports, name, line[name])
         }
         validateMetadataMap(reports, line.sample?.sections)
     }

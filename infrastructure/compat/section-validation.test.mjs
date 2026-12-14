@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { changedPaths, sectionNamesOf, sectionSchemas, validateRun } from './section-validation.mjs'
+import { SAMPLE_SECTION_SCHEMAS } from '../../shared/dist/index.js'
+import { changedPaths, sectionNamesOf, validateRun } from './section-validation.mjs'
 
 const POWER_SECTION = { status: 'ok', tier: 'fast', collectedAt: '2026-12-14T02:24:32.192204Z', devices: [] }
 
 test('every hardware, host and network section has a schema', () => {
-    const names = Object.keys(sectionSchemas())
+    const names = Object.keys(SAMPLE_SECTION_SCHEMAS)
     for (const name of [
         'appleSilicon',
         'gpuDetails',
@@ -62,6 +63,11 @@ test('the status of every source of a section is counted by source name', () => 
     const sources = { nvml: { status: 'unsupported', reason: 'not installed' }, sysfs: { status: 'ok' } }
     const reports = validateRun([{ gpuDetails: { status: 'ok', sources } }, { gpuDetails: { status: 'ok', sources } }])
     assert.deepEqual(reports.gpuDetails.sources, { nvml: { unsupported: 2 }, sysfs: { ok: 2 } })
+})
+
+test('a list of sources is not read as a map of source states', () => {
+    const reports = validateRun([{ powerSources: { status: 'ok', sources: [{ id: 'cpu' }] } }])
+    assert.deepEqual(reports.powerSources.sources, {})
 })
 
 test('the metadata map of the sample is validated as well', () => {

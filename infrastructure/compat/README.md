@@ -41,8 +41,9 @@ private state directory and write into the output directory:
 `validate-sections.mjs [--json] [LABEL=]DIRECTORY...` reads one or more smoke output directories and prints, per
 run, a Markdown summary:
 
-- every top level section of `local.jsonl` checked against the zod schema of `shared/src/sections/*.ts` and
-  `shared/src/monitor-sections.ts` (build the shared package first with `pnpm build:shared`),
+- every top level section of `local.jsonl` checked against its zod schema in `SAMPLE_SECTION_SCHEMAS` of
+  `shared/src/sample-sections.ts`, the registry the server uses (build the shared package first with
+  `pnpm build:shared`),
 - the status of each section and of each of its sources,
 - the verdict `valid`, `differs` (the parse dropped or replaced a field, so the agent sent something the
   schema does not describe) or `INVALID`,
