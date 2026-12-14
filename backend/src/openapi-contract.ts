@@ -18,6 +18,9 @@ import { AlertOverviewService } from './monitor/alerts/alert-overview.service.js
 import { AlertSettingsService } from './monitor/alerts/alert-settings.service.js'
 import { AlertsController } from './monitor/alerts/alerts.controller.js'
 import { AnomalyController } from './monitor/anomaly/anomaly.controller.js'
+import { BenchmarkController } from './monitor/benchmark/benchmark.controller.js'
+import { benchmarkOperations } from './monitor/benchmark/benchmark-openapi.js'
+import { BenchmarkService } from './monitor/benchmark/benchmark.service.js'
 import { AnomalyRulesService } from './monitor/anomaly/anomaly-rules.service.js'
 import { AnomalyService } from './monitor/anomaly/anomaly.service.js'
 import { MetricsExportController } from './monitor/metrics-export.controller.js'
@@ -112,6 +115,7 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         NotificationChannelsController,
         AlertsController,
         AnomalyController,
+        BenchmarkController,
         EnergyController,
         ProfileImageController,
         PaymentController,
@@ -135,6 +139,7 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         AlertSettingsService,
         AnomalyRulesService,
         AnomalyService,
+        BenchmarkService,
         EnergyService,
         TariffService,
         ProfileImageService,
@@ -607,6 +612,7 @@ const operations: Record<
         ],
     },
     ...energyOperations(monitorOperation, nodeParam, schema),
+    ...benchmarkOperations(monitorOperation, nodeParam, schema),
     'get /api/health': {
         operationId: 'getHealth',
         tags: ['health'],
