@@ -23,6 +23,8 @@ const CERTIFICATE_CHECK = 'e2e short lived certificate'
 const REMOTE_OWNERS = { debian: /sshd/, ubuntu: /Owner not visible/ }
 const OPT_IN_SECTIONS = ['meshVpn', 'authEvents', 'uptimeChecks', 'listeners']
 const STALE_SETTLE_TIMEOUT_MS = 90_000
+const GATED_SECTIONS = ['meshVpn', 'authEvents', 'listeners']
+const WITHDRAW_TIMEOUT_MS = 120_000
 
 test.beforeAll(() => {
     for (const member of MEMBERS) enableNetworkPolicy(member)
@@ -203,5 +205,48 @@ test('a failed login rule created in the audit panel fires after failed ssh logi
         await shoot(page, info, 'audit-rule-alert')
     } finally {
         await deleteAuditRules(page)
+    }
+})
+
+test('the opt-in sections of the Debian agent are withdrawn and explained as switched off once its policy revokes them', async ({
+    page,
+}, info) => {
+    test.setTimeout(WITHDRAW_TIMEOUT_MS + FIRST_REPORT_TIMEOUT_MS + 120_000)
+    await openHost(page, 'debian')
+    const node = await findNode(page, 'fleet-debian')
+    const gatedSections = async () =>
+        (await api(page, `/monitor/nodes/${node.id}/sections`)).body.sections.filter((section) =>
+            GATED_SECTIONS.includes(section.name),
+        )
+    const namesWhere = async (matches) =>
+        (await gatedSections())
+            .filter(matches)
+            .map((section) => section.name)
+            .sort()
+    const sortedGated = [...GATED_SECTIONS].sort()
+    await expect
+        .poll(() => namesWhere((section) => section.state === 'current'), {
+            timeout: FIRST_REPORT_TIMEOUT_MS,
+            intervals: [10_000],
+        })
+        .toEqual(sortedGated)
+    disableNetworkPolicy('debian')
+    await expect
+        .poll(
+            () =>
+                namesWhere(
+                    (section) =>
+                        section.state === 'denied' &&
+                        section.reason === 'capabilityMissing' &&
+                        section.payload === undefined,
+                ),
+            { timeout: WITHDRAW_TIMEOUT_MS, intervals: [5000] },
+        )
+        .toEqual(sortedGated)
+    for (const view of ['Listening ports', 'Audit events']) {
+        const frame = await openView(page, view)
+        await expect(frame).toContainText('is switched off', { timeout: SECTION_TIMEOUT_MS })
+        await expect(frame).not.toContainText('Current')
+        await shootPanel(frame, info, `network-withdrawn-${view.toLowerCase().replaceAll(' ', '-')}`)
     }
 })

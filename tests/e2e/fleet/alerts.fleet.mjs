@@ -75,7 +75,7 @@ test.afterAll(async () => {
     await context.close()
 })
 
-test('outbound channel destinations must be public HTTPS addresses', async (_fixtures, info) => {
+test('outbound channel destinations must be public HTTPS addresses', async ({ browserName: _browserName }, info) => {
     await page.goto(`${ORIGINS.local}/desktop`)
     const webhook = page.getByRole('region', { name: 'Webhook' })
     await webhook.getByRole('button', { name: 'Set up Webhook' }).click()
@@ -91,7 +91,9 @@ test('outbound channel destinations must be public HTTPS addresses', async (_fix
     await expect(webhook.getByText('Not set up')).toBeVisible()
 })
 
-test('the rules deliver by email from the server with recovery notices', async (_fixtures, info) => {
+test('the rules deliver by email from the server with recovery notices', async ({
+    browserName: _browserName,
+}, info) => {
     const loaded = page.waitForResponse(
         (response) => response.url().includes('/alerts/settings') && response.request().method() === 'GET',
     )
@@ -111,7 +113,9 @@ test('the rules deliver by email from the server with recovery notices', async (
     await shoot(page, info, 'alerts-rules-configured')
 })
 
-test('a real CPU load on the Ubuntu host opens an incident, mails it and resolves it', async (_fixtures, info) => {
+test('a real CPU load on the Ubuntu host opens an incident, mails it and resolves it', async ({
+    browserName: _browserName,
+}, info) => {
     test.setTimeout(INCIDENT_TIMEOUT_MS * 3)
     const known = await knownMessageIds()
     startLoad(LOAD_HOST, LOAD_CORES)
@@ -136,7 +140,9 @@ test('a real CPU load on the Ubuntu host opens an incident, mails it and resolve
     await shoot(page, info, 'alerts-cpu-resolved-panel')
 })
 
-test('a snooze from the notification panel keeps the next incident out of the mailbox', async (_fixtures, info) => {
+test('a snooze from the notification panel keeps the next incident out of the mailbox', async ({
+    browserName: _browserName,
+}, info) => {
     test.setTimeout(INCIDENT_TIMEOUT_MS * 3)
     await page.goto(`${ORIGINS.local}/user`)
     await page.getByRole('button', { name: /^Notifications/ }).click()
@@ -172,7 +178,7 @@ test('a snooze from the notification panel keeps the next incident out of the ma
     await waitForOverview(page, 'the incident settles after the load ends', (view) => settled(view, LOAD_NODE, 'cpu'))
 })
 
-test('a missing CPU reading counts as a breach when the rule says so', async (_fixtures, info) => {
+test('a missing CPU reading counts as a breach when the rule says so', async ({ browserName: _browserName }, info) => {
     test.setTimeout(INCIDENT_TIMEOUT_MS * 3)
     await page.goto(`${ORIGINS.local}/desktop`)
     await page.getByText('When data is missing').click()
