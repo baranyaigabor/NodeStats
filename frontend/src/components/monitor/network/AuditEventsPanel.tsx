@@ -14,13 +14,16 @@ import { formatDateTime, formatSeconds, formatSince } from '../insights/insight-
 import { explainMissingSection, readPolicyFlag } from '../insights/opt-in'
 import { useNodeResource, type NodeResource } from '../insights/use-node-resource'
 import { MISSING_VALUE } from '../sections/section-status-model'
+import AuditRulesBlock from './AuditRulesBlock'
 import AuditTimeline from './AuditTimeline'
 import { readAuditHistory } from './audit-client'
 import {
     AUDIT_RANGES,
     DEFAULT_AUDIT_RANGE,
     buildTimeline,
+    countersUnconfirmed,
     coverageView,
+    deliversCounters,
     eventsReasonView,
     kindView,
     remoteSessionCount,
@@ -29,6 +32,7 @@ import {
     windowOf,
     type AuditCounter,
     type AuditRange,
+    type CounterSource,
 } from './audit-model'
 import {
     readAuthEvents,
@@ -54,6 +58,20 @@ function chooseCounters(history: NodeResource<NodeAuditEvents>, reading: AuthEve
         return { origin: 'server', counters: stored.buckets, truncated: stored.truncated }
     }
     return { origin: 'agent', counters: reading.events, truncated: false }
+}
+
+function agentSource(reading: AuthEventsReading): CounterSource {
+    return { status: reading.eventsStatus, reason: reading.eventsReason }
+}
+
+function storedSource(history: NodeResource<NodeAuditEvents>): CounterSource | undefined {
+    const state = history.value?.state
+    return state ? { status: state.eventsStatus, reason: state.eventsReason } : undefined
+}
+
+function isUnconfirmed(reading: AuthEventsReading, history: NodeResource<NodeAuditEvents>): boolean {
+    const stored = storedSource(history)
+    return countersUnconfirmed(agentSource(reading)) || (stored !== undefined && countersUnconfirmed(stored))
 }
 
 function windowLabel(reading: AuthEventsReading): string {
@@ -117,12 +135,27 @@ function Legend({ kinds }: { kinds: readonly string[] }) {
     )
 }
 
-function TotalsTable({ counters }: { counters: readonly AuditCounter[] }) {
+function UnconfirmedPill() {
+    return (
+        <InsightPill
+            tone='warn'
+            title='The agent does not vouch for these counts. A source that is not ok or a reading position that cannot be saved can make them incomplete.'
+        >
+            Unconfirmed counts
+        </InsightPill>
+    )
+}
+
+function TotalsTable({ counters, unconfirmed }: { counters: readonly AuditCounter[]; unconfirmed: boolean }) {
     const totals = useMemo(() => totalsByKind(counters), [counters])
     if (totals.length === 0) return null
     return (
         <div className='insight-table-wrap'>
-            <table className='insight-table' aria-label='Events by kind'>
+            <table
+                className='insight-table'
+                aria-label={unconfirmed ? 'Events by kind, unconfirmed counts' : 'Events by kind'}
+                data-unconfirmed={unconfirmed ? '' : undefined}
+            >
                 <thead>
                     <tr>
                         <th scope='col'>Event</th>
@@ -270,6 +303,7 @@ function Events({
     nowMs: number
 }) {
     const set = chooseCounters(history, reading)
+    const unconfirmed = isUnconfirmed(reading, history)
     const minute = Math.floor(nowMs / MS_PER_MINUTE)
     const timeline = useMemo(
         () => buildTimeline(set.counters, range, windowOf(range, minute * MS_PER_MINUTE)),
@@ -290,9 +324,10 @@ function Events({
             )}
             {set.counters.length > 0 && (
                 <>
+                    {unconfirmed && <UnconfirmedPill />}
                     <AuditTimeline timeline={timeline} />
                     <Legend kinds={timeline.kinds} />
-                    <TotalsTable counters={set.counters} />
+                    <TotalsTable counters={set.counters} unconfirmed={unconfirmed} />
                 </>
             )}
         </>
@@ -325,7 +360,8 @@ function AuditContent({
         (signal) => readAuditHistory(nodeId, range, Date.now(), signal),
         { enabled: active },
     )
-    const delivers = reading.eventsStatus === 'ok' || reading.eventsStatus === 'stale'
+    const delivers = deliversCounters(agentSource(reading))
+    const unconfirmed = isUnconfirmed(reading, history)
     const remote = remoteSessionCount(reading)
     return (
         <div className='insight-stack'>
@@ -336,7 +372,10 @@ function AuditContent({
                 facts={[
                     { label: 'Sessions', value: reading.sessions?.total ?? MISSING_VALUE },
                     { label: 'Remote sessions', value: remote ?? MISSING_VALUE },
-                    { label: `Counted in ${windowLabel(reading)}`, value: countedEvents(reading) },
+                    {
+                        label: `Counted in ${windowLabel(reading)}${delivers && unconfirmed ? ' (unconfirmed)' : ''}`,
+                        value: delivers ? countedEvents(reading) : MISSING_VALUE,
+                    },
                     { label: 'Older buckets dropped', value: reading.eventsDropped ?? MISSING_VALUE },
                 ]}
             />
@@ -348,6 +387,12 @@ function AuditContent({
             )}
             {reading.sessions && <SessionsBlock sessions={reading.sessions} nowMs={nowMs} />}
             <TopSourcesBlock reading={reading} />
+            <AuditRulesBlock
+                nodeId={nodeId}
+                source={agentSource(reading)}
+                coverage={reading.coverage}
+                active={active}
+            />
             {reading.skippedEvents > 0 && (
                 <InsightNotice tone='warn' title={`${reading.skippedEvents} counters could not be read`}>
                     These entries did not match the contract and are left out.
@@ -360,13 +405,13 @@ function AuditContent({
 /**
  * Login and audit events of a node on Linux, macOS or Windows: where the events come from, the aggregated counters
  * over time from the history the server keeps, and the active sessions. A source the agent may not read is shown as
- * not readable and never as an empty result, and a cleared event log stands out. User names and addresses appear only
- * when the host opted in to share them. The inventory is opt-in, so a host that has it switched off gets the setting
- * to change.
+ * not readable and never as an empty result, and a cleared event log stands out. The failed login rules that cover the
+ * node can be added, changed, switched off and deleted. User names and addresses appear only when the host opted in to
+ * share them. The inventory is opt-in, so a host that has it switched off gets the setting to change.
  * @param props.sections The `authEvents` and `capabilities` sections of the node.
  * @param props.nodeId Node the panel belongs to.
  * @param props.nowMs Time of this render, for the ages and the window.
- * @param props.active Whether the workspace is visible, the history is read only then.
+ * @param props.active Whether the workspace is visible, the history and the rules are read only then.
  */
 export default function AuditEventsPanel({ sections, nodeId, nowMs, active }: SectionPanelProps) {
     const reading = readAuthEvents(sections.authEvents)

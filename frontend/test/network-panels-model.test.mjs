@@ -396,3 +396,23 @@ test('top sources stay empty unless the agent shared users and addresses', () =>
     ])
     assert.deepEqual(top.addresses, [{ name: '203.0.113.5', count: 4 }])
 })
+
+test('counters are delivered by a current source and by an unknown one only when the agent names a reason', () => {
+    assert.equal(audit.deliversCounters({ status: 'ok' }), true)
+    assert.equal(audit.deliversCounters({ status: 'stale' }), true)
+    assert.equal(audit.deliversCounters({ status: 'unknown', reason: 'stateNotWritable' }), true)
+    assert.equal(audit.deliversCounters({ status: 'unknown', reason: null }), false)
+    assert.equal(audit.deliversCounters({ status: 'unknown' }), false)
+    assert.equal(audit.deliversCounters({ status: 'denied' }), false)
+    assert.equal(audit.deliversCounters({ status: 'unsupported', reason: 'novel' }), false)
+})
+
+test('counters are unconfirmed when the status is not ok or the agent gives a reason', () => {
+    assert.equal(audit.countersUnconfirmed({ status: 'ok' }), false)
+    assert.equal(audit.countersUnconfirmed({ status: 'ok', reason: null }), false)
+    assert.equal(audit.countersUnconfirmed({ status: 'ok', reason: '' }), false)
+    assert.equal(audit.countersUnconfirmed({ status: 'ok', reason: 'novel' }), true)
+    assert.equal(audit.countersUnconfirmed({ status: 'stale' }), true)
+    assert.equal(audit.countersUnconfirmed({ status: 'unknown', reason: 'stateNotWritable' }), true)
+    assert.equal(audit.countersUnconfirmed({ status: 'denied' }), true)
+})

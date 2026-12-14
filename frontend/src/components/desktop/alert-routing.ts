@@ -122,12 +122,17 @@ export const SNOOZE_RULE_LABELS: Readonly<Record<string, string>> = {
     [MEMORY_GROWTH_ALERT_RULE_FAMILY]: 'Sustained memory growth',
 }
 
-function snoozeLabel(scope: LocalAlertMuteScope, owner: SnoozeNode | undefined): string {
+/** Names a rule key that {@link SNOOZE_RULE_LABELS} does not know, for example the key of a rule template. */
+export type RuleNamer = (rule: string) => string
+
+const keepRuleKey: RuleNamer = (rule) => rule
+
+function snoozeLabel(scope: LocalAlertMuteScope, owner: SnoozeNode | undefined, nameRule: RuleNamer): string {
     switch (scope.kind) {
         case 'account':
             return 'All alerts'
         case 'rule':
-            return SNOOZE_RULE_LABELS[scope.rule] ?? scope.rule
+            return SNOOZE_RULE_LABELS[scope.rule] ?? nameRule(scope.rule)
         case 'node':
             return owner?.name ?? 'Unknown node'
         default: {
@@ -141,8 +146,13 @@ function snoozeLabel(scope: LocalAlertMuteScope, owner: SnoozeNode | undefined):
  * Groups snoozes into list rows. The identifiers of one machine share a row so that a machine is listed once.
  * @param entries Active snoozes.
  * @param nodes Nodes with their alias identifiers.
+ * @param nameRule Names the rules of the templates, the rule key is shown without it.
  */
-export function snoozeRows(entries: readonly SnoozeEntry[], nodes: readonly SnoozeNode[]): SnoozeRow[] {
+export function snoozeRows(
+    entries: readonly SnoozeEntry[],
+    nodes: readonly SnoozeNode[],
+    nameRule: RuleNamer = keepRuleKey,
+): SnoozeRow[] {
     const owners = new Map<string, SnoozeNode>()
     for (const node of nodes) for (const id of [node.id, ...(node.aliases ?? [])]) owners.set(id.toLowerCase(), node)
     const rows = new Map<string, SnoozeRow>()
@@ -150,7 +160,7 @@ export function snoozeRows(entries: readonly SnoozeEntry[], nodes: readonly Snoo
         const { scope } = entry
         const owner = scope.kind === 'node' ? owners.get(scope.nodeId.toLowerCase()) : undefined
         const key = owner ? 'node:' + owner.id : entry.key
-        const row = rows.get(key) ?? { key, label: snoozeLabel(scope, owner), mutedUntil: 0, entries: [] }
+        const row = rows.get(key) ?? { key, label: snoozeLabel(scope, owner, nameRule), mutedUntil: 0, entries: [] }
         row.entries.push(entry)
         row.mutedUntil = Math.max(row.mutedUntil, entry.mutedUntil)
         rows.set(key, row)

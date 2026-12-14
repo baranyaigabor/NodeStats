@@ -21,6 +21,9 @@ const replacements = {
 }
 const model = loadTsModule(new URL('drift-model.ts', dir), replacements)
 const client = loadTsModule(new URL('drift-client.ts', dir), replacements)
+const panels = loadTsModule(new URL('drift-panels.ts', dir), {
+    '../sections/section-types': { definePanel: (definition) => definition },
+})
 
 const NOW = new Date(2026, 11, 14, 12, 0, 0).getTime()
 const event = (overrides = {}) => ({
@@ -161,4 +164,9 @@ test('every change and scope has its own wording', () => {
     assert.deepEqual(Object.keys(model.CHANGE_VIEWS).sort(), ['added', 'changed', 'removed'])
     assert.equal(model.SCOPE_LABELS.host, 'Host inventory')
     assert.equal(model.SCOPE_LABELS.workloads, 'Workload inventory')
+})
+
+test('the drift log works through the server, so the local machine gets an explanation instead of a failing panel', () => {
+    assert.equal(panels.driftLogPanel.requiresServer, true)
+    assert.equal(panels.driftLogPanel.placement, 'view')
 })
