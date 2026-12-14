@@ -173,7 +173,7 @@ Kubernetes collectors do not offer Task Manager.
 
 ## Status for status bars
 
-`nodestats status --json` prints the latest readings of the running agent as one line of JSON. It only reads a small file, `status.json`, that the agent rewrites on every fast tick in its state directory (owner-only permissions, atomic replace, at most 8 KiB). It never starts a collector, so polling it is cheap. Use `--state-dir` or `NODESTATS_STATE_DIR` when the agent does not use the default directory. Without `--json`, `nodestats status` still shows the background service.
+`nodestats status --json` prints the latest readings of the running agent as one line of JSON. It only reads a small file, `status.json`, that the agent rewrites on every fast tick in its state directory (owner-only permissions, atomic replace, at most 8 KiB). It never starts a collector, so polling it is cheap. Use `--state-dir` or `NODESTATS_STATE_DIR` when the agent does not use the default directory. Without `--json`, `nodestats status` still shows the background service. The Windows background task runs as Local Service and keeps its state in storage that your own account cannot read, so there `status --json` reports `missing` until you point `--state-dir` at a directory the agent writes to, for example when you run `nodestats run` as your user.
 
 ```json
 {"text":"CPU 12% RAM 41%","tooltip":"CPU 12.3%\nRAM 41.2%\nTemperature 55 °C (CPU die)\nUpdated 1 s ago","class":"ok","state":"fresh","stale":false,"updatedAt":"2026-12-14T09:30:00.123Z","cpu":12.34,"ram":41.2,"gpu":5.0,"net":{"down":1500.0,"up":250000.0},"power":{"watts":12.5,"label":"Package"},"temperature":55.0}

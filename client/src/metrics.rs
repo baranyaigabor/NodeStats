@@ -434,6 +434,80 @@ impl Collector {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scheduler::{Context, Provider};
+    use std::{
+        sync::{Mutex, mpsc},
+        thread,
+    };
+
+    struct Stuck(Mutex<mpsc::Receiver<()>>);
+
+    impl Provider for Stuck {
+        type Output = ();
+
+        fn collect(&mut self, _context: &Context) {
+            let _ = self.0.lock().unwrap().recv();
+        }
+    }
+
+    fn workload_options() -> Options {
+        Options {
+            workload: true,
+            interactive: false,
+            desktop: false,
+            smart: false,
+        }
+    }
+
+    #[test]
+    fn a_stuck_slow_or_medium_provider_never_delays_the_fast_sample() {
+        let scheduler = Scheduler::new(Duration::from_secs(1), &Sampling::default());
+        let (release, gate) = mpsc::channel();
+        let stuck_medium = scheduler.register(
+            Registration::new("stuck-docker", Tier::Medium),
+            Stuck(Mutex::new(gate)),
+        );
+        let (_hold, gate) = mpsc::channel();
+        let stuck_slow = scheduler.register(
+            Registration::new("stuck-smart", Tier::Slow),
+            Stuck(Mutex::new(gate)),
+        );
+        let mut collector =
+            Collector::with_scheduler(&scheduler, workload_options(), Duration::from_secs(1));
+        let started = Instant::now();
+        let sample = collector.sample();
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(
+            sample
+                .metrics
+                .iter()
+                .any(|metric| metric.key.starts_with("network."))
+        );
+        assert_eq!(
+            stuck_medium.read().report.status,
+            crate::scheduler::Status::Unknown
+        );
+        assert_eq!(
+            stuck_slow.read().report.status,
+            crate::scheduler::Status::Unknown
+        );
+        drop(release);
+    }
+
+    #[test]
+    fn the_sample_names_the_sections_of_the_providers_it_read() {
+        let mut collector = Collector::new(true, false, false, Duration::from_secs(1));
+        thread::sleep(Duration::from_millis(400));
+        let sample = collector.sample();
+        for name in ["devices", "sensors"] {
+            let section = sample.sections.get(name).expect(name);
+            assert_eq!(section.tier, Tier::Fast);
+        }
+        let json = serde_json::to_value(&sample).unwrap();
+        assert_eq!(json["sections"]["devices"]["tier"], "fast");
+        assert!(json.get("capabilities").is_none());
+        assert!(json.get("processSample").is_none());
+    }
 
     #[test]
     fn collector_propagates_interval_to_energy_window_and_subsystems() {
@@ -441,6 +515,10 @@ mod tests {
         assert_eq!(collector.interval, Duration::from_secs(30));
         collector.set_interval(Duration::from_secs(45));
         assert_eq!(collector.interval, Duration::from_secs(45));
+        assert_eq!(
+            collector.scheduler.interval(Tier::Fast),
+            Duration::from_secs(45)
+        );
 
         let ping = crate::network::Ping::start("http://127.0.0.1:1", Duration::from_secs(30));
         assert_eq!(ping.current_interval(), Duration::from_secs(30));

@@ -7,7 +7,7 @@ use crate::config::{
     MEDIUM_INTERVAL_MAX, MEDIUM_INTERVAL_MIN, SLOW_INTERVAL_MAX, SLOW_INTERVAL_MIN,
 };
 
-const MIN_FAST_INTERVAL: Duration = Duration::from_millis(250);
+const MIN_FAST_INTERVAL: Duration = Duration::from_millis(200);
 const MAX_FAST_INTERVAL: Duration = Duration::from_secs(60);
 const FAST_FRESH_FACTOR: u32 = 2;
 const FAST_FRESH_FLOOR: Duration = Duration::from_secs(4);

@@ -7,18 +7,20 @@ use crate::{
     metrics::{Metric, id},
     scheduler::{Context, Provider},
 };
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use sysinfo::{Components, Disks};
 
 const MIN_PLAUSIBLE_TEMPERATURE: f32 = -100.;
 const MAX_PLAUSIBLE_TEMPERATURE: f32 = 250.;
 const WORKLOAD_VOLUME: &str = "/";
+const MIN_REFRESH_SPACING: Duration = Duration::from_millis(250);
 
 /// Collects volume usage, volume throughput and temperatures.
 pub struct Devices {
     disks: Disks,
     temps: Components,
     previous: Option<Instant>,
+    latest: Vec<Metric>,
     workload: bool,
 }
 
@@ -29,6 +31,7 @@ impl Devices {
             disks: Disks::new_with_refreshed_list(),
             temps: Components::new_with_refreshed_list(),
             previous: None,
+            latest: Vec::new(),
             workload,
         }
     }
@@ -120,8 +123,16 @@ impl Provider for Devices {
     type Output = Vec<Metric>;
 
     /// The first collection only primes the byte counters, so it reports usage but no throughput.
+    /// Collections closer than the refresh spacing repeat the previous rows, because refreshing the
+    /// volume list more often is costly and would make the throughput inconsistent.
     fn collect(&mut self, _context: &Context) -> Vec<Metric> {
         let now = Instant::now();
+        if self
+            .previous
+            .is_some_and(|previous| now.duration_since(previous) < MIN_REFRESH_SPACING)
+        {
+            return self.latest.clone();
+        }
         let seconds = self
             .previous
             .map(|previous| now.duration_since(previous).as_secs_f64().max(0.001));
@@ -130,6 +141,7 @@ impl Provider for Devices {
         self.temps.refresh(true);
         let mut rows = self.volumes(seconds);
         rows.extend(self.temperatures());
+        self.latest.clone_from(&rows);
         rows
     }
 }
@@ -137,7 +149,7 @@ impl Provider for Devices {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
+    use std::thread;
 
     fn context() -> Context {
         Context {
@@ -145,18 +157,27 @@ mod tests {
         }
     }
 
+    fn settle() {
+        thread::sleep(MIN_REFRESH_SPACING + Duration::from_millis(20));
+    }
+
+    fn keys(rows: &[Metric]) -> Vec<&str> {
+        rows.iter().map(|row| row.key.as_str()).collect()
+    }
+
     #[test]
     fn the_first_collection_reports_usage_without_throughput() {
         let mut devices = Devices::new(false);
         let first = devices.collect(&context());
         assert!(first.iter().all(|row| row.unit != "B/s"));
-        assert!(first.iter().all(|row| row.key != "storage.read"));
+        assert!(first.iter().any(|row| row.key.ends_with(".capacity")));
     }
 
     #[test]
     fn later_collections_report_throughput_for_every_volume() {
         let mut devices = Devices::new(false);
         devices.collect(&context());
+        settle();
         let second = devices.collect(&context());
         let volumes = second
             .iter()
@@ -166,13 +187,29 @@ mod tests {
             .iter()
             .filter(|row| row.key.ends_with(".read"))
             .count();
+        assert!(volumes > 0);
         assert_eq!(reads, volumes);
+    }
+
+    #[test]
+    fn collections_closer_than_the_refresh_spacing_repeat_the_previous_rows() {
+        let mut devices = Devices::new(false);
+        devices.collect(&context());
+        settle();
+        let refreshed = devices.collect(&context());
+        let repeated = devices.collect(&context());
+        assert_eq!(keys(&repeated), keys(&refreshed));
+        assert_eq!(
+            repeated.iter().map(|row| row.value).collect::<Vec<_>>(),
+            refreshed.iter().map(|row| row.value).collect::<Vec<_>>()
+        );
     }
 
     #[test]
     fn a_workload_agent_never_reports_throughput_or_foreign_volumes() {
         let mut devices = Devices::new(true);
         devices.collect(&context());
+        settle();
         let rows = devices.collect(&context());
         assert!(rows.iter().all(|row| row.unit != "B/s"));
         assert!(
