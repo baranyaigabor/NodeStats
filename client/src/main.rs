@@ -6,6 +6,7 @@ mod engines;
 mod io_metrics;
 #[cfg(target_os = "linux")]
 mod linux;
+mod listeners;
 #[cfg(target_os = "macos")]
 mod macos;
 mod metrics;
