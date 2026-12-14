@@ -9260,6 +9260,28 @@
                                                         "type": "integer",
                                                         "minimum": 1,
                                                         "maximum": 9007199254740991
+                                                    },
+                                                    "reason": {
+                                                        "type": "string",
+                                                        "enum": [
+                                                            "unknown",
+                                                            "stale",
+                                                            "readOnly",
+                                                            "capabilityMissing",
+                                                            "engineUnavailable",
+                                                            "engineDenied",
+                                                            "engineUnknown",
+                                                            "notSupported"
+                                                        ]
+                                                    },
+                                                    "capability": {
+                                                        "type": "string",
+                                                        "enum": [
+                                                            "networkInventory",
+                                                            "vpnInventory",
+                                                            "auditEvents",
+                                                            "trafficSummary"
+                                                        ]
                                                     }
                                                 },
                                                 "required": [
@@ -9454,6 +9476,28 @@
                                             "type": "integer",
                                             "minimum": 1,
                                             "maximum": 9007199254740991
+                                        },
+                                        "reason": {
+                                            "type": "string",
+                                            "enum": [
+                                                "unknown",
+                                                "stale",
+                                                "readOnly",
+                                                "capabilityMissing",
+                                                "engineUnavailable",
+                                                "engineDenied",
+                                                "engineUnknown",
+                                                "notSupported"
+                                            ]
+                                        },
+                                        "capability": {
+                                            "type": "string",
+                                            "enum": [
+                                                "networkInventory",
+                                                "vpnInventory",
+                                                "auditEvents",
+                                                "trafficSummary"
+                                            ]
                                         }
                                     },
                                     "required": [

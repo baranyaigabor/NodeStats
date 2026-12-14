@@ -5,7 +5,7 @@ import {
     type ServiceMapSection,
     type ServiceMapState,
 } from '@fullstack-starter/shared'
-import { buildGraph, topologyHash } from './service-map-build.js'
+import { buildGraph, topologyHash, withoutTraffic } from './service-map-build.js'
 import { hasReadableEngine, hasUnreadableEngine, stateOfEngines } from './service-map-engines.js'
 
 /** The latest service map of a node as the database keeps it. */
@@ -49,11 +49,14 @@ function deliveryState(section: ServiceMapSection, engines: readonly ServiceMapE
  * @param previous What is stored for the node, or null for the first delivery.
  * @param section Validated section of the delivery.
  * @param receivedAt Server receive time.
+ * @param trafficAllowed False when the policy of the node switched the `trafficSummary` capability off: the graph is
+ * then kept without observed edges, external nodes and traffic summary, whatever the delivery carries.
  */
 export function planDelivery(
     previous: StoredServiceMap | null,
     section: ServiceMapSection,
     receivedAt: Date,
+    trafficAllowed = true,
 ): DeliveryPlan {
     const replaces =
         sectionIsCurrent(section) && section.nodes !== undefined && hasReadableEngine(section.engines ?? [])
@@ -61,14 +64,15 @@ export function planDelivery(
     const state = deliveryState(section, engines)
     if (!replaces) return { state, partial: previous?.partial ?? false, engines, replacement: null }
     const built = buildGraph(section, engines, previous?.graph ?? null)
+    const graph = trafficAllowed ? built.graph : withoutTraffic(built.graph)
     return {
         state,
         partial:
             built.partial || section.partial === true || section.complete === false || hasUnreadableEngine(engines),
         engines,
         replacement: {
-            graph: built.graph,
-            hash: topologyHash(built.graph),
+            graph,
+            hash: topologyHash(graph),
             collectedAt: reportedCollectionTime(section, receivedAt),
         },
     }

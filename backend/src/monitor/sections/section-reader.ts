@@ -1,15 +1,20 @@
 import { Injectable, NotFoundException } from '@nestjs/common'
-import type { NodeSection, NodeSections } from '@fullstack-starter/shared'
+import type { NodeSection, NodeSections, SectionCapability } from '@fullstack-starter/shared'
+import { OptInGate } from './opt-in-gate.js'
 import { SampleSectionRegistry } from './section-sink.js'
 import { SectionStore } from './section-store.js'
 import { toNodeSection, unreportedSection } from './section-view.js'
 
-/** Reads the latest sections of the nodes of an account, with their freshness computed at read time. */
+/**
+ * Reads the latest sections of the nodes of an account, with their freshness computed at read time. An opt-in section
+ * whose capability the policy of the node switched off is `denied` and carries no payload.
+ */
 @Injectable()
 export class SectionReader {
     constructor(
         private readonly store: SectionStore,
         private readonly registry: SampleSectionRegistry,
+        private readonly gate: OptInGate,
     ) {}
 
     /**
@@ -22,9 +27,9 @@ export class SectionReader {
      * @throws NotFoundException when the node does not belong to the account.
      */
     async list(userId: string, nodeId: string, now = Date.now()): Promise<NodeSections> {
-        await this.assertOwned(userId, nodeId)
+        const revoked = await this.revokedOf(userId, nodeId, now)
         const rows = await this.store.list(userId, nodeId)
-        return { sections: rows.map((row) => toNodeSection(row, now)) }
+        return { sections: rows.map((row) => toNodeSection(row, now, revoked)) }
     }
 
     /**
@@ -38,12 +43,14 @@ export class SectionReader {
      * @throws NotFoundException when the node does not belong to the account.
      */
     async read(userId: string, nodeId: string, name: string, now = Date.now()): Promise<NodeSection> {
-        await this.assertOwned(userId, nodeId)
+        const revoked = await this.revokedOf(userId, nodeId, now)
         const row = await this.store.find(userId, nodeId, name)
-        return row ? toNodeSection(row, now) : unreportedSection(name, this.registry.validation(name))
+        return row ? toNodeSection(row, now, revoked) : unreportedSection(name, this.registry.validation(name))
     }
 
-    private async assertOwned(userId: string, nodeId: string): Promise<void> {
-        if (!(await this.store.owns(userId, nodeId))) throw new NotFoundException('Node not found')
+    private async revokedOf(userId: string, nodeId: string, now: number): Promise<ReadonlySet<SectionCapability>> {
+        const revoked = await this.gate.revokedForUser(userId, nodeId, now)
+        if (!revoked) throw new NotFoundException('Node not found')
+        return revoked
     }
 }
