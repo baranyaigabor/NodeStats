@@ -6,9 +6,9 @@ the backend in `backend/src/monitor/service-map/` and the tables are part of mig
 ## Section
 
 The agent reports the graph in the `serviceMap` section (`docs/spec/sections/workloads.md`, `shared/src/sections/workloads.ts` reuses
-`ServiceMapSectionSchema`): `nodes[]`, `edges[]`, `engines[]` (`engine`, `cluster`, `status`), `complete` and, once a measured
-source exists, a `trafficWindow`. The extras of the agent (`state`, `driver`, `subnets`, `relation`, `ready`, `trafficAccess`) are not
-read. Nodes and edges are validated one by one. A section holds at most 1500 nodes and 4000 edges. A graph is partial when an
+`ServiceMapSectionSchema` unchanged): `nodes[]`, `edges[]`, `engines[]` (`engine`, `cluster`, `status`), `complete` and, with the
+optional `trafficSummary` capability, `trafficAccess`, `trafficWindow` and `traffic`. The other extras of the agent (`state`,
+`driver`, `subnets`, `ready`, `serviceType`, `unresolvedEndpoints`, the edge `id`) are not read. Nodes and edges are validated one by one. A section holds at most 1500 nodes and 4000 edges. A graph is partial when an
 entry is invalid, an engine could not be read, the registry marks the section `partial` or the agent reports `complete: false`
 (an engine that could not be read or a list that was cut).
 
@@ -16,15 +16,41 @@ entry is invalid, an engine could not be read, the registry marks the section `p
   and only its `instances` change.
 - **Addresses belong to a network.** An address is `{ network, address }`, so the same address in two networks stays two
   separate addresses of two separate nodes.
-- **Edges** are `configured` (from the topology) or `observed` (from measured traffic) with optional `protocol` and `port`.
-  `requests`, `errors` and `bytes` exist only when the agent reported them. An empty traffic window shows no counts, never zero.
+- **Edges** are `configured` (from the topology, with a `relation` such as `member` or `serves`) or `observed` (from measured
+  traffic, with `protocol` `tcp`, a `port` and the number of established `connections` they were seen with). `requests`,
+  `errors` and `bytes` exist only when the agent reported them, and an observed edge never carries them. An empty traffic
+  window shows no counts, never zero.
 
 ## Canonical graph
 
 A delivery is turned into a canonical graph that does not depend on the order of the entries: nodes are sorted by id, instances
 and addresses are unique and sorted, duplicate edges of one identity (`from`, `to`, `type`, `protocol`, `port`) merge into one
-with the larger count. An entry that fails its schema, an edge that points at an unknown node and everything above the limits
-is left out and marks the graph `partial`.
+with the larger count (`connections`, `requests`, `errors`, `bytes`) and the smallest `relation`. An entry that fails its schema,
+an edge that points at an unknown node and everything above the limits is left out and marks the graph `partial`.
+
+## Observed edges and traffic
+
+An `observed` edge is one sample of the established TCP connections of the node, not part of its topology: the flows come and go
+with the traffic, so they are handled as measurements of the latest delivery.
+
+- **Latest map.** The graph of the latest delivery keeps the observed edges (`type: observed`, `protocol`, `port`, `connections`),
+  the `external` nodes they lead to (`kind: external`, id `external/_/_/endpoint/<public|private|linkLocal>`) and the traffic
+  fields of that delivery: `graph.trafficAccess` (`available`, `unavailable`, `denied`, `unsupported`, `unknown`), `graph.trafficWindow`
+  (`{ from, to }`) and `graph.traffic` (the summary: `method`, `attribution`, the connection counts and `truncated`). A field the
+  agent did not send is `null`, and so is a graph that was stored before these fields existed. Only `trafficAccess: available`
+  means that no observed edge was seen. `unsupported` is the answer while the capability is not granted, `denied` and `unknown`
+  are not final, and none of them is an empty traffic window.
+- **Bound.** At most 300 observed edges are kept, the ones with the most connections first. A cut marks the graph `partial`.
+  Configured edges are never cut by this bound.
+- **Not carried over.** The nodes and edges that are carried over for an engine that could not be read are the configured part
+  only. A sample that is gone is never shown as if it were current, and an `external` node is never carried over.
+- **Not part of the topology.** Observed edges and `external` nodes are not part of the hash, the snapshots or the comparison
+  (see below). Another set of flows therefore replaces the latest map and adds no snapshot.
+- **No delivery, no change.** A denied, stale or unreadable delivery keeps the stored graph together with its traffic fields,
+  as it keeps its edges. The state and the freshness of the response tell that they are not current.
+
+The capability itself is `trafficSummary` (`docs/spec/contracts.md`): it is off in the agent by default, read-only mode does not clear
+it, and the server computes `effective.trafficSummary` and its reason from the reported policy like for the other read capabilities.
 
 ## Access state
 
@@ -40,9 +66,10 @@ is left out and marks the graph `partial`.
 ## Snapshots
 
 The latest graph of a node is overwritten by every delivery that replaces it. An earlier topology is stored as a snapshot
-only when the topology changes. The topology is the set of nodes with `kind`, `name`, `engine`, `cluster` and `namespace` and the
-set of edges. Traffic counts, the traffic window, instances and addresses are not part of it, so busier traffic, a restarted
-pod or a repeated delivery never add a snapshot. The first graph is the baseline. A snapshot carries no traffic counts.
+only when the topology changes. The topology is the set of configured nodes with `kind`, `name`, `engine`, `cluster` and `namespace` and the
+set of configured edges. Observed edges, `external` nodes, traffic counts, the traffic summary, the traffic window, instances and
+addresses are not part of it, so busier traffic, other flows, a restarted pod or a repeated delivery never add a snapshot. The
+first graph is the baseline. A snapshot carries the configured part only, and its node and edge counts cover that part.
 
 At most 20 snapshots are kept per node for 30 days. The newest two snapshots are always kept, so the predecessor of the latest
 topology survives a long quiet period.
@@ -51,7 +78,10 @@ topology survives a long quiet period.
 
 `compare` lists the nodes added, removed and changed (`attributesChanged`, `instancesChanged`) and the edges added and removed
 between an earlier snapshot and the latest map. A node, and every edge that touches it, is only compared when the access to its
-engine was granted on both sides. The engines that were skipped are listed in `skippedEngines`. Traffic is not compared.
+engine was granted on both sides. The engines that were skipped are listed in `skippedEngines`. Only the topology is compared:
+observed edges, the `external` nodes and the traffic fields are measurements of one sample, so they never appear as added or removed
+and the counts of the current side are those of its configured part. The `type` of an edge reference stays, so a client can tell
+the edge types apart if a later version lists more than the configured ones.
 
 ## API
 
@@ -59,16 +89,23 @@ All routes are bound to the signed-in account and answer `404` for a node of ano
 
 | Route                                              | Answer                                                                                           |
 | -------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `GET /api/monitor/nodes/:id/service-map`           | `NodeServiceMap`: state, partial flag, freshness, engines, snapshot id and graph.                |
+| `GET /api/monitor/nodes/:id/service-map`           | `NodeServiceMap`: state, partial flag, freshness, engines, snapshot id and graph (with traffic). |
 | `GET /api/monitor/nodes/:id/service-map/snapshots` | `ServiceMapSnapshotList`: the stored topologies, newest first.                                   |
 | `GET /api/monitor/nodes/:id/service-map/compare`   | `ServiceMapComparison`. Query `base` is a snapshot id, default the newest one before the latest. |
 
 ## Tests
 
-`backend/test/service-map.test.mjs` (canonical graph, hash, engine carry over, delivery planning, comparison),
-`backend/test/integration/service-map.mjs` (Postgres: restarted pod, overlapping addresses, empty traffic, denied delivery,
-snapshots and retention, comparison, isolation) and `backend/test/integration/events-http.mjs`.
+`backend/test/service-map.test.mjs` (canonical graph, hash, engine carry over, observed edges and their bound, delivery planning,
+comparison), `backend/test/integration/service-map.mjs` (Postgres: restarted pod, overlapping addresses, empty traffic, observed
+edges and withheld traffic, denied delivery, snapshots and retention, comparison, isolation) and
+`backend/test/integration/events-http.mjs`.
 
 The real agent payload `docs/spec/sections/examples/serviceMap.json` (serde output of the agent code on its Docker and
 Kubernetes fixtures) is delivered whole by `backend/test/section-examples.test.mjs` and, through the registry into Postgres,
 by `backend/test/integration/section-examples.mjs`.
+
+The observed edge payloads `serviceMapTraffic.json` (Docker, the golden file of the agent tests), `serviceMapTrafficKube.json`
+(Kubernetes pods and services with a `private` external node), `serviceMapTrafficUnattributed.json` (macOS style: the connections of the
+machine are counted, no workload is named) and `serviceMapTrafficDenied.json` (the connections could not be read) are serde output of
+`client/src/service_map` as well. They are delivered whole by the same tests, and a test proves that the observed edges never change
+the topology hash of the same configured map.

@@ -12,6 +12,7 @@ import type { GetWorkloadActions200CapabilitiesReasonsKubernetesControl } from '
 import type { GetWorkloadActions200CapabilitiesReasonsLogRead } from './getWorkloadActions200CapabilitiesReasonsLogRead'
 import type { GetWorkloadActions200CapabilitiesReasonsNetworkInventory } from './getWorkloadActions200CapabilitiesReasonsNetworkInventory'
 import type { GetWorkloadActions200CapabilitiesReasonsProcessKill } from './getWorkloadActions200CapabilitiesReasonsProcessKill'
+import type { GetWorkloadActions200CapabilitiesReasonsTrafficSummary } from './getWorkloadActions200CapabilitiesReasonsTrafficSummary'
 import type { GetWorkloadActions200CapabilitiesReasonsUpdater } from './getWorkloadActions200CapabilitiesReasonsUpdater'
 import type { GetWorkloadActions200CapabilitiesReasonsVpnInventory } from './getWorkloadActions200CapabilitiesReasonsVpnInventory'
 
@@ -26,4 +27,5 @@ export type GetWorkloadActions200CapabilitiesReasons = {
     networkInventory?: GetWorkloadActions200CapabilitiesReasonsNetworkInventory
     vpnInventory?: GetWorkloadActions200CapabilitiesReasonsVpnInventory
     auditEvents?: GetWorkloadActions200CapabilitiesReasonsAuditEvents
+    trafficSummary?: GetWorkloadActions200CapabilitiesReasonsTrafficSummary
 }

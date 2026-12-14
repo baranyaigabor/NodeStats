@@ -6,7 +6,7 @@ import type {
     ServiceMapNode,
     ServiceMapNodeChange,
 } from '@fullstack-starter/shared'
-import { edgeKey } from './service-map-build.js'
+import { edgeKey, topologyGraph } from './service-map-build.js'
 import { engineLabel, engineStatus, isNodeReadable } from './service-map-engines.js'
 
 const ATTRIBUTE_FIELDS = ['kind', 'name', 'engine', 'cluster', 'namespace'] as const
@@ -46,13 +46,16 @@ function skippedEngineLabels(base: ComparedSide, current: ComparedSide): string[
 /**
  * Compares an earlier graph with a later one. A node, and every edge that touches it, is only compared when the access
  * to its engine was granted on both sides, so a missing or denied engine is never reported as removed services.
- * Traffic counts are not compared, because they are measurements and not topology.
+ * Only the topology is compared: observed edges, the `external` nodes they lead to and traffic counts are measurements
+ * of one sample and not topology, so they never appear in the difference.
  * @param base The earlier graph.
  * @param current The later graph.
  */
 export function compareGraphs(base: ComparedSide, current: ComparedSide): GraphDifference {
-    const earlierNodes = indexById(base.graph.nodes)
-    const laterNodes = indexById(current.graph.nodes)
+    const earlier = topologyGraph(base.graph)
+    const later = topologyGraph(current.graph)
+    const earlierNodes = indexById(earlier.nodes)
+    const laterNodes = indexById(later.nodes)
     const known = new Map([...earlierNodes, ...laterNodes])
     const comparable = (node: ServiceMapNode) =>
         isNodeReadable(node, base.engines) && isNodeReadable(node, current.engines)
@@ -61,9 +64,9 @@ export function compareGraphs(base: ComparedSide, current: ComparedSide): GraphD
             const node = known.get(id)
             return node === undefined || comparable(node)
         })
-    const earlierEdges = new Set(base.graph.edges.map(edgeKey))
-    const laterEdges = new Set(current.graph.edges.map(edgeKey))
-    const changed = current.graph.nodes.flatMap((node) => {
+    const earlierEdges = new Set(earlier.edges.map(edgeKey))
+    const laterEdges = new Set(later.edges.map(edgeKey))
+    const changed = later.nodes.flatMap((node) => {
         const earlier = earlierNodes.get(node.id)
         if (!earlier || !comparable(node) || !comparable(earlier)) return []
         const change = describeChange(earlier, node)
@@ -72,15 +75,15 @@ export function compareGraphs(base: ComparedSide, current: ComparedSide): GraphD
     return {
         skippedEngines: skippedEngineLabels(base, current),
         nodes: {
-            added: current.graph.nodes.filter((node) => !earlierNodes.has(node.id) && comparable(node)),
-            removed: base.graph.nodes.filter((node) => !laterNodes.has(node.id) && comparable(node)),
+            added: later.nodes.filter((node) => !earlierNodes.has(node.id) && comparable(node)),
+            removed: earlier.nodes.filter((node) => !laterNodes.has(node.id) && comparable(node)),
             changed,
         },
         edges: {
-            added: current.graph.edges
+            added: later.edges
                 .filter((edge) => !earlierEdges.has(edgeKey(edge)) && comparableEdge(edge))
                 .map(toEdgeRef),
-            removed: base.graph.edges
+            removed: earlier.edges
                 .filter((edge) => !laterEdges.has(edgeKey(edge)) && comparableEdge(edge))
                 .map(toEdgeRef),
         },

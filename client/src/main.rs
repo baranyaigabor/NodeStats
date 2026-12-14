@@ -108,7 +108,7 @@ enum Cmd {
     Update(update::cli::Options),
     /// Start the configured background agent.
     Start,
-    /// Stop the background agent until the next start or reboot.
+    /// Stop the background agent until the next start. Linux and macOS also start it at the next boot.
     Stop,
     #[cfg(target_os = "windows")]
     #[command(hide = true)]

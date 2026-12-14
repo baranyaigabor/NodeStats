@@ -94,6 +94,7 @@ export type StreamNodeSummaryFeed200 =
                       networkInventory?: boolean
                       vpnInventory?: boolean
                       auditEvents?: boolean
+                      trafficSummary?: boolean
                   }
                   reasons: {
                       processKill?:
@@ -178,6 +179,15 @@ export type StreamNodeSummaryFeed200 =
                           | 'engineUnknown'
                           | 'notSupported'
                       auditEvents?:
+                          | 'unknown'
+                          | 'stale'
+                          | 'readOnly'
+                          | 'capabilityMissing'
+                          | 'engineUnavailable'
+                          | 'engineDenied'
+                          | 'engineUnknown'
+                          | 'notSupported'
+                      trafficSummary?:
                           | 'unknown'
                           | 'stale'
                           | 'readOnly'
@@ -383,6 +393,7 @@ export type StreamNodeSummaryFeed200 =
                       networkInventory?: boolean
                       vpnInventory?: boolean
                       auditEvents?: boolean
+                      trafficSummary?: boolean
                   }
                   reasons: {
                       processKill?:
@@ -467,6 +478,15 @@ export type StreamNodeSummaryFeed200 =
                           | 'engineUnknown'
                           | 'notSupported'
                       auditEvents?:
+                          | 'unknown'
+                          | 'stale'
+                          | 'readOnly'
+                          | 'capabilityMissing'
+                          | 'engineUnavailable'
+                          | 'engineDenied'
+                          | 'engineUnknown'
+                          | 'notSupported'
+                      trafficSummary?:
                           | 'unknown'
                           | 'stale'
                           | 'readOnly'
