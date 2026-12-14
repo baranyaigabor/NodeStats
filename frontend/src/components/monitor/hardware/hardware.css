@@ -128,6 +128,12 @@
 .hw-tiles .metric-tile .section-badges {
     margin-top: 6px;
 }
+.hw-tiles .metric-tile .tile-detail {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
 .hw-stats {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
