@@ -7,8 +7,8 @@ import { mustRun, run } from './process-tools.mjs'
 const COMPOSE_PROJECT = 'e2efleet'
 const NODE_IMAGE = 'node:22.23.2-alpine'
 const LEAK_CHUNK_BYTES = 1024 * 1024
-const LEAK_INTERVAL_MS = 10_000
-const LEAK_MAX_CHUNKS = 600
+const LEAK_INTERVAL_MS = 20_000
+const LEAK_MAX_CHUNKS = 880
 const CLEANUP_IMAGE = 'e2e-fleet-cleanup-victim:1'
 const CLEANUP_PAYLOAD_BYTES = 4 * 1024 * 1024
 

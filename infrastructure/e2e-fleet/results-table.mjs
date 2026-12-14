@@ -26,14 +26,17 @@ function collect(suite, path, outcomes) {
 }
 
 /**
- * Reads a Playwright JSON report into a map of status by test.
+ * Reads one or more Playwright JSON reports into a map of status by test. A later report overrides an earlier one
+ * for the same test, so a flow that was run again separately replaces its first result.
  *
- * @param {string} file Path of the JSON report.
+ * @param {string} files Comma separated paths of the JSON reports.
  * @returns {Map<string, string>} Status by `spec file<TAB>title`.
  */
-function read(file) {
+function read(files) {
     const outcomes = new Map()
-    for (const suite of JSON.parse(readFileSync(file, 'utf8')).suites) collect(suite, [], outcomes)
+    for (const file of files.split(',')) {
+        for (const suite of JSON.parse(readFileSync(file, 'utf8')).suites) collect(suite, [], outcomes)
+    }
     return outcomes
 }
 
@@ -50,7 +53,7 @@ function platformOf(title) {
 /**
  * Prints a Markdown table of the tests with their status per browser.
  *
- * @param {Record<string, string>} reports Path of the JSON report by browser name.
+ * @param {Record<string, string>} reports Comma separated paths of the JSON reports by browser name.
  * @returns {string} The Markdown table.
  */
 export function resultsTable(reports) {
