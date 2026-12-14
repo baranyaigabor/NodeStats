@@ -17,6 +17,19 @@ import { AlertMutesService } from './monitor/alerts/alert-mutes.service.js'
 import { AlertOverviewService } from './monitor/alerts/alert-overview.service.js'
 import { AlertSettingsService } from './monitor/alerts/alert-settings.service.js'
 import { AlertsController } from './monitor/alerts/alerts.controller.js'
+import { AuditController } from './monitor/audit-events/audit.controller.js'
+import { AuditReadService } from './monitor/audit-events/audit-read.service.js'
+import { auditOperations } from './monitor/audit-events/audit-openapi.js'
+import { DriftController } from './monitor/drift/drift.controller.js'
+import { DriftReadService } from './monitor/drift/drift-read.service.js'
+import { driftOperations } from './monitor/drift/drift-openapi.js'
+import { ServiceMapController } from './monitor/service-map/service-map.controller.js'
+import { ServiceMapReadService } from './monitor/service-map/service-map-read.service.js'
+import { serviceMapOperations } from './monitor/service-map/service-map-openapi.js'
+import { UptimeController } from './monitor/uptime/uptime.controller.js'
+import { UptimeReadService } from './monitor/uptime/uptime-read.service.js'
+import { UptimeRulesService } from './monitor/uptime/uptime-rules.service.js'
+import { uptimeOperations } from './monitor/uptime/uptime-openapi.js'
 import { AnomalyController } from './monitor/anomaly/anomaly.controller.js'
 import { AnomalyRulesService } from './monitor/anomaly/anomaly-rules.service.js'
 import { AnomalyService } from './monitor/anomaly/anomaly.service.js'
@@ -130,6 +143,10 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         SummaryFeedController,
         AnomalyController,
         EnergyController,
+        DriftController,
+        AuditController,
+        UptimeController,
+        ServiceMapController,
         ProfileImageController,
         PaymentController,
         StorageController,
@@ -157,6 +174,11 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         AnomalyService,
         EnergyService,
         TariffService,
+        DriftReadService,
+        AuditReadService,
+        UptimeReadService,
+        UptimeRulesService,
+        ServiceMapReadService,
         ProfileImageService,
         PaymentService,
         StorageService,
@@ -681,6 +703,10 @@ const operations: Record<
         ],
     },
     ...energyOperations(monitorOperation, nodeParam, schema),
+    ...driftOperations(monitorOperation, nodeParam, schema),
+    ...auditOperations(monitorOperation, nodeParam, schema),
+    ...uptimeOperations(monitorOperation, nodeParam, schema),
+    ...serviceMapOperations(monitorOperation, nodeParam, schema),
     'get /api/health': {
         operationId: 'getHealth',
         tags: ['health'],

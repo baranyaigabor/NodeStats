@@ -1,0 +1,35 @@
+{
+    "collectedAt": "2026-12-14T01:34:52.902755165Z",
+    "complete": false,
+    "containerEngines": [],
+    "cpu": {
+        "logicalCount": 4,
+        "physicalCount": 4
+    },
+    "disks": [
+        {
+            "id": "6d35e1977d084f40e9d04899",
+            "idSource": "serial",
+            "model": "VMware Virtual NVMe Disk",
+            "sizeBytes": 21474836480
+        }
+    ],
+    "host": {
+        "agentVersion": "0.2.5",
+        "hostname": "Debian"
+    },
+    "intervalMs": 300000,
+    "inventoryVersion": 1,
+    "memory": {
+        "totalBytes": 4103823360
+    },
+    "os": {
+        "architecture": "aarch64",
+        "kernel": "6.12.121+deb13-arm64",
+        "name": "Linux (Debian GNU/Linux 13)",
+        "version": "13"
+    },
+    "status": "ok",
+    "tier": "slow",
+    "uncollected": ["cpu.model"]
+}
