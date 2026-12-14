@@ -26,7 +26,8 @@ const settle = () => new Promise((resolve) => setImmediate(resolve))
  * Runs the hook against a minimal React stand-in: state slots that persist between renders, effects that run
  * only when their dependencies changed, and timers that fire when the test says so.
  */
-function createHarness({ node, reads = [], requests = [] }) {
+function createHarness({ node: initialNode, reads = [], requests = [] }) {
+    let node = initialNode
     const slots = []
     const effects = []
     const cleanups = []
@@ -83,6 +84,9 @@ function createHarness({ node, reads = [], requests = [] }) {
     return {
         calls,
         timers,
+        setNode(next) {
+            node = next
+        },
         get model() {
             return latest
         },
@@ -142,6 +146,23 @@ test('the status is read when the action is shown and an idle node is not polled
     assert.equal(harness.model.agentVersion, '0.2.6')
     assert.equal(harness.model.job.outcome, 'succeeded')
     assert.equal(harness.timers.size, 0)
+})
+
+test('a capability view that arrives while the action is open reveals it and starts the read', async () => {
+    const harness = createHarness({
+        node: remoteNode({ capabilities: undefined }),
+        reads: [{ status: capabilities, job: null }],
+    })
+    harness.render()
+    await harness.flush()
+    assert.equal(harness.model.gate.visible, false)
+    assert.equal(harness.calls.reads, 0)
+    harness.setNode(remoteNode())
+    harness.render()
+    harness.render()
+    assert.equal(harness.model.gate.visible, true)
+    await harness.flush()
+    assert.equal(harness.calls.reads, 1)
 })
 
 test('a running update is polled until it reaches its final status', async () => {

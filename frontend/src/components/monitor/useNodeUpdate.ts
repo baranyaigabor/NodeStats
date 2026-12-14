@@ -34,10 +34,17 @@ const messageOf = (error: unknown, fallback: string) =>
 
 /**
  * Keeps the update action of one node alive: reads the capability view and the latest update when it is shown,
- * keeps reading while an update runs, and starts a new update after a confirmation.
+ * keeps reading while an update runs, and starts a new update after a confirmation. A capability view that the
+ * workspace refreshes while the action is open replaces the one it holds, so a policy change shows up without
+ * reopening the dialog.
  */
 export function useNodeUpdate(node: MonitorNode): NodeUpdateModel {
     const [status, setStatus] = useState<NodeCapabilityStatus | undefined>(node.capabilities)
+    const [listed, setListed] = useState<NodeCapabilityStatus | undefined>(node.capabilities)
+    if (listed !== node.capabilities) {
+        setListed(node.capabilities)
+        setStatus(node.capabilities)
+    }
     const [job, setJob] = useState<UpdateJobStatus | null | undefined>(undefined)
     const [channel, setChannel] = useState('')
     const [version, setVersion] = useState('')
