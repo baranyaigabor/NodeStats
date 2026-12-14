@@ -1,0 +1,147 @@
+{
+    "collectedAt": "2026-12-14T03:20:00Z",
+    "complete": true,
+    "edges": [
+        {
+            "from": "kubernetes/local/shop/service/api",
+            "id": "kubernetes/local/shop/service/api>serves>kubernetes/local/shop/pod/api-7d9-aaa:tcp/8080",
+            "port": 8080,
+            "protocol": "tcp",
+            "ready": true,
+            "relation": "serves",
+            "to": "kubernetes/local/shop/pod/api-7d9-aaa",
+            "type": "configured"
+        },
+        {
+            "connections": 1,
+            "from": "kubernetes/local/shop/pod/web-5c8-bbb",
+            "id": "kubernetes/local/shop/pod/web-5c8-bbb>observed>external/_/_/endpoint/private:tcp/5432",
+            "port": 5432,
+            "protocol": "tcp",
+            "to": "external/_/_/endpoint/private",
+            "type": "observed"
+        },
+        {
+            "connections": 1,
+            "from": "kubernetes/local/shop/pod/web-5c8-bbb",
+            "id": "kubernetes/local/shop/pod/web-5c8-bbb>observed>external/_/_/endpoint/private:tcp/9100",
+            "port": 9100,
+            "protocol": "tcp",
+            "to": "external/_/_/endpoint/private",
+            "type": "observed"
+        },
+        {
+            "connections": 1,
+            "from": "kubernetes/local/shop/pod/web-5c8-bbb",
+            "id": "kubernetes/local/shop/pod/web-5c8-bbb>observed>kubernetes/local/shop/pod/api-7d9-aaa:tcp/8080",
+            "port": 8080,
+            "protocol": "tcp",
+            "to": "kubernetes/local/shop/pod/api-7d9-aaa",
+            "type": "observed"
+        },
+        {
+            "connections": 1,
+            "from": "kubernetes/local/shop/pod/web-5c8-bbb",
+            "id": "kubernetes/local/shop/pod/web-5c8-bbb>observed>kubernetes/local/shop/service/api:tcp/80",
+            "port": 80,
+            "protocol": "tcp",
+            "to": "kubernetes/local/shop/service/api",
+            "type": "observed"
+        }
+    ],
+    "engines": [
+        {
+            "cluster": "local",
+            "engine": "kubernetes",
+            "status": "ok"
+        }
+    ],
+    "intervalMs": 300000,
+    "nodes": [
+        {
+            "cluster": "_",
+            "engine": "external",
+            "id": "external/_/_/endpoint/private",
+            "kind": "external",
+            "name": "private",
+            "namespace": "_"
+        },
+        {
+            "addresses": [
+                {
+                    "address": "10.244.0.6",
+                    "network": "local"
+                }
+            ],
+            "cluster": "local",
+            "engine": "kubernetes",
+            "id": "kubernetes/local/shop/pod/api-7d9-aaa",
+            "instances": ["11111111-1111-4111-8111-111111111111"],
+            "kind": "pod",
+            "name": "api-7d9-aaa",
+            "namespace": "shop",
+            "state": "Running"
+        },
+        {
+            "addresses": [
+                {
+                    "address": "10.244.0.5",
+                    "network": "local"
+                }
+            ],
+            "cluster": "local",
+            "engine": "kubernetes",
+            "id": "kubernetes/local/shop/pod/web-5c8-bbb",
+            "instances": ["22222222-2222-4222-8222-222222222222"],
+            "kind": "pod",
+            "name": "web-5c8-bbb",
+            "namespace": "shop",
+            "state": "Running"
+        },
+        {
+            "addresses": [
+                {
+                    "address": "10.96.0.10",
+                    "network": "local"
+                }
+            ],
+            "cluster": "local",
+            "engine": "kubernetes",
+            "id": "kubernetes/local/shop/service/api",
+            "kind": "service",
+            "name": "api",
+            "namespace": "shop",
+            "serviceType": "ClusterIP"
+        },
+        {
+            "cluster": "local",
+            "engine": "kubernetes",
+            "id": "kubernetes/local/shop/service/headless",
+            "kind": "service",
+            "name": "headless",
+            "namespace": "shop",
+            "serviceType": "ClusterIP"
+        }
+    ],
+    "status": "ok",
+    "tier": "slow",
+    "traffic": {
+        "ambiguous": 0,
+        "attributed": 4,
+        "attribution": "supported",
+        "connections": 4,
+        "inbound": 0,
+        "internal": 0,
+        "method": "procNetTcp",
+        "truncated": false,
+        "unattributed": 0,
+        "unobserved": 0,
+        "workloads": 1
+    },
+    "trafficAccess": "available",
+    "trafficWindow": {
+        "from": "1970-01-01T00:00:00Z",
+        "to": "1970-01-01T00:00:00Z"
+    },
+    "version": 1
+}

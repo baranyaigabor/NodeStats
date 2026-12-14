@@ -20,6 +20,11 @@ export type GetNodeServiceMap200GraphEdgesItem = {
     type: GetNodeServiceMap200GraphEdgesItemType
     /**
      * @minLength 1
+     * @maxLength 32
+     */
+    relation?: string
+    /**
+     * @minLength 1
      * @maxLength 16
      */
     protocol?: string
@@ -28,6 +33,11 @@ export type GetNodeServiceMap200GraphEdgesItem = {
      * @maximum 65535
      */
     port?: number
+    /**
+     * @minimum 0
+     * @maximum 9007199254740991
+     */
+    connections?: number
     /**
      * @minimum 0
      * @maximum 9007199254740991

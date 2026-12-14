@@ -249,6 +249,119 @@ try {
     )
     console.log('PASS an engine without access keeps its services and is skipped by the comparison')
 
+    const sampled = await createNode(pool, owner, 'edge-sampled')
+    const publicId = 'external/_/_/endpoint/public'
+    const external = {
+        id: publicId,
+        kind: 'external',
+        name: 'public',
+        engine: 'external',
+        cluster: '_',
+        namespace: '_',
+    }
+    const flow = (to, port, connections) => ({
+        from: 'docker/-/shop/web',
+        to,
+        type: 'observed',
+        protocol: 'tcp',
+        port,
+        connections,
+    })
+    const summary = {
+        method: 'procNetTcp',
+        attribution: 'supported',
+        workloads: 2,
+        unobserved: 0,
+        connections: 5,
+        attributed: 3,
+        inbound: 2,
+        internal: 0,
+        unattributed: 0,
+        ambiguous: 0,
+        truncated: false,
+    }
+    const window = { from: new Date(T0 - MINUTE).toISOString(), to: new Date(T0).toISOString() }
+    const structure = { nodes: [service('web'), service('api')], edges: [edge('web', 'api', { relation: 'serves' })] }
+    await deliver(
+        sampled,
+        {
+            nodes: [...structure.nodes, external],
+            edges: [...structure.edges, flow('docker/-/shop/api', 8080, 3), flow(publicId, 443, 1)],
+            trafficAccess: 'available',
+            trafficWindow: window,
+            traffic: summary,
+        },
+        T0,
+    )
+    const firstSample = (await latest(sampled, new Date(T0 + 1000))).graph
+    assert.deepEqual(
+        firstSample.edges.map((entry) => [entry.type, entry.port ?? null, entry.connections ?? null]),
+        [
+            ['configured', null, null],
+            ['observed', 8080, 3],
+            ['observed', 443, 1],
+        ],
+    )
+    assert.equal(firstSample.nodes.length, 3, 'the latest map keeps the external node of its observed edge')
+    assert.deepEqual(
+        [firstSample.trafficAccess, firstSample.trafficWindow, firstSample.traffic],
+        ['available', window, summary],
+    )
+    const [baseline] = (await reader.snapshots(owner, sampled)).snapshots
+    assert.deepEqual([baseline.nodeCount, baseline.edgeCount], [2, 1], 'an earlier topology counts configured parts')
+    const baselineGraph = (
+        await pool.query('SELECT graph FROM monitor_service_map_snapshot WHERE node_id=$1', [sampled])
+    ).rows[0].graph
+    assert.equal(/observed|external|connections/.test(JSON.stringify(baselineGraph)), false)
+    await deliver(
+        sampled,
+        { ...structure, edges: [...structure.edges, flow('docker/-/shop/api', 8080, 9)], trafficAccess: 'available' },
+        T0 + MINUTE,
+    )
+    const secondSample = (await latest(sampled, new Date(T0 + MINUTE))).graph
+    assert.equal(await snapshotCount(sampled), 1, 'other observed edges are not a topology change')
+    assert.deepEqual(
+        [secondSample.nodes.length, secondSample.edges.length, secondSample.traffic, secondSample.trafficWindow],
+        [2, 2, null, null],
+    )
+    assert.equal(secondSample.edges.find((entry) => entry.type === 'observed').connections, 9)
+    await deliver(
+        sampled,
+        {
+            nodes: [...structure.nodes, service('cache')],
+            edges: [...structure.edges, edge('api', 'cache'), flow('docker/-/shop/cache', 6379, 2)],
+            trafficAccess: 'available',
+        },
+        T0 + 2 * MINUTE,
+    )
+    assert.equal(await snapshotCount(sampled), 2)
+    const sampledChange = ServiceMapComparisonSchema.parse(await reader.compare(owner, sampled, {}))
+    assert.deepEqual(
+        sampledChange.edges.added.map((entry) => [entry.type, entry.to]),
+        [['configured', 'docker/-/shop/cache']],
+    )
+    assert.deepEqual([sampledChange.base.edgeCount, sampledChange.current.edgeCount], [1, 2])
+    assert.deepEqual([sampledChange.base.nodeCount, sampledChange.current.nodeCount], [2, 3])
+    console.log('PASS observed edges are measurements: stored in the latest map, never in a topology or a comparison')
+
+    await deliver(sampled, { ...structure, trafficAccess: 'denied' }, T0 + 3 * MINUTE)
+    const withheld = (await latest(sampled, new Date(T0 + 3 * MINUTE))).graph
+    assert.deepEqual(
+        [withheld.edges.map((entry) => entry.type), withheld.trafficAccess, withheld.traffic, withheld.trafficWindow],
+        [['configured'], 'denied', null, null],
+    )
+    await deliver(sampled, { status: 'denied' }, T0 + 4 * MINUTE)
+    const kept = await latest(sampled, new Date(T0 + 4 * MINUTE))
+    assert.equal(kept.state, 'denied')
+    assert.equal(kept.graph.trafficAccess, 'denied', 'a denied delivery leaves the traffic fields of the stored graph')
+    await pool.query("UPDATE monitor_service_map SET graph = graph - 'trafficAccess' - 'traffic' WHERE node_id=$1", [
+        sampled,
+    ])
+    const legacy = (await latest(sampled, new Date(T0 + 4 * MINUTE))).graph
+    assert.deepEqual([legacy.trafficAccess, legacy.traffic], [null, null])
+    assert.equal(legacy.nodes.length, 2, 'a graph stored before the traffic fields stays readable')
+    console.log('PASS a withheld traffic reading says why there are no observed edges and old graphs stay readable')
+
     const busyNode = await createNode(pool, owner, 'edge-busy')
     for (let index = 0; index < SERVICE_MAP_MAX_SNAPSHOTS + 5; index += 1)
         await deliver(busyNode, { nodes: [service('web'), service(`extra-${index}`)], edges: [] }, T0 + index * MINUTE)
