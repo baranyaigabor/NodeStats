@@ -173,7 +173,7 @@ The server gives a `selfUpdate` command 15 minutes after delivery. A result that
 `infrastructure/sign-test-feed.mjs` signs a local feed with a throw away key for tests:
 
 ```
-node infrastructure/sign-test-feed.mjs --out www/downloads --version 0.2.6 --key-file test-key.pem --artifact linux-arm64=./nodestats
+node infrastructure/sign-test-feed.mjs --out www/downloads --version 0.3.1 --key-file test-key.pem --artifact linux-arm64=./nodestats
 ```
 
 Build the agent with `NODESTATS_UPDATE_PUBLIC_KEY` set to the printed public key and `NODESTATS_UPDATE_ORIGIN` set to a

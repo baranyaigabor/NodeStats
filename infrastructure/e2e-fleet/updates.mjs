@@ -28,7 +28,7 @@ export function clearFeed() {
 /**
  * Publishes a locally signed release of the Linux x64 agent in the update feed the agents of the bed trust.
  *
- * @param {string} version Release version such as `0.2.6`.
+ * @param {string} version Release version such as `0.3.1`.
  * @param {string} binary Path of the file that is offered as the agent binary of that release.
  * @returns {Promise<void>} Resolves once the feed and the binary are written.
  */
@@ -45,7 +45,7 @@ export async function publishRelease(version, binary) {
 /**
  * Publishes a release whose binary is a script that exits at once, which stands for a release that does not start.
  *
- * @param {string} version Release version such as `0.2.7`.
+ * @param {string} version Release version such as `0.3.2`.
  * @returns {Promise<void>} Resolves once the feed and the broken binary are written.
  */
 export async function publishBrokenRelease(version) {

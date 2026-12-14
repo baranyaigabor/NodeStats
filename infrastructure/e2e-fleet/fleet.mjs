@@ -1,5 +1,5 @@
 import { parseArgs } from 'node:util'
-import { AGENT_TARGETS, agentBinaryPath, buildAgent } from './agent-build.mjs'
+import { AGENT_TARGETS, agentBinaryPath, buildAgent, crateVersion } from './agent-build.mjs'
 import { createAccount, deleteAccount } from './account.mjs'
 import { stackDown, stackUp } from './stack.mjs'
 import { workloadsDown, workloadsUp } from './workloads.mjs'
@@ -103,7 +103,7 @@ const COMMANDS = {
         else throw new Error('Use workloads up|down')
     },
     paths({ values }) {
-        const version = values.version ?? '0.2.5'
+        const version = values.version ?? crateVersion()
         for (const platform of Object.keys(AGENT_TARGETS))
             process.stdout.write(`${agentBinaryPath(platform, version)}\n`)
     },
