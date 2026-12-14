@@ -171,8 +171,16 @@ const historyRangeParams = [
         in: 'query',
         required: false,
         schema: { type: 'string', format: 'date-time' },
-        description: 'Supply both absolute bounds together for a window of up to 30 days.',
+        description: 'Supply both absolute bounds together for a window of up to 90 days.',
     })),
+    {
+        name: 'percentiles',
+        in: 'query',
+        required: false,
+        schema: { type: 'string', enum: ['true', 'false'], default: 'false' },
+        description:
+            'Include the 95th percentile of every point. Points without a complete distribution report p95Missing.',
+    },
 ]
 const prometheusMetadataResult = z.object({ values: z.array(z.string()) })
 const prometheusAlertInput = z.object({

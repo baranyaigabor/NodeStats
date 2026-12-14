@@ -275,7 +275,7 @@ try {
             if (mode !== 'browser') {
                 for (const name of ['platform_test'])
                     await compose('exec', '-T', 'db', 'createdb', '-U', 'starter', name)
-                for (const name of ['database', 'queue', 'http', 'alerts', ...(native ? ['native'] : [])])
+                for (const name of ['database', 'tsdb', 'queue', 'http', 'alerts', ...(native ? ['native'] : [])])
                     await run(process.execPath, [`backend/test/integration/${name}.mjs`], { env: testEnv })
                 // Snapshot the HTTP-created account after its reset, then prove it can log in from a restored DB.
                 await compose(

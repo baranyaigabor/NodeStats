@@ -8,6 +8,7 @@ import { AlertEngine } from '../../dist/monitor/alerts/alert-engine.js'
 import { AlertEvaluator } from '../../dist/monitor/alerts/alert-evaluator.js'
 import { AlertMutesService } from '../../dist/monitor/alerts/alert-mutes.service.js'
 import { AlertOverviewService } from '../../dist/monitor/alerts/alert-overview.service.js'
+import { expireAlertRecords } from '../../dist/monitor/alerts/alert-retention.js'
 import { AlertSettingsService } from '../../dist/monitor/alerts/alert-settings.service.js'
 import { encryptDestination } from '../../dist/monitor/alerts/destination-crypto.js'
 import { NotificationChannelsService } from '../../dist/monitor/notification-channels.service.js'
@@ -515,6 +516,51 @@ try {
         } finally {
             globalThis.fetch = originalFetch
         }
+    })
+
+    await pass('retention removes old events with their deliveries and long ended snoozes only', async () => {
+        const user = 'retention'
+        await createAccount(pool, user)
+        const insertEvent = (key, daysAgo) =>
+            pool.query(
+                `INSERT INTO monitor_alert_event
+                 (user_id,node_name,rule_key,episode,transition,reason,idempotency_key,occurred_at,title,body)
+                 VALUES ($1,'Build server','cpu',1,'firing','threshold',$2,now() - make_interval(days => $3),'t','b')
+                 RETURNING id`,
+                [user, key, daysAgo],
+            )
+        const old = (await insertEvent('old', 31)).rows[0].id
+        await insertEvent('recent', 2)
+        await pool.query(
+            `INSERT INTO monitor_alert_delivery (event_id,user_id,channel,destination_fingerprint) VALUES ($1,$2,'webhook','f')`,
+            [old, user],
+        )
+        const insertMute = (key, hoursUntil) =>
+            pool.query(
+                `INSERT INTO monitor_alert_mute (user_id,scope_key,scope,muted_until)
+                 VALUES ($1,$2,'{}',now() + make_interval(hours => $3))`,
+                [user, key, hoursUntil],
+            )
+        await insertMute('ended-long-ago', -48)
+        await insertMute('ended-recently', -2)
+        await insertMute('active', 5)
+
+        const client = await pool.connect()
+        let pruned
+        try {
+            pruned = await expireAlertRecords(client)
+        } finally {
+            client.release()
+        }
+
+        assert.equal(pruned, 1)
+        const keys = async (table, column) =>
+            (await pool.query(`SELECT ${column} AS key FROM ${table} WHERE user_id=$1 ORDER BY 1`, [user])).rows.map(
+                (row) => row.key,
+            )
+        assert.deepEqual(await keys('monitor_alert_event', 'idempotency_key'), ['recent'])
+        assert.deepEqual(await keys('monitor_alert_mute', 'scope_key'), ['active', 'ended-recently'])
+        assert.equal(await count(pool, 'SELECT count(*) FROM monitor_alert_delivery WHERE user_id=$1', [user]), 0)
     })
 
     await pass('account data is isolated between users', async () => {

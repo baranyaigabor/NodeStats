@@ -1,7 +1,7 @@
 # Alert engine, snoozes and delivery channels
 
 This document specifies the shared alert engine (section 5.2). The wire contract lives in `shared/src/alerts.ts`, the pure
-state machine in `backend/src/monitor/alerts/state-machine.ts` and the migration is `0008_alert_engine`.
+state machine in `backend/src/monitor/alerts/state-machine.ts` and the migration is `0009_alert_engine`.
 
 ## Model
 

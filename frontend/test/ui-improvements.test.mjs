@@ -792,7 +792,7 @@ test('NodeContextMenu and Sidebar allow removing paired account nodes via right-
         '@fullstack-starter/shared': {
             MONITOR_REFRESH_DEFAULT_MS: 2000,
             MONITOR_REFRESH_LOCAL_DEFAULT_MS: 1000,
-            MonitorTaskPlatformSchema: { safeParse: () => ({ success: false }) },
+            supportsTaskManager: () => false,
         },
         './NodeContextMenu': {
             __esModule: true,

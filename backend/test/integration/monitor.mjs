@@ -204,7 +204,7 @@ export async function checkMonitoring(pool, user, otherUser) {
     assert.equal(MonitorHistoryQuerySchema.safeParse({ from: bounds.from }).success, false)
     assert.equal(MonitorHistoryQuerySchema.safeParse({ from: bounds.to, to: bounds.from }).success, false)
     assert.equal(MonitorHistoryQuerySchema.safeParse({ range: '45m', ...bounds }).success, false)
-    assert.equal(MonitorHistoryQuerySchema.safeParse({ range: '31d' }).success, false)
+    assert.equal(MonitorHistoryQuerySchema.safeParse({ range: '91d' }).success, false)
 
     assert.deepEqual(await monitor.tasks(user, nodeId), { available: false, processes: [], job: null })
     const target = { pid: 42, started: '12345' }

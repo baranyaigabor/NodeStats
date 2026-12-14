@@ -1,6 +1,22 @@
 import { monitorRangeLimit, monitorRangeSeconds, type MonitorHistoryRange } from '@fullstack-starter/shared'
 
-export const RELATIVE_PRESETS = ['5m', '15m', '30m', '1h', '3h', '6h', '12h', '24h', '2d', '7d', '30d'] as const
+export const RELATIVE_PRESETS = [
+    '5m',
+    '15m',
+    '30m',
+    '1h',
+    '3h',
+    '6h',
+    '12h',
+    '24h',
+    '2d',
+    '7d',
+    '30d',
+    '60d',
+    '90d',
+] as const
+
+const LONGEST_PRESET = RELATIVE_PRESETS[RELATIVE_PRESETS.length - 1]
 
 const presetUnits: Record<string, string> = { s: 'second', m: 'minute', h: 'hour', d: 'day', w: 'week' }
 
@@ -153,7 +169,7 @@ export function zoomOutTimeRange(range: MonitorHistoryRange, now = Date.now()): 
 
     if (isLiveRange(range)) {
         const nextPreset =
-            RELATIVE_PRESETS.find((preset) => monitorRangeSeconds(preset) * 1000 >= duration * 1.5) ?? '30d'
+            RELATIVE_PRESETS.find((preset) => monitorRangeSeconds(preset) * 1000 >= duration * 1.5) ?? LONGEST_PRESET
         return rangesEqual(range, nextPreset) ? null : nextPreset
     }
 

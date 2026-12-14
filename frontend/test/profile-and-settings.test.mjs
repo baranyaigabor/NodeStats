@@ -224,6 +224,7 @@ function renderSettings({
             './AlertSnooze': { AlertSnooze: () => null },
             './AlertDeliverySource': { AlertDeliverySource: () => null },
             './NotificationChannels': { NotificationChannels: (props) => jsx('NotificationChannels', props) },
+            './TrayControls': { TrayControls: () => null },
         },
         sharedEnv,
     ).default
