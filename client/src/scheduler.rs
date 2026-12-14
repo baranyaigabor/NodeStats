@@ -8,6 +8,12 @@
 //! original `collectedAt`, flagged `stale` once it is older than the freshness window of its tier.
 //! Ticks sit on a fixed grid, so a stuck provider never causes a burst of catch-up collections.
 //!
+//! A provider whose collecting depends on a switch outside it, such as an opt-in capability, reports
+//! its [`Grant`]. The worker looks at the grant every few seconds between two ticks. It collects
+//! after a short spread as soon as the grant is given, so a freshly enabled section reports within
+//! seconds instead of after the next slow tick, and at once when the grant is withdrawn, so the
+//! provider can retract what it reported.
+//!
 //! New providers implement [`Provider`] and are added with [`Scheduler::register`].
 
 mod clock;
@@ -32,10 +38,35 @@ use std::{
     time::Duration,
 };
 
+/// How often the worker of a provider with a [`Grant`] looks at it between two ticks.
+const GRANT_POLL: Duration = Duration::from_secs(5);
+/// The largest delay before the first collection after a grant was given. Providers that are given
+/// their grant at the same moment, for example from one `config.toml` edit, spread over this window
+/// by name.
+const OPENING_SPREAD_MS: u64 = 5_000;
+
 use crate::config::Sampling;
 use control::Control;
 use pacer::Pacer;
 use slot::Slot;
+
+/// Whether a switch outside a provider lets it collect, such as a capability of the policy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Grant {
+    /// Nothing outside the provider decides whether it collects.
+    Unconditional,
+    /// The switch is on, so the provider collects.
+    Given,
+    /// The switch is off, so the provider has nothing to collect.
+    Withheld,
+}
+
+impl Grant {
+    /// [`Grant::Given`] when the switch is on and [`Grant::Withheld`] otherwise.
+    pub(crate) fn of(on: bool) -> Self {
+        if on { Self::Given } else { Self::Withheld }
+    }
+}
 
 /// What a provider learns about the tick that is being collected.
 #[derive(Clone, Copy, Debug)]
@@ -56,6 +87,14 @@ pub(crate) trait Provider: Send + 'static {
     /// collection. The default is a source that was read.
     fn availability(&self) -> Availability {
         Availability::Available
+    }
+
+    /// Whether a switch outside the provider lets it collect, for example a capability of the
+    /// policy. The worker looks at it more often than the tier cadence: it collects after a short
+    /// spread when the grant is given and at once when it is withdrawn. The provider is still
+    /// collected on its ticks, so it can say that it has nothing.
+    fn grant(&self) -> Grant {
+        Grant::Unconditional
     }
 }
 
@@ -208,6 +247,12 @@ impl Scheduler {
     }
 }
 
+/// A stable delay below [`OPENING_SPREAD_MS`] derived from the section name.
+fn opening_spread(name: &str) -> Duration {
+    let sum: u64 = name.bytes().map(u64::from).sum();
+    Duration::from_millis(sum * 97 % OPENING_SPREAD_MS)
+}
+
 struct Worker<P: Provider> {
     registration: Registration,
     provider: P,
@@ -215,6 +260,7 @@ struct Worker<P: Provider> {
     control: Arc<Control>,
     clock: Arc<dyn Clock>,
     pacer: Pacer,
+    grant: Grant,
     panic_reported: bool,
 }
 
@@ -234,6 +280,7 @@ impl<P: Provider> Worker<P> {
             control,
             clock,
             pacer,
+            grant: Grant::Unconditional,
             panic_reported: false,
         }
     }
@@ -250,13 +297,30 @@ impl<P: Provider> Worker<P> {
     fn step(&mut self) -> Duration {
         let tier = self.registration.tier;
         let interval = self.control.interval(tier);
+        self.follow_grant();
         if self.pacer.is_due(self.clock.now()) {
             self.collect(Context { interval });
             self.pacer.finish(interval, self.clock.now());
         } else {
             self.pacer.retune(interval, self.clock.now());
         }
-        self.pacer.until_due(self.clock.now())
+        let wait = self.pacer.until_due(self.clock.now());
+        if self.grant == Grant::Unconditional {
+            wait
+        } else {
+            wait.min(GRANT_POLL)
+        }
+    }
+
+    fn follow_grant(&mut self) {
+        let grant = self.provider.grant();
+        let now = self.clock.now();
+        if self.grant == Grant::Withheld && grant == Grant::Given {
+            self.pacer = Pacer::new(now + opening_spread(self.registration.name));
+        } else if self.grant == Grant::Given && grant == Grant::Withheld {
+            self.pacer = Pacer::new(now);
+        }
+        self.grant = grant;
     }
 
     fn collect(&mut self, context: Context) {

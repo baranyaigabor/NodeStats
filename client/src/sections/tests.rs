@@ -10,7 +10,11 @@ use serde_json::json;
 use std::{
     fs,
     io::ErrorKind,
-    sync::{Mutex, mpsc},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
 };
 
@@ -51,6 +55,7 @@ struct Script {
     delivery: Delivery,
     outcomes: mpsc::Receiver<Option<Value>>,
     availability: Arc<Mutex<Availability>>,
+    granted: Arc<AtomicBool>,
 }
 
 impl SectionProvider for Script {
@@ -74,6 +79,10 @@ impl SectionProvider for Script {
         *self.availability.lock().unwrap()
     }
 
+    fn grant(&self) -> Grant {
+        Grant::of(self.granted.load(Ordering::SeqCst))
+    }
+
     fn collect(&mut self, _context: &Context) -> Option<Value> {
         self.outcomes.recv().ok().flatten()
     }
@@ -92,6 +101,7 @@ fn script(
         delivery,
         outcomes,
         availability: Arc::new(Mutex::new(Availability::Available)),
+        granted: Arc::new(AtomicBool::new(true)),
     };
     (provider, sender)
 }
@@ -102,15 +112,22 @@ struct Harness {
     registry: Sections,
     outcomes: mpsc::Sender<Option<Value>>,
     availability: Arc<Mutex<Availability>>,
+    granted: Arc<AtomicBool>,
     rounds: u32,
 }
 
 impl Harness {
     fn new(name: &'static str, delivery: Delivery, partial: bool) -> Self {
+        Self::granted(name, delivery, partial, true)
+    }
+
+    fn granted(name: &'static str, delivery: Delivery, partial: bool, granted: bool) -> Self {
         let clock = ManualClock::new();
         let scheduler = Scheduler::with_clock(clock.clone(), FAST, &Sampling::default());
         let (provider, outcomes) = script(name, delivery, partial);
+        provider.granted.store(granted, Ordering::SeqCst);
         let availability = Arc::clone(&provider.availability);
+        let granted = Arc::clone(&provider.granted);
         let mut registry = Sections::new();
         registry.register(&scheduler, provider).unwrap();
         Self {
@@ -119,6 +136,7 @@ impl Harness {
             registry,
             outcomes,
             availability,
+            granted,
             rounds: 0,
         }
     }
@@ -127,11 +145,23 @@ impl Harness {
         *self.availability.lock().unwrap() = availability;
     }
 
+    fn set_granted(&self, granted: bool) {
+        self.granted.store(granted, Ordering::SeqCst);
+    }
+
     fn collected_at(&self) -> Option<OffsetDateTime> {
         self.registry.entries[0].handle.read().report.collected_at
     }
 
     fn collect(&mut self, outcome: Option<Value>) {
+        self.round(Some(outcome));
+    }
+
+    fn collect_without_provider(&mut self) {
+        self.round(None);
+    }
+
+    fn round(&mut self, outcome: Option<Option<Value>>) {
         if self.rounds > 0 {
             self.clock.advance(ROUND);
             let wake = if self.rounds % 2 == 1 {
@@ -142,7 +172,9 @@ impl Harness {
             self.scheduler.set_interval(Tier::Fast, wake);
         }
         self.rounds += 1;
-        self.outcomes.send(outcome).unwrap();
+        if let Some(outcome) = outcome {
+            self.outcomes.send(outcome).unwrap();
+        }
         let stored = self.clock.wall();
         assert!(eventually(|| self.collected_at() == Some(stored)));
     }
@@ -797,4 +829,130 @@ fn capabilities_go_out_with_the_first_sample_and_again_after_a_policy_change() {
     handle.fresh();
     assert!(eventually(|| capabilities(&registry).is_some()));
     assert_eq!(capabilities(&registry).unwrap()["readOnly"], true);
+}
+
+const ON_CHANGE: Delivery = Delivery::OnChange {
+    ignore: &[],
+    refresh: Duration::from_secs(3600),
+};
+
+#[test]
+fn a_section_that_was_never_granted_stays_out_without_a_denial() {
+    let mut harness = Harness::granted("inventory", ON_CHANGE, false, false);
+    harness.collect_without_provider();
+    assert!(harness.pending().is_none());
+    harness.collect_without_provider();
+    assert!(harness.pending().is_none());
+}
+
+#[test]
+fn a_section_that_loses_its_grant_is_sent_once_as_denied_with_the_policy_reason() {
+    let mut harness = Harness::new("inventory", ON_CHANGE, false);
+    harness.collect(Some(json!({"hosts": 3})));
+    assert_eq!(harness.pending().unwrap()["status"], "ok");
+    harness.confirm();
+
+    harness.set_granted(false);
+    harness.collect_without_provider();
+    assert_eq!(
+        harness.pending().unwrap(),
+        json!({
+            "reason": "policy",
+            "tier": "fast",
+            "status": "denied",
+            "collectedAt": "1970-01-01T00:00:02Z",
+            "intervalMs": 3_600_000
+        })
+    );
+    harness.confirm();
+    harness.collect_without_provider();
+    assert!(harness.pending().is_none(), "the denial is sent once");
+}
+
+#[test]
+fn a_denial_that_was_not_confirmed_is_repeated_until_the_server_accepted_it() {
+    let mut harness = Harness::new("inventory", ON_CHANGE, false);
+    harness.collect(Some(json!({"hosts": 3})));
+    harness.confirm();
+    harness.set_granted(false);
+    harness.collect_without_provider();
+    assert_eq!(harness.pending().unwrap()["status"], "denied");
+    harness.collect_without_provider();
+    assert_eq!(harness.pending().unwrap()["status"], "denied");
+}
+
+struct Switchable {
+    granted: Arc<AtomicBool>,
+}
+
+impl SectionProvider for Switchable {
+    fn name(&self) -> &'static str {
+        "inventory"
+    }
+
+    fn tier(&self) -> Tier {
+        Tier::Slow
+    }
+
+    fn grant(&self) -> Grant {
+        Grant::of(self.granted.load(Ordering::SeqCst))
+    }
+
+    fn collect(&mut self, _context: &Context) -> Option<Value> {
+        Some(json!({"hosts": 3}))
+    }
+}
+
+fn adapter() -> (Adapter<Switchable>, Arc<AtomicBool>) {
+    let granted = Arc::new(AtomicBool::new(true));
+    let adapter = Adapter {
+        provider: Switchable {
+            granted: Arc::clone(&granted),
+        },
+        name: "inventory",
+        ignore: &[],
+        reported: false,
+        delivered: false,
+        revoked: false,
+    };
+    (adapter, granted)
+}
+
+fn context() -> Context {
+    Context {
+        interval: Duration::from_secs(300),
+    }
+}
+
+#[test]
+fn a_regranted_provider_collects_again_and_can_be_revoked_again() {
+    let (mut adapter, granted) = adapter();
+    assert_eq!(adapter.grant(), Grant::Given);
+    assert!(adapter.collect(&context()).is_some());
+    assert_eq!(adapter.availability(), Availability::Available);
+
+    granted.store(false, Ordering::SeqCst);
+    assert_eq!(adapter.grant(), Grant::Withheld);
+    let denial = adapter.collect(&context()).unwrap();
+    assert_eq!(denial.object["reason"], "policy");
+    assert_eq!(adapter.availability(), Availability::Denied);
+
+    granted.store(true, Ordering::SeqCst);
+    assert_eq!(adapter.grant(), Grant::Given);
+    let back = adapter.collect(&context()).unwrap();
+    assert_eq!(back.object["hosts"], 3);
+    assert!(back.object.get("reason").is_none());
+    assert_eq!(adapter.availability(), Availability::Available);
+
+    granted.store(false, Ordering::SeqCst);
+    assert!(adapter.collect(&context()).is_some());
+    assert_eq!(adapter.availability(), Availability::Denied);
+}
+
+#[test]
+fn a_provider_that_never_collected_has_nothing_to_revoke() {
+    let (mut adapter, granted) = adapter();
+    granted.store(false, Ordering::SeqCst);
+    assert!(adapter.collect(&context()).is_none());
+    assert_eq!(adapter.availability(), Availability::Available);
 }

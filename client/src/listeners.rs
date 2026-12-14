@@ -25,7 +25,7 @@ mod tests;
 
 use crate::{
     policy::{Capability, PolicyHandle},
-    scheduler::{Context, Tier},
+    scheduler::{Context, Grant, Tier},
     section_wire::{SourceStatus, bounded_text, fit_entries},
     sections::{Delivery, SectionProvider},
 };
@@ -279,6 +279,10 @@ impl SectionProvider for Listeners {
             ignore: &[],
             refresh: REFRESH,
         }
+    }
+
+    fn grant(&self) -> Grant {
+        Grant::of(self.policy.allows(Capability::NetworkInventory))
     }
 
     /// Returns `None` while `networkInventory` is not granted. Nothing is enumerated then.

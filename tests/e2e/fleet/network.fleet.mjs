@@ -17,10 +17,8 @@ const MEMBERS = ['mac', 'debian', 'ubuntu', 'windows']
 const DASHBOARD_PORT = '41800'
 const SECTION_TIMEOUT_MS = 240_000
 const EVENT_TIMEOUT_MS = 300_000
-const FIRST_REPORT_TIMEOUT_MS = 1_200_000
+const FIRST_REPORT_TIMEOUT_MS = 180_000
 const UNREAD_JOURNAL = 'unknown'
-const UNREAD_JOURNAL_DEFECT =
-    'E2E-13: the first journal read of a busy host exceeds the output cap, so the agent never reads the journal'
 const CERTIFICATE_CHECK = 'e2e short lived certificate'
 const REMOTE_OWNERS = { debian: /sshd/, ubuntu: /Owner not visible/ }
 const OPT_IN_SECTIONS = ['meshVpn', 'authEvents', 'uptimeChecks', 'listeners']
@@ -110,8 +108,7 @@ test('failed ssh logins on the Debian host show up as failures in the audit even
     const frame = await openView(page, 'Audit events')
     await expect(frame).toContainText('Source:', { timeout: SECTION_TIMEOUT_MS })
     const journal = debianJournalStatus()
-    test.fail(journal === UNREAD_JOURNAL, UNREAD_JOURNAL_DEFECT)
-    expect(journal).not.toBe(UNREAD_JOURNAL)
+    expect(journal, 'the agent reads the journal of the Debian host').not.toBe(UNREAD_JOURNAL)
     const before = await failureTotal(frame)
     await shootPanel(frame, info, 'network-audit-failed-ssh-before')
     const refused = failedSshLogins(3)
@@ -178,8 +175,7 @@ test('a failed login rule created in the audit panel fires after failed ssh logi
     test.setTimeout(EVENT_TIMEOUT_MS + 180_000)
     await openHost(page, 'debian')
     const journal = debianJournalStatus()
-    test.fail(journal === UNREAD_JOURNAL, UNREAD_JOURNAL_DEFECT)
-    expect(journal).not.toBe(UNREAD_JOURNAL)
+    expect(journal, 'the agent reads the journal of the Debian host').not.toBe(UNREAD_JOURNAL)
     await deleteAuditRules(page)
     const frame = await openView(page, 'Audit events')
     await expect(frame).toContainText('Failed login alert rules', { timeout: SECTION_TIMEOUT_MS })

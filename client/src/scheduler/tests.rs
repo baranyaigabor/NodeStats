@@ -18,10 +18,15 @@ struct Counting {
     calls: Arc<AtomicUsize>,
     panic_on: Option<usize>,
     availability: Arc<Mutex<Availability>>,
+    grant: Arc<Mutex<Grant>>,
 }
 
 impl Provider for Counting {
     type Output = usize;
+
+    fn grant(&self) -> Grant {
+        *self.grant.lock().unwrap()
+    }
 
     fn availability(&self) -> Availability {
         *self.availability.lock().unwrap()
@@ -44,6 +49,7 @@ struct Fixture {
     control: Arc<Control>,
     calls: Arc<AtomicUsize>,
     availability: Arc<Mutex<Availability>>,
+    grant: Arc<Mutex<Grant>>,
 }
 
 impl Fixture {
@@ -56,12 +62,14 @@ impl Fixture {
         let slot = Arc::new(Slot::default());
         let calls = Arc::new(AtomicUsize::new(0));
         let availability = Arc::new(Mutex::new(Availability::Available));
+        let grant = Arc::new(Mutex::new(Grant::Unconditional));
         let provider = Counting {
             clock: Arc::clone(&clock),
             cost,
             calls: Arc::clone(&calls),
             panic_on,
             availability: Arc::clone(&availability),
+            grant: Arc::clone(&grant),
         };
         let worker = Worker::new(
             registration,
@@ -83,7 +91,16 @@ impl Fixture {
             control,
             calls,
             availability,
+            grant,
         }
+    }
+
+    fn set_grant(&self, grant: Grant) {
+        *self.grant.lock().unwrap() = grant;
+    }
+
+    fn slow(cost: Duration) -> Self {
+        Self::new(Registration::new("listeners", Tier::Slow), cost, None)
     }
 
     fn set_availability(&self, availability: Availability) {
@@ -421,4 +438,93 @@ fn dropping_the_last_scheduler_clone_stops_its_workers() {
     drop(clone);
     assert!(observed.recv_timeout(WAIT_LIMIT).is_ok());
     assert_eq!(handle.name(), "witness");
+}
+
+#[test]
+fn a_provider_with_a_grant_is_looked_at_every_few_seconds_but_collected_only_on_its_ticks() {
+    for grant in [Grant::Withheld, Grant::Given] {
+        let mut fixture = Fixture::slow(Duration::ZERO);
+        fixture.set_grant(grant);
+        assert_eq!(fixture.worker.step(), GRANT_POLL);
+        assert_eq!(fixture.calls(), 1);
+        fixture.clock.advance(GRANT_POLL);
+        assert_eq!(fixture.worker.step(), GRANT_POLL);
+        assert_eq!(fixture.calls(), 1);
+        fixture.clock.advance(seconds(295));
+        fixture.worker.step();
+        assert_eq!(fixture.calls(), 2);
+    }
+}
+
+#[test]
+fn a_provider_whose_grant_is_given_collects_within_the_spread_and_not_at_its_slow_tick() {
+    let mut fixture = Fixture::slow(Duration::ZERO);
+    fixture.set_grant(Grant::Withheld);
+    fixture.worker.step();
+    fixture.clock.advance(seconds(7));
+    fixture.set_grant(Grant::Given);
+    let spread = opening_spread("listeners");
+    assert!(spread < seconds(5));
+    let wait = fixture.worker.step();
+    if spread.is_zero() {
+        assert_eq!(fixture.calls(), 2);
+    } else {
+        assert_eq!((wait, fixture.calls()), (spread, 1));
+        fixture.clock.advance(spread);
+        fixture.worker.step();
+        assert_eq!(fixture.calls(), 2);
+    }
+    assert_eq!(fixture.worker.step(), GRANT_POLL);
+    fixture.clock.advance(seconds(300));
+    fixture.worker.step();
+    assert_eq!(fixture.calls(), 3);
+}
+
+#[test]
+fn a_provider_whose_grant_is_withdrawn_collects_at_once_and_not_at_its_slow_tick() {
+    let mut fixture = Fixture::slow(Duration::ZERO);
+    fixture.set_grant(Grant::Given);
+    fixture.worker.step();
+    fixture.clock.advance(seconds(3));
+    assert_eq!(fixture.worker.step(), GRANT_POLL);
+    assert_eq!(fixture.calls(), 1);
+    fixture.set_grant(Grant::Withheld);
+    fixture.worker.step();
+    assert_eq!(fixture.calls(), 2);
+    fixture.clock.advance(seconds(3));
+    fixture.worker.step();
+    assert_eq!(fixture.calls(), 2);
+}
+
+#[test]
+fn an_unconditional_provider_changes_nothing_about_the_pacing() {
+    let mut fixture = Fixture::medium(Duration::ZERO);
+    assert_eq!(fixture.worker.step(), MEDIUM);
+    fixture.clock.advance(seconds(4));
+    assert_eq!(fixture.worker.step(), seconds(6));
+    assert_eq!(fixture.calls(), 1);
+}
+
+#[test]
+fn a_provider_that_starts_withheld_is_collected_once_at_startup() {
+    let mut fixture = Fixture::slow(Duration::ZERO);
+    fixture.set_grant(Grant::Withheld);
+    fixture.worker.step();
+    assert_eq!(fixture.calls(), 1);
+    assert_eq!(fixture.handle.read().report.status, Status::Ok);
+}
+
+#[test]
+fn the_opening_spread_is_stable_per_name_and_below_the_limit() {
+    for name in [
+        "listeners",
+        "meshVpn",
+        "authEvents",
+        "uptimeChecks",
+        "",
+        "x",
+    ] {
+        assert_eq!(opening_spread(name), opening_spread(name));
+        assert!(opening_spread(name) < Duration::from_millis(OPENING_SPREAD_MS));
+    }
 }

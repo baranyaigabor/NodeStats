@@ -45,6 +45,10 @@ changes a group on its own. `eventsReason: stateNotWritable` accompanies an `unk
 (for example a state directory that the account of the Windows service cannot write), and a `stale` one once the agent has read the
 source successfully before. See `docs/spec/sections/network.md` for the per platform details.
 
+## Agent reading
+
+A Linux agent without a saved position reads the last 24 hours of the journal in pages of at most 4 MiB (four pages per sample, the rest on the next samples). The counters of such a first read grow over a few samples and the status stays `ok`, so a server must not read a low count of a young agent as a quiet system. A section whose opt-in capability is switched off after it was reported arrives once as `denied` with `reason: "policy"`, and a newly enabled section arrives within seconds. See `docs/spec/sections/network.md`.
+
 ## Semantics
 
 - **Absolute counts.** A bucket is unique per node, bucket start, kind and service. Its count only ever grows
