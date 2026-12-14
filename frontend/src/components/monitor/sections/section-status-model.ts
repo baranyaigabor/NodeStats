@@ -271,6 +271,21 @@ export function summarizePanel(input: PanelSummaryInput): PanelSummary {
     }
 }
 
+/** Explains a panel of the local desktop machine that works through a server. */
+export const SERVER_REQUIRED_DETAIL = 'Requires a connected server and a paired agent.'
+
+/**
+ * Builds the summary of a server backed panel on the local desktop machine: nothing is read or requested, the
+ * frame only says what the panel requires.
+ */
+export function serverRequiredSummary(): PanelSummary {
+    return {
+        body: 'empty',
+        status: describeState('unsupported', { detail: SERVER_REQUIRED_DETAIL }),
+        issues: [],
+    }
+}
+
 /**
  * Builds the summary of a panel the host may not offer: the section data is not even read.
  * @param reason Why the capability gate denies the panel.

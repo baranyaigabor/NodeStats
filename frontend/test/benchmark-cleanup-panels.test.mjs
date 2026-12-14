@@ -34,6 +34,11 @@ test('both panels read exactly the section their agent reports and keep their ow
     assert.equal(cleanupPanel.requiresCapability, undefined)
 })
 
+test('both panels work through the server, so the local machine gets an explanation instead of a failing panel', () => {
+    assert.equal(benchmarkPanel.requiresServer, true)
+    assert.equal(cleanupPanel.requiresServer, true)
+})
+
 test('the benchmark panel applies once the host reported its section and stays out for a host that never did', () => {
     const reported = { [BENCHMARK_SECTION]: section(BENCHMARK_SECTION, { payload: { version: 1, lastResult: null } }) }
     assert.equal(applies(benchmarkPanel, reported), true)

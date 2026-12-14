@@ -12,7 +12,7 @@ import { panelElementId } from './panel-palette'
 import { lazyPanelComponent, resetLazyPanel } from './panel-lazy'
 import { panelRegistry, type PanelRegistry } from './registry'
 import { revealPanel } from './reveal-panel'
-import { deniedSummary, summarizePanel } from './section-status-model'
+import { deniedSummary, serverRequiredSummary, summarizePanel } from './section-status-model'
 import { sectionViewPanelId } from './section-view'
 import type { SectionPanelDefinition, SectionPanelProps, SectionPlacement } from './section-types'
 import SectionPanelFrame, { PanelSkeleton } from './SectionPanelFrame'
@@ -83,6 +83,9 @@ function appliesToNode(definition: SectionPanelDefinition, context: PanelContext
 function RegisteredPanel({ definition, context }: { definition: SectionPanelDefinition; context: PanelContext }) {
     const access = panelAccess(definition, context.scope.capabilities)
     const elementId = panelElementId(context.scope.nodeId, definition.id)
+    if (definition.requiresServer && context.scope.local) {
+        return <SectionPanelFrame title={definition.title} summary={serverRequiredSummary()} elementId={elementId} />
+    }
     if (access.kind === 'hidden') return null
     if (access.kind === 'denied') {
         const summary = deniedSummary(access.reason, definition.requiresCapability)

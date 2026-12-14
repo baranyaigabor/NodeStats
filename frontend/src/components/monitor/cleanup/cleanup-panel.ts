@@ -18,6 +18,7 @@ export const cleanupPanel = definePanel({
     sectionNames: [CLEANUP_INVENTORY_SECTION],
     keywords: ['cleanup', 'prune', 'unused', 'images', 'volumes', 'disk space', 'docker'],
     order: 80,
+    requiresServer: true,
     appliesTo: ({ sections }) =>
         appliesWhenReported(sections[CLEANUP_INVENTORY_SECTION], CleanupInventorySectionSchema, () => true),
     component: () => import('./CleanupWizard'),
