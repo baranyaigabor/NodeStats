@@ -185,6 +185,12 @@ const localCollector = createLocalCollector({
     server: apiOrigin,
 })
 
+function deliverPanelIntent(intent) {
+    if (!linksReady || !mainWindow || mainWindow.isDestroyed()) return false
+    mainWindow.webContents.send('desktop:panel-intent', intent)
+    return true
+}
+
 function openWorkspace(path) {
     void showWorkspace(path).catch((error) => console.error('Could not open NodeStats', error))
 }
@@ -911,6 +917,13 @@ ipcMain.on('tray:resize', (event, height) => {
 ipcMain.on('tray:close', (event) => {
     if (tray?.owns(event)) tray.closePanel()
 })
+ipcMain.on('tray:intent', (event, intent) => {
+    if (tray?.owns(event)) tray.intent(intent)
+})
+ipcMain.handle('desktop:panel-details', (event, details) => {
+    authorize(event)
+    return tray?.setDetails(details) ?? false
+})
 
 function attachExternalHandlers(win) {
     win.webContents.setWindowOpenHandler(({ url }) => {
@@ -1019,6 +1032,7 @@ app.whenReady().then(async () => {
             open: openWorkspace,
             hud: overlayController,
             onPanelVisibility: (visible) => send('desktop:tray-panel-visible', visible),
+            onIntent: deliverPanelIntent,
         })
     } catch (error) {
         console.error('Could not create system tray', error)

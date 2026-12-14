@@ -92,7 +92,7 @@ function buildContextMenuTemplate({ display, readings, hud, handlers }) {
             return text === '—' ? [] : [`${label} ${text}`]
         })
         template.push({
-            label: [(node.favorite ? '★ ' : '') + node.name, node.status, ...detail]
+            label: [(node.favorite ? '★ ' : '') + node.name, node.statusText ?? node.status, ...detail]
                 .join('  ·  ')
                 .replaceAll('&', '&&'),
             click: () => onAction('node', node.id),
