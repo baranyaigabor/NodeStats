@@ -307,14 +307,15 @@ function ListenersContent({ reading }: { reading: ListenersReading }) {
  * process that owns it. IPv4 and IPv6 are separate rows, a wildcard bind is marked, and a socket whose owner the
  * agent cannot see says so. The inventory is opt-in, so a host that has it switched off gets the setting to change
  * and not an empty table.
- * @param props.sections The `listeners` and `capabilities` sections of the node.
+ * @param props.sections The `listeners` section of the node.
+ * @param props.capabilities Capability view of the node, which tells the `allow_network_inventory` policy flag apart from a host that never reported.
  */
-export default function ListenersPanel({ sections }: SectionPanelProps) {
+export default function ListenersPanel({ sections, capabilities }: SectionPanelProps) {
     const reading = readListeners(sections.listeners)
     const gap = explainMissingSection({
         section: sections.listeners,
         capability: 'networkInventory',
-        flag: readPolicyFlag(sections.capabilities, 'networkInventory'),
+        flag: readPolicyFlag(capabilities, 'networkInventory'),
         subject: 'Listener inventory',
         deniedHint: 'The agent is not allowed to read the socket table of this host. Run it with the access it needs.',
         unsupportedHint: 'This platform has no socket table the agent can read.',

@@ -12,6 +12,14 @@ export interface Viewport {
     readonly scale: number
 }
 
+/** A rectangle of the layout, in layout coordinates. */
+export interface LayoutRect {
+    readonly x: number
+    readonly y: number
+    readonly width: number
+    readonly height: number
+}
+
 /** Size of the drawing area in viewBox units. */
 export interface ViewSize {
     readonly width: number
@@ -27,6 +35,9 @@ export interface ViewPoint {
 /** Smallest and largest zoom. */
 export const MIN_SCALE = 0.15
 export const MAX_SCALE = 3
+
+/** Smallest zoom at which the title of a node can still be read. A larger graph starts here and not smaller. */
+export const MIN_READABLE_SCALE = 0.7
 
 /** Factor of one zoom step of the keyboard and the buttons. */
 export const ZOOM_STEP = 1.25
@@ -59,6 +70,22 @@ export function fitViewport(content: ViewSize, view: ViewSize): Viewport {
         x: (view.width - content.width * scale) / 2,
         y: (view.height - content.height * scale) / 2,
     }
+}
+
+/**
+ * Viewport a graph starts in. A graph that fits at a readable size starts fitted. A larger one starts at the
+ * readable size, centered on a node that is worth starting from, or on its top left corner when there is none, and
+ * not shrunk into a strip whose titles cannot be read.
+ * @param content Size of the layout.
+ * @param view Size of the drawing area.
+ * @param focus Rectangle to start on when the graph is too large to be fitted.
+ */
+export function initialViewport(content: ViewSize, view: ViewSize, focus?: LayoutRect): Viewport {
+    const fitted = fitViewport(content, view)
+    if (fitted.scale >= MIN_READABLE_SCALE) return fitted
+    const readable: Viewport = { x: 0, y: 0, scale: MIN_READABLE_SCALE }
+    if (focus !== undefined) return centerOn(readable, focus, view)
+    return { ...readable, x: Math.max(FIT_MARGIN, (view.width - content.width * readable.scale) / 2), y: FIT_MARGIN }
 }
 
 /**
@@ -99,6 +126,17 @@ export function centerOn(
         x: view.width / 2 - (target.x + target.width / 2) * viewport.scale,
         y: view.height / 2 - (target.y + target.height / 2) * viewport.scale,
     }
+}
+
+/**
+ * Viewport that shows a rectangle of the layout in the middle at a readable zoom, so a node found far away from
+ * the current view can be read as soon as it is shown.
+ * @param viewport Current viewport.
+ * @param target The rectangle in layout coordinates.
+ * @param view Size of the drawing area.
+ */
+export function revealViewport(viewport: Viewport, target: LayoutRect, view: ViewSize): Viewport {
+    return centerOn({ ...viewport, scale: Math.max(viewport.scale, MIN_READABLE_SCALE) }, target, view)
 }
 
 /**

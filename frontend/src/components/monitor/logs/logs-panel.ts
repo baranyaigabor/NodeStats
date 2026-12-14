@@ -1,6 +1,6 @@
 /**
  * Registration of the live log in the panel registry. The panel belongs to the detail of a selected workload and
- * needs the `logRead` capability. It reads the `capabilities` section, which every agent reports, so the panel
+ * needs the `logRead` capability. It declares the capability view of the node and no stored section, so the panel
  * mounts as soon as the host is known, and the stream itself says whether the agent can serve the log.
  * @module
  */
