@@ -369,6 +369,7 @@ impl Collector {
             }
         }
         m.extend(estimates);
+        crate::host::power_sources::publish(&m, |key| self.energy.get(key).map(|entry| entry.2));
         for (group, key, label, unit, reason) in [
             (
                 "gpu",

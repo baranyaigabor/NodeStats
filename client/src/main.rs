@@ -4,6 +4,7 @@ mod devices;
 mod disk_activity;
 mod engines;
 mod hardware;
+mod host;
 mod io_metrics;
 #[cfg(target_os = "linux")]
 mod linux;
