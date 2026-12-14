@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common'
+import { Injectable, Logger } from '@nestjs/common'
 import type { MonitorSample } from '@fullstack-starter/shared'
 import { bucketStart, memoryHistoryPolicyFromEnvironment, type MemoryHistoryPolicy } from './memory-history-policy.js'
 import {
@@ -19,6 +19,7 @@ export const MAX_THROTTLED_NODES = 10_000
 @Injectable()
 export class MemoryHistory {
     readonly policy: MemoryHistoryPolicy = memoryHistoryPolicyFromEnvironment(process.env)
+    private readonly logger = new Logger(MemoryHistory.name)
     private readonly slots = new Map<string, number>()
 
     constructor(private readonly store: MemorySeriesStore) {}
@@ -38,6 +39,20 @@ export class MemoryHistory {
         } catch (error) {
             this.slots.delete(nodeId)
             throw error
+        }
+    }
+
+    /**
+     * Records the readings of a sample from the ingest path. A failure is logged and never thrown, so the history can
+     * never make a node sample fail.
+     * @param nodeId Node that reported the sample.
+     * @param sample Validated sample.
+     */
+    async track(nodeId: string, sample: MonitorSample): Promise<void> {
+        try {
+            await this.record(nodeId, sample)
+        } catch (error) {
+            this.logger.warn('Recording the memory history failed. ' + (error instanceof Error ? error.message : ''))
         }
     }
 

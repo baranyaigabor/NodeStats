@@ -307,7 +307,7 @@ export class MonitorService {
                  WHERE id=$1 AND (sample_at IS NULL OR sample_at < $2)`,
                 [node.id, timestamp, JSON.stringify(sample.metrics), state],
             )
-            if (saved.rowCount) void this.memoryHistory?.record(node.id, sample).catch(() => undefined)
+            if (saved.rowCount) void this.memoryHistory?.track(node.id, sample)
             if (saved.rowCount && exchange.excerpt) {
                 await this.workloadLogs?.put(exchange.excerpt.id, exchange.excerpt.logs).catch(() => undefined)
             }

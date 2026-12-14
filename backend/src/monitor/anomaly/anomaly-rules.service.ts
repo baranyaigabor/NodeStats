@@ -74,8 +74,9 @@ export class AnomalyRulesService {
      * @param input Fields to change.
      */
     async update(userId: string, input: MemoryGrowthConfigInput): Promise<MemoryGrowthConfig> {
-        const patch = memoryGrowthConfigInputSchema.parse(input)
-        const merged = memoryGrowthConfigSchema.safeParse({ ...(await this.get(userId)), ...patch })
+        const patch = memoryGrowthConfigInputSchema.safeParse(input)
+        if (!patch.success) throw new BadRequestException(patch.error.issues[0]?.message ?? 'Invalid rule.')
+        const merged = memoryGrowthConfigSchema.safeParse({ ...(await this.get(userId)), ...patch.data })
         if (!merged.success) throw new BadRequestException(merged.error.issues[0]?.message ?? 'Invalid rule.')
         const config = merged.data
         if (!retentionCoversWindow(this.history.policy, config.windowHours))
