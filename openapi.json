@@ -3636,6 +3636,526 @@
                                             }
                                         ]
                                     },
+                                    "authEvents": {
+                                        "anyOf": [
+                                            {
+                                                "type": "object",
+                                                "properties": {
+                                                    "tier": { "type": "string", "enum": ["fast", "medium", "slow"] },
+                                                    "status": {
+                                                        "default": "unknown",
+                                                        "type": "string",
+                                                        "enum": ["ok", "stale", "unknown", "denied", "unsupported"]
+                                                    },
+                                                    "collectedAt": {
+                                                        "type": "string",
+                                                        "format": "date-time",
+                                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                    },
+                                                    "partial": { "type": "boolean" },
+                                                    "intervalMs": {
+                                                        "type": "integer",
+                                                        "minimum": 0,
+                                                        "exclusiveMinimum": true,
+                                                        "maximum": 86400000
+                                                    },
+                                                    "version": {
+                                                        "type": "integer",
+                                                        "minimum": 1,
+                                                        "maximum": 9007199254740991
+                                                    },
+                                                    "coverage": {
+                                                        "type": "string",
+                                                        "enum": ["journal", "authlog", "none"]
+                                                    },
+                                                    "eventsStatus": {
+                                                        "type": "string",
+                                                        "enum": ["ok", "stale", "unknown", "denied", "unsupported"]
+                                                    },
+                                                    "sourceStatus": {
+                                                        "type": "object",
+                                                        "properties": {
+                                                            "journal": {
+                                                                "type": "string",
+                                                                "enum": [
+                                                                    "ok",
+                                                                    "stale",
+                                                                    "unknown",
+                                                                    "denied",
+                                                                    "unsupported"
+                                                                ]
+                                                            },
+                                                            "authlog": {
+                                                                "type": "string",
+                                                                "enum": [
+                                                                    "ok",
+                                                                    "stale",
+                                                                    "unknown",
+                                                                    "denied",
+                                                                    "unsupported"
+                                                                ]
+                                                            }
+                                                        }
+                                                    },
+                                                    "lastOkAt": {
+                                                        "type": "string",
+                                                        "format": "date-time",
+                                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                    },
+                                                    "bucketSeconds": {
+                                                        "type": "integer",
+                                                        "minimum": 1,
+                                                        "maximum": 9007199254740991
+                                                    },
+                                                    "windowSeconds": {
+                                                        "type": "integer",
+                                                        "minimum": 1,
+                                                        "maximum": 9007199254740991
+                                                    },
+                                                    "includeSources": { "type": "boolean" },
+                                                    "events": {
+                                                        "maxItems": 512,
+                                                        "type": "array",
+                                                        "items": {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "kind": {
+                                                                    "type": "string",
+                                                                    "enum": [
+                                                                        "loginSuccess",
+                                                                        "loginFailure",
+                                                                        "invalidUser",
+                                                                        "privilegeUse"
+                                                                    ]
+                                                                },
+                                                                "service": {
+                                                                    "type": "string",
+                                                                    "enum": ["sshd", "sudo", "su", "login"]
+                                                                },
+                                                                "bucketStart": {
+                                                                    "type": "string",
+                                                                    "format": "date-time",
+                                                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                                },
+                                                                "count": {
+                                                                    "type": "integer",
+                                                                    "minimum": 0,
+                                                                    "maximum": 9007199254740991
+                                                                },
+                                                                "users": {
+                                                                    "maxItems": 8,
+                                                                    "type": "array",
+                                                                    "items": {
+                                                                        "type": "object",
+                                                                        "properties": {
+                                                                            "name": {
+                                                                                "type": "string",
+                                                                                "maxLength": 128
+                                                                            },
+                                                                            "count": {
+                                                                                "type": "integer",
+                                                                                "minimum": 0,
+                                                                                "maximum": 9007199254740991
+                                                                            }
+                                                                        },
+                                                                        "required": ["name"]
+                                                                    }
+                                                                },
+                                                                "addresses": {
+                                                                    "maxItems": 8,
+                                                                    "type": "array",
+                                                                    "items": {
+                                                                        "type": "object",
+                                                                        "properties": {
+                                                                            "name": {
+                                                                                "type": "string",
+                                                                                "maxLength": 128
+                                                                            },
+                                                                            "count": {
+                                                                                "type": "integer",
+                                                                                "minimum": 0,
+                                                                                "maximum": 9007199254740991
+                                                                            }
+                                                                        },
+                                                                        "required": ["name"]
+                                                                    }
+                                                                }
+                                                            },
+                                                            "required": ["kind", "service", "bucketStart", "count"]
+                                                        }
+                                                    },
+                                                    "eventsDropped": {
+                                                        "type": "integer",
+                                                        "minimum": 0,
+                                                        "maximum": 9007199254740991
+                                                    },
+                                                    "sessions": {
+                                                        "type": "object",
+                                                        "properties": {
+                                                            "status": {
+                                                                "type": "string",
+                                                                "enum": [
+                                                                    "ok",
+                                                                    "stale",
+                                                                    "unknown",
+                                                                    "denied",
+                                                                    "unsupported"
+                                                                ]
+                                                            },
+                                                            "source": {
+                                                                "type": "string",
+                                                                "enum": ["loginctl", "utmp"]
+                                                            },
+                                                            "total": {
+                                                                "type": "integer",
+                                                                "minimum": 0,
+                                                                "maximum": 9007199254740991
+                                                            },
+                                                            "items": {
+                                                                "maxItems": 64,
+                                                                "type": "array",
+                                                                "items": {
+                                                                    "type": "object",
+                                                                    "properties": {
+                                                                        "id": { "type": "string", "maxLength": 64 },
+                                                                        "type": { "type": "string", "maxLength": 64 },
+                                                                        "class": { "type": "string", "maxLength": 64 },
+                                                                        "remote": { "type": "boolean" },
+                                                                        "service": {
+                                                                            "type": "string",
+                                                                            "maxLength": 64
+                                                                        },
+                                                                        "state": { "type": "string", "maxLength": 64 },
+                                                                        "startedAt": {
+                                                                            "type": "string",
+                                                                            "format": "date-time",
+                                                                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                                        },
+                                                                        "user": { "type": "string", "maxLength": 64 },
+                                                                        "remoteHost": {
+                                                                            "type": "string",
+                                                                            "maxLength": 128
+                                                                        }
+                                                                    },
+                                                                    "required": ["id"]
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            {
+                                                "type": "object",
+                                                "properties": {
+                                                    "tier": { "type": "string", "enum": ["fast", "medium", "slow"] },
+                                                    "status": {
+                                                        "type": "string",
+                                                        "enum": ["stale", "unknown", "denied", "unsupported"]
+                                                    },
+                                                    "collectedAt": {
+                                                        "type": "string",
+                                                        "format": "date-time",
+                                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                    },
+                                                    "partial": { "type": "boolean" },
+                                                    "intervalMs": {
+                                                        "type": "integer",
+                                                        "minimum": 0,
+                                                        "exclusiveMinimum": true,
+                                                        "maximum": 86400000
+                                                    }
+                                                },
+                                                "required": ["status"]
+                                            }
+                                        ]
+                                    },
+                                    "uptimeChecks": {
+                                        "anyOf": [
+                                            {
+                                                "type": "object",
+                                                "properties": {
+                                                    "tier": { "type": "string", "enum": ["fast", "medium", "slow"] },
+                                                    "status": {
+                                                        "default": "unknown",
+                                                        "type": "string",
+                                                        "enum": ["ok", "stale", "unknown", "denied", "unsupported"]
+                                                    },
+                                                    "collectedAt": {
+                                                        "type": "string",
+                                                        "format": "date-time",
+                                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                    },
+                                                    "partial": { "type": "boolean" },
+                                                    "intervalMs": {
+                                                        "type": "integer",
+                                                        "minimum": 0,
+                                                        "exclusiveMinimum": true,
+                                                        "maximum": 86400000
+                                                    },
+                                                    "version": {
+                                                        "type": "integer",
+                                                        "minimum": 1,
+                                                        "maximum": 9007199254740991
+                                                    },
+                                                    "checks": {
+                                                        "maxItems": 32,
+                                                        "type": "array",
+                                                        "items": {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "name": { "type": "string", "maxLength": 64 },
+                                                                "kind": { "type": "string", "enum": ["http", "tcp"] },
+                                                                "target": { "type": "string", "maxLength": 2048 },
+                                                                "intervalSeconds": {
+                                                                    "type": "integer",
+                                                                    "minimum": 1,
+                                                                    "maximum": 9007199254740991
+                                                                },
+                                                                "timeoutSeconds": {
+                                                                    "type": "integer",
+                                                                    "minimum": 1,
+                                                                    "maximum": 9007199254740991
+                                                                },
+                                                                "failureThreshold": {
+                                                                    "type": "integer",
+                                                                    "minimum": 1,
+                                                                    "maximum": 9007199254740991
+                                                                },
+                                                                "state": {
+                                                                    "type": "string",
+                                                                    "enum": ["up", "down", "unknown"]
+                                                                },
+                                                                "lastProbeOk": { "type": "boolean" },
+                                                                "consecutiveFailures": {
+                                                                    "type": "integer",
+                                                                    "minimum": 0,
+                                                                    "maximum": 9007199254740991
+                                                                },
+                                                                "checkedAt": {
+                                                                    "type": "string",
+                                                                    "format": "date-time",
+                                                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                                },
+                                                                "changedAt": {
+                                                                    "type": "string",
+                                                                    "format": "date-time",
+                                                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                                },
+                                                                "latencyMs": {
+                                                                    "type": "integer",
+                                                                    "minimum": 0,
+                                                                    "maximum": 9007199254740991
+                                                                },
+                                                                "httpStatus": {
+                                                                    "type": "integer",
+                                                                    "minimum": 100,
+                                                                    "maximum": 599
+                                                                },
+                                                                "error": { "type": "string", "maxLength": 160 },
+                                                                "tls": {
+                                                                    "type": "object",
+                                                                    "properties": {
+                                                                        "error": { "type": "string", "maxLength": 160 },
+                                                                        "notAfter": {
+                                                                            "type": "string",
+                                                                            "format": "date-time",
+                                                                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                                        },
+                                                                        "daysRemaining": {
+                                                                            "type": "integer",
+                                                                            "minimum": -9007199254740991,
+                                                                            "maximum": 9007199254740991
+                                                                        }
+                                                                    }
+                                                                }
+                                                            },
+                                                            "required": ["name"]
+                                                        }
+                                                    },
+                                                    "rejected": {
+                                                        "maxItems": 32,
+                                                        "type": "array",
+                                                        "items": {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "name": { "type": "string", "maxLength": 64 },
+                                                                "reason": { "type": "string", "maxLength": 160 }
+                                                            },
+                                                            "required": ["name"]
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            {
+                                                "type": "object",
+                                                "properties": {
+                                                    "tier": { "type": "string", "enum": ["fast", "medium", "slow"] },
+                                                    "status": {
+                                                        "type": "string",
+                                                        "enum": ["stale", "unknown", "denied", "unsupported"]
+                                                    },
+                                                    "collectedAt": {
+                                                        "type": "string",
+                                                        "format": "date-time",
+                                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                    },
+                                                    "partial": { "type": "boolean" },
+                                                    "intervalMs": {
+                                                        "type": "integer",
+                                                        "minimum": 0,
+                                                        "exclusiveMinimum": true,
+                                                        "maximum": 86400000
+                                                    }
+                                                },
+                                                "required": ["status"]
+                                            }
+                                        ]
+                                    },
+                                    "inventory": {
+                                        "anyOf": [
+                                            {
+                                                "type": "object",
+                                                "properties": {
+                                                    "tier": { "type": "string", "enum": ["fast", "medium", "slow"] },
+                                                    "status": {
+                                                        "default": "unknown",
+                                                        "type": "string",
+                                                        "enum": ["ok", "stale", "unknown", "denied", "unsupported"]
+                                                    },
+                                                    "collectedAt": {
+                                                        "type": "string",
+                                                        "format": "date-time",
+                                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                    },
+                                                    "partial": { "type": "boolean" },
+                                                    "intervalMs": {
+                                                        "type": "integer",
+                                                        "minimum": 0,
+                                                        "exclusiveMinimum": true,
+                                                        "maximum": 86400000
+                                                    },
+                                                    "inventoryVersion": {
+                                                        "type": "integer",
+                                                        "minimum": 1,
+                                                        "maximum": 9007199254740991
+                                                    },
+                                                    "complete": { "type": "boolean" },
+                                                    "uncollected": {
+                                                        "maxItems": 64,
+                                                        "type": "array",
+                                                        "items": { "type": "string", "maxLength": 64 }
+                                                    },
+                                                    "host": {
+                                                        "type": "object",
+                                                        "properties": {
+                                                            "hostname": { "type": "string", "maxLength": 128 },
+                                                            "agentVersion": { "type": "string", "maxLength": 64 }
+                                                        }
+                                                    },
+                                                    "os": {
+                                                        "type": "object",
+                                                        "properties": {
+                                                            "name": { "type": "string", "maxLength": 128 },
+                                                            "version": { "type": "string", "maxLength": 128 },
+                                                            "kernel": { "type": "string", "maxLength": 128 },
+                                                            "architecture": { "type": "string", "maxLength": 64 }
+                                                        }
+                                                    },
+                                                    "cpu": {
+                                                        "type": "object",
+                                                        "properties": {
+                                                            "model": { "type": "string", "maxLength": 128 },
+                                                            "logicalCount": {
+                                                                "type": "integer",
+                                                                "minimum": 1,
+                                                                "maximum": 9007199254740991
+                                                            },
+                                                            "physicalCount": {
+                                                                "type": "integer",
+                                                                "minimum": 1,
+                                                                "maximum": 9007199254740991
+                                                            }
+                                                        }
+                                                    },
+                                                    "memory": {
+                                                        "type": "object",
+                                                        "properties": {
+                                                            "totalBytes": {
+                                                                "type": "integer",
+                                                                "minimum": 0,
+                                                                "maximum": 9007199254740991
+                                                            }
+                                                        }
+                                                    },
+                                                    "disks": {
+                                                        "maxItems": 64,
+                                                        "type": "array",
+                                                        "items": {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "id": {
+                                                                    "type": "string",
+                                                                    "pattern": "^[0-9a-f]{8,64}$"
+                                                                },
+                                                                "idSource": {
+                                                                    "type": "string",
+                                                                    "enum": ["serial", "wwn"]
+                                                                },
+                                                                "model": { "type": "string", "maxLength": 64 },
+                                                                "sizeBytes": {
+                                                                    "type": "integer",
+                                                                    "minimum": 0,
+                                                                    "maximum": 9007199254740991
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                    "containerEngines": {
+                                                        "maxItems": 8,
+                                                        "type": "array",
+                                                        "items": {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "name": {
+                                                                    "type": "string",
+                                                                    "enum": ["docker", "podman", "containerd"]
+                                                                },
+                                                                "version": { "type": "string", "maxLength": 64 },
+                                                                "source": {
+                                                                    "type": "string",
+                                                                    "enum": ["server", "client"]
+                                                                }
+                                                            },
+                                                            "required": ["name"]
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            {
+                                                "type": "object",
+                                                "properties": {
+                                                    "tier": { "type": "string", "enum": ["fast", "medium", "slow"] },
+                                                    "status": {
+                                                        "type": "string",
+                                                        "enum": ["stale", "unknown", "denied", "unsupported"]
+                                                    },
+                                                    "collectedAt": {
+                                                        "type": "string",
+                                                        "format": "date-time",
+                                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                    },
+                                                    "partial": { "type": "boolean" },
+                                                    "intervalMs": {
+                                                        "type": "integer",
+                                                        "minimum": 0,
+                                                        "exclusiveMinimum": true,
+                                                        "maximum": 86400000
+                                                    }
+                                                },
+                                                "required": ["status"]
+                                            }
+                                        ]
+                                    },
                                     "sections": {
                                         "type": "object",
                                         "additionalProperties": {
