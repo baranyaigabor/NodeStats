@@ -4,6 +4,7 @@ import {
     MONITOR_REFRESH_LOCAL_DEFAULT_MS,
     MONITOR_REFRESH_MAX_MS,
     sameMonitorHost,
+    supportsTaskManager,
     monitorWorkloads,
     type MonitorWorkload,
     type MonitorHostIdentity,
@@ -146,15 +147,27 @@ export function observableWorkloads(workloads?: MonitorWorkload[], fromSummary =
         .slice(0, 256)
 }
 
+/**
+ * Maps pins that point at the paired copy of this machine to the local entry, so a pin keeps working however the
+ * machine is identified, and removes duplicates the mapping creates.
+ *
+ * @param pins Pinned node ids in pin order.
+ * @param localAliases Ids that identify this machine besides the local node id.
+ * @returns The pins with local aliases replaced by the local node id.
+ */
+export function resolvePins(pins: readonly string[], localAliases: ReadonlySet<string>): string[] {
+    return [...new Set(pins.map((id) => (localAliases.has(id) ? localNodeId : id)))]
+}
+
 export async function readPanelNodes({
-    pinnedNode,
+    pins,
     favoriteIds,
     groups,
     alerts,
     signal,
     local,
 }: {
-    pinnedNode: string
+    pins: readonly string[]
     favoriteIds: Set<string>
     groups: readonly TrayMetric[]
     alerts: AlertPreferences
@@ -178,8 +191,8 @@ export async function readPanelNodes({
         (local.node.favorite || favoriteIds.has(localNodeId) || matchedLocal.some(({ id }) => favoriteIds.has(id))),
     )
     const localEntry: TrayNode | undefined = local && { ...local.node, favorite: localFavorite }
-    const pinnedRemoteId = remoteNodes.find((node) => node.id === pinnedNode)?.id
-    const featured = pinnedRemoteId ?? (!localEntry ? remoteNodes[0]?.id : undefined)
+    const orderedPins = resolvePins(pins, matchedLocalIds)
+    const featured = !localEntry && orderedPins.length === 0 ? remoteNodes[0]?.id : undefined
     const priority = (id: string) => (id === featured ? 2 : Number(favoriteIds.has(id)))
     const ordered = [...remoteNodes].sort((a, b) => priority(b.id) - priority(a.id))
     // Older deployments can supply missing summary data through the live endpoint.
@@ -225,6 +238,8 @@ export async function readPanelNodes({
                 id: node.id,
                 name: node.name,
                 status: online(lastSeen, refreshIntervalMs) ? 'Live' : lastSeen ? 'Offline' : 'Paired',
+                lastSeen: lastSeen ?? null,
+                taskManager: supportsTaskManager(node),
                 favorite: favoriteIds.has(node.id),
                 refreshIntervalMs: refreshIntervalMs ?? null,
                 sampleAt,
@@ -234,10 +249,9 @@ export async function readPanelNodes({
             }
         }),
     )
-    if (!localEntry) return remoteSnapshot
-    if (pinnedRemoteId) {
-        const [topRemote, ...rest] = remoteSnapshot
-        return topRemote ? [topRemote, localEntry, ...rest] : [localEntry]
+    const rank = (id: string) => {
+        const index = orderedPins.indexOf(id)
+        return index === -1 ? orderedPins.length : index
     }
-    return [localEntry, ...remoteSnapshot]
+    return [...(localEntry ? [localEntry] : []), ...remoteSnapshot].sort((a, b) => rank(a.id) - rank(b.id))
 }

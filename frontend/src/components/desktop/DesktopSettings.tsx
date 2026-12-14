@@ -8,6 +8,7 @@ import { LuArrowLeft, LuChevronDown, LuChevronRight, LuChevronUp } from 'react-i
 import MetricIcon from '@/components/monitor/MetricIcon'
 import { groupNames, monitor, type Tree } from '@/components/monitor/data'
 import { deduplicateMonitorNodes, sameMonitorHost } from '@fullstack-starter/shared'
+import { featurePin } from '@fullstack-starter/shared/workspace-panel'
 import {
     desktopPlatform,
     hudFontSizes,
@@ -33,6 +34,7 @@ import { AlertSettings } from './AlertSettings'
 import { AlertSnooze } from './AlertSnooze'
 import { NotificationChannels } from './NotificationChannels'
 import { TrayControls } from './TrayControls'
+import { withPins } from './panel-pins'
 
 function SettingsBackLink() {
     const from = useSearchParams().get('from')
@@ -173,7 +175,15 @@ export default function DesktopSettings() {
                                     },
                                     ...remoteNodes.map(({ id, name }) => ({ value: id, label: name })),
                                 ]}
-                                onChange={(pinnedNode) => saveDesktopPreferences(user, { ...preferences, pinnedNode })}
+                                onChange={(pinnedNode) =>
+                                    saveDesktopPreferences(
+                                        user,
+                                        withPins(
+                                            preferences,
+                                            featurePin(preferences.pinnedNodes, pinnedNode, featuredValue),
+                                        ),
+                                    )
+                                }
                             />
                         )}
                         <div className='grid gap-2'>
