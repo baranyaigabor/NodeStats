@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Only the latest tagged `0.2.x` release receives security patches and signed binary updates.
+Only the latest tagged `0.3.x` release receives security patches and signed binary updates.
 
 ## Security Design Highlights
 
