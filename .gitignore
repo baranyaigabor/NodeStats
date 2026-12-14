@@ -76,6 +76,7 @@ desktop.ini
 *.tar
 *.gz
 !/frontend/public/downloads/nodestats-*-linux-*.tar.gz
+/frontend/public/downloads/nodestats-desktop-*
 *.rar
 *.7z
 

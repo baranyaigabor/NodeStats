@@ -63,6 +63,24 @@ account and configuring store signing. See [EXPO.md](./EXPO.md).
 Electron desktop builds use `desktop.yml`; see [ELECTRON.md](./ELECTRON.md)
 for identity, installers, signing requirements, and artifacts.
 
+### Website downloads
+
+The Downloads page serves the files of `frontend/public/downloads`. In the manual release mode it names them after
+two constants in `frontend/src/lib/collector-release.ts`: `collectorRelease` (`<version>-<revision>`, the revision is
+the first 12 characters of the commit the agent was built from) and `desktopRelease`. To publish a release:
+
+1. Build the agent packages with `client/packaging/package.sh` and the desktop installers, then copy both sets
+   with their `SHA256SUMS.txt` files into `frontend/public/downloads`.
+2. Set `collectorRelease` and `desktopRelease` to the versions of the files.
+3. Run `pnpm downloads:verify`. It derives the file list from the page code
+   (`frontend/src/app/(main)/downloads/download-files.ts`), checks that every linked file exists and matches the
+   checksum list of its release, and exits non-zero with the name of the first problem otherwise. Use
+   `--scope cli` or `--scope desktop` to check one product, and `--published-version <version>` to check the file
+   names of a release published on GitHub.
+
+The agent files of earlier releases are tracked in git (`git add -f`). The desktop installers are 100 MB class files
+and stay out of git: `.gitignore` excludes `nodestats-desktop-*` in that directory.
+
 ### Desktop download updates and agent boot updates
 
 The desktop app checks its signed update feed at startup and every 15 minutes while running. The header shows the update only when the feed lists a newer build. The download is verified before installation, which requires a second click and confirmation. Release the feature once through the normal desktop installer so subsequent releases can use it.
