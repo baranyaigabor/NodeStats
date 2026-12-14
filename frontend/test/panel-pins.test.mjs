@@ -154,9 +154,3 @@ test('the local active alerts source is bounded', () => {
     }))
     assert.equal(signals.createLocalActiveAlerts(() => records).read(['node-a']).length, workspacePanel.maxActiveAlerts)
 })
-
-test('snoozing is reported as unavailable until an alert engine endpoint exists', async () => {
-    assert.equal(signals.unavailableSnooze.available, false)
-    await assert.rejects(signals.unavailableSnooze.run(workspacePanel.quickPanelSnooze()), /not available/)
-    assert.deepEqual(plain(workspacePanel.quickPanelSnooze()), { type: 'snooze', minutes: 60, source: 'quick-panel' })
-})

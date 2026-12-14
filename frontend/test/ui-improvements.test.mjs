@@ -626,6 +626,7 @@ test('panel-data and Timeline helpers follow configured per-node refresh interva
     const timeline = compileModule('../src/components/monitor/Timeline.tsx', {
         './export-data': { timelineCsvTraces: () => [] },
         './ChartMetricsExport': () => null,
+        './chart-markers': compileModule('../src/components/monitor/chart-markers.ts'),
         react: {
             useEffect: () => {},
             useMemo: (fn) => fn(),
@@ -1117,6 +1118,11 @@ test('alert runtime runs only in the main desktop workspace, regardless of its r
             './panel-node-details': {},
             './panel-pins': {},
             './panel-signals': {},
+            './panel-snooze': {},
+            './panel-summary': {},
+            './summary-feed-client': {},
+            './summary-feed-transport': {},
+            './alert-snooze': {},
             '@fullstack-starter/shared': {},
             '@fullstack-starter/shared/workspace-panel': {},
             '@/lib/auth-redirect': {},

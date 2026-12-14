@@ -144,6 +144,12 @@ test('active alerts are validated and bounded', () => {
 
 test('the snooze request is a typed one hour action from the quick panel', () => {
     assert.deepEqual(plain(panel.quickPanelSnooze()), { type: 'snooze', minutes: 60, source: 'quick-panel' })
+    assert.deepEqual(plain(panel.quickPanelSnooze('node-a')), {
+        type: 'snooze',
+        minutes: 60,
+        source: 'quick-panel',
+        nodeId: 'node-a',
+    })
 })
 
 test('the presented panel flags pinned nodes, drops deleted pins and orders nothing by itself', () => {
@@ -236,6 +242,12 @@ test('the alert dot follows the active alerts of displayed nodes', () => {
 test('snooze availability defaults to unavailable', () => {
     assert.equal(panel.presentPanel({ signedIn: true }, now).snoozeAvailable, false)
     assert.equal(panel.presentPanel({ signedIn: true, snooze: { available: true } }, now).snoozeAvailable, true)
+    assert.equal(panel.presentPanel({ signedIn: true }, now).snoozeNotice, null)
+    const notice = { tone: 'info', text: 'Snoozed all alerts for 1 hour.' }
+    assert.deepEqual(
+        plain(panel.presentPanel({ signedIn: true, snooze: { available: true, notice } }, now).snoozeNotice),
+        notice,
+    )
 })
 
 test('every selectable top bar metric has a label and a reading', () => {

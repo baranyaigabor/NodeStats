@@ -8,6 +8,7 @@
 use crate::{
     config::{self, ConfigState, FileConfig, Sampling},
     engines::{EngineKind, EngineState, Reachability, SystemReachability},
+    hardware::power_devices::nut::NutSettings,
 };
 use ring::digest;
 use serde::Serialize;
@@ -365,6 +366,7 @@ impl fmt::Display for Denial {
 struct Cached {
     policy: Arc<Policy>,
     sampling: Sampling,
+    nut: Option<NutSettings>,
     loaded_at: Instant,
     logged: Option<String>,
 }
@@ -391,6 +393,7 @@ impl PolicyHandle {
         let env = FileConfig::from_env(lookup);
         let file = read_config(state_dir.as_deref());
         let sampling = Sampling::resolve(&file, &env);
+        let nut = NutSettings::resolve(&file, &env);
         let policy = Arc::new(Policy::resolve(entry, &file, &env, flags));
         let mut logged = None;
         log_invalid(&policy, &mut logged);
@@ -402,6 +405,7 @@ impl PolicyHandle {
             cached: Mutex::new(Cached {
                 policy,
                 sampling,
+                nut,
                 loaded_at: Instant::now(),
                 logged,
             }),
@@ -426,6 +430,15 @@ impl PolicyHandle {
         cached.sampling
     }
 
+    /// The opt-in NUT server settings, re-read together with the policy.
+    pub(crate) fn nut(&self) -> Option<NutSettings> {
+        let mut cached = self.cached.lock().unwrap();
+        if cached.loaded_at.elapsed() >= RELOAD_INTERVAL {
+            self.reload(&mut cached);
+        }
+        cached.nut.clone()
+    }
+
     /// The policy, re-read from disk right now. Execution paths use this one.
     pub(crate) fn fresh(&self) -> Arc<Policy> {
         let mut cached = self.cached.lock().unwrap();
@@ -443,6 +456,7 @@ impl PolicyHandle {
         let policy = Policy::resolve(self.entry, &file, &self.env, self.flags);
         log_invalid(&policy, &mut cached.logged);
         cached.sampling = Sampling::resolve(&file, &self.env);
+        cached.nut = NutSettings::resolve(&file, &self.env);
         cached.policy = Arc::new(policy);
         cached.loaded_at = Instant::now();
     }

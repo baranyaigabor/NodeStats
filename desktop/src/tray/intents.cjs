@@ -67,7 +67,8 @@ function normalizeIntent(raw) {
         case 'hud':
             return { kind: 'hud' }
         case 'snooze':
-            return { kind: 'snooze' }
+            if (raw.nodeId === undefined || raw.nodeId === null) return { kind: 'snooze' }
+            return isNodeId(raw.nodeId) ? { kind: 'snooze', nodeId: raw.nodeId } : null
         default:
             return null
     }

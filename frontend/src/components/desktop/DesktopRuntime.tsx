@@ -4,11 +4,7 @@ import { useEffect, useEffectEvent, useMemo, useRef, type ReactNode } from 'reac
 import { useAlertDelivery, useLatest, useServerPreferenceSync } from './alert-delivery'
 import { firingRules, observeForPreview, recordAlerts, useAlertInbox } from './alert-inbox'
 import { splitBySource } from './alert-routing'
-import {
-    createAlertMonitor,
-    type AlertPreferences,
-    type SnoozeEndpoint,
-} from '@fullstack-starter/shared/workspace-panel'
+import { createAlertMonitor, type AlertPreferences } from '@fullstack-starter/shared/workspace-panel'
 import { usePathname, useRouter } from 'next/navigation'
 import { monitor, online } from '@/components/monitor/data'
 import { createWorkspaceTreePoller } from '@/components/monitor/workspace-tree-poller'
@@ -19,6 +15,7 @@ import {
     observableWorkloads,
     localPanelRefreshMs,
     PANEL_IDLE_REFRESH_MS,
+    pollSummaryTree,
     readPanelNodes,
     reconcileOverlayPosition,
     remotePanelRefreshMs,
@@ -28,6 +25,7 @@ import {
 } from './panel-data'
 import { resolveNodeLink } from './panel-links'
 import { arrangePanelNodes, prunePinPreferences, togglePinPreferences } from './panel-pins'
+import { useAlertSnoozes } from './alert-snooze'
 import { createDetailsSession } from './panel-details'
 import {
     forceQuitProcess,
@@ -37,7 +35,11 @@ import {
     type PanelPolicy,
 } from './panel-node-details'
 import { connectPanelIntents } from './panel-intents'
-import { createLocalActiveAlerts, unavailableSnooze } from './panel-signals'
+import { createPanelSnooze, createTransientNotice } from './panel-snooze'
+import { createPanelSummary, panelFeedSelection, pollFiringAlerts } from './panel-summary'
+import { createLocalActiveAlerts, createServerActiveAlerts, mergeActiveAlerts } from './panel-signals'
+import { createSummaryFeedClient } from './summary-feed-client'
+import { createSummaryFeedTransport } from './summary-feed-transport'
 import {
     desktopPlatform,
     localNodeId,
@@ -53,14 +55,18 @@ import {
     type TrayNode,
     type TrayState,
 } from '@/lib/native/desktop'
-import { monitorWorkloads, MONITOR_REFRESH_LOCAL_DEFAULT_MS, supportsTaskManager } from '@fullstack-starter/shared'
+import {
+    monitorWorkloads,
+    MONITOR_REFRESH_LOCAL_DEFAULT_MS,
+    supportsTaskManager,
+    type SummaryFeedAlert,
+} from '@fullstack-starter/shared'
 import { useSession } from '@/lib/use-session'
 import { workspacePath } from '@/lib/auth-redirect'
 import { isDesktop } from '@/lib/native/platform'
 import { toast } from 'sonner'
 
 const unlistedNode = 'This node is no longer listed.'
-const snoozeEndpoint: SnoozeEndpoint = unavailableSnooze
 
 const nodeRef = (node: TrayNode): PanelNodeRef => ({
     id: node.id,
@@ -132,7 +138,19 @@ function DesktopRuntimeActive() {
     const pairedLocalId = collector?.nodeId
     const code = collector?.status === 'pairing' ? collector.code : undefined
     const incidents = useAlertInbox(user)
-    const activeAlerts = useMemo(() => createLocalActiveAlerts(() => incidents), [incidents])
+    const serverAlerts = useRef<readonly SummaryFeedAlert[]>([])
+    const activeAlerts = useMemo(
+        () =>
+            mergeActiveAlerts(
+                createLocalActiveAlerts(() => incidents),
+                createServerActiveAlerts(
+                    () => serverAlerts.current,
+                    () => pairedLocalId,
+                    localNodeId,
+                ),
+            ),
+        [incidents, pairedLocalId],
+    )
     const firingKey = useMemo(
         () =>
             JSON.stringify(
@@ -147,6 +165,8 @@ function DesktopRuntimeActive() {
     const republishPanel = useRef<(() => void) | undefined>(undefined)
     const livePanel = useRef({ preferences, activeAlerts, pairedLocalId })
     const queuedLink = useRef<string | null>(null)
+    const { quickSnooze } = useAlertSnoozes(user)
+    const snoozeNotice = useMemo(() => createTransientNotice(() => republishPanel.current?.()), [])
 
     useEffect(() => {
         livePanel.current = { preferences, activeAlerts, pairedLocalId }
@@ -154,6 +174,7 @@ function DesktopRuntimeActive() {
     useEffect(() => {
         republishPanel.current?.()
     }, [pinKey, firingKey, pairedLocalId])
+    useEffect(() => snoozeNotice.dispose, [snoozeNotice])
 
     const followLink = useEffectEvent((path: string) => {
         const resolution = resolveNodeLink(path, user)
@@ -336,7 +357,7 @@ function DesktopRuntimeActive() {
                 metrics: groups,
                 pins: live.pinnedNodes,
                 activeAlerts: alertSource.read(nodes?.map(({ id }) => id) ?? []),
-                snooze: { available: unavailableSnooze.available },
+                snooze: { available: true, notice: snoozeNotice.current() },
             }
             void platform.updateTray(next).catch(() => undefined)
         }
@@ -362,6 +383,7 @@ function DesktopRuntimeActive() {
         }
 
         publish({ phase: 'loading' })
+        serverAlerts.current = []
 
         const localIntervalMs = localPanelRefreshMs(localRefreshIntervalMs)
         let localInFlight = false
@@ -409,6 +431,10 @@ function DesktopRuntimeActive() {
         }
 
         let remoteIntervalMs = PANEL_IDLE_REFRESH_MS
+        const feed = user
+            ? createSummaryFeedClient({ connect: createSummaryFeedTransport(panelFeedSelection(groups, rules)) })
+            : undefined
+        const summary = createPanelSummary({ feed, pollTree: pollSummaryTree, pollAlerts: pollFiringAlerts })
         const remote = user
             ? createWorkspaceTreePoller({
                   account: user,
@@ -421,12 +447,14 @@ function DesktopRuntimeActive() {
                           groups,
                           alerts: rules,
                           signal: remoteSignal,
+                          readTree: summary.readTree,
                           local: latestLocal
                               ? { pairedId: pairedLocalId, host: localHost, node: latestLocal }
                               : undefined,
                       }),
                   onTree: (snapshot) => {
                       latestRemote = snapshot.filter((entry) => entry.id !== localNodeId)
+                      serverAlerts.current = summary.firingAlerts()
                       observe('remote', latestRemote)
                       hasRemote = true
                       lastRemoteAt = Date.now()
@@ -458,6 +486,8 @@ function DesktopRuntimeActive() {
         }
         void refreshLocal()
         remote?.updateVisibility()
+        const stopFeedUpdates = feed?.subscribe(() => remote?.refresh())
+        feed?.start()
 
         const stopPanelRefresh = platform.onTrayPanelVisible?.((visible) => {
             if (!visible || signal.aborted) return
@@ -474,6 +504,8 @@ function DesktopRuntimeActive() {
             clearTimeout(localTimer)
             stopPanelRefresh?.()
             republishPanel.current = undefined
+            stopFeedUpdates?.()
+            feed?.stop()
             remote?.stop()
             channel?.close()
         }
@@ -511,6 +543,11 @@ function DesktopRuntimeActive() {
         const context = nodeContext(nodeId)
         return context ? restartWorkload({ ...context, target }) : Promise.reject(new Error(unlistedNode))
     })
+    const snoozeScopes = useEffectEvent((scopes: Parameters<typeof quickSnooze>[0]) => quickSnooze(scopes))
+    const describeNode = useEffectEvent((nodeId: string) => {
+        const name = panelNodes.current.find(({ id }) => id === nodeId)?.name
+        return name === undefined ? undefined : { name, pairedId: livePanel.current.pairedLocalId }
+    })
     const changePin = useEffectEvent((nodeId: string, pinned: boolean) => {
         const next = togglePinPreferences(livePanel.current.preferences, nodeId, pinned)
         if (next) saveDesktopPreferences(user, next)
@@ -532,7 +569,13 @@ function DesktopRuntimeActive() {
                 onPanelVisible: onPanelVisible && ((listener) => onPanelVisible.call(platform, listener)),
             },
             session,
-            actions: { quitProcess, restartTarget, changePin, snooze: snoozeEndpoint },
+            actions: {
+                quitProcess,
+                restartTarget,
+                changePin,
+                snooze: createPanelSnooze({ localNodeId, quickSnooze: snoozeScopes, describeNode }),
+                reportSnooze: snoozeNotice.show,
+            },
         })
     }, [isPending, user])
 
