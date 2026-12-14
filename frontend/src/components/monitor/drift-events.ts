@@ -7,7 +7,7 @@ import type { HostEvent } from './host-events'
  */
 export const DRIFT_EVENT_PREFIX = 'drift:'
 
-const categoryLabels: Record<DriftCategory, string> = {
+export const categoryLabels: Record<DriftCategory, string> = {
     os: 'Operating system',
     kernel: 'Kernel',
     cpu: 'CPU',
