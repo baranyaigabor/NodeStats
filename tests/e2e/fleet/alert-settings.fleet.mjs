@@ -80,7 +80,7 @@ test('a browser that never touched the alert preferences does not overwrite what
     expect(kept.recovery).toBe(!original.recovery)
 })
 
-test('two preferences switched one right after the other are both saved', async ({}, info) => {
+test('two preferences switched one right after the other are both saved', async (_fixtures, info) => {
     await saveSettings({ serverEvaluation: true })
     const loaded = page.waitForResponse(
         (response) => response.url().includes('/alerts/settings') && response.request().method() === 'GET',
