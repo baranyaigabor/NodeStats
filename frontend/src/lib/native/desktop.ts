@@ -217,6 +217,7 @@ export type AlertChannelStates = Record<AlertChannel, AlertChannelState>
 interface DesktopPlatform {
     copyWorkspaceLink?(url: string): Promise<void>
     saveMetricsExport(name: string, text: string): Promise<boolean | void>
+    saveSnapshotArchive?(name: string, data: Uint8Array): Promise<boolean>
     queryPrometheus?(url: string): Promise<{ status: number; body: string }>
     prometheusAlerts?(request: PrometheusAlertRequest): Promise<PrometheusAlert[]>
     platform: string

@@ -33,6 +33,7 @@ const { installApplicationMenu } = require('./tray/app-menu.cjs')
 const { createTray, normalizeSnapshot } = require('./tray.cjs')
 const { createNotificationChannels } = require('./notification-channels.cjs')
 const { createDeepLinks } = require('./deep-links.cjs')
+const { createSnapshotSaver } = require('./binary-export.cjs')
 const { createEmailSignIn } = require('./email-sign-in.cjs')
 const { queryPrometheus } = require('./prometheus.cjs')
 const { createPrometheusAlerts } = require('./prometheus-alerts.cjs')
@@ -601,6 +602,15 @@ ipcMain.handle('desktop:save-metrics-export', async (event, name, text) => {
     if (result.canceled || !result.filePath) return false
     await writeFile(result.filePath, text, { mode: 0o600 })
     return true
+})
+const saveSnapshotArchive = createSnapshotSaver({
+    showSaveDialog: (...dialogArguments) => dialog.showSaveDialog(...dialogArguments),
+    writeFile,
+    window: () => mainWindow,
+})
+ipcMain.handle('desktop:save-snapshot-archive', (event, name, data) => {
+    authorize(event)
+    return saveSnapshotArchive(name, data)
 })
 ipcMain.handle('desktop:query-prometheus', (event, url) => {
     authorize(event)

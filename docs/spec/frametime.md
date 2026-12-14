@@ -30,8 +30,10 @@ Only one swap chain is counted on Windows: the chain with the most displayed fra
 chains of the same process are ignored, so they cannot skew the percentiles.
 
 The capture runs only while the HUD is enabled and shows an FPS line or one of the frame statistics lines
-(`frametime`, `low1`, `low01`). Without the HUD there is no capture, so the performance view stays empty and the
-Timeline shows no frame traces. This keeps the cost of the ETW and X11 listeners at zero for people who do not use them.
+(`frametime`, `low1`, `low01`). Without the HUD there is no capture. The frame time card of the local node then says
+why: `Enable the HUD to record frame times.`, `Add FPS or Frame time to the HUD to record frame times.` or
+`Waiting for frames from the foreground application.`; on macOS it stays hidden. This keeps the cost of the ETW and X11
+listeners at zero for people who do not use them.
 
 ## Window and thresholds
 

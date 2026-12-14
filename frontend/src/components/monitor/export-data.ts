@@ -100,15 +100,19 @@ export async function saveText(name: string, type: string, text: string) {
 }
 
 /**
- * Saves a binary file, such as a snapshot archive, through the browser download. The desktop save dialog of
- * `saveText` only accepts a fixed list of text file names, so the desktop app shows its default download
- * dialog for binary files.
+ * Saves a binary file, such as a snapshot archive. The desktop app writes snapshot archives through its native
+ * save dialog; the web app starts a browser download.
  * @param name File name offered to the person.
  * @param type MIME type of the file.
  * @param data File content.
+ * @returns `false` when the person cancels the native save dialog, otherwise `true`.
  */
-export function saveBinary(name: string, type: string, data: Uint8Array<ArrayBuffer>) {
+export async function saveBinary(name: string, type: string, data: Uint8Array<ArrayBuffer>) {
+    if (window.nodeStatsDesktop?.saveSnapshotArchive) {
+        return (await window.nodeStatsDesktop.saveSnapshotArchive(name, data)) !== false
+    }
     downloadBlob(name, new Blob([data], { type }))
+    return true
 }
 
 export function tracesInWindow(traces: ExportTrace[], start: number, end: number) {
