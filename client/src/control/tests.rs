@@ -10,9 +10,27 @@ use super::{
     send_budget::BURST,
     *,
 };
-use crate::control::{
-    executor::ExecutionRequest,
-    log_stream::{OpenFailure, SourceState, fakes::FakeLogs},
+use crate::{
+    benchmark::Store as BenchmarkStore,
+    cleanup::{
+        engine::{
+            self, CleanupExecutor, ExecError, Outcome as Cleaned, Probe, Request as CleanupRequest,
+            Selection,
+        },
+        job::Refusal,
+    },
+    config::CONFIG_FILE,
+    control::{
+        executor::ExecutionRequest,
+        executors::{
+            benchmark::{LocalMeasure, RunBenchmark},
+            cleanup::{Cleaner, Cleanup, DockerCleaner},
+            testing,
+        },
+        log_stream::{OpenFailure, SourceState, fakes::FakeLogs},
+    },
+    engines::EngineState,
+    policy::{Authority, Flags},
 };
 use serde_json::{Value, json};
 use std::{
@@ -1204,4 +1222,159 @@ fn a_withdrawn_permission_ends_a_running_stream() {
     });
     assert_eq!(seen.last().unwrap()["reason"], json!("denied"));
     wait_until(|| logs.closed() == 1);
+}
+
+const TINY_BENCHMARK: &str =
+    r#"{"cases":["cpu","memory"],"threads":1,"cpuIterations":20000,"memoryBytes":1048576}"#;
+
+fn granted_gate(config: &str) -> (tempfile::TempDir, Gate) {
+    let (dir, gate) = testing::gate(Flags::default(), true, EngineState::Available);
+    std::fs::write(dir.path().join(CONFIG_FILE), config).unwrap();
+    (dir, gate)
+}
+
+fn answer_to(server: &FakeServer, number: usize, kind: &str, args: &Value) -> Value {
+    server.send(command_frame(number, kind, args, 60));
+    assert_eq!(server.frame("ack")["status"], "accepted");
+    assert_eq!(server.frame("ack")["status"], "running");
+    server.frame("result")
+}
+
+#[test]
+fn a_benchmark_runs_once_over_the_channel_and_a_redelivery_only_repeats_the_answer() {
+    let server = FakeServer::start();
+    let state = tempfile::tempdir().unwrap();
+    let (_dir, gate) = granted_gate("allow_benchmark = true\n");
+    let executor = Arc::new(RunBenchmark::new(
+        gate,
+        LocalMeasure::new(state.path().to_path_buf()),
+    ));
+    let _running = start_channel(&server, vec![executor]);
+    server.connected();
+    server.frame("hello");
+    let args: Value = serde_json::from_str(TINY_BENCHMARK).unwrap();
+
+    let result = answer_to(&server, 1, "runBenchmark", &args);
+    assert_eq!(result["status"], "succeeded");
+    let store = BenchmarkStore::new(state.path());
+    let report = store.load(&id(1)).expect("the run stored its report");
+    assert_eq!(report.cases.len(), 2);
+
+    let mut again = command_frame(1, "runBenchmark", &args, 60);
+    again["attempt"] = json!(2);
+    server.send(again);
+    assert_eq!(server.frame("ack")["status"], "accepted");
+    assert_eq!(server.frame("ack")["status"], "running");
+    assert_eq!(server.frame("result")["status"], "succeeded");
+    assert_eq!(store.reports().len(), 1);
+
+    let named = json!({"runId": id(1), "cases": ["cpu"], "threads": 1, "cpuIterations": 1000});
+    assert_eq!(
+        answer_to(&server, 2, "runBenchmark", &named)["status"],
+        "succeeded"
+    );
+    assert_eq!(
+        store.reports().len(),
+        1,
+        "a known run id never measures again"
+    );
+}
+
+#[test]
+fn a_benchmark_is_refused_with_the_effective_capability_and_leaves_nothing_behind() {
+    let server = FakeServer::start();
+    let state = tempfile::tempdir().unwrap();
+    let (_dir, gate) = granted_gate("");
+    let executor = Arc::new(RunBenchmark::new(
+        gate,
+        LocalMeasure::new(state.path().to_path_buf()),
+    ));
+    let _running = start_channel(&server, vec![executor]);
+    server.connected();
+    server.frame("hello");
+    let args: Value = serde_json::from_str(TINY_BENCHMARK).unwrap();
+    let result = answer_to(&server, 1, "runBenchmark", &args);
+    assert_eq!(result["status"], "denied");
+    assert_eq!(result["error"]["code"], "capabilityMissing");
+    assert!(BenchmarkStore::new(state.path()).reports().is_empty());
+}
+
+struct RemovesEverything;
+
+impl CleanupExecutor for RemovesEverything {
+    fn probe(&mut self, _item: &Selection) -> Result<Probe, ExecError> {
+        Ok(Probe::Present {
+            in_use: false,
+            estimated_bytes: Some(5),
+        })
+    }
+
+    fn remove(&mut self, _item: &Selection) -> Result<Option<u64>, ExecError> {
+        Ok(Some(5))
+    }
+}
+
+struct LocalEngine;
+
+impl Cleaner for LocalEngine {
+    fn clean(
+        &self,
+        _authority: &Authority<'_>,
+        request: &CleanupRequest,
+        cancel: &AtomicBool,
+    ) -> Result<Cleaned, Refusal> {
+        engine::run(&mut RemovesEverything, request, cancel).map_err(Refusal::Invalid)
+    }
+}
+
+fn cleanup_args(dry_run: bool) -> Value {
+    json!({
+        "items": [{"id": "docker/local/_/image/nginx", "kind": "image", "name": "nginx:1", "instance": "sha256:a"}],
+        "dryRun": dry_run,
+    })
+}
+
+#[test]
+fn a_cleanup_reports_what_it_removed_over_the_channel() {
+    let server = FakeServer::start();
+    let (_dir, gate) = granted_gate("allow_cleanup = true\nallow_docker_control = true\n");
+    let executor = Arc::new(Cleanup::new(gate, LocalEngine));
+    let _running = start_channel(&server, vec![executor]);
+    server.connected();
+    server.frame("hello");
+
+    let dry = answer_to(&server, 1, "cleanup", &cleanup_args(true));
+    assert_eq!(dry["status"], "succeeded");
+    let text = dry["output"]["logs"].as_str().unwrap().to_owned();
+    assert!(
+        text.contains("would remove: docker/local/_/image/nginx"),
+        "{text}"
+    );
+
+    let done = answer_to(&server, 2, "cleanup", &cleanup_args(false));
+    assert_eq!(done["status"], "succeeded");
+    let text = done["output"]["logs"].as_str().unwrap().to_owned();
+    assert!(
+        text.contains("removed: docker/local/_/image/nginx"),
+        "{text}"
+    );
+    assert!(text.contains("1 removed (5 bytes reclaimed)"), "{text}");
+}
+
+#[test]
+fn a_cleanup_is_refused_by_effective_capability_and_malformed_selections_are_failed() {
+    let server = FakeServer::start();
+    let (_dir, gate) = granted_gate("allow_cleanup = true\n");
+    let executor = Arc::new(Cleanup::new(gate, DockerCleaner));
+    let _running = start_channel(&server, vec![executor]);
+    server.connected();
+    server.frame("hello");
+
+    let refused = answer_to(&server, 1, "cleanup", &cleanup_args(false));
+    assert_eq!(refused["status"], "denied");
+    assert_eq!(refused["error"]["code"], "capabilityMissing");
+
+    let malformed = answer_to(&server, 2, "cleanup", &json!({"items": [], "prune": true}));
+    assert_eq!(malformed["status"], "failed");
+    assert_eq!(malformed["error"]["code"], "invalidArguments");
 }
