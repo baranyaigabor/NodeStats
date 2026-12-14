@@ -35,6 +35,7 @@ const IN_PROGRESS_MESSAGES = {
 export type SampleNode = Pick<
     NodeControlRow,
     | 'id'
+    | 'user_id'
     | 'task_state'
     | 'refresh_interval_ms'
     | 'last_seen'

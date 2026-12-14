@@ -22,6 +22,7 @@ import { MetricsExportController } from './metrics-export.controller.js'
 import { Module } from '@nestjs/common'
 import { CacheModule } from '../cache/cache.module.js'
 import { ControlModule } from './control/control.module.js'
+import { LogsModule } from './log-streams/logs.module.js'
 import { EnrollmentController } from './enrollment/enrollment.controller.js'
 import { EnrollmentService } from './enrollment/enrollment.service.js'
 import { SectionsModule } from './sections/sections.module.js'
@@ -49,6 +50,7 @@ import { SummaryFeedSource } from './summary-feed/summary-feed-source.js'
         MailModule,
         ControlModule,
         SectionsModule,
+        LogsModule,
         EnergyModule,
         UpdateJobModule,
         DriftModule,

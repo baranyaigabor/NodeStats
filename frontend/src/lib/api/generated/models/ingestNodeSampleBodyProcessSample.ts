@@ -4,26 +4,137 @@
  * Fullstack application API
  * OpenAPI spec version: 1.0.0
  */
-import type { IngestNodeSampleBodyProcessSampleProcessesItem } from './ingestNodeSampleBodyProcessSampleProcessesItem'
-import type { IngestNodeSampleBodyProcessSampleStatus } from './ingestNodeSampleBodyProcessSampleStatus'
-import type { IngestNodeSampleBodyProcessSampleTier } from './ingestNodeSampleBodyProcessSampleTier'
 
-export type IngestNodeSampleBodyProcessSample = {
-    /**
-     * @minimum 1
-     * @maximum 200
-     */
-    limit?: number
-    /** @maxItems 200 */
-    processes: IngestNodeSampleBodyProcessSampleProcessesItem[]
-    tier?: IngestNodeSampleBodyProcessSampleTier
-    status?: IngestNodeSampleBodyProcessSampleStatus
-    /** @pattern ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|([+-](?:[01]\d|2[0-3]):[0-5]\d)))$ */
-    collectedAt?: string
-    partial?: boolean
-    /**
-     * @maximum 86400000
-     * @exclusiveMinimum 0
-     */
-    intervalMs?: number
-}
+export type IngestNodeSampleBodyProcessSample =
+    | {
+          /**
+           * @minimum 1
+           * @maximum 200
+           */
+          limit?: number
+          /** @maxItems 200 */
+          processes: {
+              /**
+               * @maximum 2147483647
+               * @exclusiveMinimum 0
+               */
+              pid: number
+              /** @pattern ^\d{1,24}$ */
+              started: string
+              /**
+               * @minLength 1
+               * @maxLength 120
+               */
+              name: string
+              /** @minimum 0 */
+              cpu: number
+              /**
+               * @minimum 0
+               * @maximum 9007199254740991
+               */
+              memory: number
+              canQuit: boolean
+              /**
+               * @minLength 1
+               * @maxLength 120
+               */
+              appName?: string
+              /**
+               * @minLength 1
+               * @maxLength 32
+               */
+              status?: string
+              /**
+               * @minLength 1
+               * @maxLength 64
+               */
+              user?: string
+              /**
+               * @minimum 0
+               * @maximum 2147483647
+               */
+              parentPid?: number
+              /**
+               * @minimum 0
+               * @maximum 100
+               */
+              memoryPercent?: number
+              /**
+               * @minimum 0
+               * @maximum 9007199254740991
+               */
+              virtualMemory?: number
+              /**
+               * @minimum 0
+               * @maximum 100
+               */
+              gpuPercent?: number
+              /**
+               * @minimum 0
+               * @maximum 9007199254740991
+               */
+              networkReceivedPerSec?: number
+              /**
+               * @minimum 0
+               * @maximum 9007199254740991
+               */
+              networkSentPerSec?: number
+              /**
+               * @minimum 0
+               * @maximum 9007199254740991
+               */
+              diskRead?: number
+              /**
+               * @minimum 0
+               * @maximum 9007199254740991
+               */
+              diskWritten?: number
+              /**
+               * @minimum 0
+               * @maximum 9007199254740991
+               */
+              totalDiskRead?: number
+              /**
+               * @minimum 0
+               * @maximum 9007199254740991
+               */
+              totalDiskWritten?: number
+              /**
+               * @minimum 0
+               * @maximum 9007199254740991
+               */
+              runTime?: number
+              /**
+               * @minLength 1
+               * @maxLength 260
+               */
+              exe?: string
+              /**
+               * @minLength 1
+               * @maxLength 300
+               */
+              command?: string
+          }[]
+          tier?: 'fast' | 'medium' | 'slow'
+          status?: 'ok' | 'stale' | 'unknown' | 'denied' | 'unsupported'
+          /** @pattern ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|([+-](?:[01]\d|2[0-3]):[0-5]\d)))$ */
+          collectedAt?: string
+          partial?: boolean
+          /**
+           * @maximum 86400000
+           * @exclusiveMinimum 0
+           */
+          intervalMs?: number
+      }
+    | {
+          tier?: 'fast' | 'medium' | 'slow'
+          status: 'stale' | 'unknown' | 'denied' | 'unsupported'
+          /** @pattern ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|([+-](?:[01]\d|2[0-3]):[0-5]\d)))$ */
+          collectedAt?: string
+          partial?: boolean
+          /**
+           * @maximum 86400000
+           * @exclusiveMinimum 0
+           */
+          intervalMs?: number
+      }

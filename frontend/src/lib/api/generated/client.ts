@@ -68,6 +68,7 @@ import type {
     GetNodeEnergyParams,
     GetNodeHistory200,
     GetNodeHistoryParams,
+    GetNodeSection200,
     GetNodeSeries200,
     GetNodeSeriesParams,
     GetNodeServiceMap200,
@@ -93,6 +94,7 @@ import type {
     ListAuditRules200,
     ListEnergyTariffs200,
     ListNodeEnrollments200,
+    ListNodeSections200,
     ListNotificationChannels200,
     ListProcessWatches200,
     ListPrometheusAlerts200Item,
@@ -126,6 +128,7 @@ import type {
     StartNodePairingBody,
     StreamNodeSummaryFeed200,
     StreamNodeSummaryFeedParams,
+    StreamWorkloadLogsParams,
     SubmitNodeCommand201,
     SubmitNodeCommandBody,
     TestNotificationChannel200,
@@ -981,6 +984,89 @@ export const getNodeControl = async (
     return generatedApiRequest<GetNodeControl200>(getGetNodeControlUrl(id), {
         ...options,
         method: 'GET',
+    })
+}
+
+export const getListNodeSectionsUrl = (id: string) => {
+    return `/api/monitor/nodes/${id}/sections`
+}
+
+/**
+ * @summary Read the latest sections a node reported, with their freshness
+ */
+export const listNodeSections = async (
+    id: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<ListNodeSections200> => {
+    return generatedApiRequest<ListNodeSections200>(getListNodeSectionsUrl(id), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getGetNodeSectionUrl = (id: string, name: string) => {
+    return `/api/monitor/nodes/${id}/sections/${name}`
+}
+
+/**
+ * @summary Read one section of a node. A section the node never reported is unknown
+ */
+export const getNodeSection = async (
+    id: string,
+    name: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetNodeSection200> => {
+    return generatedApiRequest<GetNodeSection200>(getGetNodeSectionUrl(id, name), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getStreamWorkloadLogsUrl = (id: string, params?: StreamWorkloadLogsParams) => {
+    const normalizedParams = new URLSearchParams()
+
+    Object.entries(params || {}).forEach(([key, value]) => {
+        if (value !== undefined) {
+            normalizedParams.append(key, value === null ? 'null' : String(value))
+        }
+    })
+
+    const stringifiedParams = normalizedParams.toString()
+
+    return stringifiedParams.length > 0
+        ? `/api/monitor/nodes/${id}/logs/stream?${stringifiedParams}`
+        : `/api/monitor/nodes/${id}/logs/stream`
+}
+
+/**
+ * @summary Follow the logs of one workload as server-sent events
+ */
+export const streamWorkloadLogs = async (
+    id: string,
+    params?: StreamWorkloadLogsParams,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<string> => {
+    return generatedApiRequest<string>(getStreamWorkloadLogsUrl(id, params), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getCancelWorkloadLogStreamUrl = (id: string, streamId: string) => {
+    return `/api/monitor/nodes/${id}/logs/streams/${streamId}`
+}
+
+/**
+ * @summary End one log stream before its window closes
+ */
+export const cancelWorkloadLogStream = async (
+    id: string,
+    streamId: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<void> => {
+    return generatedApiRequest<void>(getCancelWorkloadLogStreamUrl(id, streamId), {
+        ...options,
+        method: 'DELETE',
     })
 }
 
