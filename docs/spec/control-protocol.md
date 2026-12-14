@@ -259,7 +259,7 @@ Agents without a socket keep using `POST /api/monitor/ingest`:
 
 ## Capabilities
 
-The capability report is defined in `docs/spec/contracts.md` and arrives in `hello`, `capabilities` and `MonitorSample.capabilities`.
+The capability report is defined in `docs/spec/contracts.md` and arrives in `hello`, `capabilities` and `MonitorSample.capabilities`. In a sample it is the `capabilities` section: the section metadata (`tier`, `status`, `collectedAt`, `partial`, `intervalMs`) is read and not stored, and a report whose `status` is not `ok` leaves the stored report unchanged.
 
 - The server **recomputes** `effective` from `policy`, `engines` and `readOnly` and never trusts the reported `effective` alone.
 - `logRead` is not a write capability and stays allowed in read-only mode.

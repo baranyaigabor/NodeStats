@@ -29,6 +29,6 @@ import { NodeControlStore } from './node-control-store.js'
         ControlMaintenance,
         ControlGateway,
     ],
-    exports: [CommandService],
+    exports: [CommandService, NodeControlStore],
 })
 export class ControlModule {}
