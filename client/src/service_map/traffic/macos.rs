@@ -94,7 +94,7 @@ impl Macos {
         }
     }
 
-    fn from_netstat(&self) -> Result<u32, Access> {
+    fn count_with_netstat(&self) -> Result<u32, Access> {
         let outcome = run(&self.netstat, NETSTAT_ARGUMENTS)?;
         if outcome.succeeded() {
             Ok(count_netstat(&String::from_utf8_lossy(&outcome.stdout)))
@@ -103,7 +103,7 @@ impl Macos {
         }
     }
 
-    fn from_lsof(&self) -> Result<u32, Access> {
+    fn count_with_lsof(&self) -> Result<u32, Access> {
         let outcome = run(&self.lsof, LSOF_ARGUMENTS)?;
         let found_nothing = outcome.code == Some(LSOF_NOTHING_FOUND) && outcome.stdout.is_empty();
         if outcome.succeeded() || (found_nothing && !outcome.timed_out) {
@@ -131,13 +131,13 @@ impl Source for Macos {
     }
 
     fn read(&self, _wanted: &[Wanted]) -> Result<Reading, Access> {
-        let netstat = self.from_netstat();
+        let netstat = self.count_with_netstat();
         if let Ok(count) = netstat
             && count > 0
         {
             return Ok(counted(count, Method::Netstat));
         }
-        match (self.from_lsof(), netstat) {
+        match (self.count_with_lsof(), netstat) {
             (Ok(count), _) => Ok(counted(count, Method::Lsof)),
             (Err(_), Ok(count)) => Ok(counted(count, Method::Netstat)),
             (Err(access), Err(_)) => Err(access),
