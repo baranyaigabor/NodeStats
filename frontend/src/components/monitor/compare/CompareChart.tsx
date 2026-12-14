@@ -3,7 +3,9 @@
 import { useId, useState, type PointerEvent } from 'react'
 import { clock, fmt } from '../data'
 import {
+    formatTimeTick,
     laneRuns,
+    MS_PER_DAY,
     linearScale,
     pointNear,
     timeTicks,
@@ -20,22 +22,7 @@ const LANE_HEIGHT = 6
 const LANE_GAP = 4
 const LANE_TOP_GAP = 6
 const TIME_TICKS = 6
-const MS_PER_DAY = 86_400_000
 const HATCH_SIZE = 6
-
-function formatTick(value: number, duration: number): string {
-    return new Date(value).toLocaleString(
-        undefined,
-        duration >= 5 * MS_PER_DAY
-            ? { month: 'short', day: 'numeric' }
-            : {
-                  ...(duration >= MS_PER_DAY ? ({ month: 'short', day: 'numeric' } as const) : {}),
-                  hour: '2-digit',
-                  minute: '2-digit',
-                  hour12: false,
-              },
-    )
-}
 
 /**
  * Chart of one unit group. All traces share the absolute time axis of the comparison window; a line breaks
@@ -126,7 +113,7 @@ export default function CompareChart({
                         textAnchor='middle'
                         className='compare-axis'
                     >
-                        {formatTick(tick, duration)}
+                        {formatTimeTick(tick, duration)}
                     </text>
                 ))}
                 {group.traces.map((trace) => {

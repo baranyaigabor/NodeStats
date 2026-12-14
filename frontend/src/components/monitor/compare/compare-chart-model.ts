@@ -12,6 +12,10 @@ const TARGET_TICKS = 5
 const HEADROOM_RATIO = 0.08
 const PATH_DECIMALS = 2
 const TICK_TOLERANCE = 1e-9
+const LONG_WINDOW_DAYS = 5
+
+/** Length of a day in milliseconds. */
+export const MS_PER_DAY = 86_400_000
 
 /** Colors assigned to targets in selection order. They come from the existing metric group palette. */
 export const TARGET_COLORS = [
@@ -120,6 +124,23 @@ export function timeTicks(window: WindowBounds, count: number): number[] {
     return Array.from(
         { length: count },
         (_, index) => window.start + ((window.end - window.start) * index) / (count - 1),
+    )
+}
+
+/**
+ * Formats an axis label: clock time for short windows, the date added for multi-day windows and only the date
+ * for long ones.
+ * @param value Epoch milliseconds.
+ * @param duration Length of the window in milliseconds.
+ */
+export function formatTimeTick(value: number, duration: number): string {
+    const dateOnly = { month: 'short', day: 'numeric' } as const
+    const clock = { hour: '2-digit', minute: '2-digit', hour12: false } as const
+    return new Date(value).toLocaleString(
+        undefined,
+        duration >= LONG_WINDOW_DAYS * MS_PER_DAY
+            ? dateOnly
+            : { ...(duration >= MS_PER_DAY ? dateOnly : {}), ...clock },
     )
 }
 
