@@ -30,23 +30,32 @@ fn encoded(script: &str) -> String {
     STANDARD.encode(utf16)
 }
 
-fn elevate(script: &str, operation: &str) -> Result<()> {
-    let powershell = system_tool(r"WindowsPowerShell\v1.0\powershell.exe")?;
-    let launcher = format!(
+/// The command that starts `script` in an elevated PowerShell and passes its exit code on.
+///
+/// The script travels as one encoded argument of the elevated process. The launcher itself is
+/// handed to `-Command` as plain text, because encoding it a second time would multiply the size
+/// of the script by more than seven and push a script of five kilobytes over the command line
+/// limit.
+fn launcher(powershell: &Path, script: &str) -> Result<String> {
+    Ok(format!(
         "$ErrorActionPreference = 'Stop'; try {{ \
           $child = Start-Process -FilePath {} -Verb RunAs -WindowStyle Hidden -Wait -PassThru \
           -ArgumentList '-NoProfile','-NonInteractive','-EncodedCommand','{}'; \
           exit $child.ExitCode \
           }} catch {{ Write-Error $_; exit 1 }}",
-        path_literal(&powershell)?,
+        path_literal(powershell)?,
         encoded(script)
-    );
+    ))
+}
+
+fn elevate(script: &str, operation: &str) -> Result<()> {
+    let powershell = system_tool(r"WindowsPowerShell\v1.0\powershell.exe")?;
     checked(
         Command::new(&powershell).args([
             "-NoProfile",
             "-NonInteractive",
-            "-EncodedCommand",
-            &encoded(&launcher),
+            "-Command",
+            &launcher(&powershell, script)?,
         ]),
         operation,
     )
@@ -126,6 +135,9 @@ pub fn unregister() -> Result<()> {
 mod tests {
     use super::*;
 
+    /// The longest command line Windows accepts for a new process, in UTF-16 units.
+    const COMMAND_LINE_LIMIT: usize = 32_767;
+
     #[test]
     fn stopping_disables_the_task_before_ending_it() {
         let script = stop_script();
@@ -183,6 +195,45 @@ mod tests {
         assert!(change < register);
         assert!(setup.contains("'S-1-5-32-573'"));
         assert!(setup.contains("MemberExists*"));
+    }
+
+    #[test]
+    fn every_elevated_script_fits_the_command_line_with_room_to_grow() {
+        let powershell = Path::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe");
+        let long = "x".repeat(200);
+        let executable = PathBuf::from(format!(r"C:\Users\{long}\AppData\Local\nodestats.exe"));
+        let state = PathBuf::from(format!(r"C:\Users\{long}\AppData\Roaming\nodestats"));
+        let scripts = [
+            setup_script(&executable, &state, true).unwrap(),
+            include_str!("windows-unregister.ps1").to_owned(),
+            restart_script(),
+        ];
+        for script in scripts {
+            let command = launcher(powershell, &script).unwrap();
+            assert!(command.encode_utf16().count() < COMMAND_LINE_LIMIT / 2);
+        }
+    }
+
+    #[test]
+    fn the_group_change_leaves_a_marker_that_the_removal_honours() {
+        let setup = include_str!("windows-setup.ps1");
+        let added = setup
+            .find("Add-LocalGroupMember -SID $eventLogReaders")
+            .unwrap();
+        let marker = setup
+            .find("New-Item -ItemType File -Path $auditMarker")
+            .unwrap();
+        let catch = setup.find("MemberExists*").unwrap();
+        assert!(added < marker && marker < catch);
+        assert!(setup.contains(
+            "Set-Access $auditMarker @(\"${admins}:F\", \"${system}:F\", \"${service}:R\")"
+        ));
+        let removal = include_str!("windows-unregister.ps1");
+        let check = removal.find("Test-Path -LiteralPath $auditMarker").unwrap();
+        let revoke = removal.find("Remove-LocalGroupMember -SID").unwrap();
+        let delete = removal.find("rmdir /s /q").unwrap();
+        assert!(check < revoke && revoke < delete);
+        assert!(removal.contains("MemberNotFound*"));
     }
 
     #[test]

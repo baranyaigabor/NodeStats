@@ -28,6 +28,15 @@ foreach ($process in @(Get-Agent)) {
 }
 if (Get-Agent) { throw 'The NodeStats agent is still running.' }
 
+$auditMarker = Join-Path $root 'state\audit-log-access'
+if (Test-Path -LiteralPath $auditMarker) {
+    try {
+        Remove-LocalGroupMember -SID ([Security.Principal.SecurityIdentifier]::new('S-1-5-32-573')) -Member 'S-1-5-19' -ErrorAction Stop
+    } catch {
+        if ($_.FullyQualifiedErrorId -notlike 'MemberNotFound*') { throw }
+    }
+}
+
 foreach ($path in @($root, $statusRoot)) {
     for ($attempt = 0; $attempt -lt 20 -and (Test-Path -LiteralPath $path); $attempt++) {
         & "$env:SystemRoot\System32\cmd.exe" /d /c "rmdir /s /q ""$path"" 2>nul"
