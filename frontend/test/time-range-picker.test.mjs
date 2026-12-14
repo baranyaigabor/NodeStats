@@ -106,7 +106,12 @@ test('timeRange shift, zoomOut, calendar presets, and equality helpers behave cl
     assert.equal(steppedForward, '1h')
 
     assert.equal(timeRange.zoomOutTimeRange('15m', now), '30m')
-    assert.equal(timeRange.zoomOutTimeRange('30d', now), null)
+    assert.equal(timeRange.zoomOutTimeRange('30d', now), '60d')
+    assert.equal(timeRange.zoomOutTimeRange('60d', now), '90d')
+    assert.equal(timeRange.zoomOutTimeRange('90d', now), null)
+    assert.deepEqual([...timeRange.RELATIVE_PRESETS.slice(-3)], ['30d', '60d', '90d'])
+    assert.equal(timeRange.formatPresetLabel('90d'), 'Last 90 days')
+    assert.equal(timeRange.timeRangeBounds('90d', now).end - timeRange.timeRangeBounds('90d', now).start, 7_776_000_000)
     const fixedZoomOut = structuredClone(timeRange.zoomOutTimeRange(steppedBack, now))
     assert.ok(fixedZoomOut && typeof fixedZoomOut !== 'string')
     assert.equal(Date.parse(fixedZoomOut.to) - Date.parse(fixedZoomOut.from), 7_200_000)
