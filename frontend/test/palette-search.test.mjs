@@ -2,7 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
     DEFAULT_RESULT_LIMIT,
-    DEFAULT_SECTION_LIMIT,
+    DEFAULT_NODE_LIMIT,
+    DEFAULT_VIEW_LIMIT,
     RECENT_LIMIT,
     createSearchIndex,
     defaultSections,
@@ -87,9 +88,18 @@ test('fuzzy matching needs ordered characters in a tight window and ignores sing
     assert.deepEqual(rank([entry('3', 'axxxxxxxxxxxxxxxxxxxb')], 'ab'), [])
 })
 
+test('fuzzy matches begin at a word start, so characters scattered over unrelated words do not match', () => {
+    const wordStarts = new Set([0, 9])
+    assert.equal(shortestSubsequenceSpan('nginx', 'ungroupedlinux'), 13)
+    assert.equal(shortestSubsequenceSpan('nginx', 'ungroupedlinux', wordStarts), null)
+    assert.equal(shortestSubsequenceSpan('lnx', 'ungroupedlinux', wordStarts), 5)
+    assert.deepEqual(rank([entry('1', 'Ungrouped linux')], 'nginx'), [])
+    assert.deepEqual(rank([entry('1', 'Docker Compose project')], 'dkr'), ['Docker Compose project'])
+})
+
 test('the empty query lists recent entries first and never repeats an entry', () => {
     const views = ['Workspace', 'Prometheus'].map((title) => entry('view:' + title, title, { kind: 'view' }))
-    const nodes = Array.from({ length: DEFAULT_SECTION_LIMIT + 4 }, (_, i) =>
+    const nodes = Array.from({ length: DEFAULT_NODE_LIMIT + 4 }, (_, i) =>
         entry('node:' + i, 'node ' + i, { kind: 'node' }),
     )
     const workloads = [entry('workload:1', 'nginx', { kind: 'workload' })]
@@ -97,18 +107,22 @@ test('the empty query lists recent entries first and never repeats an entry', ()
     const sections = defaultSections(entries, ['node:3', 'gone', 'workload:1', 'node:3', 'view:Workspace'])
     assert.deepEqual(
         sections.map(({ id }) => id),
-        ['recent', 'views', 'nodes'],
+        ['recent', 'nodes', 'views'],
     )
     assert.deepEqual(
         sections[0].entries.map(({ id }) => id),
         ['node:3', 'workload:1', 'view:Workspace'],
     )
+    assert.equal(sections[1].entries.length, DEFAULT_NODE_LIMIT)
+    assert.ok(!sections[1].entries.some(({ id }) => id === 'node:3'))
     assert.deepEqual(
-        sections[1].entries.map(({ id }) => id),
+        sections[2].entries.map(({ id }) => id),
         ['view:Prometheus'],
     )
-    assert.equal(sections[2].entries.length, DEFAULT_SECTION_LIMIT)
-    assert.ok(!sections[2].entries.some(({ id }) => id === 'node:3'))
+    const manyViews = Array.from({ length: DEFAULT_VIEW_LIMIT + 3 }, (_, i) =>
+        entry('v' + i, 'v' + i, { kind: 'view' }),
+    )
+    assert.equal(defaultSections(manyViews, [])[0].entries.length, DEFAULT_VIEW_LIMIT)
 })
 
 test('recent entries are capped and an empty catalog has no sections', () => {

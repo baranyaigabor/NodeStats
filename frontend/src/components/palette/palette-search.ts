@@ -12,7 +12,7 @@ export const FUZZY_BASE_SCORE = 200
 export const FUZZY_MAX_BONUS = 100
 /** Bonus deducted for every character that separates the fuzzy matched characters. */
 export const FUZZY_SLACK_PENALTY = 12
-/** A fuzzy match may spread over at most this many times the token length. */
+/** A fuzzy match has to begin at the start of a word and may spread over at most this many times the token length. */
 export const MAX_FUZZY_SPAN_FACTOR = 3
 /** Tokens shorter than this never match fuzzily, so single letters cannot match everything. */
 export const MIN_FUZZY_TOKEN_LENGTH = 2
@@ -34,14 +34,18 @@ export const SUBTITLE_WEIGHT = 0.6
 export const DEFAULT_RESULT_LIMIT = 50
 /** Number of recent entries shown when the query is empty. */
 export const RECENT_LIMIT = 5
-/** Number of entries per section when the query is empty. */
-export const DEFAULT_SECTION_LIMIT = 8
+/** Number of node entries listed when the query is empty. */
+export const DEFAULT_NODE_LIMIT = 6
+/** Number of view entries listed when the query is empty. */
+export const DEFAULT_VIEW_LIMIT = 8
 
 /** Pre-processed text of one searchable field. */
 export interface IndexedField {
     readonly text: string
     readonly words: readonly string[]
     readonly compact: string
+    /** Offsets in `compact` at which a word begins. Fuzzy matches may only start there. */
+    readonly wordStarts: ReadonlySet<number>
 }
 
 /** Pre-processed entry. Building it once per catalog keeps every keystroke cheap. */
@@ -104,23 +108,31 @@ export function tokenizeQuery(query: string): string[] {
 /**
  * Pre-processes one field for matching.
  * @param value Raw field text.
- * @returns Normalized text, words and the separator-free text used for fuzzy matching.
+ * @returns Normalized text, words, and the separator-free text with its word boundaries used for fuzzy matching.
  */
 export function indexField(value: string): IndexedField {
     const text = normalizeText(value)
     const words = splitWords(text)
-    return { text, words, compact: words.join('') }
+    let offset = 0
+    const wordStarts = new Set<number>()
+    for (const word of words) {
+        wordStarts.add(offset)
+        offset += word.length
+    }
+    return { text, words, compact: words.join(''), wordStarts }
 }
 
 /**
  * Finds the shortest window of `text` that contains `token` as an ordered subsequence.
  * @param token Characters to find in order.
  * @param text Separator-free field text.
+ * @param starts Offsets at which the window may begin, for example the word boundaries. Any offset when omitted.
  * @returns Length of the window, or `null` when the characters do not occur in order.
  */
-export function shortestSubsequenceSpan(token: string, text: string): number | null {
+export function shortestSubsequenceSpan(token: string, text: string, starts?: ReadonlySet<number>): number | null {
     let shortest: number | null = null
     for (let start = text.indexOf(token[0]); start !== -1; start = text.indexOf(token[0], start + 1)) {
+        if (starts && !starts.has(start)) continue
         let cursor = start
         let matched = 1
         while (matched < token.length) {
@@ -139,9 +151,9 @@ function positionPenalty(wordIndex: number): number {
     return Math.min(wordIndex, MAX_WORD_POSITION_PENALTY) * WORD_POSITION_STEP
 }
 
-function fuzzyScore(token: string, compact: string): number {
+function fuzzyScore(token: string, field: IndexedField): number {
     if (token.length < MIN_FUZZY_TOKEN_LENGTH) return 0
-    const span = shortestSubsequenceSpan(token, compact)
+    const span = shortestSubsequenceSpan(token, field.compact, field.wordStarts)
     if (span === null || span > token.length * MAX_FUZZY_SPAN_FACTOR) return 0
     return FUZZY_BASE_SCORE + Math.max(0, FUZZY_MAX_BONUS - (span - token.length) * FUZZY_SLACK_PENALTY)
 }
@@ -159,7 +171,7 @@ export function scoreToken(token: string, field: IndexedField): number {
     const prefix = field.words.findIndex((word) => word.startsWith(token))
     if (prefix !== -1) return PREFIX_WORD_SCORE - positionPenalty(prefix)
     if (field.text.includes(token)) return SUBSTRING_SCORE
-    return fuzzyScore(token, field.compact)
+    return fuzzyScore(token, field)
 }
 
 function titleBonus(title: IndexedField, queryKey: string): number {
@@ -221,13 +233,13 @@ export function searchEntries(index: SearchIndex, query: string, limit = DEFAULT
     return hits.slice(0, limit).map(({ entry, score }) => ({ entry, score }))
 }
 
-const DEFAULT_SECTIONS: readonly { kind: PaletteEntryKind; id: string; label: string }[] = [
-    { kind: 'view', id: 'views', label: 'Views' },
-    { kind: 'node', id: 'nodes', label: 'Nodes' },
+const DEFAULT_SECTIONS: readonly { kind: PaletteEntryKind; id: string; label: string; limit: number }[] = [
+    { kind: 'node', id: 'nodes', label: 'Nodes', limit: DEFAULT_NODE_LIMIT },
+    { kind: 'view', id: 'views', label: 'Views', limit: DEFAULT_VIEW_LIMIT },
 ]
 
 /**
- * Builds the sections shown while the query is empty: recent entries first, then views and nodes.
+ * Builds the sections shown while the query is empty: recent entries first, then nodes and views.
  * Recent entries that no longer exist in the catalog disappear, and no entry appears twice.
  * @param entries Current catalog.
  * @param recentIds Entry ids, most recent first.
@@ -241,9 +253,9 @@ export function defaultSections(entries: readonly PaletteEntry[], recentIds: rea
         .filter((entry, index, list) => list.indexOf(entry) === index)
     const shown = new Set(recent)
     const sections: PaletteSection[] = [{ id: 'recent', label: 'Recent', entries: recent }]
-    for (const { kind, id, label } of DEFAULT_SECTIONS) {
+    for (const { kind, id, label, limit } of DEFAULT_SECTIONS) {
         const members = entries.filter((entry) => entry.kind === kind && !shown.has(entry))
-        sections.push({ id, label, entries: members.slice(0, DEFAULT_SECTION_LIMIT) })
+        sections.push({ id, label, entries: members.slice(0, limit) })
     }
     return sections.filter((section) => section.entries.length > 0)
 }
