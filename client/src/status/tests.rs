@@ -11,7 +11,7 @@ fn snapshot() -> Snapshot {
     Snapshot {
         version: STATUS_VERSION,
         source: Source::Run,
-        agent_version: "0.2.5".into(),
+        agent_version: "0.3.0".into(),
         updated_at: EPOCH,
         interval_ms: 1_000,
         cpu: Some(12.34),
