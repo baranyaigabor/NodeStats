@@ -8,7 +8,7 @@ do. The screenshots live outside the repository in the WP22 evidence folder, one
 
 | Platform                    | Machine                                                                   | App under test                                                 |
 | --------------------------- | ------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| macOS (Apple Silicon)       | The development Mac, Electron 44 started from the worktree                | Unpackaged desktop app, local collector, overlay not started   |
+| macOS (Apple Silicon)       | The development Mac, Electron 44 started from the worktree                | Unpackaged desktop app with its local collector                |
 | Debian 13 (arm64, Cinnamon) | VMware VM, 1920 x 1080, X11 session, Electron started with `--no-sandbox` | Unpacked `linux-arm64` build, overlay built natively in the VM |
 | Windows 11 ARM64            | VMware VM, 200 percent display scale (also switched to 100 percent)       | Unpacked `win32-x64` build running under the ARM64 emulation   |
 

@@ -290,6 +290,17 @@ recorded, the frame time card of this machine says what is missing: enable the H
 wait for the foreground application to present frames. On macOS the card stays hidden because frame intervals cannot
 be measured.
 
+### Sections of this machine
+
+The local collector reports the hardware and host sections (`cpuTopology`, `memoryBreakdown`, `osLimits`,
+`gpuDetails`, `appleSilicon`, `power`, `powerSources`, `failedServices` and the others the agent registers) on the
+lines it writes next to each sample, and only on the lines where a section is due. The desktop shell keeps the latest
+value of every section and hands all of them to the app as `sections` of the local snapshot (`localSnapshot()`), so the
+host panels of this machine work without an account and without a server. A section name is a short camel case word,
+one section is at most 256 KiB, at most 64 sections are kept and the whole set stays under 2 MiB. A field that breaks a
+bound is ignored and the previous value of that section is kept. Stopping the collector forgets the sections. The
+snapshot has no `sections` field until the first section arrives.
+
 ## Build and deploy
 
 Set these values in the production backend environment and restart that backend.
