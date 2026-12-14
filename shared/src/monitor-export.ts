@@ -47,6 +47,16 @@ export const SnapshotMetricSchema = z.object({
     lastAt: timestamp.nullable(),
 })
 
+/** Why a series that was asked for is not part of the snapshot. */
+export const SnapshotMissingReasonSchema = z.enum(['not-reported', 'load-failed'])
+
+/** A series that could not be exported. Missing series are listed, never silently left out. */
+export const SnapshotMissingMetricSchema = z.object({
+    targetId: SnapshotTargetIdSchema,
+    key: z.string().min(1).max(220).optional(),
+    reason: SnapshotMissingReasonSchema,
+})
+
 /** Why no log excerpt is part of the snapshot. Missing logs are never silent. */
 export const SnapshotLogReasonSchema = z.enum([
     'not-applicable',
@@ -97,6 +107,7 @@ export const SnapshotManifestSchema = z
         window: SnapshotWindowSchema,
         targets: z.array(SnapshotTargetSchema).min(1).max(COMPARE_MAX_TARGETS),
         metrics: z.array(SnapshotMetricSchema).max(MAX_METRICS),
+        missingMetrics: z.array(SnapshotMissingMetricSchema).max(MAX_METRICS),
         files: z.array(SnapshotFileSchema).max(MAX_FILES),
         logs: z.array(SnapshotLogSchema).max(COMPARE_MAX_TARGETS),
     })
@@ -117,6 +128,11 @@ export const SnapshotManifestSchema = z
                 context.addIssue({ code: 'custom', path: ['metrics', index, 'targetId'], message: 'Unknown target' })
             }
         })
+        manifest.missingMetrics.forEach(({ targetId }, index) => {
+            if (!targetIds.has(targetId)) {
+                context.addIssue({ code: 'custom', path: ['missingMetrics', index, 'targetId'], message: 'Unknown target' })
+            }
+        })
         manifest.logs.forEach((entry, index) => {
             if (!targetIds.has(entry.targetId)) {
                 context.addIssue({ code: 'custom', path: ['logs', index, 'targetId'], message: 'Unknown target' })
@@ -129,6 +145,7 @@ export const SnapshotManifestSchema = z
 
 export type SnapshotTarget = z.infer<typeof SnapshotTargetSchema>
 export type SnapshotMetric = z.infer<typeof SnapshotMetricSchema>
+export type SnapshotMissingMetric = z.infer<typeof SnapshotMissingMetricSchema>
 export type SnapshotLogReason = z.infer<typeof SnapshotLogReasonSchema>
 export type SnapshotLog = z.infer<typeof SnapshotLogSchema>
 export type SnapshotFile = z.infer<typeof SnapshotFileSchema>

@@ -80,6 +80,15 @@ export function targetId(target: CompareTarget): string {
     return compareTargetId(target.nodeId, target.workloadId)
 }
 
+/**
+ * Builds the path that opens the comparison page, optionally with one node already selected. The page adds the
+ * fixed window and the account when it opens.
+ * @param nodeId Node to preselect.
+ */
+export function compareEntryHref(nodeId?: string): string {
+    return nodeId ? `${COMPARE_PATH}?t=${encodeURIComponent(nodeId)}` : COMPARE_PATH
+}
+
 function encodeTarget(target: CompareTarget): string {
     return target.workloadId ? `${target.nodeId}${WORKLOAD_SEPARATOR}${target.workloadId}` : target.nodeId
 }
@@ -148,7 +157,8 @@ function hasCompareParams(params: URLSearchParams): boolean {
  * silently dropped, so a damaged link never opens a different comparison than the one it describes.
  * @param query Query string or parameters of the page URL.
  * @param now Current time in epoch milliseconds, used to reject windows in the future.
- * @returns The restored state, a fresh default when the link carries no comparison, or an error message.
+ * @returns The restored state, a fresh default when the link carries no comparison or no window (`fresh`
+ * tells the page to write the complete link back), or an error message.
  */
 export function decodeCompareQuery(query: string | URLSearchParams, now: number): CompareDecode {
     const params = typeof query === 'string' ? new URLSearchParams(query) : query
@@ -162,7 +172,8 @@ export function decodeCompareQuery(query: string | URLSearchParams, now: number)
     }
     const targets = parseTargets(params.get('t'))
     if (typeof targets === 'string') return { ok: false, error: targets }
-    const window = parseWindow(params.get('from'), params.get('to'), now)
+    const windowAbsent = !params.has('from') && !params.has('to')
+    const window = windowAbsent ? defaultCompareWindow(now) : parseWindow(params.get('from'), params.get('to'), now)
     if (typeof window === 'string') return { ok: false, error: window }
     const channel = params.get('ch') ?? DEFAULT_COMPARE_CHANNEL
     if (!isCompareChannelId(channel)) return { ok: false, error: 'The link names an unknown metric channel.' }
@@ -170,5 +181,5 @@ export function decodeCompareQuery(query: string | URLSearchParams, now: number)
     if (account !== null && !accountSchema.safeParse(account).success) {
         return { ok: false, error: 'The link names an invalid account.' }
     }
-    return { ok: true, fresh: false, state: { ...(account ? { account } : {}), targets, window, channel } }
+    return { ok: true, fresh: windowAbsent, state: { ...(account ? { account } : {}), targets, window, channel } }
 }

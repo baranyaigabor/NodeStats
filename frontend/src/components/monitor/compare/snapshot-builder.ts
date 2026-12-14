@@ -13,8 +13,10 @@ import {
     type SnapshotLog,
     type SnapshotManifest,
     type SnapshotMetric,
+    type SnapshotMissingMetric,
 } from '@fullstack-starter/shared'
 import { inspectedCsv, type ExportPoint, type ExportTrace } from '../export-data'
+import type { CompareNotice } from './compare-data'
 import type { CompareWindow } from './compare-link'
 import type { ResolvedTarget } from './compare-selection'
 import type { CompareTrace } from './compare-series'
@@ -47,6 +49,7 @@ export interface SnapshotInput {
     readonly targets: readonly ResolvedTarget[]
     readonly traces: readonly CompareTrace[]
     readonly logs: readonly LogOutcome[]
+    readonly notices: readonly CompareNotice[]
     readonly generatedAt: Date
     readonly appVersion: string
     readonly zone: SnapshotZone
@@ -56,7 +59,7 @@ export interface SnapshotInput {
 export interface Snapshot {
     readonly manifest: SnapshotManifest
     readonly entries: readonly ZipEntry[]
-    readonly archive: Uint8Array
+    readonly archive: Uint8Array<ArrayBuffer>
     readonly filename: string
     readonly mime: string
 }
@@ -147,6 +150,10 @@ function metricRecord(trace: CompareTrace): SnapshotMetric {
     }
 }
 
+function missingRecord({ targetId, key, kind }: CompareNotice): SnapshotMissingMetric {
+    return { targetId, key, reason: kind === 'failed' ? 'load-failed' : 'not-reported' }
+}
+
 function encode(text: string): Uint8Array {
     return new TextEncoder().encode(text)
 }
@@ -213,7 +220,7 @@ function archiveName(generatedAt: Date): string {
  * @throws Error with {@link SNAPSHOT_TOO_LARGE_MESSAGE} when the archive exceeds the size limit.
  */
 export function buildSnapshot(input: SnapshotInput): Snapshot {
-    const { window, targets, traces, logs, generatedAt, appVersion, zone } = input
+    const { window, targets, traces, logs, notices, generatedAt, appVersion, zone } = input
     const perTarget = targets.map((target, index) => targetEntries(target, index, traces, window))
     const logParts = logEntries(targets, logs)
     const manifest = SnapshotManifestSchema.parse({
@@ -224,6 +231,7 @@ export function buildSnapshot(input: SnapshotInput): Snapshot {
         window: { ...window, timezone: zone.name, utcOffsetMinutes: zone.offsetMinutes },
         targets,
         metrics: traces.map(metricRecord),
+        missingMetrics: notices.map(missingRecord),
         files: [...perTarget.flatMap(({ files }) => files), ...logParts.files],
         logs: logParts.records,
     })

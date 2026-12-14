@@ -112,7 +112,7 @@ function prepareEntries(entries: readonly ZipEntry[]): { prepared: PreparedEntry
  * @returns The complete archive.
  * @throws ZipError when a path is unsafe or duplicated, or when the archive would exceed the ZIP32 limits.
  */
-export function createZip(entries: readonly ZipEntry[], modifiedAt: Date): Uint8Array {
+export function createZip(entries: readonly ZipEntry[], modifiedAt: Date): Uint8Array<ArrayBuffer> {
     const { prepared, contentBytes } = prepareEntries(entries)
     const directoryBytes = prepared.reduce((sum, entry) => sum + CENTRAL_HEADER_BYTES + entry.name.length, 0)
     const total = contentBytes + directoryBytes + END_RECORD_BYTES

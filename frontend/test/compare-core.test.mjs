@@ -64,7 +64,10 @@ test('a link without comparison parameters opens a fresh default comparison', ()
 test('malformed links are reported instead of opening another comparison', () => {
     const params = (patch) => {
         const base = new URLSearchParams(link.encodeCompareQuery(state()))
-        for (const [key, value] of Object.entries(patch)) value === null ? base.delete(key) : base.set(key, value)
+        for (const [key, value] of Object.entries(patch)) {
+            if (value === null) base.delete(key)
+            else base.set(key, value)
+        }
         return base
     }
     const reject = (patch) => assert.equal(link.decodeCompareQuery(params(patch), NOW).ok, false, JSON.stringify(patch))
@@ -85,6 +88,15 @@ test('malformed links are reported instead of opening another comparison', () =>
     reject({ ch: 'gpu' })
     reject({ u: 'bad account!' })
     assert.equal(link.decodeCompareQuery('t=' + 'a'.repeat(link.COMPARE_MAX_QUERY_LENGTH), NOW).ok, false)
+})
+
+test('an entry link that names items but no window gets the default window and is marked fresh', () => {
+    const decoded = link.decodeCompareQuery(`t=${NODE_A}`, NOW)
+    assert.equal(decoded.ok, true)
+    assert.equal(decoded.fresh, true)
+    assert.deepEqual(decoded.state.targets, [{ nodeId: NODE_A }])
+    assert.equal(Date.parse(decoded.state.window.to), NOW)
+    assert.equal(link.decodeCompareQuery(`t=${NODE_A}&from=${WINDOW.from}`, NOW).ok, false)
 })
 
 test('a link may name no targets but still fixes the window', () => {

@@ -33,6 +33,8 @@ export interface CompareNotice {
     readonly kind: CompareNoticeKind
     readonly targetId: string
     readonly targetName: string
+    /** Metric key the notice is about. */
+    readonly key: string
     readonly message: string
 }
 
@@ -93,6 +95,7 @@ function planNode(
                     kind: 'not-reported',
                     targetId: target.id,
                     targetName: target.name,
+                    key,
                     message: `${target.name} does not report ${key}.`,
                 })
                 continue
@@ -108,6 +111,10 @@ function planNode(
     )
 }
 
+function failedNotice(target: ResolvedTarget, key: string, reason: string): CompareNotice {
+    return { kind: 'failed', targetId: target.id, targetName: target.name, key, message: `${target.name}: ${reason}` }
+}
+
 async function loadBatch(
     request: CompareRequest,
     nodeId: string,
@@ -118,7 +125,9 @@ async function loadBatch(
     try {
         const series = await io.history(nodeId, window, batch.keys, signal)
         const bounds = { start: Date.parse(window.from), end: Date.parse(window.to) }
-        const traces = batch.planned.flatMap(({ target, key }) => {
+        const traces: CompareTrace[] = []
+        const notices: CompareNotice[] = []
+        for (const { target, key } of batch.planned) {
             const reading = readings?.get(key)
             const trace = buildTrace({
                 target,
@@ -128,20 +137,15 @@ async function loadBatch(
                 series,
                 window: bounds,
             })
-            return trace ? [trace] : []
-        })
-        return { traces, notices: [] }
+            if (trace) traces.push(trace)
+            else notices.push(failedNotice(target, key, 'The server returned no series for this key.'))
+        }
+        return { traces, notices }
     } catch (failure) {
         if (signal.aborted) throw failure
-        const targets = new Map(batch.planned.map(({ target }) => [target.id, target]))
         return {
             traces: [],
-            notices: [...targets.values()].map((target) => ({
-                kind: 'failed' as const,
-                targetId: target.id,
-                targetName: target.name,
-                message: `${target.name}: ${failureMessage(failure)}`,
-            })),
+            notices: batch.planned.map(({ target, key }) => failedNotice(target, key, failureMessage(failure))),
         }
     }
 }

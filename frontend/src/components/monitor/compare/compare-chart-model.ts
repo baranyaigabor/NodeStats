@@ -25,6 +25,14 @@ export const TARGET_COLORS = [
     '#cbcad2',
 ] as const
 
+/**
+ * Color of the target at a position of the selection.
+ * @param position Index of the target in selection order.
+ */
+export function targetColor(position: number): string {
+    return TARGET_COLORS[Math.max(0, position) % TARGET_COLORS.length]
+}
+
 /** Dash patterns that tell apart several traces of one target. */
 export const TRACE_DASHES = ['', '7 4', '2 4'] as const
 
@@ -39,6 +47,12 @@ export interface ValueAxis {
     readonly min: number
     readonly max: number
     readonly ticks: readonly number[]
+}
+
+/** Stroke style of one trace. */
+export interface TraceAppearance {
+    readonly color: string
+    readonly dash: string
 }
 
 /** One run of a coverage lane. */
@@ -172,4 +186,31 @@ export function pointNear(trace: CompareTrace, time: number): SeriesPoint | null
         if (distance <= toleranceMs && (!best || distance < Math.abs(best.t - time))) best = point
     }
     return best
+}
+
+/**
+ * Assigns a stable look to every trace: the color follows the target, so a node keeps its color in every
+ * chart, and the dash pattern separates several traces of one target within a chart.
+ * @param traces Traces of one chart.
+ * @param targetOrder Target ids in selection order.
+ * @returns Appearance keyed by trace id.
+ */
+export function traceAppearances(
+    traces: readonly CompareTrace[],
+    targetOrder: readonly string[],
+): ReadonlyMap<string, TraceAppearance> {
+    const seen = new Map<string, number>()
+    return new Map(
+        traces.map((trace) => {
+            const ordinal = seen.get(trace.targetId) ?? 0
+            seen.set(trace.targetId, ordinal + 1)
+            return [
+                trace.id,
+                {
+                    color: targetColor(targetOrder.indexOf(trace.targetId)),
+                    dash: TRACE_DASHES[ordinal % TRACE_DASHES.length],
+                },
+            ]
+        }),
+    )
 }

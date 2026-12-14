@@ -260,6 +260,10 @@ const buildFixture = () => {
             { status: 'unavailable', targetId: targets[0].id, reason: 'not-applicable' },
             { status: 'included', targetId: targets[1].id, text: 'GET /health 200\n' },
         ],
+        notices: [
+            { kind: 'not-reported', targetId: targets[0].id, targetName: 'web', key: 'network.download', message: 'x' },
+            { kind: 'failed', targetId: targets[1].id, targetName: 'shop', key: `${WORKLOAD_A}.memory.used`, message: 'y' },
+        ],
         generatedAt,
         appVersion: '0.1.0',
         zone,
