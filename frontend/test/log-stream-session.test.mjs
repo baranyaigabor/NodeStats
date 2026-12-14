@@ -475,8 +475,6 @@ test('a window that is over locally ends the stream instead of reconnecting', as
     assert.equal(session.status().end.reason, 'windowEnded')
 })
 
-const record = (sequence, text, source = 'web') => ({ sequence, source, text })
-
 function createController(script) {
     const clock = createClock()
     const wire = createTransport(script)

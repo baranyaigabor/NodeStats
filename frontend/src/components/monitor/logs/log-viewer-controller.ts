@@ -148,6 +148,11 @@ export class LogViewerController {
         this.flush()
     }
 
+    /** Makes a destroyed controller usable again. React calls it when a component mounts, also after a strict mode remount. */
+    activate(): void {
+        this.destroyed = false
+    }
+
     /** Ends the stream, drops the listeners and stops all timers. */
     destroy(): void {
         this.destroyed = true

@@ -6,4 +6,4 @@
  * `docs/spec/frontend-panels.md`.
  * @module
  */
-export {}
+export * as logs from '../logs/logs-panel'
