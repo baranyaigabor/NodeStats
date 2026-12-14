@@ -9,6 +9,7 @@ const poller = loadTsModule(new URL('section-poller.ts', dir))
 const resource = loadTsModule(new URL('section-resource.ts', dir))
 const fixtures = loadTsModule(new URL('section-fixtures.ts', dir))
 const payload = loadTsModule(new URL('section-payload.ts', dir))
+const { ApiError } = loadTsModule(new URL('../../api/errors.ts', dir))
 const { z } = await import('zod')
 
 const SECOND = 1000
@@ -383,4 +384,102 @@ test('a payload is read with the schema of its panel and malformed or missing da
     assert.equal(parse(section({ freshness: 'denied', payload: { used: 1 } })), undefined)
     assert.equal(parse(section()), undefined)
     assert.equal(parse(undefined), undefined)
+})
+
+const serverSection = (overrides = {}) => ({
+    name: 'memoryBreakdown',
+    state: 'current',
+    reportedStatus: 'ok',
+    validation: 'typed',
+    payload: { used: 0 },
+    tier: 'medium',
+    collectedAt: ago(SECOND),
+    intervalMs: 10_000,
+    partial: false,
+    receivedAt: ago(SECOND),
+    sectionVersion: 1,
+    ...overrides,
+})
+
+test('a server section reads its computed state and keeps the transport fields out of the payload', () => {
+    const [current] = parseList({ sections: [serverSection()] })
+    assert.equal(current.freshness, 'current')
+    assert.deepEqual(plain(current.payload), { used: 0 })
+    assert.equal(current.tier, 'medium')
+    assert.equal(current.intervalMs, 10_000)
+    const [flat] = parseList({ sections: [{ ...serverSection(), payload: undefined, used: 5 }] })
+    assert.deepEqual(plain(flat.payload), { used: 5 })
+})
+
+test('the computed state of the server wins over the status the agent reported', () => {
+    const [stale] = parseList({ sections: [serverSection({ state: 'stale', reportedStatus: 'ok' })] })
+    assert.equal(stale.freshness, 'stale')
+    const [denied] = parseList({
+        sections: [serverSection({ state: 'denied', reportedStatus: 'denied', payload: undefined })],
+    })
+    assert.equal(denied.freshness, 'denied')
+    assert.equal(denied.payload, undefined)
+    const unknown = parseOne(
+        'osLimits',
+        serverSection({ name: 'osLimits', state: 'unknown', reportedStatus: 'unknown', payload: undefined }),
+    )
+    assert.equal(unknown.freshness, 'unknown')
+    assert.equal(unknown.payload, undefined)
+})
+
+const generated = (overrides) => ({
+    '@/lib/api/errors': { ApiError },
+    '@/lib/api/generated/client': {
+        listNodeSections: async () => ({ sections: [] }),
+        getNodeSection: async (_id, name) => serverSection({ name, state: 'unknown', payload: undefined }),
+        ...overrides,
+    },
+})
+const loadHttp = (overrides) => loadTsModule(new URL('section-http.ts', dir), generated(overrides)).httpSectionTransport
+const notFound = () => new ApiError({ kind: 'http', message: 'Not found', status: 404 })
+
+test('the HTTP transport reads the list through the generated client and passes the signal along', async () => {
+    const calls = []
+    const transport = loadHttp({
+        listNodeSections: async (id, options) => {
+            calls.push([id, options.signal])
+            return {
+                sections: [
+                    serverSection(),
+                    serverSection({ name: 'osLimits', state: 'unsupported', payload: undefined }),
+                ],
+            }
+        },
+    })
+    const controller = new AbortController()
+    const list = await transport.list('node/1', controller.signal)
+    assert.deepEqual(
+        list.map(({ name, freshness }) => [name, freshness]),
+        [
+            ['memoryBreakdown', 'current'],
+            ['osLimits', 'unsupported'],
+        ],
+    )
+    assert.deepEqual(calls, [['node%2F1', controller.signal]])
+})
+
+test('the HTTP transport reads one section and rejects a name that is not a section name', async () => {
+    const transport = loadHttp({ getNodeSection: async (_id, name) => serverSection({ name, payload: { used: 7 } }) })
+    const controller = new AbortController()
+    assert.deepEqual(plain((await transport.read('n1', 'memoryBreakdown', controller.signal)).payload), { used: 7 })
+    await assert.rejects(transport.read('n1', '../secret', controller.signal), /Invalid section name/)
+})
+
+test('the HTTP transport reads a node the server does not know as never reported and keeps other failures', async () => {
+    const missing = loadHttp({
+        listNodeSections: async () => Promise.reject(notFound()),
+        getNodeSection: async () => Promise.reject(notFound()),
+    })
+    const controller = new AbortController()
+    assert.deepEqual(await missing.list('gone', controller.signal), [])
+    assert.equal((await missing.read('gone', 'osLimits', controller.signal)).freshness, 'unknown')
+    const failing = loadHttp({
+        listNodeSections: async () => Promise.reject(new ApiError({ kind: 'server', message: 'down', status: 500 })),
+    })
+    await assert.rejects(failing.list('n1', controller.signal), /down/)
 })
