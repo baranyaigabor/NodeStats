@@ -1,5 +1,5 @@
 use super::*;
-use model::{EdgeKind, NodeKind, Relation};
+use model::{Address, EdgeKind, EngineStatus, NodeKind, Relation};
 use serde_json::json;
 
 const DOCKER_CONTAINERS: &str = include_str!("fixtures/docker_containers.json");
@@ -44,7 +44,7 @@ fn edge<'a>(graph: &'a Graph, source: &str, target: &str) -> &'a Edge {
     graph
         .edges
         .iter()
-        .find(|edge| edge.source == source && edge.target == target)
+        .find(|edge| edge.from == source && edge.to == target)
         .unwrap_or_else(|| panic!("missing edge {source} -> {target}"))
 }
 
@@ -52,7 +52,7 @@ fn has_edge(graph: &Graph, source: &str, target: &str) -> bool {
     graph
         .edges
         .iter()
-        .any(|edge| edge.source == source && edge.target == target)
+        .any(|edge| edge.from == source && edge.to == target)
 }
 
 fn docker_sources() -> Sources {
@@ -95,26 +95,36 @@ fn network_membership_becomes_configured_edges_with_stable_ids() {
     let api = node(&graph, CONTAINER_API);
     assert_eq!(api.kind, NodeKind::Container);
     assert_eq!(api.state.as_deref(), Some("running"));
-    assert_eq!(api.instance.as_deref(), Some(&API_RUNTIME_ID[..12]));
+    assert_eq!(api.instances, vec![API_RUNTIME_ID[..12].to_owned()]);
 
     let membership = edge(&graph, NETWORK_BACK, CONTAINER_API);
     assert_eq!(membership.kind, EdgeKind::Configured);
     assert_eq!(membership.relation, Relation::Member);
-    assert_eq!(membership.address.as_deref(), Some("10.231.2.11"));
+    assert!(membership.protocol.is_none() && membership.port.is_none());
+    assert_eq!(
+        api.addresses,
+        vec![address("ns-wp14-map-back", "10.231.2.11")]
+    );
+}
+
+fn address(network: &str, address: &str) -> Address {
+    Address {
+        network: network.to_owned(),
+        address: address.to_owned(),
+    }
 }
 
 #[test]
 fn a_container_in_two_networks_has_one_edge_and_address_per_network() {
     let graph = docker::graph(&docker_containers(), &docker_networks());
+    assert!(has_edge(&graph, NETWORK_BACK, CONTAINER_WEB));
+    assert!(has_edge(&graph, NETWORK_FRONT, CONTAINER_WEB));
     assert_eq!(
-        edge(&graph, NETWORK_BACK, CONTAINER_WEB).address.as_deref(),
-        Some("10.231.2.10")
-    );
-    assert_eq!(
-        edge(&graph, NETWORK_FRONT, CONTAINER_WEB)
-            .address
-            .as_deref(),
-        Some("10.231.1.10")
+        node(&graph, CONTAINER_WEB).addresses,
+        vec![
+            address("ns-wp14-map-back", "10.231.2.10"),
+            address("ns-wp14-map-front", "10.231.1.10"),
+        ]
     );
 }
 
@@ -125,7 +135,8 @@ fn a_stopped_container_keeps_its_network_without_an_address() {
         node(&graph, CONTAINER_STOPPED).state.as_deref(),
         Some("exited")
     );
-    assert_eq!(edge(&graph, NETWORK_BACK, CONTAINER_STOPPED).address, None);
+    assert!(has_edge(&graph, NETWORK_BACK, CONTAINER_STOPPED));
+    assert!(node(&graph, CONTAINER_STOPPED).addresses.is_empty());
 }
 
 #[test]
@@ -141,8 +152,8 @@ fn a_recreated_container_is_the_same_node_with_a_new_instance() {
     let old = node(&before, CONTAINER_API);
     let new = node(&after, CONTAINER_API);
     assert_eq!(old.id, new.id);
-    assert_ne!(old.instance, new.instance);
-    assert_eq!(new.instance.as_deref(), Some("ffffffffffff"));
+    assert_ne!(old.instances, new.instances);
+    assert_eq!(new.instances, vec!["ffffffffffff".to_owned()]);
     assert_eq!(before.edges, after.edges);
 }
 
@@ -171,13 +182,14 @@ fn the_same_address_in_two_networks_never_links_their_containers() {
     let graph = docker::graph(&containers, &networks);
     let twin = "docker/local/_/container/twin";
     let other_network = "docker/local/_/network/ns-wp14-map-other";
+    assert!(has_edge(&graph, other_network, twin));
     assert_eq!(
-        edge(&graph, other_network, twin).address.as_deref(),
-        Some("10.231.2.11")
+        node(&graph, twin).addresses,
+        vec![address("ns-wp14-map-other", "10.231.2.11")]
     );
     assert_eq!(
-        edge(&graph, NETWORK_BACK, CONTAINER_API).address.as_deref(),
-        Some("10.231.2.11")
+        node(&graph, CONTAINER_API).addresses,
+        vec![address("ns-wp14-map-back", "10.231.2.11")]
     );
     assert!(!has_edge(&graph, CONTAINER_API, twin));
     assert!(!has_edge(&graph, twin, CONTAINER_API));
@@ -213,6 +225,7 @@ fn services_link_to_pods_through_endpoint_slices() {
     let graph = kube::graph(&kube_objects(), "local");
     assert_eq!(graph.nodes.len(), 12);
     assert_eq!(graph.edges.len(), 6);
+    assert!(graph.edges.iter().all(|edge| edge.port.is_some()));
 
     let web = node(&graph, SHOP_WEB);
     assert_eq!(web.kind, NodeKind::Service);
@@ -221,18 +234,19 @@ fn services_link_to_pods_through_endpoint_slices() {
     let to_aaa = edge(&graph, SHOP_WEB, "kubernetes/local/shop/pod/web-7d9-aaa");
     assert_eq!(to_aaa.relation, Relation::Serves);
     assert_eq!(to_aaa.ready, Some(true));
-    assert_eq!(to_aaa.ports.len(), 1);
-    assert_eq!(to_aaa.ports[0].port, 8080);
-    assert_eq!(to_aaa.ports[0].name.as_deref(), Some("http"));
-    assert_eq!(to_aaa.ports[0].protocol.as_deref(), Some("TCP"));
-    assert_eq!(to_aaa.address.as_deref(), Some("10.42.0.5"));
+    assert_eq!(to_aaa.port, Some(8080));
+    assert_eq!(to_aaa.protocol.as_deref(), Some("tcp"));
+    assert_eq!(
+        node(&graph, "kubernetes/local/shop/pod/web-7d9-aaa").addresses,
+        vec![address("local", "10.42.0.5"), address("local", "fd00::5")]
+    );
 
     let to_bbb = edge(&graph, SHOP_WEB, "kubernetes/local/shop/pod/web-7d9-bbb");
     assert_eq!(to_bbb.ready, Some(false));
 }
 
 #[test]
-fn a_pod_in_two_slices_is_one_edge_with_the_ports_merged() {
+fn a_pod_in_two_slices_has_one_edge_per_port() {
     let mut objects = kube_objects();
     let mut extra = objects
         .iter()
@@ -247,16 +261,15 @@ fn a_pod_in_two_slices_is_one_edge_with_the_ports_merged() {
     objects.push(extra);
     let graph = kube::graph(&objects, "local");
     let merged = edge(&graph, SHOP_WEB, "kubernetes/local/shop/pod/web-7d9-aaa");
-    let ports: Vec<u32> = merged.ports.iter().map(|port| port.port).collect();
-    assert_eq!(ports, vec![8080, 9100]);
-    assert_eq!(
-        graph
-            .edges
-            .iter()
-            .filter(|edge| edge.source == SHOP_WEB && edge.target.ends_with("web-7d9-aaa"))
-            .count(),
-        1
-    );
+    assert_eq!(merged.port, Some(8080));
+    let mut ports: Vec<Option<u16>> = graph
+        .edges
+        .iter()
+        .filter(|edge| edge.from == SHOP_WEB && edge.to.ends_with("web-7d9-aaa"))
+        .map(|edge| edge.port)
+        .collect();
+    ports.sort_unstable();
+    assert_eq!(ports, vec![Some(8080), Some(9100)]);
 }
 
 #[test]
@@ -287,16 +300,20 @@ fn pods_that_share_an_address_are_told_apart_by_their_reference() {
     let hostnet = "kubernetes/local/shop/service/hostnet";
     let first = edge(&graph, hostnet, "kubernetes/local/shop/pod/host-a");
     let second = edge(&graph, hostnet, "kubernetes/local/shop/pod/host-b");
-    assert_eq!(first.address, second.address);
     assert_ne!(first.id, second.id);
     assert_eq!(first.ready, Some(true));
-    let shared: Vec<&Edge> = graph
-        .edges
+    assert_eq!(
+        node(&graph, &first.to).addresses,
+        node(&graph, &second.to).addresses
+    );
+    let shared_address = address("local", "10.42.0.5");
+    let shared: Vec<&Node> = graph
+        .nodes
         .iter()
-        .filter(|edge| edge.address.as_deref() == Some("10.42.0.5"))
+        .filter(|node| node.addresses.contains(&shared_address))
         .collect();
     assert_eq!(shared.len(), 2);
-    assert_ne!(shared[0].target, shared[1].target);
+    assert_ne!(shared[0].id, shared[1].id);
 }
 
 #[test]
@@ -304,10 +321,10 @@ fn endpoints_without_a_pod_are_counted_not_guessed() {
     let graph = kube::graph(&kube_objects(), "local");
     let external = node(&graph, "kubernetes/local/shop/service/external");
     assert_eq!(external.unresolved_endpoints, Some(2));
-    assert!(!graph.edges.iter().any(|edge| edge.source == external.id));
+    assert!(!graph.edges.iter().any(|edge| edge.from == external.id));
     let ghost = node(&graph, "kubernetes/local/shop/service/ghost");
     assert_eq!(ghost.unresolved_endpoints, None);
-    assert!(!graph.edges.iter().any(|edge| edge.source == ghost.id));
+    assert!(!graph.edges.iter().any(|edge| edge.from == ghost.id));
 }
 
 #[test]
@@ -323,8 +340,11 @@ fn a_restarted_pod_is_the_same_node_with_a_new_instance() {
     let text = KUBE_TOPOLOGY.replace("uid-db-0-old", "uid-db-0-new");
     let after = kube::graph(&kube_objects_from(&text), "local");
     let pod = "kubernetes/local/shop/pod/db-0";
-    assert_eq!(node(&before, pod).instance.as_deref(), Some("uid-db-0-old"));
-    assert_eq!(node(&after, pod).instance.as_deref(), Some("uid-db-0-new"));
+    assert_eq!(
+        node(&before, pod).instances,
+        vec!["uid-db-0-old".to_owned()]
+    );
+    assert_eq!(node(&after, pod).instances, vec!["uid-db-0-new".to_owned()]);
     assert_eq!(before.edges, after.edges);
     assert_eq!(before.nodes.len(), after.nodes.len());
 }
@@ -337,7 +357,7 @@ fn a_pod_missing_from_the_pod_list_is_still_a_node_without_an_instance() {
         .collect();
     let graph = kube::graph(&objects, "local");
     let pod = node(&graph, "kubernetes/local/shop/pod/db-0");
-    assert_eq!(pod.instance, None);
+    assert!(pod.instances.is_empty());
     assert_eq!(pod.state, None);
     assert!(has_edge(
         &graph,
@@ -363,14 +383,25 @@ fn a_missing_engine_is_reported_and_never_shown_as_an_empty_graph() {
         let mut sources = kube_sources();
         sources.docker = Err(access);
         let report = build(&sources);
-        assert_eq!(report.engines.docker, access);
+        assert_eq!(report.access.docker, access);
+        let docker = report.engines.iter().find(|entry| entry.engine == "docker");
+        assert_ne!(docker.map(|entry| entry.status), Some(EngineStatus::Ok));
+        assert!(docker.is_some(), "{access:?}");
         assert!(!report.complete, "{access:?}");
         assert_eq!(report.nodes.len(), 12);
     }
     let mut sources = docker_sources();
     sources.kubernetes = Err(Access::Denied);
     let report = build(&sources);
-    assert_eq!(report.engines.kubernetes, Access::Denied);
+    assert_eq!(report.access.kubernetes, Access::Denied);
+    let kubernetes = report
+        .engines
+        .iter()
+        .find(|entry| entry.engine == "kubernetes");
+    assert_eq!(
+        kubernetes.map(|entry| entry.status),
+        Some(EngineStatus::Denied)
+    );
     assert!(!report.complete);
     assert_eq!(report.nodes.len(), 5);
 }
@@ -383,7 +414,8 @@ fn engines_that_are_absent_give_a_complete_empty_graph() {
     });
     assert!(report.complete);
     assert!(report.nodes.is_empty());
-    assert_eq!(report.engines.docker, Access::Unavailable);
+    assert!(report.engines.is_empty());
+    assert_eq!(report.access.docker, Access::Unavailable);
 }
 
 #[test]
@@ -395,8 +427,14 @@ fn both_engines_are_combined_into_one_complete_graph() {
     assert!(report.complete);
     assert_eq!(report.nodes.len(), 17);
     assert_eq!(report.edges.len(), 10);
-    assert_eq!(report.engines.docker, Access::Available);
-    assert_eq!(report.engines.kubernetes, Access::Available);
+    assert_eq!(report.access.docker, Access::Available);
+    assert_eq!(report.access.kubernetes, Access::Available);
+    assert!(
+        report
+            .engines
+            .iter()
+            .all(|entry| entry.status == EngineStatus::Ok)
+    );
 }
 
 #[test]
@@ -418,7 +456,8 @@ fn an_empty_traffic_window_leaves_every_edge_without_counters() {
     let wire = serde_json::to_value(&report).unwrap();
     assert_eq!(wire["trafficAccess"], "unsupported");
     for edge in wire["edges"].as_array().unwrap() {
-        assert_eq!(edge["kind"], "configured");
+        assert_eq!(edge["type"], "configured");
+        assert!(edge.get("kind").is_none());
         for absent in ["traffic", "bytes", "errors", "errorCount", "observed"] {
             assert!(edge.get(absent).is_none(), "{absent}");
         }
@@ -493,7 +532,7 @@ fn edges_to_nodes_that_were_cut_are_dropped() {
         report
             .edges
             .iter()
-            .all(|edge| kept.contains(edge.source.as_str()) && kept.contains(edge.target.as_str()))
+            .all(|edge| kept.contains(edge.from.as_str()) && kept.contains(edge.to.as_str()))
     );
     assert!(!report.complete);
 }
@@ -503,8 +542,10 @@ fn the_wire_format_uses_camel_case_and_omits_what_is_unknown() {
     let report = build(&kube_sources());
     let wire = serde_json::to_value(&report).unwrap();
     assert_eq!(wire["version"], 1);
-    assert_eq!(wire["engines"]["kubernetes"], "available");
-    assert_eq!(wire["engines"]["docker"], "unavailable");
+    assert_eq!(
+        wire["engines"],
+        json!([{"engine": "kubernetes", "cluster": "local", "status": "ok"}])
+    );
     let external = wire["nodes"]
         .as_array()
         .unwrap()
@@ -513,7 +554,8 @@ fn the_wire_format_uses_camel_case_and_omits_what_is_unknown() {
         .unwrap();
     assert_eq!(external["unresolvedEndpoints"], 2);
     assert_eq!(external["kind"], "service");
-    assert!(external.get("instance").is_none());
+    assert!(external.get("instances").is_none());
+    assert!(external.get("addresses").is_none());
     assert!(external.get("subnets").is_none());
 }
 

@@ -9,7 +9,7 @@ const SERVICE_KIND: &str = "Service";
 const POD_KIND: &str = "Pod";
 const SLICE_KIND: &str = "EndpointSlice";
 const SERVICE_NAME_LABEL: &str = "kubernetes.io/service-name";
-const DEFAULT_PROTOCOL: &str = "TCP";
+const DEFAULT_PROTOCOL: &str = "tcp";
 
 type Key = (String, String);
 
@@ -50,7 +50,11 @@ fn pod_node(pod: Option<&Value>, key: &Key, cluster: &str) -> Node {
         &bounded(&key.1, MAX_NAME_CHARS),
     );
     if let Some(pod) = pod {
-        node.instance = pod["metadata"]["uid"].as_str().map(str::to_owned);
+        node.instances = pod["metadata"]["uid"]
+            .as_str()
+            .map(str::to_owned)
+            .into_iter()
+            .collect();
         node.state = pod["status"]["phase"]
             .as_str()
             .map(|phase| bounded(phase, MAX_STATE_CHARS));
@@ -65,16 +69,12 @@ fn slice_ports(slice: &Value) -> Vec<Port> {
         .flatten()
         .filter_map(|port| {
             Some(Port {
-                port: u32::try_from(port["port"].as_u64()?).ok()?,
-                name: port["name"]
-                    .as_str()
-                    .filter(|name| !name.is_empty())
-                    .map(str::to_owned),
+                port: u16::try_from(port["port"].as_u64()?).ok()?,
                 protocol: Some(
                     port["protocol"]
                         .as_str()
                         .unwrap_or(DEFAULT_PROTOCOL)
-                        .to_owned(),
+                        .to_ascii_lowercase(),
                 ),
             })
         })
@@ -162,13 +162,21 @@ impl<'a> Builder<'a> {
 
     fn add_pod_edge(&mut self, service_id: &str, key: &Key, endpoint: &Value, ports: &[Port]) {
         let pod = pod_node(self.pods.get(key).copied(), key, self.cluster);
-        let mut edge = Edge::configured(service_id, Relation::Serves, &pod.id);
-        edge.address = first_address(endpoint);
-        edge.ports = ports.to_vec();
-        edge.ready = Some(is_ready(endpoint));
-        self.served.insert(pod.id.clone(), pod);
+        let base = Edge::configured(service_id, Relation::Serves, &pod.id);
+        let served = self.served.entry(pod.id.clone()).or_insert(pod);
+        if let Some(address) = first_address(endpoint) {
+            served.add_address(self.cluster, address);
+        }
+        let ready = is_ready(endpoint);
+        for mut edge in per_port(base, ports) {
+            edge.ready = Some(ready);
+            self.insert_edge(edge);
+        }
+    }
+
+    fn insert_edge(&mut self, edge: Edge) {
         match self.edges.get_mut(&edge.id) {
-            Some(existing) => merge(existing, edge),
+            Some(existing) => merge(existing, &edge),
             None => {
                 self.edges.insert(edge.id.clone(), edge);
             }
@@ -193,15 +201,19 @@ impl<'a> Builder<'a> {
     }
 }
 
-fn merge(existing: &mut Edge, other: Edge) {
-    existing.ports.extend(other.ports);
-    existing.ports.sort();
-    existing.ports.dedup();
+fn per_port(base: Edge, ports: &[Port]) -> Vec<Edge> {
+    if ports.is_empty() {
+        vec![base]
+    } else {
+        ports
+            .iter()
+            .map(|port| base.clone().on_port(port))
+            .collect()
+    }
+}
+
+fn merge(existing: &mut Edge, other: &Edge) {
     existing.ready = Some(existing.ready.unwrap_or(false) || other.ready.unwrap_or(false));
-    existing.address = match (existing.address.take(), other.address) {
-        (Some(left), Some(right)) => Some(left.min(right)),
-        (left, right) => left.or(right),
-    };
 }
 
 /// Builds the graph of Services and the Pods their EndpointSlices point to.

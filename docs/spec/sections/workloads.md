@@ -2,7 +2,9 @@
 
 This document specifies the agent side of the Docker and Kubernetes package: deep workload metrics (section 3.7), the
 service map (2.5), the cleanup inventory and engine (4.4), the benchmark (4.1) and the workload inventory (4.6). The wire
-contract is `shared/src/sections/workloads.ts` (`WORKLOAD_SECTION_SCHEMAS`). The agent code is in `client/src/`
+contract is `shared/src/sections/workloads.ts` (`WORKLOAD_SECTION_SCHEMAS`). The `serviceMap` and `workloadInventory`
+payloads follow the schemas the server reads them with, `shared/src/monitor-service-map.ts` and
+`shared/src/monitor-drift.ts`; the fields the server does not read are extra context. The agent code is in `client/src/`
 (`workload_deep`, `image_freshness`, `service_map`, `cleanup`, `workload_inventory`, `benchmark`, `engine_access`) and
 `client/src/workload_sections.rs` registers every provider in `sections::standard`.
 
@@ -31,7 +33,8 @@ payload names the state of each engine. Treat `denied`, `unknown` and `unavailab
 ### Access vocabulary
 
 `engines.docker`, `engines.kubernetes`, `trafficAccess` and `systemLog` use one vocabulary: `available`, `unavailable`,
-`denied`, `unsupported`, `unknown`. An unknown value reads as `unknown`.
+`denied`, `unsupported`, `unknown`. An unknown value reads as `unknown`. The `serviceMap` section lists its engines in the
+vocabulary of the section statuses instead (see below).
 
 ### `complete`
 
@@ -43,7 +46,7 @@ totals that matter (the cleanup `summary`) are counted before the cut.
 
 Every record has an `id` that outlives the runtime object: `engine/cluster/namespace/kind/name`. The local Docker daemon
 uses the cluster `local` and the namespace `_`. Segments never contain `/`. A runtime object has an `instance` (Docker
-container or image id, Kubernetes pod uid). A new `instance` under the same `id` is a new generation: a restarted pod or a
+container or image id, Kubernetes pod uid; a service map node lists its current `instances`). A new `instance` under the same `id` is a new generation: a restarted pod or a
 recreated container is the same node with a new instance, and its counters and exit belong to it alone. An address (IP) is a
 property and never an identity, so a reused address never merges two nodes.
 
@@ -107,19 +110,29 @@ Delivered on change, at the latest every 15 minutes. The graph is **configured t
 declare:
 
 - Docker: a `network` node per network that has members, a `container` node per container and a `member` edge from the
-  container to every network it is attached to.
+  network to every container attached to it.
 - Kubernetes: a `service` node per Service, a `pod` node per Pod it serves and a `serves` edge from the Service to the Pod
-  through the EndpointSlice `targetRef`. Endpoints without a resolvable pod are counted in the Service's
-  `unresolvedEndpoints`.
+  through the EndpointSlice `targetRef`, one edge per port. Endpoints without a resolvable pod are counted in the
+  Service's `unresolvedEndpoints`.
 
-Node: `id`, `kind` (`network`, `container`, `service`, `pod`), `engine`, `cluster`, `namespace`, `name`, `instance`, `state`,
-`driver`, `subnets`, `serviceType`, `unresolvedEndpoints`. Edge: `id` (`source>relation>target`), `source`, `target`, `kind`
-(`configured`), `relation` (`member`, `serves`), `address`, `ports` (`port`, `name`, `protocol`) and `ready`. At most 400
-nodes and 1000 edges.
+Payload: `engines`, `nodes`, `edges`, `complete`, `trafficAccess`, `version`.
 
-`trafficAccess` is `unsupported`: no attributable traffic measurement exists yet, so edges never carry request, byte or
-error counters, and an empty traffic window is not reported as "no traffic". A missing engine contributes no nodes and is
-named in `engines`, so a missing part of the graph is never presented as a missing workload.
+- `engines` is a list of `{ engine, cluster?, status }` with `status` `ok`, `denied`, `unsupported` or `unknown`. An engine
+  that is absent or stopped has no entry, because the empty list of its nodes is the whole truth. An engine that is not
+  `ok` contributes no nodes, and the server keeps what it knew of it instead of reading the gap as an empty map.
+- Node: `id`, `kind` (`network`, `container`, `service`, `pod`), `engine`, `cluster`, `namespace`, `name`, `instances` (the
+  current runtime ids), `addresses` (`{ network, address }`; the same address in two networks is two entries, a Pod's
+  network is its cluster) and the extras `state`, `driver`, `subnets`, `serviceType`, `unresolvedEndpoints`.
+- Edge: `from`, `to` (node ids), `type` (`configured`), `protocol` (lower case), `port` and the extras `id`, `relation`
+  (`member`, `serves`) and `ready`. The identity of an edge is `from`, `to`, `type`, `protocol` and `port`. An address is a
+  property of a node, so two nodes with the same address are never linked.
+
+At most 400 nodes and 1000 edges. `complete` is `false` when an engine could not be read or a list was cut. The server does
+not read it yet: it derives partial from the engine statuses.
+
+`trafficAccess` is `unsupported`: no attributable traffic measurement exists yet, so edges are all `configured` and never
+carry request, byte or error counters, and there is no `trafficWindow`. An empty traffic window is not reported as "no
+traffic".
 
 ## `cleanupInventory` (slow tier, 4.4)
 
@@ -165,15 +178,24 @@ reports them as `unsupported`.
 
 ## `workloadInventory` (slow tier, 4.6)
 
-Delivered on change, at the latest every 15 minutes. One record per Docker container and per Kubernetes Deployment,
-StatefulSet and DaemonSet, in canonical order (by `id`, images by container name), at most 400 records. Record: `id`,
-`engine`, `kind` (`deployment`, `statefulSet`, `daemonSet`, `container`), `namespace`, `name`, `images`.
+Delivered on change, at the latest every 15 minutes. Two lists in canonical order (by `id`, containers by name), each at
+most 400 records:
 
-Image: `container`, `reference` (as written), `repository` (`registry/repository`, absent for a reference that names no
-repository such as an image id), `tag`, `digest` (what the reference itself pins) and `knownDigests` (what the running
-instances were pulled as, from the pod `imageID` through ReplicaSets, or the Docker `RepoDigests`). An empty `knownDigests`
-means not known, never none. The server diffs consecutive inventories, so a report that is not `complete` never means a
-removal.
+- `deployments`: every Kubernetes Deployment, StatefulSet and DaemonSet. Record: `cluster`, `namespace`, `name`,
+  `containers` and the extras `id` and `kind` (`deployment`, `statefulSet`, `daemonSet`).
+- `containers`: every Docker container, whatever its state. Record: `engine`, `name` (the container name is the identity,
+  the container id changes on recreate), `image`, `tag`, `digest` and the extra `id`.
+
+Container image: `name`, `image` (`registry/repository`, or the reference as written when it names no repository, such as
+an image id), `tag` and `digest`. The digest is the one the running instances were pulled as (the pod `imageID` through
+ReplicaSets, or the Docker `RepoDigests`; the smallest when a rollout runs several) and the pinned one when none is known.
+A missing `digest` means not known, never none.
+
+A list is present exactly when its engine was read, so the server only treats a list as authoritative then. An engine that
+could not be read (`denied`, `unknown`) is named in `unavailable` (`deployments`, `containers`) and makes `complete`
+`false`. An engine that is absent or stopped has no list and keeps `complete` true. The server diffs consecutive
+inventories, so a report that is not `complete` never means a removal. `engines` names the state of each engine as extra
+context.
 
 ## `benchmark` (slow tier, 4.1)
 

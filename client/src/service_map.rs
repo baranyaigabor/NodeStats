@@ -18,11 +18,13 @@ mod model;
 mod tests;
 
 use crate::{
-    engine_access::{Access, DockerEngine, EngineAccess, KubeEngine, Link, Listing},
+    engine_access::{
+        Access, DockerEngine, Engine, EngineAccess, KubeEngine, LOCAL_CLUSTER, Link, Listing,
+    },
     scheduler::{Availability, Context, Tier},
     sections::{Delivery, SectionProvider},
 };
-use model::{Edge, Graph, Node};
+use model::{Edge, EngineEntry, Graph, Node};
 use serde::Serialize;
 use serde_json::Value;
 use std::{collections::BTreeSet, time::Duration};
@@ -42,11 +44,13 @@ const REFRESH: Duration = Duration::from_secs(900);
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Report {
     version: u8,
-    engines: EngineAccess,
+    engines: Vec<EngineEntry>,
     traffic_access: Access,
     complete: bool,
     nodes: Vec<Node>,
     edges: Vec<Edge>,
+    #[serde(skip)]
+    access: EngineAccess,
 }
 
 /// What one collection read from Docker.
@@ -76,7 +80,7 @@ fn limit(graph: Graph) -> (Graph, bool) {
     nodes.truncate(MAX_NODES);
     let kept: BTreeSet<&str> = nodes.iter().map(|node| node.id.as_str()).collect();
     let before = edges.len();
-    edges.retain(|edge| kept.contains(edge.source.as_str()) && kept.contains(edge.target.as_str()));
+    edges.retain(|edge| kept.contains(edge.from.as_str()) && kept.contains(edge.to.as_str()));
     truncated |= edges.len() < before || edges.len() > MAX_EDGES;
     edges.truncate(MAX_EDGES);
     (Graph { nodes, edges }, truncated)
@@ -84,36 +88,50 @@ fn limit(graph: Graph) -> (Graph, bool) {
 
 /// Builds the report from what the engines returned.
 pub(crate) fn build(sources: &Sources) -> Report {
-    let mut engines = EngineAccess::default();
+    let mut access = EngineAccess::default();
+    let mut cluster = None;
     let mut incomplete = false;
     let mut graph = Graph::default();
     match &sources.docker {
         Ok(topology) => {
-            engines.docker = Access::Available;
+            access.docker = Access::Available;
             incomplete |= topology.containers.truncated || topology.networks.truncated;
             let part = docker::graph(&topology.containers.items, &topology.networks.items);
             graph.nodes.extend(part.nodes);
             graph.edges.extend(part.edges);
         }
-        Err(access) => engines.docker = *access,
+        Err(denial) => access.docker = *denial,
     }
     match &sources.kubernetes {
         Ok(topology) => {
-            engines.kubernetes = Access::Available;
+            access.kubernetes = Access::Available;
+            cluster = Some(topology.cluster.clone());
             let part = kube::graph(&topology.objects, &topology.cluster);
             graph.nodes.extend(part.nodes);
             graph.edges.extend(part.edges);
         }
-        Err(access) => engines.kubernetes = *access,
+        Err(denial) => access.kubernetes = *denial,
     }
     let (graph, truncated) = limit(graph);
+    let engines = [
+        EngineEntry::of(
+            Engine::Docker,
+            Some(LOCAL_CLUSTER.to_owned()),
+            access.docker,
+        ),
+        EngineEntry::of(Engine::Kubernetes, cluster, access.kubernetes),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
     Report {
         version: REPORT_VERSION,
-        complete: engines.is_conclusive() && !incomplete && !truncated,
+        complete: access.is_conclusive() && !incomplete && !truncated,
         engines,
         traffic_access: Access::Unsupported,
         nodes: graph.nodes,
         edges: graph.edges,
+        access,
     }
 }
 
@@ -181,7 +199,7 @@ impl SectionProvider for ServiceMap {
 
     fn collect(&mut self, _context: &Context) -> Option<Value> {
         let report = build(&self.read());
-        self.availability = report.engines.availability();
+        self.availability = report.access.availability();
         serde_json::to_value(report).ok()
     }
 }

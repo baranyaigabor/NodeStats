@@ -137,6 +137,7 @@ fn record(
         id: object_id(Engine::Kubernetes, cluster, &namespace, kind.2, &name),
         engine: Engine::Kubernetes.name(),
         kind: kind.1,
+        cluster: cluster.to_owned(),
         namespace: Some(namespace),
         name: bounded(&name, MAX_NAME_CHARS),
         images,

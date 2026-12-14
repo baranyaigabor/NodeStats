@@ -2,7 +2,7 @@
 
 use super::model::{ImageEntry, MAX_NAME_CHARS, MAX_REFERENCE_CHARS, WorkloadKind, WorkloadRecord};
 use crate::{
-    engine_access::{DockerIdentity, Engine, bounded},
+    engine_access::{DockerIdentity, Engine, LOCAL_CLUSTER, bounded},
     image_reference::{ImageRef, known_digest},
 };
 use serde_json::Value;
@@ -62,6 +62,7 @@ pub(super) fn records(containers: &[Value], images: &[Value]) -> Vec<WorkloadRec
                 id: identity.id,
                 engine: Engine::Docker.name(),
                 kind: WorkloadKind::Container,
+                cluster: LOCAL_CLUSTER.to_owned(),
                 namespace: None,
                 name: bounded(&identity.name, MAX_NAME_CHARS),
                 images: vec![entry],

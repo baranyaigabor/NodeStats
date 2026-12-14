@@ -19,8 +19,7 @@ pub(super) enum WorkloadKind {
 }
 
 /// One image a workload runs.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ImageEntry {
     /// The container the image belongs to inside the workload.
     pub container: String,
@@ -28,15 +27,11 @@ pub(super) struct ImageEntry {
     pub reference: String,
     /// `registry/repository` in canonical form. Missing when the reference names no repository,
     /// such as an image that only has an id.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub repository: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
     /// The digest the reference itself pins, when it does.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub digest: Option<String>,
     /// The digests the running instances were pulled as. Empty means not known, not none.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub known_digests: Vec<String>,
 }
 
@@ -56,14 +51,93 @@ impl ImageEntry {
 }
 
 /// A workload with the images it runs.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct WorkloadRecord {
     pub id: String,
     pub engine: &'static str,
     pub kind: WorkloadKind,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cluster: String,
     pub namespace: Option<String>,
     pub name: String,
     pub images: Vec<ImageEntry>,
+}
+
+/// A container and the image it runs, as the drift log of the server reads it. The digest is the
+/// one the running instances were pulled as, and the pinned one when none is known.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(super) struct ContainerImage {
+    pub name: String,
+    pub image: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub digest: Option<String>,
+}
+
+impl ContainerImage {
+    /// The image of one container. An image without a repository keeps the reference as written.
+    pub(super) fn of(entry: &ImageEntry) -> Self {
+        Self {
+            name: entry.container.clone(),
+            image: entry
+                .repository
+                .clone()
+                .unwrap_or_else(|| entry.reference.clone()),
+            tag: entry.tag.clone(),
+            digest: entry
+                .known_digests
+                .iter()
+                .min()
+                .or(entry.digest.as_ref())
+                .cloned(),
+        }
+    }
+}
+
+/// A Kubernetes Deployment, StatefulSet or DaemonSet with the images of its containers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Deployment {
+    pub id: String,
+    pub kind: WorkloadKind,
+    pub cluster: String,
+    pub namespace: String,
+    pub name: String,
+    pub containers: Vec<ContainerImage>,
+}
+
+impl Deployment {
+    /// The deployment a Kubernetes record describes, or nothing for a record without a namespace.
+    pub(super) fn of(record: &WorkloadRecord) -> Option<Self> {
+        Some(Self {
+            id: record.id.clone(),
+            kind: record.kind,
+            cluster: record.cluster.clone(),
+            namespace: record.namespace.clone()?,
+            name: record.name.clone(),
+            containers: record.images.iter().map(ContainerImage::of).collect(),
+        })
+    }
+}
+
+/// A container of a local container engine with its image. The name is the identity: the
+/// container id changes whenever the container is recreated.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(super) struct EngineContainer {
+    pub id: String,
+    pub engine: &'static str,
+    #[serde(flatten)]
+    pub image: ContainerImage,
+}
+
+impl EngineContainer {
+    /// The container a record describes, or nothing for a record without an image.
+    pub(super) fn of(record: &WorkloadRecord) -> Option<Self> {
+        let entry = record.images.first()?;
+        Some(Self {
+            id: record.id.clone(),
+            engine: record.engine,
+            image: ContainerImage::of(entry),
+        })
+    }
 }

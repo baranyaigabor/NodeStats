@@ -17,7 +17,7 @@ use crate::{
     scheduler::{Availability, Context, Tier},
     sections::{Delivery, SectionProvider},
 };
-use model::WorkloadRecord;
+use model::{Deployment, EngineContainer, WorkloadRecord};
 use serde::Serialize;
 use serde_json::Value;
 use std::time::Duration;
@@ -32,13 +32,22 @@ const REFRESH: Duration = Duration::from_secs(900);
 const CONTROLLER_RESOURCES: &str = "deployments,statefulsets,daemonsets,replicasets,pods";
 
 /// The payload of the section.
+///
+/// `deployments` is present exactly when Kubernetes was read and `containers` exactly when Docker
+/// was read, so the server only reads a list as complete when its engine was. Fields that could
+/// not be read are named in `unavailable`.
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Report {
     version: u8,
     engines: EngineAccess,
     complete: bool,
-    workloads: Vec<WorkloadRecord>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    unavailable: Vec<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    deployments: Option<Vec<Deployment>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    containers: Option<Vec<EngineContainer>>,
 }
 
 /// What one collection read from Docker.
@@ -59,42 +68,66 @@ pub(crate) struct Sources {
     pub kubernetes: Result<KubeInventory, Access>,
 }
 
+fn sorted(mut records: Vec<WorkloadRecord>) -> Vec<WorkloadRecord> {
+    records.sort_by(|left, right| left.id.cmp(&right.id));
+    for record in &mut records {
+        record
+            .images
+            .sort_by(|left, right| left.container.cmp(&right.container));
+    }
+    records
+}
+
+fn bounded<Item>(mut items: Vec<Item>) -> (Vec<Item>, bool) {
+    let truncated = items.len() > MAX_WORKLOADS;
+    items.truncate(MAX_WORKLOADS);
+    (items, truncated)
+}
+
+fn unreadable(field: &'static str, access: Access) -> Option<&'static str> {
+    (!access.is_conclusive()).then_some(field)
+}
+
 /// Builds the report from what the engines returned.
 pub(crate) fn build(sources: &Sources) -> Report {
     let mut engines = EngineAccess::default();
-    let mut incomplete = false;
-    let mut workloads = Vec::new();
+    let mut truncated = false;
+    let mut containers = None;
+    let mut deployments = None;
     match &sources.docker {
         Ok(inventory) => {
             engines.docker = Access::Available;
-            incomplete |= inventory.containers.truncated;
-            workloads.extend(docker::records(
-                &inventory.containers.items,
-                &inventory.images,
-            ));
+            truncated |= inventory.containers.truncated;
+            let records = docker::records(&inventory.containers.items, &inventory.images);
+            let (listed, cut) = bounded(sorted(records));
+            truncated |= cut;
+            containers = Some(listed.iter().filter_map(EngineContainer::of).collect());
         }
         Err(access) => engines.docker = *access,
     }
     match &sources.kubernetes {
         Ok(inventory) => {
             engines.kubernetes = Access::Available;
-            workloads.extend(kube::records(&inventory.objects, &inventory.cluster));
+            let records = kube::records(&inventory.objects, &inventory.cluster);
+            let (listed, cut) = bounded(sorted(records));
+            truncated |= cut;
+            deployments = Some(listed.iter().filter_map(Deployment::of).collect());
         }
         Err(access) => engines.kubernetes = *access,
     }
-    workloads.sort_by(|left, right| left.id.cmp(&right.id));
-    for workload in &mut workloads {
-        workload
-            .images
-            .sort_by(|left, right| left.container.cmp(&right.container));
-    }
-    let truncated = workloads.len() > MAX_WORKLOADS;
-    workloads.truncate(MAX_WORKLOADS);
     Report {
         version: REPORT_VERSION,
-        complete: engines.is_conclusive() && !incomplete && !truncated,
+        complete: engines.is_conclusive() && !truncated,
+        unavailable: [
+            unreadable("containers", engines.docker),
+            unreadable("deployments", engines.kubernetes),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
         engines,
-        workloads,
+        deployments,
+        containers,
     }
 }
 

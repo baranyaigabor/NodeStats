@@ -1,4 +1,4 @@
-use super::*;
+use super::{model::ContainerImage, *};
 use serde_json::json;
 
 const DOCKER_CONTAINERS: &str = include_str!("../workload_deep/fixtures/docker_inspect.json");
@@ -147,8 +147,8 @@ fn a_controller_without_pods_has_unknown_digests_not_none() {
     let records = kube::records(&kube_objects(), "local");
     let idle = &find(&records, "kubernetes/local/shop/deployment/idle").images[0];
     assert!(idle.known_digests.is_empty());
-    let wire = serde_json::to_value(idle).unwrap();
-    assert!(wire.get("knownDigests").is_none());
+    let wire = serde_json::to_value(ContainerImage::of(idle)).unwrap();
+    assert!(wire.get("digest").is_none());
 }
 
 #[test]
@@ -169,16 +169,22 @@ fn the_report_is_in_canonical_order_whatever_the_input_order() {
     }
     let backward = build(&reversed);
     assert_eq!(forward, backward);
-    let ids: Vec<&str> = forward
-        .workloads
+    let containers = forward.containers.as_ref().unwrap();
+    let deployments = forward.deployments.as_ref().unwrap();
+    let container_ids: Vec<&str> = containers.iter().map(|record| record.id.as_str()).collect();
+    let deployment_ids: Vec<&str> = deployments
         .iter()
         .map(|record| record.id.as_str())
         .collect();
-    let mut sorted = ids.clone();
-    sorted.sort_unstable();
-    assert_eq!(ids, sorted);
-    assert_eq!(forward.workloads.len(), 10);
+    for ids in [container_ids, deployment_ids] {
+        let mut sorted = ids.clone();
+        sorted.sort_unstable();
+        assert_eq!(ids, sorted);
+    }
+    assert_eq!(containers.len(), 5);
+    assert_eq!(deployments.len(), 5);
     assert!(forward.complete);
+    assert!(forward.unavailable.is_empty());
 }
 
 #[test]
@@ -189,11 +195,16 @@ fn an_engine_that_could_not_be_read_makes_the_report_partial() {
         let report = build(&broken);
         assert!(!report.complete, "{access:?}");
         assert_eq!(report.engines.kubernetes, access);
-        assert_eq!(report.workloads.len(), 5);
+        assert_eq!(report.unavailable, vec!["deployments"]);
+        assert!(report.deployments.is_none());
+        assert_eq!(report.containers.map(|listed| listed.len()), Some(5));
     }
     let mut absent = sources();
     absent.kubernetes = Err(Access::Unavailable);
-    assert!(build(&absent).complete);
+    let report = build(&absent);
+    assert!(report.complete);
+    assert!(report.unavailable.is_empty());
+    assert!(report.deployments.is_none());
 }
 
 #[test]
@@ -223,7 +234,10 @@ fn the_number_of_workloads_is_bounded() {
             objects,
         }),
     });
-    assert_eq!(report.workloads.len(), MAX_WORKLOADS);
+    assert_eq!(
+        report.deployments.map(|listed| listed.len()),
+        Some(MAX_WORKLOADS)
+    );
     assert!(!report.complete);
 }
 
@@ -232,17 +246,51 @@ fn the_wire_format_is_camel_case() {
     let wire = serde_json::to_value(build(&sources())).unwrap();
     assert_eq!(wire["version"], 1);
     assert_eq!(wire["engines"]["docker"], "available");
-    let web = wire["workloads"]
+    assert!(wire.get("unavailable").is_none());
+    assert!(wire.get("workloads").is_none());
+    let web = wire["deployments"]
         .as_array()
         .unwrap()
         .iter()
         .find(|record| record["name"] == "web")
         .unwrap();
     assert_eq!(web["kind"], "deployment");
-    assert_eq!(
-        web["images"][0]["knownDigests"].as_array().unwrap().len(),
-        2
-    );
+    assert_eq!(web["cluster"], "local");
+    assert_eq!(web["namespace"], "shop");
+    let app = web["containers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|container| container["name"] == "app")
+        .unwrap();
+    assert_eq!(app["digest"], digest('1'));
+    assert_eq!(app["image"], "ghcr.io/acme/web");
+    let sleeper = wire["containers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|container| container["name"] == "ns-wp14-sleep")
+        .unwrap();
+    assert_eq!(sleeper["engine"], "docker");
+    assert_eq!(sleeper["image"], "docker.io/library/node");
+    assert_eq!(sleeper["tag"], "22.23.2-alpine");
+    assert_eq!(sleeper["digest"], digest('9'));
+}
+
+#[test]
+fn a_stopped_engine_is_neither_listed_as_empty_nor_as_unavailable() {
+    let mut absent = sources();
+    absent.docker = Err(Access::Unavailable);
+    let wire = serde_json::to_value(build(&absent)).unwrap();
+    assert!(wire.get("containers").is_none());
+    assert!(wire.get("unavailable").is_none());
+    assert_eq!(wire["complete"], true);
+    let mut denied = sources();
+    denied.docker = Err(Access::Denied);
+    let wire = serde_json::to_value(build(&denied)).unwrap();
+    assert!(wire.get("containers").is_none());
+    assert_eq!(wire["unavailable"], json!(["containers"]));
+    assert_eq!(wire["complete"], false);
 }
 
 #[test]
@@ -264,8 +312,10 @@ fn a_container_that_only_knows_its_image_id_is_still_listed_without_a_repository
     assert_eq!(image.repository, None);
     assert_eq!(image.tag, None);
     assert!(image.known_digests.is_empty());
-    let serialized = serde_json::to_value(image).unwrap();
-    assert!(serialized.get("repository").is_none());
+    let wire = ContainerImage::of(image);
+    assert_eq!(wire.image, NODE_IMAGE_ID);
+    assert_eq!(wire.tag, None);
+    assert_eq!(wire.digest, None);
 }
 
 #[test]

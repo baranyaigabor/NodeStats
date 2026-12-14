@@ -58,7 +58,7 @@ fn container_node(identity: &DockerIdentity, inspect: &Value) -> Node {
         NodeKind::Container,
         &bounded(&identity.name, MAX_NAME_CHARS),
     );
-    node.instance = Some(identity.instance.clone());
+    node.instances = vec![identity.instance.clone()];
     node.state = inspect["State"]["Status"]
         .as_str()
         .map(|status| bounded(status, MAX_STATE_CHARS));
@@ -109,17 +109,21 @@ pub(super) fn graph(containers: &[Value], networks: &[Value]) -> Graph {
         let Some(identity) = DockerIdentity::of(inspect) else {
             continue;
         };
-        let container = container_node(&identity, inspect);
-        for (key, endpoint) in attachments(inspect) {
-            let network = network_node(&network_info(&known, key, endpoint));
-            let mut edge = Edge::configured(&network.id, Relation::Member, &container.id);
-            edge.address = address_of(endpoint);
-            edges.insert(edge.id.clone(), edge);
-            nodes.insert(network.id.clone(), network);
-            nodes
-                .entry(container.id.clone())
-                .or_insert_with(|| container.clone());
+        let attached = attachments(inspect);
+        if attached.is_empty() {
+            continue;
         }
+        let mut container = container_node(&identity, inspect);
+        for (key, endpoint) in attached {
+            let network = network_node(&network_info(&known, key, endpoint));
+            let edge = Edge::configured(&network.id, Relation::Member, &container.id);
+            edges.insert(edge.id.clone(), edge);
+            if let Some(address) = address_of(endpoint) {
+                container.add_address(&network.name, address);
+            }
+            nodes.insert(network.id.clone(), network);
+        }
+        nodes.entry(container.id.clone()).or_insert(container);
     }
     Graph {
         nodes: nodes.into_values().collect(),

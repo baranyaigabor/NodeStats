@@ -1,5 +1,7 @@
 import { z } from 'zod'
+import { WorkloadInventorySectionSchema } from '../monitor-drift.js'
 import { withSectionMeta } from '../monitor-sections.js'
+import { ServiceMapSectionSchema } from '../monitor-service-map.js'
 
 /** Wire version of every payload of the workload sections. A new vocabulary value is announced by a new version. */
 export const WORKLOAD_SECTION_VERSION = 1
@@ -10,17 +12,8 @@ export const WORKLOAD_DEEP_MAX_CONTAINERS = 200
 /** Most claim records of one `workloadDeep` report. */
 export const WORKLOAD_DEEP_MAX_CLAIMS = 60
 
-/** Most nodes of one `serviceMap` report. */
-export const SERVICE_MAP_MAX_NODES = 400
-
-/** Most edges of one `serviceMap` report. */
-export const SERVICE_MAP_MAX_EDGES = 1000
-
 /** Most resources one `cleanupInventory` report lists. The summary always covers every candidate. */
 export const CLEANUP_INVENTORY_MAX_RESOURCES = 300
-
-/** Most workloads of one `workloadInventory` report. */
-export const WORKLOAD_INVENTORY_MAX_WORKLOADS = 400
 
 /** Most images of one `imageFreshness` report. */
 export const IMAGE_FRESHNESS_MAX_IMAGES = 100
@@ -141,64 +134,6 @@ export const WorkloadDeepSectionSchema = z.object({
 })
 export type WorkloadDeepSection = z.infer<typeof WorkloadDeepSectionSchema>
 
-/** What a node of the service map stands for. */
-export const SERVICE_MAP_NODE_KINDS = ['network', 'container', 'service', 'pod'] as const
-export const ServiceMapNodeKindSchema = z.enum(SERVICE_MAP_NODE_KINDS)
-
-/** A logical node. Its `id` outlives the runtime object, `instance` identifies the current one. */
-export const ServiceMapNodeSchema = z.object({
-    id: identifier,
-    kind: ServiceMapNodeKindSchema,
-    engine: z.string().max(32).optional(),
-    cluster: z.string().max(MAX_ID).optional(),
-    namespace: z.string().max(MAX_ID).optional(),
-    name: z.string().max(MAX_ID).optional(),
-    instance: z.string().max(MAX_ID).optional(),
-    state: text.optional(),
-    driver: text.optional(),
-    subnets: z.array(z.string().max(64)).max(16).optional(),
-    serviceType: text.optional(),
-    unresolvedEndpoints: unsignedInteger.optional(),
-})
-export type ServiceMapNode = z.infer<typeof ServiceMapNodeSchema>
-
-/** A container is attached to a network (`member`) or a Service routes to a Pod (`serves`). */
-export const SERVICE_MAP_RELATIONS = ['member', 'serves'] as const
-export const ServiceMapRelationSchema = z.enum(SERVICE_MAP_RELATIONS)
-
-/** A port a Service routes to. */
-export const ServiceMapPortSchema = z.object({
-    port: z.number().int().min(0).max(65_535),
-    name: text.optional(),
-    protocol: text.optional(),
-})
-
-/**
- * A connection between two nodes. `configured` edges come from what the engine declares. An edge never
- * carries traffic or error counters, because none is measured. An address is a property, never an identity.
- */
-export const ServiceMapEdgeSchema = z.object({
-    id: identifier,
-    source: identifier,
-    target: identifier,
-    kind: z.literal('configured'),
-    relation: ServiceMapRelationSchema,
-    address: text.optional(),
-    ports: z.array(ServiceMapPortSchema).max(64).optional(),
-    ready: z.boolean().optional(),
-})
-export type ServiceMapEdge = z.infer<typeof ServiceMapEdgeSchema>
-
-/** Payload of the `serviceMap` section (slow tier): the configured graph of networks, services and workloads. */
-export const ServiceMapSectionSchema = z.object({
-    ...sectionHeader,
-    /** Whether observed traffic is available. It is `unsupported` until an attributable measurement exists. */
-    trafficAccess: WorkloadAccessSchema.optional(),
-    nodes: z.array(ServiceMapNodeSchema).max(SERVICE_MAP_MAX_NODES).optional(),
-    edges: z.array(ServiceMapEdgeSchema).max(SERVICE_MAP_MAX_EDGES).optional(),
-})
-export type ServiceMapSection = z.infer<typeof ServiceMapSectionSchema>
-
 /** What kind of object a cleanup candidate is. Only the first five are executable. */
 export const CLEANUP_RESOURCE_KINDS = [
     'image',
@@ -243,38 +178,6 @@ export const CleanupInventorySectionSchema = z.object({
     resources: z.array(CleanupResourceSchema).max(CLEANUP_INVENTORY_MAX_RESOURCES).optional(),
 })
 export type CleanupInventorySection = z.infer<typeof CleanupInventorySectionSchema>
-
-/** What kind of workload runs the images. */
-export const WORKLOAD_INVENTORY_KINDS = ['deployment', 'statefulSet', 'daemonSet', 'container'] as const
-export const WorkloadInventoryKindSchema = z.enum(WORKLOAD_INVENTORY_KINDS)
-
-/** One image a workload runs. Empty `knownDigests` means not known, never none. */
-export const WorkloadImageSchema = z.object({
-    container: z.string().max(MAX_ID).optional(),
-    reference: z.string().max(MAX_TEXT).optional(),
-    repository: z.string().max(MAX_TEXT).optional(),
-    tag: z.string().max(MAX_TEXT).optional(),
-    digest: z.string().max(MAX_TEXT).optional(),
-    knownDigests: z.array(z.string().max(MAX_TEXT)).max(32).optional(),
-})
-
-/** A workload with the images it runs. */
-export const WorkloadInventoryRecordSchema = z.object({
-    id: identifier,
-    engine: z.string().max(32).optional(),
-    kind: WorkloadInventoryKindSchema.optional(),
-    namespace: z.string().max(MAX_ID).optional(),
-    name: z.string().max(MAX_ID).optional(),
-    images: z.array(WorkloadImageSchema).max(64).optional(),
-})
-export type WorkloadInventoryRecord = z.infer<typeof WorkloadInventoryRecordSchema>
-
-/** Payload of the `workloadInventory` section (slow tier): which image every workload runs, in canonical order. */
-export const WorkloadInventorySectionSchema = z.object({
-    ...sectionHeader,
-    workloads: z.array(WorkloadInventoryRecordSchema).max(WORKLOAD_INVENTORY_MAX_WORKLOADS).optional(),
-})
-export type WorkloadInventorySection = z.infer<typeof WorkloadInventorySectionSchema>
 
 /** How the running digest compares with the registry. `unknown` is never reported as current. */
 export const IMAGE_FRESHNESS_STATES = ['current', 'outdated', 'unknown'] as const
@@ -412,14 +315,16 @@ export const BenchmarkSectionSchema = z.object({
 export type BenchmarkSection = z.infer<typeof BenchmarkSectionSchema>
 
 /**
- * The typed workload sections with their metadata fields. A package adds one line per entry to
- * `SAMPLE_SECTION_SCHEMAS` in `monitor-sections.ts` to type the section in `MonitorSample`.
+ * The typed workload sections with their metadata fields. `serviceMap` and `workloadInventory` are read by the
+ * server through the schemas of `monitor-service-map.ts` and `monitor-drift.ts`, which the agent payload follows,
+ * so they are listed here as they are. A package adds one line per entry to `SAMPLE_SECTION_SCHEMAS` in
+ * `monitor-sections.ts` to type the section in `MonitorSample`.
  */
 export const WORKLOAD_SECTION_SCHEMAS = {
     workloadDeep: withSectionMeta(WorkloadDeepSectionSchema),
-    serviceMap: withSectionMeta(ServiceMapSectionSchema),
+    serviceMap: ServiceMapSectionSchema,
     cleanupInventory: withSectionMeta(CleanupInventorySectionSchema),
-    workloadInventory: withSectionMeta(WorkloadInventorySectionSchema),
+    workloadInventory: WorkloadInventorySectionSchema,
     imageFreshness: withSectionMeta(ImageFreshnessSectionSchema),
     benchmark: withSectionMeta(BenchmarkSectionSchema),
 } as const
