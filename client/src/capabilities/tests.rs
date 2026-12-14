@@ -1,9 +1,16 @@
 use super::*;
 use crate::{
-    config::{self, ConfigState, FileConfig},
-    policy::{EntryPoint, Flags},
+    config::{self, ConfigState, FileConfig, Sampling},
+    policy::{self, EntryPoint, Flags},
+    scheduler::{Provider, Registration, Scheduler},
+    sections::Prepared,
 };
 use serde_json::json;
+use std::{
+    sync::{Mutex, mpsc},
+    thread,
+    time::Instant,
+};
 
 fn policy(config: &str, flags: Flags) -> Policy {
     Policy::resolve(
@@ -153,93 +160,135 @@ fn new_capabilities_follow_policy_only() {
     assert!(!effective.updater);
 }
 
-#[test]
-fn reporter_sends_on_startup_then_stays_quiet_until_something_changes() {
-    let granted = policy("", legacy_flags());
-    let engines = all_available();
-    let mut reporter = Reporter::default();
-    let start = Instant::now();
+fn fixed_engines(engines: Engines) -> Handle<Engines> {
+    struct Fixed(Engines);
 
-    let first = reporter
-        .due(&granted, &engines, start, OffsetDateTime::UNIX_EPOCH)
-        .expect("startup report");
-    assert!(
-        reporter
-            .due(&granted, &engines, start, OffsetDateTime::UNIX_EPOCH)
-            .is_some(),
-        "an unconfirmed report is retried"
-    );
-    reporter.confirm(&first, start);
-    assert!(
-        reporter
-            .due(
-                &granted,
-                &engines,
-                start + Duration::from_secs(30),
-                OffsetDateTime::UNIX_EPOCH
-            )
-            .is_none()
-    );
+    impl Provider for Fixed {
+        type Output = Engines;
+
+        fn collect(&mut self, _context: &Context) -> Engines {
+            self.0
+        }
+    }
+
+    let scheduler = Scheduler::new(Duration::from_secs(1), &Sampling::default());
+    let handle = scheduler.register(Registration::new("engines", Tier::Medium), Fixed(engines));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while handle.read().value.is_none() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(2));
+    }
+    handle
 }
 
-#[test]
-fn reporter_sends_when_policy_or_engine_reachability_changes() {
-    let engines = all_available();
-    let before = policy("", legacy_flags());
-    let after = policy("read_only = true\n", legacy_flags());
-    let mut reporter = Reporter::default();
-    let start = Instant::now();
-    let first = reporter
-        .due(&before, &engines, start, OffsetDateTime::UNIX_EPOCH)
-        .unwrap();
-    reporter.confirm(&first, start);
+fn section(flags: Flags, engines: Engines) -> (tempfile::TempDir, CapabilitiesSection) {
+    let (dir, policy) = policy::testing::handle(EntryPoint::Host, flags);
+    (
+        dir,
+        CapabilitiesSection::new(policy, fixed_engines(engines)),
+    )
+}
 
-    let revoked = reporter
-        .due(&after, &engines, start, OffsetDateTime::UNIX_EPOCH)
-        .expect("a policy change is reported");
-    assert!(revoked.read_only);
-    reporter.confirm(&revoked, start);
-
-    let engines_down = Engines {
-        docker: EngineState::Unavailable,
-        ..engines
+fn prepared(section: &mut CapabilitiesSection) -> Prepared {
+    let context = Context {
+        interval: Duration::from_secs(1),
     };
-    let lost = reporter
-        .due(&after, &engines_down, start, OffsetDateTime::UNIX_EPOCH)
-        .expect("an engine change is reported");
-    assert!(!lost.effective().docker_control);
-    reporter.confirm(&lost, start);
-    assert!(
-        reporter
-            .due(&after, &engines_down, start, OffsetDateTime::UNIX_EPOCH)
-            .is_none()
-    );
+    let value = section.collect(&context).expect("a report");
+    let Delivery::OnChange { ignore, .. } = section.delivery() else {
+        panic!("the report is delivered on change");
+    };
+    Prepared::new(value, ignore).unwrap()
 }
 
 #[test]
-fn reporter_repeats_at_least_once_per_hour() {
-    let granted = policy("", legacy_flags());
-    let engines = all_available();
-    let mut reporter = Reporter::default();
-    let start = Instant::now();
-    let first = reporter
-        .due(&granted, &engines, start, OffsetDateTime::UNIX_EPOCH)
-        .unwrap();
-    reporter.confirm(&first, start);
-    let almost = start + REPORT_INTERVAL - Duration::from_secs(1);
-    assert!(
-        reporter
-            .due(&granted, &engines, almost, OffsetDateTime::UNIX_EPOCH)
-            .is_none()
+fn the_section_is_a_fast_on_change_provider_that_repeats_hourly() {
+    let (_dir, section) = section(Flags::default(), all_available());
+    assert_eq!(section.name(), "capabilities");
+    assert_eq!(section.tier(), Tier::Fast);
+    assert!(!section.partial());
+    assert_eq!(
+        section.delivery(),
+        Delivery::OnChange {
+            ignore: &["reportedAt"],
+            refresh: REPORT_INTERVAL
+        }
     );
-    assert!(
-        reporter
-            .due(
-                &granted,
-                &engines,
-                start + REPORT_INTERVAL,
-                OffsetDateTime::UNIX_EPOCH
-            )
-            .is_some()
+    assert_eq!(REPORT_INTERVAL, Duration::from_secs(3600));
+}
+
+#[test]
+fn the_section_is_the_contract_report_of_the_live_policy_and_engines() {
+    let (_dir, mut section) = section(legacy_flags(), all_available());
+    let context = Context {
+        interval: Duration::from_secs(1),
+    };
+    let value = section.collect(&context).unwrap();
+    let (_other, policy) = policy::testing::handle(EntryPoint::Host, legacy_flags());
+    let expected = serde_json::to_value(Capabilities::new(
+        &policy.current(),
+        &all_available(),
+        OffsetDateTime::UNIX_EPOCH,
+    ))
+    .unwrap();
+    let mut actual = value.clone();
+    actual["reportedAt"] = expected["reportedAt"].clone();
+    assert_eq!(actual, expected);
+    assert_eq!(value["effective"]["dockerControl"], true);
+    assert!(value["reportedAt"].is_string());
+}
+
+struct NeverProbed(Mutex<mpsc::Receiver<()>>);
+
+impl Provider for NeverProbed {
+    type Output = Engines;
+
+    fn collect(&mut self, _context: &Context) -> Engines {
+        let _ = self.0.lock().unwrap().recv();
+        Engines::default()
+    }
+}
+
+#[test]
+fn engines_that_were_not_probed_yet_are_reported_as_unknown() {
+    let scheduler = Scheduler::new(Duration::from_secs(1), &Sampling::default());
+    let (_hold, gate) = mpsc::channel();
+    let handle = scheduler.register(
+        Registration::new("engines", Tier::Medium),
+        NeverProbed(Mutex::new(gate)),
+    );
+    let (_dir, policy) = policy::testing::handle(EntryPoint::Host, legacy_flags());
+    let mut section = CapabilitiesSection::new(policy, handle);
+    let context = Context {
+        interval: Duration::from_secs(1),
+    };
+    let value = section.collect(&context).unwrap();
+    assert_eq!(value["engines"]["docker"], "unknown");
+    assert_eq!(value["effective"]["dockerControl"], false);
+}
+
+#[test]
+fn only_a_policy_or_engine_change_changes_the_fingerprint_not_the_report_time() {
+    let (_dir, mut first) = section(legacy_flags(), all_available());
+    let (_same_dir, mut same) = section(legacy_flags(), all_available());
+    let (_ro_dir, mut revoked) = section(
+        Flags {
+            read_only: true,
+            ..legacy_flags()
+        },
+        all_available(),
+    );
+    let (_down_dir, mut engine_down) = section(
+        legacy_flags(),
+        Engines {
+            docker: EngineState::Unavailable,
+            ..all_available()
+        },
+    );
+    let baseline = prepared(&mut first);
+    thread::sleep(Duration::from_millis(5));
+    assert_eq!(baseline.fingerprint(), prepared(&mut same).fingerprint());
+    assert_ne!(baseline.fingerprint(), prepared(&mut revoked).fingerprint());
+    assert_ne!(
+        baseline.fingerprint(),
+        prepared(&mut engine_down).fingerprint()
     );
 }
