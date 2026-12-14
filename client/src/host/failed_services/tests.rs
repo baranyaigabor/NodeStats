@@ -100,6 +100,47 @@ fn systemd_units_carry_result_exit_code_signal_and_time() {
     );
 }
 
+const DEBIAN_LIST: &str = "\
+proc-sys-fs-binfmt_misc.automount     loaded    active   running   Arbitrary Executable File Formats File System Automount Point
+dev-disk-by\\x2ddiskseq-1.device      loaded    active   plugged   VMware Virtual NVMe Disk
+ssh.service                           loaded    active   running   OpenBSD Secure Shell server
+np-demo.service                       loaded    failed   failed    Demo failure
+systemd-fsck@dev-disk-by\\x2duuid.service loaded inactive dead      File System Check
+";
+
+const DEBIAN_SHOW: &str = "\
+Result=success
+ExecMainCode=0
+ExecMainStatus=0
+Id=ssh.service
+ActiveState=active
+SubState=running
+StateChangeTimestamp=@1797208626
+
+Result=exit-code
+ExecMainCode=1
+ExecMainStatus=1
+Id=np-demo.service
+ActiveState=failed
+SubState=failed
+StateChangeTimestamp=@1797208700
+";
+
+#[test]
+fn the_output_of_systemd_257_with_escaped_names_and_unix_timestamps_is_understood() {
+    let report = serde_json::to_value(systemd::assemble(DEBIAN_LIST, DEBIAN_SHOW)).unwrap();
+    assert_eq!(
+        report,
+        json!({
+            "manager": "systemd",
+            "total": 1,
+            "units": [
+                {"name": "np-demo.service", "state": "failed", "result": "exit-code", "exitCode": 1, "since": since(1_797_208_700)}
+            ]
+        })
+    );
+}
+
 #[test]
 fn a_unit_that_recovered_between_the_calls_is_dropped() {
     let show = "Id=backup.service\nActiveState=active\nSubState=running\nResult=success\n";

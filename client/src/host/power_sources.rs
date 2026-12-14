@@ -206,11 +206,11 @@ impl PowerSources {
         }
         let payload = payload(guard.epoch(), observation);
         drop(guard);
-        self.availability = if payload.sources.is_empty() && payload.unavailable.is_empty() {
-            Availability::Unsupported
-        } else {
-            Availability::Available
-        };
+        if payload.sources.is_empty() && payload.unavailable.is_empty() {
+            self.availability = Availability::Unsupported;
+            return None;
+        }
+        self.availability = Availability::Available;
         serde_json::to_value(payload).ok()
     }
 }

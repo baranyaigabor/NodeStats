@@ -242,7 +242,8 @@ impl Drilldown {
         }
     }
 
-    /// The largest processes outside containers.
+    /// The largest processes outside containers. Threads, which the process table of Linux lists
+    /// next to processes with the memory of their process, are left out.
     pub(super) fn processes(&mut self) -> Processes {
         self.system.refresh_processes_specifics(
             ProcessesToUpdate::All,
@@ -253,6 +254,7 @@ impl Drilldown {
             .system
             .processes()
             .iter()
+            .filter(|(_, process)| process.thread_kind().is_none())
             .map(|(pid, process)| {
                 (
                     pid.as_u32(),

@@ -437,8 +437,7 @@ fn a_machine_without_power_readings_is_unsupported() {
     let mut provider = PowerSources::with_ledger(ledger);
     let now = Instant::now();
     ledger.lock().unwrap().publish(now, observation(Vec::new()));
-    let value = provider.report(now).unwrap();
-    assert_eq!(value["sources"], json!([]));
+    assert!(provider.report(now).is_none());
     assert_eq!(provider.availability(), Availability::Unsupported);
     ledger.lock().unwrap().publish(
         now,

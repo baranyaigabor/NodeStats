@@ -10,7 +10,8 @@ use serde::Deserialize;
 use std::time::Duration;
 
 #[cfg(target_os = "windows")]
-const SCRIPT: &str = "$rows = @(Get-CimInstance Win32_Service -Filter \"StartMode='Auto' AND State='Stopped'\" | \
+const SCRIPT: &str = "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false); \
+$rows = @(Get-CimInstance Win32_Service -Filter \"StartMode='Auto' AND State='Stopped'\" | \
 Where-Object { $_.ExitCode -ne 0 } | \
 ForEach-Object { @{name=$_.Name; displayName=$_.DisplayName; exitCode=[int64]$_.ExitCode; specificExitCode=[int64]$_.ServiceSpecificExitCode} }); \
 ConvertTo-Json -InputObject $rows -Compress";

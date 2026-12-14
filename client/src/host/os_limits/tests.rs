@@ -7,7 +7,7 @@ use super::{
     percent,
 };
 use crate::{
-    scheduler::{Availability, Tier},
+    scheduler::{Availability, Context, Tier},
     sections::SectionProvider,
 };
 use serde_json::json;
@@ -326,4 +326,13 @@ fn the_provider_is_slow_and_available_where_the_sources_exist() {
         Availability::Unsupported
     };
     assert_eq!(provider.availability(), expected);
+}
+
+#[test]
+fn a_platform_without_limits_reports_no_payload() {
+    let mut provider = OsLimits;
+    let context = Context {
+        interval: Duration::from_secs(1),
+    };
+    assert_eq!(provider.collect(&context).is_none(), !cfg!(unix));
 }

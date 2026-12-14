@@ -128,6 +128,9 @@ impl SectionProvider for OsLimits {
     }
 
     fn collect(&mut self, _context: &Context) -> Option<Value> {
+        if self.availability() == Availability::Unsupported {
+            return None;
+        }
         serde_json::to_value(read()).ok()
     }
 }
