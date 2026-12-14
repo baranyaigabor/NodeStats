@@ -242,19 +242,19 @@ impl Drilldown {
         }
     }
 
-    /// The largest processes outside containers. Threads, which the process table of Linux lists
-    /// next to processes with the memory of their process, are left out.
-    pub(super) fn processes(&mut self) -> Processes {
+    /// Every process with its name and resident memory, largest first. The tasks of Linux, which
+    /// are threads that the process table lists next to processes with the memory of their
+    /// process, are not read.
+    pub(super) fn listing(&mut self) -> Vec<(u32, String, u64)> {
         self.system.refresh_processes_specifics(
             ProcessesToUpdate::All,
             true,
-            ProcessRefreshKind::nothing().with_memory(),
+            ProcessRefreshKind::nothing().without_tasks().with_memory(),
         );
         let mut candidates: Vec<(u32, String, u64)> = self
             .system
             .processes()
             .iter()
-            .filter(|(_, process)| process.thread_kind().is_none())
             .map(|(pid, process)| {
                 (
                     pid.as_u32(),
@@ -264,7 +264,12 @@ impl Drilldown {
             })
             .collect();
         candidates.sort_by(|left, right| right.2.cmp(&left.2).then(left.0.cmp(&right.0)));
-        select(candidates, process_in_container)
+        candidates
+    }
+
+    /// The largest processes outside containers.
+    pub(super) fn processes(&mut self) -> Processes {
+        select(self.listing(), process_in_container)
     }
 
     /// The containers of this machine, or `None` where the platform has no control groups.
