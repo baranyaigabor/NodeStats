@@ -583,7 +583,7 @@ fn anchor(position: Position) -> Anchor {
         Position::TopLeft => Anchor::TOP | Anchor::LEFT,
         Position::TopRight => Anchor::TOP | Anchor::RIGHT,
         Position::BottomLeft => Anchor::BOTTOM | Anchor::LEFT,
-        Position::BottomRight => Anchor::BOTTOM | Anchor::RIGHT,
+        Position::BottomRight | Position::AboveTaskbar => Anchor::BOTTOM | Anchor::RIGHT,
     }
 }
 
