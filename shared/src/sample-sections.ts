@@ -16,13 +16,15 @@ import {
     meshVpnSectionSchema,
     uptimeChecksSectionSchema,
 } from './sections/network.js'
+import { WORKLOAD_SECTION_SCHEMAS } from './sections/workloads.js'
 
 /**
  * Registry of the typed sample sections. The sample schema composes one tolerant optional field per entry,
  * so a package adds a typed section with one line here. Sections the server only handles in the backend
  * need no entry: they pass through the sample untouched and are validated by their sink. A section with a
  * sink that is also registered here is parsed twice: the sample parse applies the agent schema, the sink then
- * applies its own, which only needs to be as strict as the sink requires.
+ * applies its own, which only needs to be as strict as the sink requires. `serviceMap` and `workloadInventory`
+ * stay out on purpose: their sinks validate them with the schemas the agent payload follows.
  *
  * The registry lives next to the section modules instead of inside `monitor-sections.ts`, because those modules
  * import the metadata fields from there and would otherwise form an import cycle.
@@ -43,6 +45,10 @@ export const SAMPLE_SECTION_SCHEMAS = {
     authEvents: authEventsSectionSchema,
     uptimeChecks: uptimeChecksSectionSchema,
     inventory: inventorySectionSchema,
+    workloadDeep: WORKLOAD_SECTION_SCHEMAS.workloadDeep,
+    cleanupInventory: WORKLOAD_SECTION_SCHEMAS.cleanupInventory,
+    imageFreshness: WORKLOAD_SECTION_SCHEMAS.imageFreshness,
+    benchmark: WORKLOAD_SECTION_SCHEMAS.benchmark,
 } as const
 
 export type SampleSectionName = keyof typeof SAMPLE_SECTION_SCHEMAS

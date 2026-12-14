@@ -12,6 +12,7 @@ import { ServiceMapStore } from '../../dist/monitor/service-map/service-map-stor
 import { UptimeChecksSink } from '../../dist/monitor/uptime/uptime-sink.js'
 import { UptimeStore } from '../../dist/monitor/uptime/uptime-store.js'
 import { assertNoSinkFailures, count, createNode, createRegistry, createUser, openDatabase } from './events-harness.mjs'
+import { workloadSectionPayloads } from '../support/workload-section-payloads.mjs'
 
 const EXAMPLES = new URL('../../../docs/spec/sections/examples/', import.meta.url)
 const NAMES = ['authEvents', 'inventory', 'listeners', 'meshVpn', 'uptimeChecks']
@@ -149,6 +150,28 @@ try {
     assert.equal(storedMap.graph.edges.length, wireMap.edges.length)
     assert.equal(storedMap.graph.trafficWindow, null)
     console.log('PASS the serviceMap example reaches the service map sink with every node and edge')
+
+    const deepNode = await createNode(pool, owner, 'section-examples-workload-sections')
+    const deepPayloads = workloadSectionPayloads()
+    await ingestParsed(deepNode, deepPayloads, new Date(deepPayloads.workloadDeep.collectedAt))
+    assertNoSinkFailures(warnings)
+    const deepSections = await pool.query(
+        'SELECT name, payload_kind AS kind, status, payload FROM monitor_node_section WHERE node_id=$1 ORDER BY name',
+        [deepNode],
+    )
+    assert.deepEqual(
+        deepSections.rows.map(({ name, kind, status }) => [name, kind, status]),
+        Object.keys(deepPayloads)
+            .sort()
+            .map((name) => [name, 'typed', 'ok']),
+        'the workload sections are stored typed and current',
+    )
+    const storedBenchmark = deepSections.rows.find(({ name }) => name === 'benchmark').payload
+    assert.equal(storedBenchmark.lastResult.cases[1].status, 'skipped')
+    assert.equal('status' in storedBenchmark, false, 'the stored payload keeps no metadata')
+    const storedDeep = deepSections.rows.find(({ name }) => name === 'workloadDeep').payload
+    assert.equal(storedDeep.containers[0].lastExit.oomKilled, true)
+    console.log('PASS the workloadDeep, cleanupInventory, imageFreshness and benchmark sections are stored typed')
 
     const auditSources = {
         authEventsWindows: ['eventlog', 'eventlog_status', 'ok'],
