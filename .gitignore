@@ -8,3 +8,4 @@
 *.AppImage
 .DS_Store
 Thumbs.db
+/.cache
