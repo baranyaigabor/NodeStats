@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto'
 import { Injectable, Optional } from '@nestjs/common'
 import type { PoolClient } from 'pg'
 import type {
-    AgentCapabilities,
     ControlCommandRequest,
     ControlCommandStatus,
     ControlCommandSubmit,
@@ -17,7 +16,7 @@ import { WorkloadLogCache } from '../workload-log-cache.js'
 import { CommandDispatcher } from './command-dispatcher.js'
 import { admitCommand } from './command-gate.js'
 import { settleAt } from './command-lifecycle.js'
-import { CommandStore, type Queryable } from './command-store.js'
+import { CommandStore } from './command-store.js'
 import { COMMAND_FAMILY_KINDS, commandFamily, type CommandRecord } from './command-types.js'
 import { MAX_ACTIVE_COMMANDS_PER_NODE, SWEEP_BATCH, commandTtlMs } from './control.constants.js'
 import { inProgressRefusal, missingRefusal, queueFullRefusal, reservedKindRefusal } from './capability-errors.js'
@@ -211,12 +210,12 @@ export class CommandService {
     }
 
     /**
-     * Handles one accepted HTTP sample: stores a reported capability set, takes the results the agent reports
-     * and hands queued commands back in the ingest response. Skips all command work for idle nodes.
+     * Handles one accepted HTTP sample: takes the results the agent reports and hands queued commands back in
+     * the ingest response. Skips all command work for idle nodes. The capability report of the sample is stored
+     * by its section sink before, so the node row is read again when the sample carried one.
      */
     async handleSample(client: PoolClient, handoff: SampleHandoff): Promise<ExchangeOutput> {
         const { node, sample, now } = handoff
-        const stored = sample.capabilities ? await this.keepCapabilities(client, node, sample.capabilities, now) : node
         const idle = !handoff.taskReport?.result && !handoff.workloadReport?.result
         if (
             idle &&
@@ -227,6 +226,7 @@ export class CommandService {
         ) {
             return {}
         }
+        const stored = sample.capabilities ? ((await this.nodes.load(client, node.id)) ?? node) : node
         const state = buildNodeControlState(stored, now.getTime())
         const output = await this.exchange.run(client, {
             nodeId: node.id,
@@ -241,15 +241,5 @@ export class CommandService {
             await this.workloadLogs?.put(output.logExcerpt.id, output.logExcerpt.logs).catch(() => undefined)
         }
         return output
-    }
-
-    private async keepCapabilities(
-        client: Queryable,
-        node: SampleNode,
-        capabilities: AgentCapabilities,
-        now: Date,
-    ): Promise<SampleNode> {
-        const accepted = await this.nodes.recordCapabilities(client, node.id, capabilities, now)
-        return accepted ? { ...node, capabilities, capabilities_seen_at: now } : node
     }
 }

@@ -226,6 +226,7 @@ function renderSettings({
             './AlertDeliverySource': { AlertDeliverySource: () => null },
             './NotificationChannels': { NotificationChannels: (props) => jsx('NotificationChannels', props) },
             './TrayControls': { TrayControls: () => null },
+            './EnergyTariffs': { EnergyTariffs: () => jsx('EnergyTariffs', {}) },
             './panel-pins': { withPins: (preferences, pins) => ({ ...preferences, pinnedNodes: pins }) },
             '@fullstack-starter/shared/workspace-panel': { featurePin: () => [] },
         },
@@ -322,6 +323,17 @@ test('notifications show a sign-in placeholder only after the desktop guest sess
         assert.equal(textContent(pendingSection), 'NotificationsChecking sign-in status…')
         assert.equal(findElements(pendingSection, (element) => element.type === 'NotificationChannels').length, 0)
     }
+})
+
+test('the energy cost section shows the tariff form to signed-in users and asks guests to log in', () => {
+    const [section] = findElements(
+        renderSettings({ desktopRuntime: false }),
+        (element) => element.props.id === 'energy',
+    )
+    assert.equal(findElements(section, (element) => element.type === 'EnergyTariffs').length, 1)
+    const guest = renderSettings({ desktopRuntime: true, sessionUser: null })
+    const [guestSection] = findElements(guest, (element) => element.props.id === 'energy')
+    assert.equal(textContent(guestSection), 'Energy costLog in to use this feature')
 })
 
 test('desktop notification settings represent the paired collector as the local machine', () => {

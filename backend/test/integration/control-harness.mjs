@@ -1,5 +1,6 @@
 import { createServer } from 'node:http'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { MonitorSampleSchema } from '@fullstack-starter/shared'
 import { MonitorService } from '../../dist/monitor/monitor.service.js'
 import { NodeQuota } from '../../dist/monitor/node-quota.js'
 import { ControlTestClient, capabilityReport } from '../support/control-client.mjs'
@@ -71,7 +72,7 @@ export class ControlHarness {
         this.user = user
         this.otherUser = otherUser
         this.stack = createControlStack(pool)
-        this.monitor = new MonitorService({ pool }, new NodeQuota({ pool }), this.stack.commands)
+        this.monitor = new MonitorService({ pool }, new NodeQuota({ pool }), this.stack.commands, this.stack.sections)
         this.server = createServer()
         this.url = `ws://127.0.0.1:${CONTROL_TEST_PORT}/api/monitor/control`
         this.clients = []
@@ -108,12 +109,17 @@ export class ControlHarness {
      * Sends one HTTP sample as the agent of the node would.
      *
      * @param {{ token: string }} node The node.
-     * @param {object} [extra] Further sample fields such as `tasks`, `workloadControl` or `capabilities`.
+     * @param {object} [extra] Further sample fields such as `tasks`, `workloadControl` or `capabilities`. The
+     * sample passes the same schema as the HTTP endpoint applies.
      * @returns {Promise<object>} The ingest response.
      */
     ingest(node, extra = {}) {
         this.clock = Math.max(this.clock + 20, Date.now())
-        const sample = { at: new Date(this.clock).toISOString(), metrics: engineMetrics, ...extra }
+        const sample = MonitorSampleSchema.parse({
+            at: new Date(this.clock).toISOString(),
+            metrics: engineMetrics,
+            ...extra,
+        })
         return this.monitor.ingest('Bearer ' + node.token, sample)
     }
 

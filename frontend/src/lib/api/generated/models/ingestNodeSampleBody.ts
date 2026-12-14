@@ -6,6 +6,8 @@
  */
 import type { IngestNodeSampleBodyCapabilities } from './ingestNodeSampleBodyCapabilities'
 import type { IngestNodeSampleBodyMetricsItem } from './ingestNodeSampleBodyMetricsItem'
+import type { IngestNodeSampleBodyProcessSample } from './ingestNodeSampleBodyProcessSample'
+import type { IngestNodeSampleBodySections } from './ingestNodeSampleBodySections'
 import type { IngestNodeSampleBodyTasks } from './ingestNodeSampleBodyTasks'
 import type { IngestNodeSampleBodyWorkloadControl } from './ingestNodeSampleBodyWorkloadControl'
 
@@ -21,4 +23,7 @@ export type IngestNodeSampleBody = {
     tasks?: IngestNodeSampleBodyTasks
     workloadControl?: IngestNodeSampleBodyWorkloadControl
     capabilities?: IngestNodeSampleBodyCapabilities
+    processSample?: IngestNodeSampleBodyProcessSample
+    sections?: IngestNodeSampleBodySections
+    [key: string]: unknown
 }

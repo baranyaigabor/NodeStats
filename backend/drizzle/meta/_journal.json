@@ -82,8 +82,22 @@
     {
       "idx": 11,
       "version": "7",
-      "when": 1797210143072,
-      "tag": "0011_agent_enrollment",
+      "when": 1797209650956,
+      "tag": "0011_process_sample",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797210338034,
+      "tag": "0012_energy_cost",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797211599888,
+      "tag": "0013_agent_enrollment",
       "breakpoints": true
     }
   ]
