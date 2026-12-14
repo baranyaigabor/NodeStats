@@ -2,16 +2,17 @@
 //!
 //! The tests are ignored by default because their output depends on the machine. Run them with
 //! `cargo test hardware::live -- --ignored --nocapture` on a host or a VM to see the payloads the
-//! agent would send, and to confirm that a section stays within its size bound.
+//! agent would send, and to confirm that a section stays within its size bound. The power test reads
+//! the environment like the agent does, so `NODESTATS_NUT_HOST` turns the UPS adapter on.
 
 use super::{gpu_details::GpuDetailsSection, power_devices::PowerSection};
 use crate::{
-    policy::{self, EntryPoint, Flags},
+    policy::{EntryPoint, Flags, PolicyHandle},
     scheduler::Context,
     sections::{MAX_SECTION_BYTES, SectionProvider},
 };
 use serde_json::Value;
-use std::{thread, time::Duration};
+use std::{env, thread, time::Duration};
 
 const SECTION_INTERVAL: Duration = Duration::from_secs(10);
 const WINDOW_PAUSE: Duration = Duration::from_secs(2);
@@ -58,7 +59,9 @@ fn the_gpu_details_section_of_this_machine() {
 #[test]
 #[ignore = "reads the real hardware of this machine"]
 fn the_power_section_of_this_machine() {
-    let (_directory, handle) = policy::testing::handle(EntryPoint::Host, Flags::default());
+    let handle = PolicyHandle::load(EntryPoint::Host, None, Flags::default(), &|name| {
+        env::var(name).ok()
+    });
     let mut section = PowerSection::new(handle);
     print_section("power", &collect_live(&mut section));
 }

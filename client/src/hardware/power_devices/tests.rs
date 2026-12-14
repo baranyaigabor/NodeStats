@@ -1,5 +1,5 @@
 use super::*;
-use crate::hardware::golden;
+use crate::hardware::golden::assert_golden;
 use crate::{
     policy::{self, EntryPoint, Flags},
     scheduler::Context,
@@ -209,7 +209,7 @@ fn the_golden_payload_of_a_laptop_on_battery_with_a_ups_is_stable() {
 
     let payload = PowerPayload::assemble(batteries, ups, now());
 
-    golden::assert_matches(
+    assert_golden!(
         "power-laptop-and-ups",
         &serde_json::to_value(payload).unwrap(),
     );
@@ -228,12 +228,12 @@ fn the_golden_payload_of_a_ups_that_stopped_answering_is_stable() {
 
     let payload = PowerPayload::assemble(BatteryReading::none("no battery"), ups, now());
 
-    golden::assert_matches("power-stale-ups", &serde_json::to_value(payload).unwrap());
+    assert_golden!("power-stale-ups", &serde_json::to_value(payload).unwrap());
 }
 
 #[test]
 fn the_golden_payload_of_a_machine_without_power_hardware_is_stable() {
     let payload = PowerPayload::assemble(BatteryReading::none("no battery"), no_ups(), now());
 
-    golden::assert_matches("power-none", &serde_json::to_value(payload).unwrap());
+    assert_golden!("power-none", &serde_json::to_value(payload).unwrap());
 }

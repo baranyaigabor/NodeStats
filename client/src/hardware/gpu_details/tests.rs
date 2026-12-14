@@ -1,5 +1,5 @@
 use super::*;
-use crate::hardware::{SourceStatus, golden};
+use crate::hardware::{SourceStatus, golden::assert_golden};
 use model::{Clocks, GpuVendor, Memory, Pcie, ProcessKind, Reading};
 use nvml::{NvmlApi, NvmlFailure, NvmlSnapshot};
 use sources::NvmlSource;
@@ -322,7 +322,7 @@ fn the_golden_payload_of_two_adapters_from_three_sources_is_stable() {
         ),
     ]);
 
-    golden::assert_matches("gpu-details-two-adapters", &payload);
+    assert_golden!("gpu-details-two-adapters", &payload);
 }
 
 #[test]
@@ -341,5 +341,5 @@ fn the_golden_payload_without_the_vendor_library_is_stable() {
         ),
     ]);
 
-    golden::assert_matches("gpu-details-no-vendor-library", &payload);
+    assert_golden!("gpu-details-no-vendor-library", &payload);
 }
