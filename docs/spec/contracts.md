@@ -108,7 +108,7 @@ Optional top-level sample fields written by the agent scheduler (WP1):
 
 ## Adding a sample section
 
-A section is a named, optional, top-level JSON object of a sample. Payload fields and the metadata fields (`tier`, `status`, `collectedAt`, `partial`, `intervalMs`) sit side by side in the same flat object. `capabilities` and `processSample` are the first two sections. The agent side is described in `client/README.md` ("Adding a section provider"); this section is the server side.
+A section is a named, optional, top-level JSON object of a sample. Payload fields and the metadata fields (`tier`, `status`, `collectedAt`, `partial`, `intervalMs`) sit side by side in the same flat object. `capabilities` and `processSample` are the first two sections. The agent side is described in `client/README.md` ("Adding a section provider"); this section is the server side. The generic section store, its read API and its limits are specified in `docs/spec/sections.md`.
 
 ### Rules every section follows
 
@@ -116,18 +116,20 @@ A section is a named, optional, top-level JSON object of a sample. Payload field
 - The section is a JSON object of at most 262 144 bytes serialized (`SECTION_MAX_BYTES`).
 - `status` is one of `ok`, `stale`, `unknown`, `denied`, `unsupported`. An unknown value reads as `unknown`. A section without `status` comes from an old agent and counts as `ok`.
 - **Absent means no change, never a deletion.** A sample without the section, an old agent that never sends it and a section whose `status` is not `ok` all leave the stored state exactly as it is. Stored state is only ever replaced by a fresh value (`status` `ok` or missing), see `sectionIsCurrent`. Removal needs an explicit payload, never an absence.
-- An agent reports a source it may not read as `denied` and a source the machine does not have as `unsupported`. Such a section goes out once with only its metadata, so its payload fields are missing. A sink that wants to record that state declares its payload fields optional and checks `meta.status`. Otherwise the section fails the payload validation and is skipped, which leaves the stored state unchanged as well.
+- An agent reports a source it may not read as `denied` and a source the machine does not have as `unsupported`. Such a section goes out once with only its metadata, so its payload fields are missing. The sample schema accepts a typed section without payload fields when its status is not `ok`, and the generic store records the status without touching the stored value.
 - A bounded section sets `partial: true`. The server never infers that something is gone because it is missing from a partial section.
-- Stored values are stamped with the server receive time, never with the agent clock, so a stored value that stops arriving ages out instead of staying current for ever.
+- Stored values are stamped with the server receive time next to the agent's `collectedAt`. Retention uses the receive time and the read API computes freshness from `collectedAt` and the cadence, so a value that stops arriving turns stale and is later deleted instead of staying current for ever.
 
 ### Tolerant ingest
 
-The ingest schema is not strict, because an HTTP 400 would stop the agent and its metrics. Unknown top-level fields, unknown fields inside a section and unknown sections are accepted and ignored. A typed section that does not match its schema counts as absent. A section that is malformed, larger than `SECTION_MAX_BYTES` or rejected by its sink is skipped for that sample and never rejects the sample. A sink that throws is rolled back to its own savepoint, so the metrics and the other sections of the sample still commit. Each problem is logged at most once per minute per section and never contains payload data.
+The ingest schema is not strict, because an HTTP 400 would stop the agent and its metrics. Unknown top-level fields, unknown fields inside a section and unknown sections are accepted and ignored. A typed section that does not match its schema counts as absent. A section that is malformed, larger than `SECTION_MAX_BYTES`, refused by a node limit or rejected by its sink is skipped for that sample and never rejects the sample. A sink that throws is rolled back to its own savepoint, so the metrics and the other sections of the sample still commit. Each problem is logged at most once per minute per section and never contains payload data.
 
 ### Server extension API
 
+Every section that follows the rules is stored by the registry in the generic section store (`monitor_node_section`, one latest row per node and name) and served by the read API, with or without a sink. A name with a validator is stored `typed`, any other name that has a `status` is stored `unvalidated`. A sink or a typed schema only adds validation and behavior on top of that.
+
 1. **Typed schema (optional).** Add the payload schema to `SAMPLE_SECTION_SCHEMAS` in `shared/src/monitor-sections.ts` with `withSectionMeta(payloadSchema)`. `MonitorSampleSchema` composes every entry as a tolerant optional field, so the section is typed in `MonitorSample`. A section the backend handles alone needs no entry and passes through the sample untouched.
-2. **Sink.** Implement `SampleSectionSink` from `backend/src/monitor/sections/section-sink.ts`:
+2. **Sink (optional).** Implement `SampleSectionSink` from `backend/src/monitor/sections/section-sink.ts`. Both hooks are optional: `ingest` runs for a current valid value after the store accepted it, `stateChanged` runs when the reported status differs from the stored one.
 
 ```ts
 @Injectable()
@@ -151,20 +153,21 @@ The API in detail:
 
 | Item | Meaning |
 | --- | --- |
-| `SampleSectionSink<Payload>` | `section` (name), `schema` (zod validator of the payload fields) and `ingest(context)`. |
-| `SampleSectionContext<Payload>` | `client` (the locked ingest transaction), `node` (the `SampleNode` row slice), `sample` (the whole parsed sample), `receivedAt`, `payload` (validated, without metadata) and `meta` (`SectionMeta`). |
+| `SampleSectionSink<Payload>` | `section` (name), `schema` (zod validator of the payload fields), `persist` (`false` when the sink keeps the section elsewhere), `ingest(context)` and `stateChanged(change)`. |
+| `SampleSectionContext<Payload>` | `client` (the locked ingest transaction), `node` (the `SampleNode` row slice, including `user_id`), `sample` (the whole parsed sample), `receivedAt`, `payload` (validated, without metadata), `meta` (`SectionMeta`) and `previousStatus`. |
+| `SectionStateChange` | `client`, `nodeId`, `userId`, `section`, `from` (absent on the first report), `to` and `receivedAt`. |
 | `@SectionSink()` | Class decorator that marks a provider for the discovery. |
-| `SampleSectionRegistry` | `register(sink)`, `sections()` and `ingest(input)`. Tests that build services by hand call `register` themselves. |
+| `SampleSectionRegistry` | `new SampleSectionRegistry(store, drops)`, `register(sink)`, `sections()`, `validation(name)` and `ingest(input)`. Tests that build services by hand call `register` themselves. |
 | `sectionIsCurrent(meta)` | `true` for a missing or `ok` status. Replace stored state only then. |
 
-`ingest` runs once per accepted sample inside the transaction that holds the node row lock, after the metrics were stored, and only when the section is present, valid and within the size limit. Sinks run in an undefined order and must not depend on each other. A sink uses `client` for every query, bounds what it stores, scopes it by `node.id` and never logs payload data.
+The hooks run once per accepted sample inside the transaction that holds the node row lock, after the metrics were stored, and only when the section is present, valid, within the size limit and accepted by the store. Sinks run in an undefined order and must not depend on each other. A sink uses `client` for every query, bounds what it stores, scopes it by `node.id` and never logs payload data.
 
 ### Built-in sections
 
 | Section | Sink | Stored in |
 | --- | --- | --- |
 | `capabilities` | `CapabilitiesSink` | `monitor_node.capabilities` (without metadata). An older `reportedAt` never replaces a newer one. |
-| `processSample` | `ProcessSampleSink` | `monitor_node.process_sample` and `process_sample_at`. `ProcessSampleStore.latest(userId, nodeId, now)` returns the latest partial snapshot of an account's node and treats one older than 5 minutes as absent, because revoked task sharing only shows as the section no longer arriving. |
+| `processSample` | none, the shared schema only | The generic section store. The retention override keeps it for 15 minutes (`NODESTATS_SECTION_RETENTION_OVERRIDES`), because revoked task sharing only shows as the section no longer arriving. |
 
 ## Status cache location
 

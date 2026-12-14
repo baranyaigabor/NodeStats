@@ -8,18 +8,21 @@ import { ControlMaintenance } from '../../dist/monitor/control/control-maintenan
 import { HttpExchange } from '../../dist/monitor/control/http-exchange.js'
 import { NodeControlStore } from '../../dist/monitor/control/node-control-store.js'
 import { CapabilitiesSink } from '../../dist/monitor/sections/capabilities-sink.js'
-import { ProcessSampleSink } from '../../dist/monitor/sections/process-sample-sink.js'
-import { ProcessSampleStore } from '../../dist/monitor/sections/process-sample-store.js'
+import { SectionDrops } from '../../dist/monitor/sections/section-drops.js'
+import { sectionPolicyFromEnvironment } from '../../dist/monitor/sections/section-policy.js'
+import { SectionReader } from '../../dist/monitor/sections/section-reader.js'
 import { SampleSectionRegistry } from '../../dist/monitor/sections/section-sink.js'
+import { SectionStore } from '../../dist/monitor/sections/section-store.js'
 
 /**
  * Wires the control channel services by hand, the way the Nest module does, on top of one database pool.
  * Timers stay off: tests call `dispatcher.sweep()` and `maintenance.run()` when they need them.
  *
  * @param {import('pg').Pool} pool The database pool.
+ * @param {{ sectionPolicy?: object }} [options] Replaces the default section limits.
  * @returns {object} The services, keyed by role.
  */
-export function createControlStack(pool) {
+export function createControlStack(pool, options = {}) {
     const database = { pool }
     const store = new CommandStore(database)
     const nodes = new NodeControlStore(database)
@@ -31,10 +34,12 @@ export function createControlStack(pool) {
     const maintenance = new ControlMaintenance(registry, nodes)
     const adapterHost = { httpAdapter: { getHttpServer: () => undefined } }
     const gateway = new ControlGateway(adapterHost, nodes, registry, reports, dispatcher)
-    const processSamples = new ProcessSampleStore(database)
-    const sections = new SampleSectionRegistry()
+    const sectionPolicy = options.sectionPolicy ?? sectionPolicyFromEnvironment({})
+    const sectionStore = new SectionStore(database, sectionPolicy)
+    const sectionDrops = new SectionDrops()
+    const sections = new SampleSectionRegistry(sectionStore, sectionDrops)
     sections.register(new CapabilitiesSink(nodes))
-    sections.register(new ProcessSampleSink(processSamples))
+    const sectionReader = new SectionReader(sectionStore, sections)
     return {
         database,
         store,
@@ -47,6 +52,9 @@ export function createControlStack(pool) {
         maintenance,
         gateway,
         sections,
-        processSamples,
+        sectionStore,
+        sectionDrops,
+        sectionReader,
+        sectionPolicy,
     }
 }

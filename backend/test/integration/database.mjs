@@ -39,6 +39,7 @@ try {
         'monitor_folder',
         'monitor_minute',
         'monitor_node',
+        'monitor_node_section',
         'monitor_notification_channel',
         'monitor_pair',
         'monitor_prometheus_alert',
