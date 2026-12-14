@@ -11,6 +11,7 @@ import { ControlController } from './control.controller.js'
 import { ControlGateway } from './control-gateway.js'
 import { ControlMaintenance } from './control-maintenance.js'
 import { HttpExchange } from './http-exchange.js'
+import { LogStreamHub } from './log-stream-hub.js'
 import { NodeControlStore } from './node-control-store.js'
 
 /** The persistent control channel: agent gateway, command store, dispatcher and the account facing API. */
@@ -27,8 +28,9 @@ import { NodeControlStore } from './node-control-store.js'
         CommandService,
         AgentReports,
         ControlMaintenance,
+        LogStreamHub,
         ControlGateway,
     ],
-    exports: [CommandService, NodeControlStore],
+    exports: [CommandService, NodeControlStore, ConnectionRegistry, LogStreamHub],
 })
 export class ControlModule {}
