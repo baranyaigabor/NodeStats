@@ -4,8 +4,18 @@
  * Fullstack application API
  * OpenAPI spec version: 1.0.0
  */
+import type { IngestNodeSampleBodyAppleSilicon } from './ingestNodeSampleBodyAppleSilicon'
 import type { IngestNodeSampleBodyCapabilities } from './ingestNodeSampleBodyCapabilities'
+import type { IngestNodeSampleBodyCpuTopology } from './ingestNodeSampleBodyCpuTopology'
+import type { IngestNodeSampleBodyFailedServices } from './ingestNodeSampleBodyFailedServices'
+import type { IngestNodeSampleBodyGpuDetails } from './ingestNodeSampleBodyGpuDetails'
+import type { IngestNodeSampleBodyListeners } from './ingestNodeSampleBodyListeners'
+import type { IngestNodeSampleBodyMemoryBreakdown } from './ingestNodeSampleBodyMemoryBreakdown'
+import type { IngestNodeSampleBodyMeshVpn } from './ingestNodeSampleBodyMeshVpn'
 import type { IngestNodeSampleBodyMetricsItem } from './ingestNodeSampleBodyMetricsItem'
+import type { IngestNodeSampleBodyOsLimits } from './ingestNodeSampleBodyOsLimits'
+import type { IngestNodeSampleBodyPower } from './ingestNodeSampleBodyPower'
+import type { IngestNodeSampleBodyPowerSources } from './ingestNodeSampleBodyPowerSources'
 import type { IngestNodeSampleBodyProcessSample } from './ingestNodeSampleBodyProcessSample'
 import type { IngestNodeSampleBodySections } from './ingestNodeSampleBodySections'
 import type { IngestNodeSampleBodyTasks } from './ingestNodeSampleBodyTasks'
@@ -24,6 +34,16 @@ export type IngestNodeSampleBody = {
     workloadControl?: IngestNodeSampleBodyWorkloadControl
     capabilities?: IngestNodeSampleBodyCapabilities
     processSample?: IngestNodeSampleBodyProcessSample
+    cpuTopology?: IngestNodeSampleBodyCpuTopology
+    osLimits?: IngestNodeSampleBodyOsLimits
+    failedServices?: IngestNodeSampleBodyFailedServices
+    memoryBreakdown?: IngestNodeSampleBodyMemoryBreakdown
+    powerSources?: IngestNodeSampleBodyPowerSources
+    appleSilicon?: IngestNodeSampleBodyAppleSilicon
+    gpuDetails?: IngestNodeSampleBodyGpuDetails
+    power?: IngestNodeSampleBodyPower
+    listeners?: IngestNodeSampleBodyListeners
+    meshVpn?: IngestNodeSampleBodyMeshVpn
     sections?: IngestNodeSampleBodySections
     [key: string]: unknown
 }

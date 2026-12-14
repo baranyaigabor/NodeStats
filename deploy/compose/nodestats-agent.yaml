@@ -1,0 +1,22 @@
+services:
+    nodestats-agent:
+        build: https://github.com/baranyaigabor/NodeStats.git
+        image: nodestats-client:local
+        restart: unless-stopped
+        read_only: true
+        user: '65532:65532'
+        cap_drop:
+            - ALL
+        security_opt:
+            - no-new-privileges:true
+        env_file:
+            - path: nodestats.env
+              required: false
+        environment:
+            NODESTATS_NAME: Docker client
+            NODESTATS_WORKLOAD: ${COMPOSE_PROJECT_NAME:-nodestats}/nodestats-agent
+        volumes:
+            - nodestats-identity:/state
+
+volumes:
+    nodestats-identity: {}

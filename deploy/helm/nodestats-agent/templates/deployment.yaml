@@ -1,0 +1,90 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+    name: {{ include "nodestats-agent.fullname" . }}
+    labels:
+        {{- include "nodestats-agent.labels" . | nindent 8 }}
+spec:
+    replicas: 1
+    strategy:
+        type: Recreate
+    selector:
+        matchLabels:
+            {{- include "nodestats-agent.selectorLabels" . | nindent 12 }}
+    template:
+        metadata:
+            labels:
+                {{- include "nodestats-agent.selectorLabels" . | nindent 16 }}
+            {{- with .Values.podAnnotations }}
+            annotations:
+                {{- toYaml . | nindent 16 }}
+            {{- end }}
+        spec:
+            restartPolicy: Always
+            automountServiceAccountToken: false
+            securityContext:
+                runAsNonRoot: true
+                runAsUser: 65532
+                fsGroup: 65532
+                seccompProfile:
+                    type: RuntimeDefault
+            containers:
+                - name: agent
+                  image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+                  imagePullPolicy: {{ .Values.image.pullPolicy }}
+                  securityContext:
+                      allowPrivilegeEscalation: false
+                      readOnlyRootFilesystem: {{ .Values.readOnly }}
+                      capabilities:
+                          drop: [ALL]
+                  env:
+                      - name: NODESTATS_SERVER
+                        value: {{ required "server must be set to the origin of the NodeStats server" .Values.server | quote }}
+                      {{- if .Values.name }}
+                      - name: NODESTATS_NAME
+                        value: {{ .Values.name | quote }}
+                      {{- end }}
+                      {{- if include "nodestats-agent.tokenSecret" . }}
+                      - name: NODESTATS_ENROLL_TOKEN
+                        valueFrom:
+                            secretKeyRef:
+                                name: {{ include "nodestats-agent.tokenSecret" . }}
+                                key: {{ .Values.enrollment.secretKey }}
+                      {{- end }}
+                      - name: POD_NAMESPACE
+                        valueFrom:
+                            fieldRef:
+                                fieldPath: metadata.namespace
+                      - name: WORKLOAD_NAME
+                        valueFrom:
+                            fieldRef:
+                                fieldPath: metadata.labels['app.kubernetes.io/instance']
+                      {{- with .Values.extraEnv }}
+                      {{- toYaml . | nindent 22 }}
+                      {{- end }}
+                  resources:
+                      {{- toYaml .Values.resources | nindent 22 }}
+                  volumeMounts:
+                      - name: state
+                        mountPath: /state
+            volumes:
+                - name: state
+                  {{- if .Values.persistence.enabled }}
+                  persistentVolumeClaim:
+                      claimName: {{ include "nodestats-agent.claimName" . }}
+                  {{- else }}
+                  emptyDir:
+                      sizeLimit: 16Mi
+                  {{- end }}
+            {{- with .Values.nodeSelector }}
+            nodeSelector:
+                {{- toYaml . | nindent 16 }}
+            {{- end }}
+            {{- with .Values.affinity }}
+            affinity:
+                {{- toYaml . | nindent 16 }}
+            {{- end }}
+            {{- with .Values.tolerations }}
+            tolerations:
+                {{- toYaml . | nindent 16 }}
+            {{- end }}

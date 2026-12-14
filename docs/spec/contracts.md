@@ -113,7 +113,7 @@ Optional top-level sample fields written by the agent scheduler (WP1):
 
 ## Adding a sample section
 
-A section is a named, optional, top-level JSON object of a sample. Payload fields and the metadata fields (`tier`, `status`, `collectedAt`, `partial`, `intervalMs`) sit side by side in the same flat object. `capabilities` and `processSample` are the first two sections. The agent side is described in `client/README.md` ("Adding a section provider"); this section is the server side.
+A section is a named, optional, top-level JSON object of a sample. Payload fields and the metadata fields (`tier`, `status`, `collectedAt`, `partial`, `intervalMs`) sit side by side in the same flat object. `capabilities` and `processSample` are the first two sections. The agent side is described in `client/README.md` ("Adding a section provider"); this section is the server side. The generic section store, its read API and its limits are specified in `docs/spec/sections.md`.
 
 ### Rules every section follows
 
@@ -121,18 +121,20 @@ A section is a named, optional, top-level JSON object of a sample. Payload field
 - The section is a JSON object of at most 262 144 bytes serialized (`SECTION_MAX_BYTES`).
 - `status` is one of `ok`, `stale`, `unknown`, `denied`, `unsupported`. An unknown value reads as `unknown`. A section without `status` comes from an old agent and counts as `ok`.
 - **Absent means no change, never a deletion.** A sample without the section, an old agent that never sends it and a section whose `status` is not `ok` all leave the stored state exactly as it is. Stored state is only ever replaced by a fresh value (`status` `ok` or missing), see `sectionIsCurrent`. Removal needs an explicit payload, never an absence.
-- An agent reports a source it may not read as `denied` and a source the machine does not have as `unsupported`. Such a section goes out once with only its metadata, so its payload fields are missing. A sink that wants to record that state declares its payload fields optional and checks `meta.status`. Otherwise the section fails the payload validation and is skipped, which leaves the stored state unchanged as well.
+- An agent reports a source it may not read as `denied` and a source the machine does not have as `unsupported`. Such a section goes out once with only its metadata, so its payload fields are missing. The sample schema accepts a typed section without payload fields when its status is not `ok`, and the generic store records the status without touching the stored value.
 - A bounded section sets `partial: true`. The server never infers that something is gone because it is missing from a partial section.
-- Stored values are stamped with the server receive time, never with the agent clock, so a stored value that stops arriving ages out instead of staying current for ever.
+- Stored values are stamped with the server receive time next to the agent's `collectedAt`. Retention uses the receive time and the read API computes freshness from `collectedAt` and the cadence, so a value that stops arriving turns stale and is later deleted instead of staying current for ever.
 
 ### Tolerant ingest
 
-The ingest schema is not strict, because an HTTP 400 would stop the agent and its metrics. Unknown top-level fields, unknown fields inside a section and unknown sections are accepted and ignored. A typed section that does not match its schema counts as absent. A section that is malformed, larger than `SECTION_MAX_BYTES` or rejected by its sink is skipped for that sample and never rejects the sample. A sink that throws is rolled back to its own savepoint, so the metrics and the other sections of the sample still commit. Each problem is logged at most once per minute per section and never contains payload data.
+The ingest schema is not strict, because an HTTP 400 would stop the agent and its metrics. Unknown top-level fields, unknown fields inside a section and unknown sections are accepted and ignored. A typed section that does not match its schema counts as absent. A section that is malformed, larger than `SECTION_MAX_BYTES`, refused by a node limit or rejected by its sink is skipped for that sample and never rejects the sample. A sink that throws is rolled back to its own savepoint, so the metrics and the other sections of the sample still commit. Each problem is logged at most once per minute per section and never contains payload data.
 
 ### Server extension API
 
-1. **Typed schema (optional).** Add the payload schema to `SAMPLE_SECTION_SCHEMAS` in `shared/src/monitor-sections.ts` with `withSectionMeta(payloadSchema)`. `MonitorSampleSchema` composes every entry as a tolerant optional field, so the section is typed in `MonitorSample`. A section the backend handles alone needs no entry and passes through the sample untouched.
-2. **Sink.** Implement `SampleSectionSink` from `backend/src/monitor/sections/section-sink.ts`:
+Every section that follows the rules is stored by the registry in the generic section store (`monitor_node_section`, one latest row per node and name) and served by the read API, with or without a sink. A name with a validator is stored `typed`, any other name that has a `status` is stored `unvalidated`. A sink or a typed schema only adds validation and behavior on top of that.
+
+1. **Typed schema (optional).** Add the payload schema to `SAMPLE_SECTION_SCHEMAS` in `shared/src/sample-sections.ts` with `withSectionMeta(payloadSchema)`, or list a schema that already contains the metadata fields as it is. The five host sections (`cpuTopology`, `osLimits`, `failedServices`, `memoryBreakdown`, `powerSources`, schemas with the metadata fields included) and the three hardware sections (`appleSilicon`, `gpuDetails`, `power`, payload schemas wrapped with `withSectionMeta`) are registered this way. Of the network sections, `listeners` and `meshVpn` are registered. `inventory`, `authEvents` and `uptimeChecks` are not: their sinks validate them with the schemas of `monitor-drift.ts`, `monitor-audit.ts` and `monitor-uptime.ts`. Those use the field names of `sections/network.ts` but still differ in bounds and in a few fields (`host`, `windowSeconds`, `includeSources`, `version`, `rejected`), so an entry would validate the section twice against different bounds and could drop a section its sink accepts. The entry is added when the sink schemas are the network schemas. `MonitorSampleSchema` composes every entry as a tolerant optional field, so the section is typed in `MonitorSample`. A section the backend handles alone needs no entry and passes through the sample untouched.
+2. **Sink (optional).** Implement `SampleSectionSink` from `backend/src/monitor/sections/section-sink.ts`. Both hooks are optional: `ingest` runs for every valid delivery after the store accepted it, whatever its status, so a sink checks `sectionIsCurrent(meta)` before it replaces state and may still record the reported status, `stateChanged` runs when the reported status differs from the stored one.
 
 ```ts
 @Injectable()
@@ -156,20 +158,21 @@ The API in detail:
 
 | Item | Meaning |
 | --- | --- |
-| `SampleSectionSink<Payload>` | `section` (name), `schema` (zod validator of the payload fields) and `ingest(context)`. |
-| `SampleSectionContext<Payload>` | `client` (the locked ingest transaction), `node` (the `SampleNode` row slice), `sample` (the whole parsed sample), `receivedAt`, `payload` (validated, without metadata) and `meta` (`SectionMeta`). |
+| `SampleSectionSink<Payload>` | `section` (name), `schema` (zod validator of the payload fields), `persist` (`false` when the sink keeps the section elsewhere), `ingest(context)` and `stateChanged(change)`. |
+| `SampleSectionContext<Payload>` | `client` (the locked ingest transaction), `node` (the `SampleNode` row slice, including `user_id`), `sample` (the whole parsed sample), `receivedAt`, `payload` (validated, without metadata), `meta` (`SectionMeta`) and `previousStatus`. |
+| `SectionStateChange` | `client`, `nodeId`, `userId`, `section`, `from` (absent on the first report), `to` and `receivedAt`. |
 | `@SectionSink()` | Class decorator that marks a provider for the discovery. |
-| `SampleSectionRegistry` | `register(sink)`, `sections()` and `ingest(input)`. Tests that build services by hand call `register` themselves. |
-| `sectionIsCurrent(meta)` | `true` for a missing or `ok` status. Replace stored state only then. |
+| `SampleSectionRegistry` | `new SampleSectionRegistry(store, drops)`, `register(sink)`, `sections()`, `validation(name)` and `ingest(input)`. Tests that build services by hand call `register` themselves. |
+| `sectionIsCurrent(meta)` | `true` for a missing or `ok` status. Replace stored state only then. It is a type guard: on a typed section of a sample (`MonitorSample['processSample']`, a full value or only metadata) it narrows to the variant that carries the payload. |
 
-`ingest` runs once per accepted sample inside the transaction that holds the node row lock, after the metrics were stored, and only when the section is present, valid and within the size limit. Sinks run in an undefined order and must not depend on each other. A sink uses `client` for every query, bounds what it stores, scopes it by `node.id` and never logs payload data.
+The hooks run once per accepted sample inside the transaction that holds the node row lock, after the metrics were stored, and only when the section is present, valid, within the size limit and accepted by the store. Sinks run in an undefined order and must not depend on each other. A sink uses `client` for every query, bounds what it stores, scopes it by `node.id` and never logs payload data.
 
 ### Built-in sections
 
 | Section | Sink | Stored in |
 | --- | --- | --- |
 | `capabilities` | `CapabilitiesSink` | `monitor_node.capabilities` (without metadata). An older `reportedAt` never replaces a newer one. |
-| `processSample` | `ProcessSampleSink` | `monitor_node.process_sample` and `process_sample_at`. `ProcessSampleStore.latest(userId, nodeId, now)` returns the latest partial snapshot of an account's node and treats one older than 5 minutes as absent, because revoked task sharing only shows as the section no longer arriving. |
+| `processSample` | none, the shared schema only | The generic section store. The retention override keeps it for 15 minutes (`NODESTATS_SECTION_RETENTION_OVERRIDES`), because revoked task sharing only shows as the section no longer arriving. |
 
 ## Status cache location
 
@@ -178,6 +181,8 @@ The API in detail:
 ## Control channel
 
 Owned by the backend control-plane work package. The server side (agent initiated WebSocket at `/api/monitor/control`, persistent command queue, deduplication, expiry and limits) is implemented. The versioned wire protocol, close codes, backoff and agent obligations are documented in `docs/spec/control-protocol.md`, which that package keeps current. The agent keeps the existing HTTP ingest-response command path as a fallback.
+
+Log streams (spec 4.3) use the same channel as an optional extension. An agent lists `logStream.v1` in `hello.features`, the server then sends `logSubscribe` and the agent answers with `logChunk` and `logEnd`; the browser follows a read-only stream of one workload over server-sent events (`GET /api/monitor/nodes/:id/logs/stream`). The permission is the existing `logRead` capability, every stream is bounded by window, rate, bytes, subscribers and open streams per account, a flood becomes a `dropped` marker the client sees, and revoked permission, a closed window or an offline node end the stream. The schemas are in `shared/src/monitor-log-stream.ts`, the details in the "Log streams" section of `docs/spec/control-protocol.md`.
 
 ## Time series tiers
 
@@ -233,7 +238,7 @@ Owned by the alert engine work package; the full specification is `docs/spec/ale
 
 Owned by the event sections work package. The full specifications are `docs/spec/drift.md`, `docs/spec/audit-events.md`, `docs/spec/uptime.md` and `docs/spec/service-map.md`.
 
-- Four sample sections feed them: `inventory` and `workloadInventory` (drift log), `authEvents`, `uptimeChecks` and `serviceMap`. Their payload shapes are the interim shapes of `shared/src/monitor-{drift,audit,uptime,service-map}.ts`. A section that is not `ok`, an incomplete snapshot and an absent field never delete anything.
+- Four sample sections feed them: `inventory` and `workloadInventory` (drift log), `authEvents`, `uptimeChecks` and `serviceMap`. The payloads of `inventory`, `authEvents` and `uptimeChecks` follow `docs/spec/sections/network.md`, and the shapes of `workloadInventory` and `serviceMap` are the interim shapes of `shared/src/monitor-{drift,service-map}.ts`. A section that is not `ok`, an incomplete snapshot and an absent field never delete anything.
 - Routes: `GET /api/monitor/drift`, `GET /api/monitor/nodes/:id/drift`, `GET /api/monitor/nodes/:id/audit-events`, `GET /api/monitor/nodes/:id/audit-events/summary`, `GET /api/monitor/uptime`, `GET|POST /api/monitor/uptime/rules`, `PUT|DELETE /api/monitor/uptime/rules/:id`, `GET /api/monitor/nodes/:id/uptime`, `GET /api/monitor/nodes/:id/uptime/events`, `GET /api/monitor/nodes/:id/uptime/:checkId/history`, `GET /api/monitor/nodes/:id/service-map`, `GET /api/monitor/nodes/:id/service-map/snapshots` and `GET /api/monitor/nodes/:id/service-map/compare`. Every route is bound to the signed-in account and answers `404` for a node of another account.
 - Uptime rule templates are rules of the alert engine with the keys `uptime:<rule id>:<check id>`. They are always delivered by the server, like memory growth rules.
 

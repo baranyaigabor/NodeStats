@@ -26,7 +26,7 @@ import {
     type WorkloadActions,
 } from '@fullstack-starter/shared'
 import { NodeQuota } from './node-quota.js'
-import { hashSecret, nodeCredentialHash } from './credential.js'
+import { deviceCredentialFor, hashSecret, nodeCredentialHash } from './credential.js'
 import { eligibleWorkload } from './workload-actions.js'
 import { CommandService } from './control/command-service.js'
 import { reportFreshnessMs } from './control/control.constants.js'
@@ -42,11 +42,10 @@ import { DatabaseService } from '../database/database.service.js'
 import { readSeries } from './history/series-reader.js'
 import { retentionPolicyFromEnvironment } from './rollup/retention-policy.js'
 
-const tokenFor = (secret: string) => 'ns_' + hashSecret('node credential:' + secret)
 const treeColumns =
     'id,name,platform,workload,hostname,arch,os_version AS "osVersion",folder_id AS "folderId",position,refresh_interval_ms AS "refreshIntervalMs",last_seen AS "lastSeen",capabilities AS "capabilityReport",capabilities_seen_at AS "capabilitiesSeenAt",control_seen_at AS "controlSeenAt"'
 
-const controlColumns = 'capabilities,capabilities_seen_at,control_seen_at,last_seen'
+const controlColumns = 'user_id,capabilities,capabilities_seen_at,control_seen_at,last_seen'
 
 @Injectable()
 export class MonitorService {
@@ -75,7 +74,7 @@ export class MonitorService {
         }
     }
 
-    private async editTree<T>(user: string, work: (client: PoolClient) => Promise<T>) {
+    async editTree<T>(user: string, work: (client: PoolClient) => Promise<T>) {
         return this.transaction(async (client) => {
             await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [user])
             return work(client)
@@ -91,7 +90,7 @@ export class MonitorService {
                 `INSERT INTO monitor_pair(code, secret_hash, token_hash, identity, expires_at)
                  VALUES ($1,$2,$3,$4,now()+interval '10 minutes')
                  ON CONFLICT(code) DO NOTHING RETURNING expires_at AS "expiresAt"`,
-                [code, hashSecret(secret), hashSecret(tokenFor(secret)), identity],
+                [code, hashSecret(secret), hashSecret(deviceCredentialFor(secret)), identity],
             )
             if (result.rowCount) return { code, secret, expiresAt: result.rows[0].expiresAt }
         }
@@ -107,78 +106,84 @@ export class MonitorService {
             const pair = result.rows[0]
             if (!pair) throw new GoneException('Pairing code is invalid or has expired')
             if (pair.node_id) throw new ConflictException('This code has already been approved')
-            const { name, platform, workload, hostname, arch, osVersion } = pair.identity as MonitorIdentity
-            if (!workload) {
-                const existing = await client.query<{
-                    id: string
-                    platform: string
-                    workload: string | null
-                    hostname: string | null
-                    arch: string | null
-                    tokenHash: string
-                }>(
-                    `SELECT id,platform,workload,hostname,arch,token_hash AS "tokenHash"
-                     FROM monitor_node
-                     WHERE user_id=$1 AND workload IS NULL
-                     ORDER BY last_seen DESC NULLS LAST, position ASC, id ASC
-                     FOR UPDATE`,
-                    [user],
-                )
-                const matches = existing.rows.filter((row) =>
-                    sameMonitorHost(row, { platform, workload, hostname, arch }),
-                )
-                if (matches.length > 0) {
-                    const [keeper, ...duplicates] = matches
-                    await client.query(
-                        `UPDATE monitor_node
-                         SET token_hash=$2,
-                             platform=$3,
-                             hostname=COALESCE($4,hostname),
-                             arch=COALESCE($5,arch),
-                             os_version=COALESCE($6,os_version)
-                         WHERE id=$1`,
-                        [keeper.id, pair.token_hash, platform, hostname ?? null, arch ?? null, osVersion ?? null],
-                    )
-                    this.nodeQuota.forget(keeper.tokenHash)
-                    for (const dup of duplicates) {
-                        await client.query(
-                            `INSERT INTO monitor_sample(node_id,at,readings)
-                             SELECT $1,at,readings FROM monitor_sample WHERE node_id=$2
-                             ON CONFLICT DO NOTHING`,
-                            [keeper.id, dup.id],
-                        )
-                        await client.query(
-                            `INSERT INTO monitor_minute(node_id,at,statistics)
-                             SELECT $1,at,statistics FROM monitor_minute WHERE node_id=$2
-                             ON CONFLICT DO NOTHING`,
-                            [keeper.id, dup.id],
-                        )
-                        for (const table of ['monitor_rollup_minute', 'monitor_rollup_hour']) {
-                            await client.query(
-                                `INSERT INTO ${table}(node_id,key,bucket_start,total,samples,low,high,sketch)
-                                 SELECT $1,key,bucket_start,total,samples,low,high,sketch FROM ${table} WHERE node_id=$2
-                                 ON CONFLICT DO NOTHING`,
-                                [keeper.id, dup.id],
-                            )
-                        }
-                        await client.query('DELETE FROM monitor_node WHERE id=$1 AND user_id=$2', [dup.id, user])
-                        this.nodeQuota.forget(dup.tokenHash)
-                    }
-                    await client.query('UPDATE monitor_pair SET node_id=$1 WHERE code=$2', [keeper.id, code])
-                    return { nodeId: keeper.id }
-                }
-            }
-            const {
-                rows: [node],
-            } = await client.query(
-                `INSERT INTO monitor_node(user_id,name,platform,workload,hostname,arch,os_version,token_hash,position)
-                 SELECT $1,$2,$3,$4,$5,$6,$7,$8,COALESCE(MAX(position)+1,0)
-                 FROM monitor_node WHERE user_id=$1 AND folder_id IS NULL RETURNING id`,
-                [user, name, platform, workload, hostname, arch, osVersion, pair.token_hash],
-            )
-            await client.query('UPDATE monitor_pair SET node_id=$1 WHERE code=$2', [node.id, code])
-            return { nodeId: node.id }
+            const bound = await this.bindDevice(client, user, pair.identity as MonitorIdentity, pair.token_hash)
+            await client.query('UPDATE monitor_pair SET node_id=$1 WHERE code=$2', [bound.nodeId, code])
+            return bound
         })
+    }
+
+    /**
+     * Binds a device credential hash to a node of the account inside an open tree edit. A host that is already
+     * known keeps its node and its history, anything else gets a new node. Pairing and enrollment share this step.
+     */
+    async bindDevice(client: PoolClient, user: string, identity: MonitorIdentity, tokenHash: string) {
+        const { name, platform, workload, hostname, arch, osVersion } = identity
+        if (!workload) {
+            const existing = await client.query<{
+                id: string
+                platform: string
+                workload: string | null
+                hostname: string | null
+                arch: string | null
+                tokenHash: string
+            }>(
+                `SELECT id,platform,workload,hostname,arch,token_hash AS "tokenHash"
+                 FROM monitor_node
+                 WHERE user_id=$1 AND workload IS NULL
+                 ORDER BY last_seen DESC NULLS LAST, position ASC, id ASC
+                 FOR UPDATE`,
+                [user],
+            )
+            const matches = existing.rows.filter((row) => sameMonitorHost(row, { platform, workload, hostname, arch }))
+            if (matches.length > 0) {
+                const [keeper, ...duplicates] = matches
+                await client.query(
+                    `UPDATE monitor_node
+                     SET token_hash=$2,
+                         platform=$3,
+                         hostname=COALESCE($4,hostname),
+                         arch=COALESCE($5,arch),
+                         os_version=COALESCE($6,os_version)
+                     WHERE id=$1`,
+                    [keeper.id, tokenHash, platform, hostname ?? null, arch ?? null, osVersion ?? null],
+                )
+                this.nodeQuota.forget(keeper.tokenHash)
+                for (const dup of duplicates) {
+                    await client.query(
+                        `INSERT INTO monitor_sample(node_id,at,readings)
+                         SELECT $1,at,readings FROM monitor_sample WHERE node_id=$2
+                         ON CONFLICT DO NOTHING`,
+                        [keeper.id, dup.id],
+                    )
+                    await client.query(
+                        `INSERT INTO monitor_minute(node_id,at,statistics)
+                         SELECT $1,at,statistics FROM monitor_minute WHERE node_id=$2
+                         ON CONFLICT DO NOTHING`,
+                        [keeper.id, dup.id],
+                    )
+                    for (const table of ['monitor_rollup_minute', 'monitor_rollup_hour']) {
+                        await client.query(
+                            `INSERT INTO ${table}(node_id,key,bucket_start,total,samples,low,high,sketch)
+                             SELECT $1,key,bucket_start,total,samples,low,high,sketch FROM ${table} WHERE node_id=$2
+                             ON CONFLICT DO NOTHING`,
+                            [keeper.id, dup.id],
+                        )
+                    }
+                    await client.query('DELETE FROM monitor_node WHERE id=$1 AND user_id=$2', [dup.id, user])
+                    this.nodeQuota.forget(dup.tokenHash)
+                }
+                return { nodeId: keeper.id }
+            }
+        }
+        const {
+            rows: [node],
+        } = await client.query(
+            `INSERT INTO monitor_node(user_id,name,platform,workload,hostname,arch,os_version,token_hash,position)
+             SELECT $1,$2,$3,$4,$5,$6,$7,$8,COALESCE(MAX(position)+1,0)
+             FROM monitor_node WHERE user_id=$1 AND folder_id IS NULL RETURNING id`,
+            [user, name, platform, workload, hostname, arch, osVersion, tokenHash],
+        )
+        return { nodeId: node.id }
     }
 
     async poll(secret: string) {
@@ -191,7 +196,7 @@ export class MonitorService {
         if (!pair) throw new GoneException('Pairing request expired')
         if (!pair.node_id) return { status: 'pending' }
         // A lost HTTP response can be retried until expiry. Only hashes persist in the database.
-        const token = tokenFor(secret)
+        const token = deviceCredentialFor(secret)
         this.nodeQuota.remember(hashSecret(token), pair.node_id)
         return { status: 'approved', nodeId: pair.node_id, token }
     }

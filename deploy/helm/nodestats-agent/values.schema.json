@@ -1,0 +1,69 @@
+{
+    "$schema": "https://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+        "server": {
+            "type": "string",
+            "description": "Origin of the NodeStats server the agent reports to, such as https://nodestats.example. Required.",
+            "pattern": "^(https?://[A-Za-z0-9.:\\[\\]-]+)?$"
+        },
+        "name": {
+            "type": "string",
+            "description": "Name of the node in the dashboard. Defaults to the pod host name.",
+            "maxLength": 160
+        },
+        "image": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "repository": { "type": "string", "minLength": 1 },
+                "tag": { "type": "string", "minLength": 1 },
+                "pullPolicy": { "type": "string", "enum": ["Always", "IfNotPresent", "Never"] }
+            }
+        },
+        "enrollment": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Where the one-time enrollment token comes from. Prefer existingSecret so the token never enters the release values.",
+            "properties": {
+                "existingSecret": {
+                    "type": "string",
+                    "description": "Name of a Secret in the release namespace that holds the token."
+                },
+                "secretKey": {
+                    "type": "string",
+                    "description": "Key of the token inside the Secret.",
+                    "minLength": 1
+                },
+                "token": {
+                    "type": "string",
+                    "description": "Token the chart stores in a Secret of its own. It stays in the release history, so use existingSecret instead whenever possible.",
+                    "pattern": "^(nsenr_[A-Za-z0-9_-]{43})?$"
+                }
+            }
+        },
+        "persistence": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "The volume that keeps the credential across restarts. Without it every restart needs a new token.",
+            "properties": {
+                "enabled": { "type": "boolean" },
+                "existingClaim": { "type": "string" },
+                "size": { "type": "string", "minLength": 1 },
+                "storageClass": { "type": "string" },
+                "accessModes": { "type": "array", "items": { "type": "string" }, "minItems": 1 }
+            }
+        },
+        "readOnly": {
+            "type": "boolean",
+            "description": "Mounts the container root file system read-only so only the state volume is writable."
+        },
+        "resources": { "type": "object" },
+        "nodeSelector": { "type": "object" },
+        "tolerations": { "type": "array" },
+        "affinity": { "type": "object" },
+        "podAnnotations": { "type": "object" },
+        "extraEnv": { "type": "array" }
+    }
+}

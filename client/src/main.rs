@@ -9,6 +9,7 @@ mod devices;
 mod disk_activity;
 mod engine_access;
 mod engines;
+mod enroll;
 mod hardware;
 mod host;
 mod image_freshness;
@@ -102,6 +103,10 @@ enum Cmd {
         #[arg(long, requires = "json")]
         exit_zero: bool,
     },
+    /// Redeem a one-time enrollment token from the dashboard and store the credential.
+    Enroll(enroll::Options),
+    /// Apply a signed update through the background service, or show how the last one ended.
+    Update(update::cli::Options),
     /// Start the configured background agent.
     Start,
     /// Stop the background agent until the next start or reboot.
@@ -139,6 +144,9 @@ struct RunOptions {
     server: Option<String>,
     #[arg(long, env = "NODESTATS_NAME")]
     name: Option<String>,
+    /// One-time dashboard enrollment token, redeemed on the first start instead of pairing by code.
+    #[arg(long, env = "NODESTATS_ENROLL_TOKEN", hide_env_values = true)]
+    enroll_token: Option<String>,
     /// Compose project/service or Kubernetes namespace/workload.
     #[arg(long, env = "NODESTATS_WORKLOAD")]
     workload: Option<String>,
@@ -466,8 +474,7 @@ fn enroll(
     access: Option<&AccessCredentials>,
     pending_path: Option<&Path>,
 ) -> Result<Identity> {
-    let metadata = json!({"name":name,"platform":platform_name(),"workload":workload,"hostname":System::host_name(),
-        "arch":env::consts::ARCH,"osVersion":System::long_os_version()});
+    let metadata = enroll::host_identity(&name, workload.as_deref());
     let pending = pending_path
         .and_then(|path| fs::File::open(path).ok())
         .and_then(|file| serde_json::from_reader::<_, PairStart>(file).ok())
@@ -568,6 +575,7 @@ fn agent_http() -> ureq::Agent {
 struct Enrollment<'a> {
     server: Option<String>,
     name: Option<String>,
+    token: Option<String>,
     workload: Option<String>,
     pending: Option<&'a Path>,
     allow_pairing: bool,
@@ -599,15 +607,28 @@ fn load_identity(
                 bail!("The background agent has no saved pairing. Run nodestats setup first.");
             }
             let server = supplied.unwrap_or_else(|| options.default_server.into());
-            let name = node_name(options.name)?;
-            let identity = enroll(
-                http,
-                &server,
-                name,
-                workload_name(options.workload),
-                access,
-                options.pending,
-            )?;
+            let identity = match options.token {
+                Some(token) => enroll::redeem_for_host(
+                    http,
+                    &server,
+                    &enroll::Request {
+                        token,
+                        server: server.clone(),
+                        name: options.name,
+                        workload: workload_name(options.workload),
+                        force: false,
+                    },
+                    access,
+                )?,
+                None => enroll(
+                    http,
+                    &server,
+                    node_name(options.name)?,
+                    workload_name(options.workload),
+                    access,
+                    options.pending,
+                )?,
+            };
             write_private(&identity_path, &identity)?
                 .persist_noclobber(&identity_path)
                 .context("Saving paired identity")?;
@@ -623,7 +644,11 @@ fn setup(server: Option<String>, name: Option<String>, state: Option<PathBuf>) -
     let dir = resolve_state_dir(state)?;
     anstream::println!("\x1b[1;36mNodeStats\x1b[0m  Background agent setup");
     {
-        let _lock = lock_state(&dir)?;
+        let _lock = if dir.join("identity.json").is_file() {
+            None
+        } else {
+            Some(lock_state(&dir)?)
+        };
         let access = AccessCredentials::load(&dir)?;
         let identity = load_identity(
             &dir,
@@ -632,6 +657,7 @@ fn setup(server: Option<String>, name: Option<String>, state: Option<PathBuf>) -
             Enrollment {
                 server,
                 name,
+                token: None,
                 workload: None,
                 pending: None,
                 allow_pairing: true,
@@ -794,6 +820,7 @@ fn run(options: RunOptions) -> Result<()> {
         name,
         workload,
         state_dir,
+        enroll_token,
         managed,
         skip_update,
         desktop_events,
@@ -858,6 +885,7 @@ fn run(options: RunOptions) -> Result<()> {
         Enrollment {
             server,
             name,
+            token: enroll_token,
             workload,
             pending: desktop_events.then_some(pending.as_path()),
             allow_pairing: !managed,
@@ -1337,6 +1365,8 @@ fn main() -> Result<()> {
         Cmd::Status { json: false, .. } => {
             service::Manager::detect()?.control(service::Action::Status)
         }
+        Cmd::Enroll(options) => enroll::run(options),
+        Cmd::Update(options) => update::cli::run(options),
         Cmd::Start => service::Manager::detect()?.control(service::Action::Start),
         Cmd::Stop => service::Manager::detect()?.control(service::Action::Stop),
         #[cfg(target_os = "windows")]

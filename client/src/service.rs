@@ -13,6 +13,7 @@ pub enum Action {
     Status,
     Start,
     Stop,
+    Restart,
 }
 
 pub enum Manager {

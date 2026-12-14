@@ -26,16 +26,18 @@ export const FailureCode = {
 } as const
 
 /** Command families that may not run twice at once on the same host, as in the original HTTP flow. */
-export type CommandFamily = 'process' | 'workload'
+export type CommandFamily = 'process' | 'workload' | 'update'
 
 export const COMMAND_FAMILY_KINDS: Record<CommandFamily, readonly SupportedCommandKind[]> = {
     process: ['processForceQuit'],
     workload: ['workloadAction', 'workloadLogs'],
+    update: ['selfUpdate'],
 }
 
 /** The family a command kind belongs to. */
 export function commandFamily(kind: SupportedCommandKind): CommandFamily {
-    return COMMAND_FAMILY_KINDS.process.includes(kind) ? 'process' : 'workload'
+    if (COMMAND_FAMILY_KINDS.process.includes(kind)) return 'process'
+    return COMMAND_FAMILY_KINDS.update.includes(kind) ? 'update' : 'workload'
 }
 
 type CommandBase = {
