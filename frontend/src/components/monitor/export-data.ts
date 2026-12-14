@@ -82,17 +82,33 @@ export function timelineCsvTraces(
         })),
     }))
 }
-export async function saveText(name: string, type: string, text: string) {
-    if (window.nodeStatsDesktop?.saveMetricsExport) {
-        return (await window.nodeStatsDesktop.saveMetricsExport(name, text)) !== false
-    }
-    const url = URL.createObjectURL(new Blob([text], { type }))
+function downloadBlob(name: string, blob: Blob) {
+    const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
     link.download = name
     link.click()
     window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+export async function saveText(name: string, type: string, text: string) {
+    if (window.nodeStatsDesktop?.saveMetricsExport) {
+        return (await window.nodeStatsDesktop.saveMetricsExport(name, text)) !== false
+    }
+    downloadBlob(name, new Blob([text], { type }))
     return true
+}
+
+/**
+ * Saves a binary file, such as a snapshot archive, through the browser download. The desktop save dialog of
+ * `saveText` only accepts a fixed list of text file names, so the desktop app shows its default download
+ * dialog for binary files.
+ * @param name File name offered to the person.
+ * @param type MIME type of the file.
+ * @param data File content.
+ */
+export function saveBinary(name: string, type: string, data: Uint8Array<ArrayBuffer>) {
+    downloadBlob(name, new Blob([data], { type }))
 }
 
 export function tracesInWindow(traces: ExportTrace[], start: number, end: number) {

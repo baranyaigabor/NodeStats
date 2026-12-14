@@ -28,7 +28,8 @@ const kolkataPool = new Pool({
 })
 const policy = retentionPolicyFromEnvironment({})
 const retention = new RetentionService({ pool })
-const monitor = new MonitorService({ pool }, new NodeQuota({ pool }), createControlStack(pool).commands)
+const stack = createControlStack(pool)
+const monitor = new MonitorService({ pool }, new NodeQuota({ pool }), stack.commands, stack.sections)
 const suffix = randomUUID().slice(0, 8)
 const owner = 'tsdb_owner_' + suffix
 const stranger = 'tsdb_stranger_' + suffix
@@ -449,10 +450,12 @@ try {
     await assert.rejects(() => insertHour(pool, aligned), /monitor_rollup_hour_node_id_key_bucket_start_pk/)
     console.log('PASS bucket keys are unique and must sit on UTC boundaries whatever the session time zone is')
 
+    const kolkataStack = createControlStack(kolkataPool)
     const kolkata = new MonitorService(
         { pool: kolkataPool },
         new NodeQuota({ pool: kolkataPool }),
-        createControlStack(kolkataPool).commands,
+        kolkataStack.commands,
+        kolkataStack.sections,
     )
     const zoneResult = await read(kolkata, owner, nodeId, ...coldWindow)
     assertSeriesMatches(zoneResult, [...cold, { at: lateCold, [CPU]: 40, [NETWORK]: 1 }], CPU, HOUR, 'time zone')
