@@ -24,6 +24,7 @@ const example = (name) =>
 const Listeners = panel('network/ListenersPanel.tsx')
 const MeshVpn = panel('network/MeshVpnPanel.tsx')
 const AuditEvents = panel('network/AuditEventsPanel.tsx')
+const AuditRuleForm = panel('network/AuditRuleForm.tsx')
 const Uptime = panel('uptime/UptimePanel.tsx')
 const Drift = panel('drift/DriftPanel.tsx')
 const ServiceMap = panel('service-map/ServiceMapPanel.tsx')
@@ -218,6 +219,51 @@ test('a confirmed report shows no unconfirmed mark and a denied one shows no zer
         capabilities: policy({}),
     })
     assert.match(stale, /Unconfirmed counts/)
+})
+
+test('the audit panel offers the failed login rules and says it is reading them', () => {
+    const output = rendered(AuditEvents, {
+        authEvents: section('authEvents', example('authEvents')),
+        capabilities: policy({}),
+    })
+    assert.match(output, /Failed login alert rules/)
+    assert.match(output, /Each node is its own incident/)
+    assert.match(output, /Loading the rules/)
+})
+
+test('the rule form starts from its draft, names every kind and service and labels its fields', () => {
+    const draft = {
+        threshold: '5',
+        windowMinutes: '15',
+        kinds: ['loginFailure', 'invalidUser'],
+        services: ['rdp'],
+        scope: 'all',
+        noData: 'resolve',
+        enabled: false,
+    }
+    const html = renderToStaticMarkup(
+        createElement(AuditRuleForm, {
+            initial: draft,
+            nodeId: 'node-1',
+            title: 'Edit failed login rule',
+            submitLabel: 'Save rule',
+            onSave: async () => undefined,
+            onCancel: () => undefined,
+        }),
+    )
+    const output = text(html)
+    assert.match(html, /aria-label="Edit failed login rule"/)
+    assert.match(html, /value="5"/)
+    assert.match(html, /value="15"/)
+    assert.match(output, /Failed events \(threshold\)/)
+    assert.match(output, /Window in minutes/)
+    assert.match(output, /Login failed Invalid user/)
+    assert.match(output, /sshd sudo su login console rdp network system other/)
+    assert.match(output, /Treat as healthy/)
+    assert.match(output, /Every node/)
+    assert.match(output, /Save rule Cancel/)
+    assert.equal((html.match(/type="checkbox"/g) ?? []).length, 2 + 9 + 1)
+    assert.equal((html.match(/checked=""/g) ?? []).length, 3)
 })
 
 test('a denied journal is explained and an unsupported platform or a disabled policy has its own sentence', () => {

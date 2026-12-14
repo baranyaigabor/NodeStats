@@ -42,3 +42,94 @@
     height: 10px;
     border-radius: 2px;
 }
+.audit-rules {
+    display: grid;
+    gap: 10px;
+}
+.audit-rule-list {
+    display: grid;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    border: 1px solid #353639;
+    border-radius: 8px;
+    background: #1f2023;
+}
+.audit-rule-list > li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    padding: 9px 12px;
+}
+.audit-rule-list > li + li {
+    border-top: 1px solid #2b2c2f;
+}
+.audit-rule-text {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+    font-size: 13px;
+}
+.audit-rule-text small {
+    color: var(--muted-foreground);
+    font-size: 11.5px;
+}
+.audit-rule-actions {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+.audit-rule-form {
+    display: grid;
+    gap: 12px;
+    padding: 12px;
+    border: 1px solid #404144;
+    border-radius: 8px;
+    background: #1f2023;
+}
+.audit-rule-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 10px;
+}
+.audit-rule-field {
+    display: grid;
+    gap: 4px;
+    color: var(--soft);
+    font-size: 12px;
+}
+.audit-rule-field input[type='number'] {
+    min-height: 34px;
+    padding: 0 10px;
+    border: 1px solid #404144;
+    border-radius: 6px;
+    background: #212225;
+    color: var(--foreground);
+    font-size: 13px;
+}
+.audit-rule-field input[type='number']:focus-visible {
+    border-color: #8b8d92;
+    box-shadow: 0 0 0 2px rgba(255, 130, 72, 0.35);
+    outline: none;
+}
+.audit-rule-choices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+.audit-rule-choices legend {
+    margin-bottom: 4px;
+    padding: 0;
+    color: var(--soft);
+    font-size: 12px;
+}
+.audit-rule-error {
+    color: #ff8f80;
+    font-size: 12px;
+}

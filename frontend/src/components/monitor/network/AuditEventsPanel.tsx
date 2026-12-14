@@ -14,6 +14,7 @@ import { formatDateTime, formatSeconds, formatSince } from '../insights/insight-
 import { explainMissingSection, readPolicyFlag } from '../insights/opt-in'
 import { useNodeResource, type NodeResource } from '../insights/use-node-resource'
 import { MISSING_VALUE } from '../sections/section-status-model'
+import AuditRulesBlock from './AuditRulesBlock'
 import AuditTimeline from './AuditTimeline'
 import { readAuditHistory } from './audit-client'
 import {
@@ -386,6 +387,12 @@ function AuditContent({
             )}
             {reading.sessions && <SessionsBlock sessions={reading.sessions} nowMs={nowMs} />}
             <TopSourcesBlock reading={reading} />
+            <AuditRulesBlock
+                nodeId={nodeId}
+                source={agentSource(reading)}
+                coverage={reading.coverage}
+                active={active}
+            />
             {reading.skippedEvents > 0 && (
                 <InsightNotice tone='warn' title={`${reading.skippedEvents} counters could not be read`}>
                     These entries did not match the contract and are left out.
@@ -398,13 +405,13 @@ function AuditContent({
 /**
  * Login and audit events of a node on Linux, macOS or Windows: where the events come from, the aggregated counters
  * over time from the history the server keeps, and the active sessions. A source the agent may not read is shown as
- * not readable and never as an empty result, and a cleared event log stands out. User names and addresses appear only
- * when the host opted in to share them. The inventory is opt-in, so a host that has it switched off gets the setting
- * to change.
+ * not readable and never as an empty result, and a cleared event log stands out. The failed login rules that cover the
+ * node can be added, changed, switched off and deleted. User names and addresses appear only when the host opted in to
+ * share them. The inventory is opt-in, so a host that has it switched off gets the setting to change.
  * @param props.sections The `authEvents` and `capabilities` sections of the node.
  * @param props.nodeId Node the panel belongs to.
  * @param props.nowMs Time of this render, for the ages and the window.
- * @param props.active Whether the workspace is visible, the history is read only then.
+ * @param props.active Whether the workspace is visible, the history and the rules are read only then.
  */
 export default function AuditEventsPanel({ sections, nodeId, nowMs, active }: SectionPanelProps) {
     const reading = readAuthEvents(sections.authEvents)
