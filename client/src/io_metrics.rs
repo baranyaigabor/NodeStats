@@ -1,5 +1,8 @@
 use crate::metrics::{Metric, id};
-use std::{collections::BTreeMap, time::Instant};
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
 
 #[derive(Default)]
 pub(crate) struct Snapshot {
@@ -38,6 +41,37 @@ impl Snapshot {
                 scale: ms_per_tick,
             },
         );
+    }
+
+    #[cfg(any(target_os = "linux", windows, test))]
+    /// Records the time weighted I/O counter of a disk. The delta of the counter divided by the
+    /// elapsed time is the average number of operations in flight, the queue depth. `seconds_per_tick`
+    /// converts one counter tick to seconds.
+    pub(crate) fn disk_queue(&mut self, name: &str, ticks: u64, seconds_per_tick: f64) {
+        self.counters.insert(
+            format!("storage.{}.queue_depth", id(name)),
+            Counter {
+                label: format!("{name} average queue depth"),
+                group: "storage",
+                unit: "ops",
+                total: ticks,
+                operations: None,
+                scale: seconds_per_tick,
+            },
+        );
+    }
+
+    #[cfg(any(target_os = "linux", windows, test))]
+    /// Records the number of operations in flight at this moment. It needs no earlier sample.
+    pub(crate) fn disk_inflight(&mut self, name: &str, operations: u64) {
+        self.values.push(Metric::new(
+            format!("storage.{}.inflight", id(name)),
+            format!("{name} operations in flight"),
+            "storage",
+            "ops",
+            operations as f64,
+            "host",
+        ));
     }
 
     #[cfg(unix)]
@@ -116,9 +150,22 @@ impl Snapshot {
     }
 }
 
+/// The previous snapshot of a source and the longest interval that still counts as a sample.
+///
+/// A snapshot older than the limit, for example after the machine slept or the collector stalled,
+/// is not a baseline: counters that cover such a gap would dilute the rates and time averages, so
+/// every interval based value stays unknown until the next pair of samples.
 #[derive(Default)]
-pub(crate) struct History(Option<(Instant, Snapshot)>);
+pub(crate) struct History {
+    previous: Option<(Instant, Snapshot)>,
+    gap_limit: Option<Duration>,
+}
 impl History {
+    /// Sets the longest interval between two snapshots that still produces values.
+    pub(crate) fn set_gap_limit(&mut self, limit: Duration) {
+        self.gap_limit = Some(limit);
+    }
+
     pub(crate) fn sample(&mut self, mut snap: Snapshot) -> Vec<Metric> {
         #[cfg(target_os = "linux")]
         linux(&mut snap);
@@ -131,11 +178,19 @@ impl History {
 
     pub(crate) fn update(&mut self, mut snap: Snapshot, now: Instant) -> Vec<Metric> {
         let dt = self
-            .0
+            .previous
             .as_ref()
             .map_or(0.0, |(at, _)| now.duration_since(*at).as_secs_f64());
-        let values = snap.finish(self.0.as_ref().map(|(_, snap)| snap), dt);
-        self.0 = Some((now, snap));
+        let baseline = self
+            .previous
+            .as_ref()
+            .filter(|(at, _)| {
+                self.gap_limit
+                    .is_none_or(|limit| now.duration_since(*at) <= limit)
+            })
+            .map(|(_, snap)| snap);
+        let values = snap.finish(baseline, dt);
+        self.previous = Some((now, snap));
         values
     }
 }
@@ -186,6 +241,11 @@ fn linux_files(
             if let (Ok(ops), Ok(ms)) = (fields[ops].parse(), fields[ms].parse()) {
                 snap.disk(fields[2], direction, ms, ops, 1.);
             }
+        }
+        let used = [3, 7].iter().any(|index| fields[*index] != "0");
+        if let (true, Ok(inflight), Ok(weighted)) = (used, fields[11].parse(), fields[13].parse()) {
+            snap.disk_inflight(fields[2], inflight);
+            snap.disk_queue(fields[2], weighted, 0.001);
         }
     }
     for line in nets.lines() {
@@ -389,6 +449,119 @@ mod tests {
         );
     }
 
+    fn diskstats(name: &str, reads: u64, writes: u64, inflight: u64, weighted: u64) -> Snapshot {
+        let mut snapshot = Snapshot::default();
+        let line =
+            format!("8 0 {name} {reads} 0 0 {reads} {writes} 0 0 {writes} {inflight} 7 {weighted}");
+        linux_files(&mut snapshot, "", "", &line, "", 4096);
+        snapshot
+    }
+
+    fn value(metrics: &[Metric], suffix: &str) -> Option<f64> {
+        metrics
+            .iter()
+            .find(|metric| metric.key.ends_with(suffix))
+            .and_then(|metric| metric.value)
+    }
+
+    #[test]
+    fn queue_depth_is_the_weighted_io_time_delta_over_the_elapsed_time() {
+        let mut first = diskstats("sda", 10, 10, 2, 1000);
+        let mut second = diskstats("sda", 20, 20, 3, 2500);
+        first.finish(None, 0.);
+        let metrics = second.finish(Some(&first), 3.);
+        assert_eq!(value(&metrics, "queue_depth"), Some(0.5));
+        assert_eq!(value(&metrics, "inflight"), Some(3.));
+        let depth = metrics
+            .iter()
+            .find(|m| m.key.ends_with("queue_depth"))
+            .unwrap();
+        assert_eq!((depth.unit, depth.group), ("ops", "storage"));
+        assert_eq!(depth.label, "sda average queue depth");
+    }
+
+    #[test]
+    fn the_instantaneous_count_needs_no_earlier_sample() {
+        let metrics = diskstats("sda", 1, 1, 4, 10).finish(None, 0.);
+        assert_eq!(value(&metrics, "inflight"), Some(4.));
+        assert_eq!(value(&metrics, "queue_depth"), None);
+    }
+
+    #[test]
+    fn an_idle_interval_is_a_measured_zero_and_not_a_missing_value() {
+        let mut first = diskstats("sda", 10, 10, 0, 1000);
+        let mut second = diskstats("sda", 10, 10, 0, 1000);
+        first.finish(None, 0.);
+        let metrics = second.finish(Some(&first), 2.);
+        assert_eq!(value(&metrics, "queue_depth"), Some(0.));
+        assert_eq!(value(&metrics, "latency.read"), None);
+    }
+
+    #[test]
+    fn a_device_that_never_did_any_io_reports_nothing() {
+        let mut first = diskstats("loop0", 0, 0, 0, 0);
+        let mut second = diskstats("loop0", 0, 0, 0, 0);
+        first.finish(None, 0.);
+        assert!(second.finish(Some(&first), 2.).is_empty());
+    }
+
+    #[test]
+    fn a_reset_or_a_new_device_leaves_the_queue_depth_unknown() {
+        let mut before = diskstats("sda", 10, 10, 1, 9000);
+        let mut reset = diskstats("sda", 3, 3, 1, 40);
+        before.finish(None, 0.);
+        assert_eq!(value(&reset.finish(Some(&before), 2.), "queue_depth"), None);
+        let mut other = diskstats("sdb", 5, 5, 1, 400);
+        let mut hotplugged = diskstats("sdb", 6, 6, 1, 500);
+        other.finish(None, 0.);
+        let metrics = hotplugged.finish(Some(&diskstats("sda", 1, 1, 0, 1)), 2.);
+        assert_eq!(value(&metrics, "queue_depth"), None);
+        assert_eq!(value(&metrics, "inflight"), Some(1.));
+    }
+
+    #[test]
+    fn rows_with_unreadable_counters_are_skipped() {
+        let mut snapshot = Snapshot::default();
+        linux_files(
+            &mut snapshot,
+            "",
+            "",
+            "8 0 sda 5 0 0 5 5 0 0 5 x 7 y\n8 1 sda1 5 0 0 5\n",
+            "",
+            4096,
+        );
+        assert!(snapshot.finish(None, 0.).is_empty());
+    }
+
+    #[test]
+    fn a_long_gap_between_snapshots_leaves_every_interval_value_unknown() {
+        let start = Instant::now();
+        let mut history = History::default();
+        history.set_gap_limit(Duration::from_secs(10));
+        let at = |seconds| start + Duration::from_secs(seconds);
+        history.update(diskstats("sda", 10, 10, 1, 1000), at(0));
+        let normal = history.update(diskstats("sda", 20, 20, 1, 2000), at(2));
+        assert_eq!(value(&normal, "queue_depth"), Some(0.5));
+        let after_gap = history.update(diskstats("sda", 30, 30, 2, 3000), at(300));
+        assert_eq!(value(&after_gap, "queue_depth"), None);
+        assert_eq!(value(&after_gap, "latency.read"), None);
+        assert_eq!(value(&after_gap, "inflight"), Some(2.));
+        let recovered = history.update(diskstats("sda", 40, 40, 2, 3500), at(301));
+        assert_eq!(value(&recovered, "queue_depth"), Some(0.5));
+    }
+
+    #[test]
+    fn without_a_gap_limit_every_interval_counts() {
+        let start = Instant::now();
+        let mut history = History::default();
+        history.update(diskstats("sda", 10, 10, 1, 1000), start);
+        let metrics = history.update(
+            diskstats("sda", 20, 20, 1, 2000),
+            start + Duration::from_secs(1000),
+        );
+        assert!(value(&metrics, "queue_depth").is_some());
+    }
+
     #[test]
     fn reads_linux_units_and_directions_and_ignores_invalid_intervals() {
         let mut first = Snapshot::default();
@@ -410,7 +583,11 @@ mod tests {
             "eth0: 0 0 6 9 0 0 0 0 0 0 6 13 0 0 0 0",
             16384,
         );
-        assert!(next.finish(Some(&Snapshot::default()), 3.).is_empty());
+        assert!(
+            next.finish(Some(&Snapshot::default()), 3.)
+                .iter()
+                .all(|m| m.key.ends_with("inflight"))
+        );
         let metrics = next.finish(Some(&first), 2.);
         let get = |suffix: &str| {
             metrics

@@ -17,6 +17,19 @@ import { AlertMutesService } from './monitor/alerts/alert-mutes.service.js'
 import { AlertOverviewService } from './monitor/alerts/alert-overview.service.js'
 import { AlertSettingsService } from './monitor/alerts/alert-settings.service.js'
 import { AlertsController } from './monitor/alerts/alerts.controller.js'
+import { AuditController } from './monitor/audit-events/audit.controller.js'
+import { AuditReadService } from './monitor/audit-events/audit-read.service.js'
+import { auditOperations } from './monitor/audit-events/audit-openapi.js'
+import { DriftController } from './monitor/drift/drift.controller.js'
+import { DriftReadService } from './monitor/drift/drift-read.service.js'
+import { driftOperations } from './monitor/drift/drift-openapi.js'
+import { ServiceMapController } from './monitor/service-map/service-map.controller.js'
+import { ServiceMapReadService } from './monitor/service-map/service-map-read.service.js'
+import { serviceMapOperations } from './monitor/service-map/service-map-openapi.js'
+import { UptimeController } from './monitor/uptime/uptime.controller.js'
+import { UptimeReadService } from './monitor/uptime/uptime-read.service.js'
+import { UptimeRulesService } from './monitor/uptime/uptime-rules.service.js'
+import { uptimeOperations } from './monitor/uptime/uptime-openapi.js'
 import { AnomalyController } from './monitor/anomaly/anomaly.controller.js'
 import { BenchmarkController } from './monitor/benchmark/benchmark.controller.js'
 import { benchmarkOperations } from './monitor/benchmark/benchmark-openapi.js'
@@ -75,6 +88,8 @@ import {
     NativeWebHandoffResponseSchema,
     ProfileImageUploadResultSchema,
     PublicConfigSchema,
+    summaryFeedEventSchema,
+    summaryFeedMetrics,
     UpdateUserProfileBodySchema,
     UserProfileSchema,
 } from '@fullstack-starter/shared'
@@ -100,6 +115,8 @@ import { CommandService } from './monitor/control/command-service.js'
 import { ControlController } from './monitor/control/control.controller.js'
 import { MonitorController } from './monitor/monitor.controller.js'
 import { MonitorService } from './monitor/monitor.service.js'
+import { SummaryFeedController } from './monitor/summary-feed/summary-feed.controller.js'
+import { SummaryFeedService } from './monitor/summary-feed/summary-feed.service.js'
 import { UserController } from './user/user.controller.js'
 import { UserService } from './user/user.service.js'
 import { VirusScannerService } from './virusscanner/virusscanner.service.js'
@@ -117,10 +134,15 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         PrometheusAlertsController,
         NotificationChannelsController,
         AlertsController,
+        SummaryFeedController,
         AnomalyController,
         BenchmarkController,
         CleanupController,
         EnergyController,
+        DriftController,
+        AuditController,
+        UptimeController,
+        ServiceMapController,
         ProfileImageController,
         PaymentController,
         StorageController,
@@ -141,12 +163,18 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         AlertMutesService,
         AlertOverviewService,
         AlertSettingsService,
+        SummaryFeedService,
         AnomalyRulesService,
         AnomalyService,
         BenchmarkService,
         CleanupService,
         EnergyService,
         TariffService,
+        DriftReadService,
+        AuditReadService,
+        UptimeReadService,
+        UptimeRulesService,
+        ServiceMapReadService,
         ProfileImageService,
         PaymentService,
         StorageService,
@@ -518,6 +546,30 @@ const operations: Record<
         ...monitorOperation('getNodeTree', 'Get your ordered folders and nodes', MonitorTreeSchema),
         parameters: [{ name: 'summary', in: 'query', required: false, schema: { type: 'string', enum: ['1'] } }],
     },
+    'get /api/monitor/summary-feed': {
+        ...monitorOperation('streamNodeSummaryFeed', 'Stream your node summaries as Server-Sent Events', z.never()),
+        parameters: [
+            {
+                name: 'metrics',
+                in: 'query',
+                required: false,
+                schema: { type: 'string', example: summaryFeedMetrics.join(',') },
+                description: 'Comma separated metric fields to include. Defaults to all of them.',
+            },
+            { name: 'workloads', in: 'query', required: false, schema: { type: 'string', enum: ['true', 'false'] } },
+        ],
+        responses: {
+            200: {
+                description:
+                    'A snapshot first, then versioned changes. Reconnect for a fresh snapshot when a sequence gap appears. The stream ends after five minutes at most; GET /monitor/tree?summary=1 stays the fallback.',
+                content: { 'text/event-stream': { schema: schema(summaryFeedEventSchema, 'output') } },
+            },
+            400: problem,
+            401: problem,
+            429: problem,
+            503: problem,
+        },
+    },
     'post /api/monitor/folders': monitorOperation(
         'createNodeFolder',
         'Create a folder',
@@ -619,6 +671,10 @@ const operations: Record<
     ...energyOperations(monitorOperation, nodeParam, schema),
     ...benchmarkOperations(monitorOperation, nodeParam, schema),
     ...cleanupOperations(monitorOperation, nodeParam),
+    ...driftOperations(monitorOperation, nodeParam, schema),
+    ...auditOperations(monitorOperation, nodeParam, schema),
+    ...uptimeOperations(monitorOperation, nodeParam, schema),
+    ...serviceMapOperations(monitorOperation, nodeParam, schema),
     'get /api/health': {
         operationId: 'getHealth',
         tags: ['health'],

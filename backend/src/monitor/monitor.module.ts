@@ -27,10 +27,18 @@ import { ControlModule } from './control/control.module.js'
 import { SectionsModule } from './sections/sections.module.js'
 import { DatabaseModule } from '../database/database.module.js'
 import { RateLimitModule } from '../rate-limit/rate-limit.module.js'
+import { AuditModule } from './audit-events/audit.module.js'
+import { DriftModule } from './drift/drift.module.js'
 import { EnergyModule } from './energy/energy.module.js'
 import { MonitorController } from './monitor.controller.js'
 import { MonitorService } from './monitor.service.js'
 import { RetentionService } from './retention.service.js'
+import { ServiceMapModule } from './service-map/service-map.module.js'
+import { UptimeModule } from './uptime/uptime.module.js'
+import { SummaryFeedController } from './summary-feed/summary-feed.controller.js'
+import { SummaryFeedHub } from './summary-feed/summary-feed-hub.js'
+import { SummaryFeedService } from './summary-feed/summary-feed.service.js'
+import { SummaryFeedSource } from './summary-feed/summary-feed-source.js'
 
 @Module({
     imports: [
@@ -43,6 +51,10 @@ import { RetentionService } from './retention.service.js'
         EnergyModule,
         BenchmarkModule,
         CleanupModule,
+        DriftModule,
+        AuditModule,
+        UptimeModule,
+        ServiceMapModule,
     ],
     controllers: [
         MonitorController,
@@ -51,6 +63,7 @@ import { RetentionService } from './retention.service.js'
         PrometheusAlertsController,
         NotificationChannelsController,
         AlertsController,
+        SummaryFeedController,
         AnomalyController,
     ],
     providers: [
@@ -64,6 +77,9 @@ import { RetentionService } from './retention.service.js'
         AlertMutesService,
         AlertOverviewService,
         AlertSettingsService,
+        SummaryFeedSource,
+        SummaryFeedHub,
+        SummaryFeedService,
         MemorySeriesStore,
         MemoryHistory,
         MemoryAnalysis,

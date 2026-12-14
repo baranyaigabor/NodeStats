@@ -21,6 +21,7 @@ import {
     type ActiveAlert,
     type AlertNode,
     type AlertTransition,
+    type DetailNotice,
     type PanelDetails,
 } from '@fullstack-starter/shared/workspace-panel'
 import type { PrometheusAlert, PrometheusAlertRequest } from '@fullstack-starter/shared/prometheus-alerts'
@@ -57,6 +58,9 @@ export const overlayMetrics = [
     'temperature',
     'power',
     'displayHz',
+    'frametime',
+    'low1',
+    'low01',
 ] as const
 export const overlayPositions = ['top-left', 'top-right', 'bottom-left', 'bottom-right', 'above-taskbar'] as const
 export type OverlayPosition = (typeof overlayPositions)[number]
@@ -138,7 +142,7 @@ export type TrayState = {
     /** Alerts that are firing right now, supplied by an `ActiveAlertsSource`. */
     activeAlerts?: readonly ActiveAlert[]
     /** Whether the footer can snooze alerts. */
-    snooze?: { available: boolean }
+    snooze?: { available: boolean; notice?: DetailNotice }
 }
 
 /** Request sent by the quick panel that the workspace window has to carry out. */
@@ -147,7 +151,7 @@ export type PanelIntent =
     | { kind: 'kill'; nodeId: string; pid: number; started: string }
     | { kind: 'restart'; nodeId: string; target: string }
     | { kind: 'pin'; nodeId: string; pinned: boolean }
-    | { kind: 'snooze' }
+    | { kind: 'snooze'; nodeId?: string }
 export type CollectorStatus = { account: string | null; nodeId?: string } & (
     | { status: 'stopped' | 'starting' | 'reporting' }
     | { status: 'pairing'; code: string }
