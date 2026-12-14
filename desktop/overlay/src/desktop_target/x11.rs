@@ -63,8 +63,7 @@ impl Desktop {
         let class = class
             .value
             .split(|byte| *byte == 0)
-            .filter(|part| !part.is_empty())
-            .next_back()
+            .rfind(|part| !part.is_empty())
             .map(String::from_utf8_lossy)
             .map(|name| name.into_owned());
         let path = fs::read_link(format!("/proc/{pid}/exe")).ok();

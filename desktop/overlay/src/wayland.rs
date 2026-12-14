@@ -550,7 +550,7 @@ impl Hud {
             .zip(self.pixels.chunks_exact(width as usize))
         {
             let (active, padding) = row.split_at_mut(width as usize * 4);
-            for (dest, &rgb) in active.chunks_exact_mut(4).zip(pixels) {
+            for (dest, &rgb) in active.as_chunks_mut::<4>().0.iter_mut().zip(pixels) {
                 let pixel = if rgb == COLOR_OUTSIDE {
                     0
                 } else {
