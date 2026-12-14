@@ -38,6 +38,7 @@ import { activateEntry, isMacPlatform, isPaletteShortcut, nextActiveIndex, short
 import type { PaletteRegistry } from './palette-registry'
 import { createSearchIndex, defaultSections, searchEntries, type PaletteSection } from './palette-search'
 import type { PaletteAvailability, PaletteEntry, PaletteEntryKind, PaletteIconKey } from './palette-types'
+import './palette.css'
 
 const ICONS: Record<PaletteIconKey, IconType> = {
     workspace: LuLayoutDashboard,
