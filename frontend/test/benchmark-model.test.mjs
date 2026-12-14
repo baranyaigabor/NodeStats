@@ -182,7 +182,7 @@ test('only successful runs with a result can be compared', () => {
     assert.equal(model.canCompare(pending(ID(4))), false)
 })
 
-test('the default comparison is the newest two successful runs of one test version', () => {
+test('the default comparison is the newest two successful runs that share a test version', () => {
     const history = [
         pending(ID(5)),
         run(ID(4), { testVersion: '2', report: report(ID(4), { testVersion: '2' }) }),
@@ -192,6 +192,8 @@ test('the default comparison is the newest two successful runs of one test versi
     ]
     assert.deepEqual(model.latestComparablePair(history), [ID(4), ID(2)])
     assert.deepEqual(model.latestComparablePair([run(ID(1))]), [])
+    const lonely = run(ID(5), { testVersion: '2', report: report(ID(5), { testVersion: '2' }) })
+    assert.deepEqual(model.latestComparablePair([lonely, run(ID(4)), run(ID(3))]), [ID(4), ID(3)])
     assert.deepEqual(
         model.latestComparablePair([run(ID(1), { testVersion: '1' }), run(ID(2), { testVersion: '2' })]),
         [],

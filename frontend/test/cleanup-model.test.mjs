@@ -228,9 +228,13 @@ test('the inventory notice says what the user must know before selecting', () =>
 test('jobs are read faster while one is active and not at all in a hidden tab', () => {
     const idle = [job()]
     const busy = [job({ id: JOB(2), mode: 'execute', status: 'running' }), job()]
-    assert.equal(model.pollDelayMs(idle, false), model.IDLE_POLL_MS)
-    assert.equal(model.pollDelayMs(busy, false), model.JOB_POLL_MS)
-    assert.equal(model.pollDelayMs(busy, true), null)
+    const now = Date.parse('2026-01-01T01:00:00.000Z')
+    assert.equal(model.pollDelayMs(idle, false, now), model.IDLE_POLL_MS)
+    assert.equal(model.pollDelayMs(busy, false, now), model.JOB_POLL_MS)
+    assert.equal(model.pollDelayMs(busy, true, now), null)
+    const justFinished = [job({ finishedAt: '2026-01-01T00:59:50.000Z' })]
+    assert.equal(model.pollDelayMs(justFinished, false, now), model.JOB_POLL_MS)
+    assert.equal(model.pollDelayMs(justFinished, false, now + model.SETTLE_WINDOW_MS), model.IDLE_POLL_MS)
     assert.equal(model.activeJobOf(busy).id, JOB(2))
     assert.equal(model.activeJobOf(idle), undefined)
 })

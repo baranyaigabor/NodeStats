@@ -23,6 +23,9 @@ export const JOB_POLL_MS = 2_000
 /** Time between two reads of the inventory and the jobs while nothing runs. */
 export const IDLE_POLL_MS = 10_000
 
+/** Time after a job finished during which the inventory is read as often as while it ran, to catch up with its effect. */
+export const SETTLE_WINDOW_MS = 30_000
+
 /** An object the user selected: the runtime object the user saw and the name to show for it. */
 export type SelectedItem = { instance: string; name: string }
 
@@ -202,15 +205,21 @@ export function activeJobOf(jobs: readonly CleanupJob[]): CleanupJob | undefined
     return jobs.find(isJobActive)
 }
 
+function finishedRecently(jobs: readonly CleanupJob[], nowMs: number): boolean {
+    return jobs.some((job) => job.finishedAt !== null && nowMs - Date.parse(job.finishedAt) < SETTLE_WINDOW_MS)
+}
+
 /**
- * How long to wait before the jobs are read again.
+ * How long to wait before the inventory and the jobs are read again. They are read often while a job runs and
+ * for a short while after one finished, because the inventory only shows the effect once the host reports again.
  * @param jobs The jobs as last read.
  * @param hidden Whether the page is in a background tab.
+ * @param nowMs The current time.
  * @returns The delay, or `null` when nothing should be read now.
  */
-export function pollDelayMs(jobs: readonly CleanupJob[], hidden: boolean): number | null {
+export function pollDelayMs(jobs: readonly CleanupJob[], hidden: boolean, nowMs: number): number | null {
     if (hidden) return null
-    return activeJobOf(jobs) ? JOB_POLL_MS : IDLE_POLL_MS
+    return activeJobOf(jobs) || finishedRecently(jobs, nowMs) ? JOB_POLL_MS : IDLE_POLL_MS
 }
 
 function plural(count: number, one: string, many: string): string {

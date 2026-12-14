@@ -193,13 +193,17 @@ export function canCompare(run: BenchmarkRun): boolean {
     return run.status === 'succeeded' && run.report !== null
 }
 
-/** The ids of the two newest successful runs of one test version, newest first, to start a comparison with. */
+/**
+ * The ids of the two newest successful runs that share a test version, newest first, to start a comparison with.
+ * A newer run whose version has no partner is skipped, so the default is always a comparable pair.
+ */
 export function latestComparablePair(runs: readonly BenchmarkRun[]): string[] {
     const usable = runs.filter(canCompare)
-    const newest = usable[0]
-    if (!newest) return []
-    const partner = usable.slice(1).find((run) => run.testVersion === newest.testVersion)
-    return partner ? [newest.id, partner.id] : []
+    for (const [index, run] of usable.entries()) {
+        const partner = usable.slice(index + 1).find((other) => other.testVersion === run.testVersion)
+        if (partner) return [run.id, partner.id]
+    }
+    return []
 }
 
 /** Why a comparison cannot be drawn, or `null` when it can. */

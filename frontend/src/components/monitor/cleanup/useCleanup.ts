@@ -111,7 +111,7 @@ export function useCleanup(nodeId: string, active: boolean): CleanupController {
                     jobs: jobs.status === 'fulfilled' ? jobs.value : current.jobs,
                 }
             })
-            timer = setTimeout(read, pollDelayMs(latest, document.hidden) ?? FALLBACK_POLL_MS)
+            timer = setTimeout(read, pollDelayMs(latest, document.hidden, Date.now()) ?? FALLBACK_POLL_MS)
         }
         refresh.current = () => {
             clearTimeout(timer)
@@ -143,12 +143,13 @@ export function useCleanup(nodeId: string, active: boolean): CleanupController {
     )
 
     const run = useCallback(
-        async (action: () => Promise<CleanupJob>, fallback: string) => {
+        async (action: () => Promise<CleanupJob>, fallback: string, onStarted?: () => void) => {
             setBusy(true)
             setActionError('')
             setRefused(null)
             try {
                 show(await action())
+                onStarted?.()
             } catch (cause) {
                 if (cause instanceof InventoryChangedError) {
                     setRefused({ nodeId, changes: cause.changes, message: cause.message })
@@ -179,7 +180,11 @@ export function useCleanup(nodeId: string, active: boolean): CleanupController {
         startDryRun: () =>
             run(() => startCleanupDryRun(nodeId, { items: selectionItems(selection) }), 'Could not start the dry run.'),
         approve: (dryRun) =>
-            run(() => approveCleanupDryRun(nodeId, { dryRunId: dryRun.id }), 'Could not approve the cleanup.'),
+            run(
+                () => approveCleanupDryRun(nodeId, { dryRunId: dryRun.id }),
+                'Could not approve the cleanup.',
+                () => setChosen({ nodeId, selection: {} }),
+            ),
         retry: (job) => run(() => retryCleanupJob(nodeId, job.id), 'Could not retry the failed items.'),
         open: (id) => {
             setRefused(null)
