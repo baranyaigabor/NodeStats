@@ -1,4 +1,11 @@
 import { MailModule } from '../mail/mail.module.js'
+import { AlertDispatcher } from './alerts/alert-dispatcher.js'
+import { AlertEngine } from './alerts/alert-engine.js'
+import { AlertEvaluator } from './alerts/alert-evaluator.js'
+import { AlertMutesService } from './alerts/alert-mutes.service.js'
+import { AlertOverviewService } from './alerts/alert-overview.service.js'
+import { AlertSettingsService } from './alerts/alert-settings.service.js'
+import { AlertsController } from './alerts/alerts.controller.js'
 import { NotificationChannelsController } from './notification-channels.controller.js'
 import { NotificationChannelsService } from './notification-channels.service.js'
 import { PrometheusAlertsController } from './prometheus-alerts.controller.js'
@@ -22,6 +29,7 @@ import { RetentionService } from './retention.service.js'
         PrometheusController,
         PrometheusAlertsController,
         NotificationChannelsController,
+        AlertsController,
     ],
     providers: [
         MonitorService,
@@ -29,6 +37,12 @@ import { RetentionService } from './retention.service.js'
         WorkloadLogCache,
         PrometheusAlertsService,
         NotificationChannelsService,
+        AlertEngine,
+        AlertEvaluator,
+        AlertDispatcher,
+        AlertMutesService,
+        AlertOverviewService,
+        AlertSettingsService,
     ],
 })
 export class MonitorModule {}

@@ -218,14 +218,7 @@ test('a transient failure is retried within the policy and a permanent one is no
     const permanent = createContext({ postPublic: async () => ({ status: 404, body: '' }) })
     const quiet = noSleep()
     await assert.rejects(
-        sendThroughChannel(
-            channelProvider('webhook'),
-            config,
-            message,
-            permanent,
-            RETRYING_POLICY,
-            quiet.sleep,
-        ),
+        sendThroughChannel(channelProvider('webhook'), config, message, permanent, RETRYING_POLICY, quiet.sleep),
         (error) => error instanceof ChannelDeliveryError && error.retryable === false,
     )
     assert.deepEqual(quiet.delays, [])

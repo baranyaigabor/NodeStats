@@ -286,6 +286,7 @@ export const monitorAlertEvent = pgTable(
     (table) => [
         unique('monitor_alert_event_idempotency_unique').on(table.userId, table.idempotencyKey),
         index('monitor_alert_event_account_time_idx').on(table.userId, table.occurredAt),
+        index('monitor_alert_event_time_idx').on(table.occurredAt),
     ],
 )
 
