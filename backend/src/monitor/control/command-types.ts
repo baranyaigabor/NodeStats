@@ -26,11 +26,12 @@ export const FailureCode = {
 } as const
 
 /** Command families that may not run twice at once on the same host, as in the original HTTP flow. */
-export type CommandFamily = 'process' | 'workload' | 'benchmark' | 'cleanup'
+export type CommandFamily = 'process' | 'workload' | 'update' | 'benchmark' | 'cleanup'
 
 export const COMMAND_FAMILY_KINDS: Record<CommandFamily, readonly SupportedCommandKind[]> = {
     process: ['processForceQuit'],
     workload: ['workloadAction', 'workloadLogs'],
+    update: ['selfUpdate'],
     benchmark: ['runBenchmark'],
     cleanup: ['cleanup'],
 }

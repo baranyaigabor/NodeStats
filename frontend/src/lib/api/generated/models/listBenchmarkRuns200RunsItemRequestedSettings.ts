@@ -19,17 +19,17 @@ export type ListBenchmarkRuns200RunsItemRequestedSettings = {
     cpuIterations?: number
     /**
      * @minimum 1
-     * @maximum 256
+     * @maximum 8
      */
     threads?: number
     /**
      * @minimum 1048576
-     * @maximum 68719476736
+     * @maximum 536870912
      */
     memoryBytes?: number
     /**
      * @minimum 4096
-     * @maximum 68719476736
+     * @maximum 1073741824
      */
     diskBytes?: number
     /**

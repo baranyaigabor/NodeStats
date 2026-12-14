@@ -3,7 +3,7 @@
 This document specifies the benchmark feature (section 4.1): a user starts a short CPU, memory and disk benchmark on a
 host from the web UI, follows it, cancels it and compares the results of runs that used the same test version. The wire
 contract lives in `shared/src/monitor-benchmark.ts`, the backend in `backend/src/monitor/benchmark/`, the table is part of
-migration `0015_benchmark_cleanup` and the UI in `frontend/src/components/monitor/benchmark/`. The agent implements the
+migration `0017_benchmark_cleanup` and the UI in `frontend/src/components/monitor/benchmark/`. The agent implements the
 command and report contract below; the control channel that carries it is specified in `docs/spec/control-protocol.md`.
 
 ## Principles
@@ -125,6 +125,11 @@ are reported with `reason: testVersion` and carry no metrics.
 
 ## Agent contract
 
+The agent side is specified in `docs/spec/sections/workloads.md` (`benchmark`) and implemented in `client/src/benchmark/`
+(`benchmark::job::execute` is its authorized entry for the control channel). The wire shapes are `BenchmarkSectionSchema`,
+`BenchmarkReportSchema` and `BenchmarkSettingsSchema` of `shared/src/sections/workloads.ts`; the server reads them through
+`BenchmarkRunReportSchema`, which only makes the effective settings tolerant of a missing field.
+
 Commands (see `docs/spec/control-protocol.md` for the envelope, acknowledgement and result frames):
 
 | Kind              | `args`                                | Notes                                                                                              |
@@ -134,14 +139,26 @@ Commands (see `docs/spec/control-protocol.md` for the envelope, acknowledgement 
 
 The agent:
 
-- never runs more than one benchmark at a time and refuses a second concurrent `runBenchmark` with a failed result (the server
-  normally never sends one, it allows one active run per node);
-- honors `maxDurationMs` as a hard limit and finishes the report within it;
-- answers a repeated `runId` with the stored report, or joins the run that is still active, and never starts a second run;
-- stops promptly after `cancelBenchmark` and reports `status: "cancelled"`;
-- keeps the last report in the `benchmark` section (`lastResult`) so a lost result frame can be recovered;
-- bumps `testVersion` whenever a change makes figures incomparable with older ones (different workload, block size defaults,
-  algorithm). Changing only the settings does not change the version, they are part of the report.
+- authorizes the `benchmark` capability at the moment of the run (a write capability: read-only mode turns it off), so nothing is
+  measured when it is not granted;
+- runs one benchmark at a time (an exclusive lock) and answers a second start with `busy`; the server allows one active run per
+  node, so this only happens when a run was started on the command line;
+- **refuses** settings outside its limits and never clamps them: threads at most the logical cores and 8, memory between 1 MiB and
+  512 MiB (and a quarter of the free memory), disk at most 1 GiB, a block size that is a multiple of 4096 up to 16 MiB, a disk size
+  that is a multiple of the block size, at most 100 000 random reads and 4 000 000 000 CPU iterations. The server validates the
+  same bounds before it queues anything, so a request outside them is a `400`, not a failed run;
+- answers a repeated `runId` with the stored result and never measures it again (it keeps the 20 newest results). The id is 1 to 64
+  letters, digits, `-` or `_`; the server always uses a UUID;
+- checks a cancel flag between units of work, keeps the report of a cancelled run, marks the interrupted test `cancelled` and the
+  rest `skipped`;
+- checks the free space (the file size plus a 1 GiB reserve) before the disk test and ends it `skipped` with the reason when there is
+  not enough; a write that fails because the disk filled up ends the test `failed` with the reason;
+- removes the scratch directory of the disk test when the run ends, however it ends;
+- delivers the last finished run in the `benchmark` section (`{ version, lastResult }`, `lastResult` is `null` until one finished),
+  on change and at the latest every 6 hours, so a lost result frame can be recovered. A run started on the command line shows up
+  there too; its id matches no run of the server and changes nothing;
+- bumps `testVersion` whenever a change makes figures incomparable with older ones (different workload, algorithm, seeds).
+  Changing only the settings does not change the version, they are part of the report.
 
 The command result carries `output.benchmark`, a report of version 1:
 
@@ -152,34 +169,53 @@ The command result carries `output.benchmark`, a report of version 1:
     "testVersion": "1",
     "status": "completed",
     "startedAt": "2026-12-14T10:00:00.000Z",
-    "finishedAt": "2026-12-14T10:00:40.000Z",
-    "host": { "os": "linux", "arch": "x86_64", "logicalCores": 8 },
-    "settings": { "cases": ["cpu", "disk"], "threads": 4, "diskBytes": 134217728 },
+    "finishedAt": "2026-12-14T10:01:10.500Z",
+    "host": { "os": "linux", "arch": "aarch64", "logicalCores": 8 },
+    "settings": {
+        "cases": ["cpu", "memory", "disk"],
+        "cpuIterations": 150000000,
+        "threads": 4,
+        "memoryBytes": 134217728,
+        "diskBytes": 134217728,
+        "blockBytes": 1048576,
+        "randomReads": 2048
+    },
     "cases": [
         {
             "case": "cpu",
             "status": "ok",
-            "durationMs": 20000,
-            "metrics": [{ "name": "throughput", "value": 120.5, "unit": "Mops/s" }]
+            "durationMs": 21300,
+            "metrics": [
+                { "name": "singleThread", "value": 118.412, "unit": "Mops/s" },
+                { "name": "multiThread", "value": 402.991, "unit": "Mops/s" }
+            ],
+            "checksum": "9f2c1d7a4b3e5f60"
         },
+        { "case": "memory", "status": "skipped", "reason": "Not enough free memory", "durationMs": 0 },
         {
             "case": "disk",
             "status": "ok",
-            "durationMs": 20000,
-            "metrics": [{ "name": "sequentialRead", "value": 900, "unit": "MiB/s" }],
+            "durationMs": 30000,
+            "metrics": [
+                { "name": "sequentialWrite", "value": 812.5, "unit": "MiB/s" },
+                { "name": "sequentialRead", "value": 3140.2, "unit": "MiB/s" },
+                { "name": "randomRead", "value": 41200.25, "unit": "IOPS" }
+            ],
             "ioMode": { "directIo": true, "method": "o_direct" }
         }
     ]
 }
 ```
 
-`status` is `completed`, `cancelled` or `failed`. A case has `status` `ok`, `skipped`, `failed` or `cancelled` and an optional
-`reason`. The report states the **effective** settings, not the requested ones. The disk case states how it reached the device
-in `ioMode`: `directIo: true` with the method, or `directIo: false` with a `fallbackReason` when the file system refuses direct
-I/O. A buffered disk run may measure memory speed, so the UI says so whenever runs with different I/O modes are compared.
+`status` is `completed`, `cancelled` or `failed`. A case has `status` `ok`, `skipped`, `failed` or `cancelled`, an optional `reason`
+and, for a test that measured, its `metrics`. The report states the **effective** settings, not the requested ones. The disk case
+states how it reached the device in `ioMode`: `directIo: true` with the method (`o_direct`, `f_nocache`, `no_buffering`), or
+`directIo: false` with the method `buffered` and a `fallbackReason` when the file system refuses direct I/O. A buffered disk run
+may measure memory speed, so the UI says so whenever runs with different I/O modes are compared.
 
-A metric whose unit ends in `/s` (and `ops`, `score`, `points`) is "higher is better", a time unit (`ns`, `us`, `ms`, `s`) is
-"lower is better"; every other unit is shown without a ranking.
+Every metric the agent reports is a throughput (`Mops/s`, `MiB/s`, `IOPS`), so a larger value is better. The server ranks a unit
+that ends in `/s` or is `IOPS`, `ops`, `score` or `points` as "higher is better", a time unit (`ns`, `us`, `ms`, `s`) as "lower
+is better" and shows every other unit without a ranking.
 
 ## Database
 

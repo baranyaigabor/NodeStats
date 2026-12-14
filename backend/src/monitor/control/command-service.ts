@@ -19,13 +19,7 @@ import { settleAt } from './command-lifecycle.js'
 import { CommandStore } from './command-store.js'
 import { COMMAND_FAMILY_KINDS, commandFamily, type CommandRecord } from './command-types.js'
 import { MAX_ACTIVE_COMMANDS_PER_NODE, SWEEP_BATCH, commandTtlMs } from './control.constants.js'
-import {
-    dedicatedKindRefusal,
-    inProgressRefusal,
-    missingRefusal,
-    queueFullRefusal,
-    reservedKindRefusal,
-} from './capability-errors.js'
+import { dedicatedKindRefusal, inProgressRefusal, missingRefusal, queueFullRefusal } from './capability-errors.js'
 import { HttpExchange, type ExchangeOutput } from './http-exchange.js'
 import { legacyTaskJob, legacyWorkloadJob, logExcerptVisible } from './legacy-projection.js'
 import { buildNodeControlState, nodeCapabilityStatus, type NodeControlRow } from './node-control-state.js'
@@ -36,12 +30,14 @@ const IN_PROGRESS_MESSAGES = {
     workload: 'Another workload action is in progress on this host',
     benchmark: 'A benchmark is already queued or running on this host',
     cleanup: 'A cleanup job is already queued or running on this host',
+    update: 'An update is already in progress on this host',
 } as const
 
 /** The slice of a node row the ingest hands over together with a sample. */
 export type SampleNode = Pick<
     NodeControlRow,
     | 'id'
+    | 'user_id'
     | 'task_state'
     | 'refresh_interval_ms'
     | 'last_seen'
@@ -67,12 +63,12 @@ function supportedRequest(input: ControlCommandSubmit): ControlCommandRequest {
             return { kind: input.kind, args: input.args }
         case 'workloadLogs':
             return { kind: input.kind, args: input.args }
+        case 'selfUpdate':
+            return { kind: input.kind, args: input.args }
         case 'runBenchmark':
         case 'cancelBenchmark':
         case 'cleanup':
             throw dedicatedKindRefusal(input.kind)
-        case 'selfUpdate':
-            throw reservedKindRefusal(input.kind)
         default: {
             const unreachable: never = input
             return unreachable

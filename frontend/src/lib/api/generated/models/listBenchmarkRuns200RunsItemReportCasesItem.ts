@@ -12,7 +12,7 @@ import type { ListBenchmarkRuns200RunsItemReportCasesItemStatus } from './listBe
 export type ListBenchmarkRuns200RunsItemReportCasesItem = {
     case: ListBenchmarkRuns200RunsItemReportCasesItemCase
     status: ListBenchmarkRuns200RunsItemReportCasesItemStatus
-    /** @maxLength 300 */
+    /** @maxLength 512 */
     reason?: string
     /**
      * @minimum 0
@@ -20,8 +20,8 @@ export type ListBenchmarkRuns200RunsItemReportCasesItem = {
      */
     durationMs: number
     /** @maxItems 16 */
-    metrics: ListBenchmarkRuns200RunsItemReportCasesItemMetricsItem[]
+    metrics?: ListBenchmarkRuns200RunsItemReportCasesItemMetricsItem[]
     ioMode?: ListBenchmarkRuns200RunsItemReportCasesItemIoMode
-    /** @maxLength 128 */
+    /** @maxLength 64 */
     checksum?: string
 }

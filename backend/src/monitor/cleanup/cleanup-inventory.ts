@@ -7,7 +7,7 @@ import {
     type CleanupInventoryResource,
     type CleanupInventoryView,
     type CleanupItemRef,
-    type CleanupKindSummary,
+    type CleanupKindTotals,
 } from '@fullstack-starter/shared'
 
 /** The inventory of a node as it is stored: what the last `cleanupInventory` section reported. */
@@ -18,7 +18,7 @@ export type StoredInventory = {
     complete: boolean
     engines: { docker: CleanupAccess; kubernetes: CleanupAccess }
     systemLog: CleanupAccess
-    summary: CleanupKindSummary[]
+    summary: CleanupKindTotals[]
     resources: CleanupInventoryResource[]
 }
 

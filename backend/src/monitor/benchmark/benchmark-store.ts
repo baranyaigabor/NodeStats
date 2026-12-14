@@ -1,10 +1,10 @@
 import { Injectable } from '@nestjs/common'
 import {
     BENCHMARK_HISTORY_PER_NODE,
-    BenchmarkReportSchema,
-    BenchmarkSettingsSchema,
-    type BenchmarkReport,
-    type BenchmarkRunStatus,
+    BenchmarkRunReportSchema,
+    BenchmarkRequestSettingsSchema,
+    type BenchmarkRunReport,
+    type BenchmarkRunState,
     type ControlJobState,
 } from '@fullstack-starter/shared'
 import type { PoolClient } from 'pg'
@@ -22,7 +22,7 @@ type RunRow = {
     id: string
     user_id: string
     node_id: string
-    status: BenchmarkRunStatus
+    status: BenchmarkRunState
     test_version: string | null
     requested_settings: unknown
     max_duration_ms: number
@@ -60,13 +60,13 @@ export type NamedRun = { run: BenchmarkRunRecord; nodeName: string }
 /** An active run together with the state of the command that carries it. */
 export type ActiveRun = { run: BenchmarkRunRecord; command: RunCommand | null }
 
-function parseReport(value: unknown): BenchmarkReport | null {
-    const parsed = BenchmarkReportSchema.safeParse(value)
+function parseReport(value: unknown): BenchmarkRunReport | null {
+    const parsed = BenchmarkRunReportSchema.safeParse(value)
     return parsed.success ? parsed.data : null
 }
 
 function toRecord(row: RunRow): BenchmarkRunRecord {
-    const settings = BenchmarkSettingsSchema.safeParse(row.requested_settings)
+    const settings = BenchmarkRequestSettingsSchema.safeParse(row.requested_settings)
     return {
         id: row.id,
         userId: row.user_id,

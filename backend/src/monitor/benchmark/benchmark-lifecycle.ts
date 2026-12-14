@@ -3,9 +3,9 @@ import {
     BENCHMARK_LEASE_GRACE_MS,
     benchmarkFailureReason,
     type BenchmarkFailure,
-    type BenchmarkReport,
-    type BenchmarkRunStatus,
-    type BenchmarkSettings,
+    type BenchmarkRunReport,
+    type BenchmarkRunState,
+    type BenchmarkRequestSettings,
     type ControlJobState,
 } from '@fullstack-starter/shared'
 
@@ -17,11 +17,11 @@ export type BenchmarkRunRecord = {
     id: string
     userId: string
     nodeId: string
-    status: BenchmarkRunStatus
+    status: BenchmarkRunState
     testVersion: string | null
-    requestedSettings: BenchmarkSettings
+    requestedSettings: BenchmarkRequestSettings
     maxDurationMs: number
-    report: BenchmarkReport | null
+    report: BenchmarkRunReport | null
     failure: BenchmarkFailure | null
     cancelRequestedAt: Date | null
     createdAt: Date
@@ -55,7 +55,7 @@ export type RunCommand = {
     finishedAt: Date | null
 }
 
-const ACTIVE: readonly BenchmarkRunStatus[] = ['queued', 'running']
+const ACTIVE: readonly BenchmarkRunState[] = ['queued', 'running']
 
 const DEFAULT_FAILURE_CODE = 'agentError'
 
@@ -85,7 +85,7 @@ const CORRECTABLE_CODES: readonly string[] = [
 ]
 
 /** True while the run is queued or running. */
-export function isActive(status: BenchmarkRunStatus): boolean {
+export function isActive(status: BenchmarkRunState): boolean {
     return ACTIVE.includes(status)
 }
 
@@ -104,7 +104,7 @@ function failure(code: string, message?: string | null): BenchmarkFailure {
 }
 
 function ended(
-    status: Extract<BenchmarkRunStatus, 'failed' | 'cancelled' | 'expired'>,
+    status: Extract<BenchmarkRunState, 'failed' | 'cancelled' | 'expired'>,
     code: string,
     at: Date,
     message?: string | null,
@@ -128,7 +128,7 @@ export function leaseFor(startedAt: Date, maxDurationMs: number): Date {
  *
  * @returns The changes, or `null` when the report does not apply.
  */
-export function settleFromReport(run: BenchmarkRunRecord, report: BenchmarkReport, now: Date): RunPatch | null {
+export function settleFromReport(run: BenchmarkRunRecord, report: BenchmarkRunReport, now: Date): RunPatch | null {
     if (report.runId !== run.id) return null
     if (!isActive(run.status) && !canCorrect(run)) return null
     const finishedAt = parsedTime(report.finishedAt, now)

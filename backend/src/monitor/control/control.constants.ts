@@ -26,6 +26,7 @@ export const COMMAND_EXECUTION_TIMEOUT_MS: Record<SupportedCommandKind, number> 
     processForceQuit: 30_000,
     workloadAction: 60_000,
     workloadLogs: 30_000,
+    selfUpdate: 900_000,
     runBenchmark: BENCHMARK_MAX_DURATION_MS + BENCHMARK_LEASE_GRACE_MS,
     cancelBenchmark: 15_000,
     cleanup: CLEANUP_EXECUTION_TIMEOUT_MS,

@@ -20,6 +20,7 @@ use crate::{
         Availability, Context, Handle, Provider, Reading, Registration, Scheduler, SectionReport,
         Status, Tier,
     },
+    workload_sections,
 };
 use ring::digest::{self, Digest};
 use serde_json::{Map, Value};
@@ -459,6 +460,16 @@ pub(crate) fn standard(
     policy: &Arc<PolicyHandle>,
     process_sample: bool,
 ) -> Sections {
+    standard_with_engines(scheduler, policy, process_sample).0
+}
+
+/// Registers the standard sections like [`standard`] and also returns the engine reachability
+/// handle, so the control channel reports the same capabilities as the samples.
+pub(crate) fn standard_with_engines(
+    scheduler: &Scheduler,
+    policy: &Arc<PolicyHandle>,
+    process_sample: bool,
+) -> (Sections, Handle<engines::Engines>) {
     let mut sections = Sections::new();
     let engines = scheduler.register(
         Registration::new(engines::SECTION, Tier::Medium),
@@ -466,7 +477,7 @@ pub(crate) fn standard(
     );
     log_registration(sections.register(
         scheduler,
-        CapabilitiesSection::new(Arc::clone(policy), engines),
+        CapabilitiesSection::new(Arc::clone(policy), engines.clone()),
     ));
     if process_sample {
         log_registration(sections.register(scheduler, ProcessSampler::new(Arc::clone(policy))));
@@ -474,7 +485,8 @@ pub(crate) fn standard(
     }
     host::register(&mut sections, scheduler, policy);
     crate::network_sections::register(&mut sections, scheduler, policy);
-    sections
+    workload_sections::register(&mut sections, scheduler, policy);
+    (sections, engines)
 }
 
 /// Reports a provider that the registry refused, so one bad provider never stops the others.

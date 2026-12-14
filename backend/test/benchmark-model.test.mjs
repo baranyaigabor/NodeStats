@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-    BenchmarkReportSchema,
+    BenchmarkRunReportSchema,
+    BenchmarkSectionSchema,
     BenchmarkStartInputSchema,
     RunBenchmarkArgsSchema,
     benchmarkFailureReason,
@@ -75,17 +76,79 @@ test('the command arguments carry the run id and a bounded budget', () => {
     assert.equal(RunBenchmarkArgsSchema.safeParse({ runId: RUN_A, maxDurationMs: 30_000, shell: 'x' }).success, false)
 })
 
-test('the report parses the agent wire shape and keeps defaults for missing metrics', () => {
-    const parsed = BenchmarkReportSchema.parse(
-        report(RUN_A, { cases: [{ case: 'cpu', status: 'skipped', durationMs: 0 }] }),
-    )
-    assert.deepEqual(parsed.cases[0].metrics, [])
-    assert.equal(BenchmarkReportSchema.safeParse(report('not-a-uuid')).success, false)
-    assert.equal(BenchmarkReportSchema.safeParse(report(RUN_A, { status: 'done' })).success, false)
+const AGENT_SETTINGS = {
+    cases: ['cpu', 'memory', 'disk'],
+    cpuIterations: 150_000_000,
+    threads: 4,
+    memoryBytes: 134_217_728,
+    diskBytes: 134_217_728,
+    blockBytes: 1_048_576,
+    randomReads: 2048,
+}
+
+const agentReport = (runId) => ({
+    version: 1,
+    runId,
+    testVersion: '1',
+    status: 'completed',
+    startedAt: '2026-01-01T00:00:00.000Z',
+    finishedAt: '2026-01-01T00:01:10.500Z',
+    host: { os: 'linux', arch: 'aarch64', logicalCores: 8 },
+    settings: AGENT_SETTINGS,
+    cases: [
+        {
+            case: 'cpu',
+            status: 'ok',
+            durationMs: 21_300,
+            metrics: [
+                { name: 'singleThread', value: 118.412, unit: 'Mops/s' },
+                { name: 'multiThread', value: 402.991, unit: 'Mops/s' },
+            ],
+            checksum: '9f2c1d7a4b3e5f60',
+        },
+        { case: 'memory', status: 'skipped', reason: 'Not enough free memory', durationMs: 0 },
+        {
+            case: 'disk',
+            status: 'ok',
+            durationMs: 30_000,
+            metrics: [
+                { name: 'sequentialWrite', value: 812.5, unit: 'MiB/s' },
+                { name: 'randomRead', value: 41_200.25, unit: 'IOPS' },
+            ],
+            ioMode: { directIo: false, method: 'buffered', fallbackReason: 'The file system refuses direct I/O' },
+        },
+    ],
+})
+
+test('the report parses the real agent report and tolerates a case without metrics', () => {
+    const parsed = BenchmarkRunReportSchema.parse(agentReport(RUN_A))
+    assert.equal(parsed.cases[1].metrics, undefined)
+    assert.equal(parsed.settings.threads, 4)
+    assert.equal(BenchmarkSectionSchema.parse({ version: 1, lastResult: agentReport(RUN_A) }).lastResult.runId, RUN_A)
+    assert.equal(BenchmarkSectionSchema.parse({ version: 1, lastResult: null }).lastResult, null)
+})
+
+test('the report accepts the run ids of the command line and refuses malformed ones', () => {
+    assert.equal(BenchmarkRunReportSchema.safeParse(agentReport('cli_run-01')).success, true)
+    assert.equal(BenchmarkRunReportSchema.safeParse(agentReport('not a valid id!')).success, false)
+    assert.equal(BenchmarkRunReportSchema.safeParse({ ...agentReport(RUN_A), status: 'done' }).success, false)
+})
+
+test('requested settings stay inside the limits the agent enforces', () => {
+    const accepted = (settings) => BenchmarkStartInputSchema.safeParse({ settings }).success
+    assert.equal(accepted({ cases: ['cpu'], threads: 8, memoryBytes: 536_870_912, diskBytes: 1_073_741_824 }), true)
+    assert.equal(accepted({ threads: 9 }), false)
+    assert.equal(accepted({ memoryBytes: 536_870_913 }), false)
+    assert.equal(accepted({ diskBytes: 2_147_483_648 }), false)
+    assert.equal(accepted({ blockBytes: 5000 }), false)
+    assert.equal(accepted({ diskBytes: 1_572_864 }), false)
+    assert.equal(accepted({ diskBytes: 1_572_864, blockBytes: 524_288 }), true)
+    assert.equal(accepted({ diskBytes: 4096 }), false)
 })
 
 test('metric direction follows the unit and leaves unknown units unranked', () => {
     assert.equal(metricDirection('MiB/s'), 'higherIsBetter')
+    assert.equal(metricDirection('IOPS'), 'higherIsBetter')
     assert.equal(metricDirection('ms'), 'lowerIsBetter')
     assert.equal(metricDirection('widgets'), 'neutral')
 })

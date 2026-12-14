@@ -12,7 +12,7 @@ import type { CancelBenchmarkRun202ReportCasesItemStatus } from './cancelBenchma
 export type CancelBenchmarkRun202ReportCasesItem = {
     case: CancelBenchmarkRun202ReportCasesItemCase
     status: CancelBenchmarkRun202ReportCasesItemStatus
-    /** @maxLength 300 */
+    /** @maxLength 512 */
     reason?: string
     /**
      * @minimum 0
@@ -20,8 +20,8 @@ export type CancelBenchmarkRun202ReportCasesItem = {
      */
     durationMs: number
     /** @maxItems 16 */
-    metrics: CancelBenchmarkRun202ReportCasesItemMetricsItem[]
+    metrics?: CancelBenchmarkRun202ReportCasesItemMetricsItem[]
     ioMode?: CancelBenchmarkRun202ReportCasesItemIoMode
-    /** @maxLength 128 */
+    /** @maxLength 64 */
     checksum?: string
 }

@@ -12,7 +12,7 @@ import type { StartBenchmarkRun202ReportCasesItemStatus } from './startBenchmark
 export type StartBenchmarkRun202ReportCasesItem = {
     case: StartBenchmarkRun202ReportCasesItemCase
     status: StartBenchmarkRun202ReportCasesItemStatus
-    /** @maxLength 300 */
+    /** @maxLength 512 */
     reason?: string
     /**
      * @minimum 0
@@ -20,8 +20,8 @@ export type StartBenchmarkRun202ReportCasesItem = {
      */
     durationMs: number
     /** @maxItems 16 */
-    metrics: StartBenchmarkRun202ReportCasesItemMetricsItem[]
+    metrics?: StartBenchmarkRun202ReportCasesItemMetricsItem[]
     ioMode?: StartBenchmarkRun202ReportCasesItemIoMode
-    /** @maxLength 128 */
+    /** @maxLength 64 */
     checksum?: string
 }

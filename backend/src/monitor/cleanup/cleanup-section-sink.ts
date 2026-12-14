@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common'
 import {
-    CleanupInventorySectionSchema,
+    CleanupInventoryPayloadSchema,
     sectionIsCurrent,
-    type CleanupInventorySection,
+    type CleanupInventoryPayload,
 } from '@fullstack-starter/shared'
 import { SectionSink, type SampleSectionContext, type SampleSectionSink } from '../sections/section-sink.js'
 import { inventoryRevision } from './cleanup-inventory.js'
@@ -15,9 +15,9 @@ import { CleanupStore } from './cleanup-store.js'
  */
 @Injectable()
 @SectionSink()
-export class CleanupInventorySink implements SampleSectionSink<CleanupInventorySection> {
+export class CleanupInventorySink implements SampleSectionSink<CleanupInventoryPayload> {
     readonly section = 'cleanupInventory'
-    readonly schema = CleanupInventorySectionSchema
+    readonly schema = CleanupInventoryPayloadSchema
 
     constructor(private readonly store: CleanupStore) {}
 
@@ -27,7 +27,7 @@ export class CleanupInventorySink implements SampleSectionSink<CleanupInventoryS
         receivedAt,
         payload,
         meta,
-    }: SampleSectionContext<CleanupInventorySection>): Promise<void> {
+    }: SampleSectionContext<CleanupInventoryPayload>): Promise<void> {
         if (!sectionIsCurrent(meta)) return
         await this.store.saveInventory(client, node.id, {
             revision: inventoryRevision(payload.resources),

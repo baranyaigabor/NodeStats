@@ -12,7 +12,7 @@ import type { GetBenchmarkRun200ReportCasesItemStatus } from './getBenchmarkRun2
 export type GetBenchmarkRun200ReportCasesItem = {
     case: GetBenchmarkRun200ReportCasesItemCase
     status: GetBenchmarkRun200ReportCasesItemStatus
-    /** @maxLength 300 */
+    /** @maxLength 512 */
     reason?: string
     /**
      * @minimum 0
@@ -20,8 +20,8 @@ export type GetBenchmarkRun200ReportCasesItem = {
      */
     durationMs: number
     /** @maxItems 16 */
-    metrics: GetBenchmarkRun200ReportCasesItemMetricsItem[]
+    metrics?: GetBenchmarkRun200ReportCasesItemMetricsItem[]
     ioMode?: GetBenchmarkRun200ReportCasesItemIoMode
-    /** @maxLength 128 */
+    /** @maxLength 64 */
     checksum?: string
 }

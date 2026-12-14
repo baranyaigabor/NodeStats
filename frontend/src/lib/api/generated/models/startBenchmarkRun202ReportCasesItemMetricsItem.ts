@@ -11,7 +11,11 @@ export type StartBenchmarkRun202ReportCasesItemMetricsItem = {
      * @maxLength 64
      */
     name: string
+    /** @minimum 0 */
     value: number
-    /** @maxLength 24 */
+    /**
+     * @minLength 1
+     * @maxLength 16
+     */
     unit: string
 }

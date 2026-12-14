@@ -15,6 +15,6 @@ export type CompareBenchmarkRuns200RunsItemIoMode = {
      * @maxLength 32
      */
     method: string
-    /** @maxLength 300 */
+    /** @maxLength 512 */
     fallbackReason?: string
 } | null

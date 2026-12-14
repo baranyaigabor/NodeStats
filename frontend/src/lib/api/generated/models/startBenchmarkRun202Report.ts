@@ -18,11 +18,11 @@ export type StartBenchmarkRun202Report = {
      * @maximum 9007199254740991
      */
     version: number
-    /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
+    /** @pattern ^[A-Za-z0-9_-]{1,64}$ */
     runId: string
     /**
      * @minLength 1
-     * @maxLength 32
+     * @maxLength 16
      */
     testVersion: string
     status: StartBenchmarkRun202ReportStatus

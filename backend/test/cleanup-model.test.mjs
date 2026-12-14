@@ -3,7 +3,7 @@ import test from 'node:test'
 import {
     CleanupApprovalInputSchema,
     CleanupDryRunInputSchema,
-    CleanupInventorySectionSchema,
+    CleanupInventoryPayloadSchema,
     CleanupItemIdSchema,
     CleanupOutcomeSchema,
     cleanupBlockedReason,
@@ -86,8 +86,8 @@ test('the agent section parses, drops a malformed resource and rejects an oversi
             },
         ],
     }
-    assert.equal(CleanupInventorySectionSchema.safeParse(section).success, true)
-    const mixed = CleanupInventorySectionSchema.parse({
+    assert.equal(CleanupInventoryPayloadSchema.safeParse(section).success, true)
+    const mixed = CleanupInventoryPayloadSchema.parse({
         ...section,
         resources: [{ ...section.resources[0], id: '/tmp/x' }, section.resources[0]],
     })
@@ -96,7 +96,55 @@ test('the agent section parses, drops a malformed resource and rejects an oversi
         [IMAGE],
     )
     const oversize = Array.from({ length: 301 }, () => section.resources[0])
-    assert.equal(CleanupInventorySectionSchema.safeParse({ ...section, resources: oversize }).success, false)
+    assert.equal(CleanupInventoryPayloadSchema.safeParse({ ...section, resources: oversize }).success, false)
+})
+
+test('the inventory the agent really sends parses: placeholders, image names with slashes and the journal', () => {
+    const section = {
+        version: 1,
+        engines: { docker: 'available', kubernetes: 'denied' },
+        systemLog: 'available',
+        complete: false,
+        summary: [
+            { kind: 'image', count: 2, inUseCount: 1, reclaimableBytes: 1_200_000_000 },
+            { kind: 'systemLog', count: 1, inUseCount: 1, reclaimableBytes: 0 },
+        ],
+        resources: [
+            {
+                id: 'docker/local/_/image/registry.example.com_team_app:1.4',
+                kind: 'image',
+                engine: 'docker',
+                name: 'registry.example.com/team/app:1.4',
+                instance: 'sha256:0f3a9c',
+                estimatedBytes: 1_200_000_000,
+                inUse: false,
+                executable: true,
+            },
+            {
+                id: 'docker/local/_/buildCache/k3l9x0',
+                kind: 'buildCache',
+                engine: 'docker',
+                name: 'regular',
+                instance: 'k3l9x0',
+                inUse: false,
+                executable: true,
+            },
+            {
+                id: 'system/local/_/systemLog/journald',
+                kind: 'systemLog',
+                engine: 'system',
+                name: 'journald',
+                instance: 'journald',
+                estimatedBytes: 4_187_593_113,
+                inUse: true,
+                executable: false,
+            },
+        ],
+    }
+    const parsed = CleanupInventoryPayloadSchema.parse(section)
+    assert.equal(parsed.resources.length, 3)
+    assert.equal(parsed.resources[1].estimatedBytes, undefined)
+    assert.equal(parsed.complete, false)
 })
 
 test('item results read as the words of the wizard', () => {

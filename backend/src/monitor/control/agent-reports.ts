@@ -4,6 +4,7 @@ import { WorkloadLogCache } from '../workload-log-cache.js'
 import { CommandOutputRegistry, type CommandOutput } from './command-output.js'
 import { CommandDispatcher } from './command-dispatcher.js'
 import { isTerminal } from './command-lifecycle.js'
+import { LogStreamHub } from './log-stream-hub.js'
 import { CommandStore, type ApplyOutcome } from './command-store.js'
 import type { CommandRecord } from './command-types.js'
 import { NodeControlStore } from './node-control-store.js'
@@ -31,6 +32,7 @@ export class AgentReports {
         private readonly nodes: NodeControlStore,
         private readonly dispatcher: CommandDispatcher,
         @Optional() private readonly workloadLogs?: WorkloadLogCache,
+        @Optional() private readonly logStreams?: LogStreamHub,
         @Optional() private readonly outputs?: CommandOutputRegistry,
     ) {}
 
@@ -38,6 +40,7 @@ export class AgentReports {
     async recordCapabilities(nodeId: string, capabilities: AgentCapabilities): Promise<void> {
         await this.nodes.recordCapabilities(this.store.reader, nodeId, capabilities, new Date())
         this.dispatcher.kick(nodeId)
+        this.logStreams?.capabilitiesChanged(nodeId)
     }
 
     /** True when the agent's policy revision differs from the stored report, so a fresh report is needed. */

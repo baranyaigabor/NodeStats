@@ -30,7 +30,7 @@ Five optional sample sections written by the agent (package WP13). They follow t
 
 ## Capabilities added to the capability report
 
-The `policy` object of the `capabilities` section gains three booleans: `networkInventory`, `vpnInventory` and `auditEvents`. They default to `false` in every host agent and are read capabilities, so read-only mode does not clear them. They are not part of `effective`, and the server schema `AgentPolicySchema` drops them as unknown keys today; a server that wants to show them adds three optional flags there. While a capability is `false` the agent does not read the data and does not emit the section, and a server must keep showing the last stored value as old, not as current. An older server ignores the three keys.
+The `policy` object of the `capabilities` section gains three booleans: `networkInventory`, `vpnInventory` and `auditEvents`. They default to `false` in every host agent and are read capabilities, so read-only mode does not clear them. They are not part of the `effective` the agent reports. The server schema `AgentPolicySchema` keeps them as three optional flags, an absent flag stays absent (an older agent), and the server computes them into its own `effective` and `reasons` (`notSupported` for an absent flag, `capabilityMissing` for `false`). While a capability is `false` the agent does not read the data and does not emit the section, and a server must keep showing the last stored value as old, not as current. An older server ignores the three keys.
 
 ## `listeners`
 
@@ -122,17 +122,17 @@ Privacy: the target is reported without query string and fragment because they o
 
 What the machine is, not how it is doing. Slow tier, versioned, delivered at start and whenever the content changes, so nothing volatile is part of it.
 
-| Field              | Type              | Notes                                                                                                              |
-| ------------------ | ----------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `inventoryVersion` | integer           | Layout version, currently `1`. A drift log compares only inventories of the same version.                          |
-| `complete`         | boolean           | `false` when something could not be collected this time.                                                           |
-| `uncollected`      | array of strings  | The fields that could not be collected, for example `os.kernel`, `disks`, `disks.id` or `containerEngines.docker`. |
-| `host`             | object            | `hostname`, `agentVersion`.                                                                                        |
-| `os`               | object            | `name`, `version`, `kernel`, `architecture`.                                                                       |
-| `cpu`              | object            | `model`, `logicalCount`, `physicalCount`.                                                                          |
-| `memory`           | object            | `totalBytes` (installed physical RAM).                                                                             |
-| `disks`            | array, at most 64 | Absent when the disks could not be read.                                                                           |
-| `containerEngines` | array             | Installed engines, sorted by name, empty when none was found.                                                      |
+| Field              | Type              | Notes                                                                                                                                                                                                                                    |
+| ------------------ | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `inventoryVersion` | integer           | Layout version, currently `1`. A drift log compares only inventories of the same version.                                                                                                                                                |
+| `complete`         | boolean           | `false` when something could not be collected this time.                                                                                                                                                                                 |
+| `uncollected`      | array of strings  | The fields that could not be collected, for example `os.kernel`, `disks`, `disks.id` or `containerEngines.docker`.                                                                                                                       |
+| `host`             | object            | `hostname`, `agentVersion`.                                                                                                                                                                                                              |
+| `os`               | object            | `name`, `version`, `kernel`, `architecture`.                                                                                                                                                                                             |
+| `cpu`              | object            | `model`, `logicalCount`, `physicalCount`. `model` is the brand string, on Linux machines without one (ARM, many virtual machines) the name `lscpu` or the ARM core part numbers give, and in the last resort the firmware or board name. |
+| `memory`           | object            | `totalBytes` (installed physical RAM).                                                                                                                                                                                                   |
+| `disks`            | array, at most 64 | Absent when the disks could not be read.                                                                                                                                                                                                 |
+| `containerEngines` | array             | Installed engines, sorted by name, empty when none was found.                                                                                                                                                                            |
 
 A disk: `id` (the first 12 bytes of a SHA-256 over model and serial, or over the WWN, as lower-case hex; never a device node name such as `/dev/sda`), `idSource` (`serial` or `wwn`), `model`, `sizeBytes`. A disk without a serial or WWN has no `id` and `disks.id` is listed in `uncollected`.
 

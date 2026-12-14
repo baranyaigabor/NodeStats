@@ -5,8 +5,8 @@ import {
     type BenchmarkIoMode,
     type BenchmarkMetricDirection,
     type BenchmarkRun,
-    type BenchmarkRunStatus,
-    type BenchmarkSettings,
+    type BenchmarkRunState,
+    type BenchmarkReportedSettings,
 } from '@fullstack-starter/shared'
 import { formatBytes, formatDuration } from '../operation-format'
 
@@ -49,7 +49,7 @@ export type ComparisonGroup = {
     bars: ComparisonBar[]
 }
 
-const STATUS_LABELS: Record<BenchmarkRunStatus, string> = {
+const STATUS_LABELS: Record<BenchmarkRunState, string> = {
     queued: 'Queued',
     running: 'Running',
     succeeded: 'Succeeded',
@@ -65,7 +65,7 @@ const CASE_LOAD: Record<BenchmarkCase, string> = {
 }
 
 /** True while a run is queued or running. */
-export function isRunActive(status: BenchmarkRunStatus): boolean {
+export function isRunActive(status: BenchmarkRunState): boolean {
     return status === 'queued' || status === 'running'
 }
 
@@ -86,7 +86,7 @@ export function pollDelayMs(runs: readonly BenchmarkRun[], hidden: boolean): num
 }
 
 /** The word for a run status. */
-export function statusLabel(status: BenchmarkRunStatus): string {
+export function statusLabel(status: BenchmarkRunState): string {
     return STATUS_LABELS[status]
 }
 
@@ -131,14 +131,14 @@ export function outcomeText(run: BenchmarkRun): string {
 export function headlineMetrics(run: BenchmarkRun, limit = 3): string[] {
     const lines: string[] = []
     for (const result of run.report?.cases ?? []) {
-        const metric = result.status === 'ok' ? result.metrics[0] : undefined
+        const metric = result.status === 'ok' ? result.metrics?.[0] : undefined
         if (metric) lines.push(`${result.case} ${metric.name} ${formatMetric(metric.value, metric.unit)}`)
     }
     return lines.slice(0, limit)
 }
 
 /** The settings of a run in one line. */
-export function settingsSummary(settings: BenchmarkSettings): string {
+export function settingsSummary(settings: BenchmarkReportedSettings): string {
     const parts: string[] = []
     if (settings.cases) parts.push(settings.cases.join(', '))
     if (settings.threads !== undefined)

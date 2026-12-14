@@ -61,6 +61,11 @@ import {
     processWatchSchema,
     ControlCommandStatusSchema,
     ControlCommandSubmitSchema,
+    EnrollmentCreateSchema,
+    EnrollmentCreatedSchema,
+    EnrollmentListSchema,
+    EnrollmentRedeemResultSchema,
+    EnrollmentRedeemSchema,
     MonitorIdentitySchema,
     MonitorSampleSchema,
     MonitorIngestResultSchema,
@@ -79,6 +84,8 @@ import {
     MonitorRangeSchema,
     NativeExchangeSchema,
     NodeControlStatusSchema,
+    NodeSectionSchema,
+    NodeSectionsSchema,
     NativeExchangeResponseSchema,
     NativeCallbackResponseSchema,
     NativeStartResponseSchema,
@@ -88,6 +95,7 @@ import {
     NativeWebHandoffResponseSchema,
     ProfileImageUploadResultSchema,
     PublicConfigSchema,
+    UpdateJobViewSchema,
     summaryFeedEventSchema,
     summaryFeedMetrics,
     UpdateUserProfileBodySchema,
@@ -113,8 +121,17 @@ import { energyOperations } from './monitor/energy/energy-openapi.js'
 import { TariffService } from './monitor/energy/tariff.service.js'
 import { CommandService } from './monitor/control/command-service.js'
 import { ControlController } from './monitor/control/control.controller.js'
+import { LogStreamManager } from './monitor/log-streams/log-stream-manager.js'
+import { LogsController } from './monitor/log-streams/logs.controller.js'
+import { logOperations } from './monitor/log-streams/logs-openapi.js'
+import { SectionReader } from './monitor/sections/section-reader.js'
+import { SectionsController } from './monitor/sections/sections.controller.js'
+import { EnrollmentController } from './monitor/enrollment/enrollment.controller.js'
+import { EnrollmentService } from './monitor/enrollment/enrollment.service.js'
 import { MonitorController } from './monitor/monitor.controller.js'
 import { MonitorService } from './monitor/monitor.service.js'
+import { UpdateJobController } from './monitor/update-job/update-job.controller.js'
+import { UpdateJobService } from './monitor/update-job/update-job.service.js'
 import { SummaryFeedController } from './monitor/summary-feed/summary-feed.controller.js'
 import { SummaryFeedService } from './monitor/summary-feed/summary-feed.service.js'
 import { UserController } from './user/user.controller.js'
@@ -129,6 +146,10 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         UserController,
         MonitorController,
         ControlController,
+        SectionsController,
+        LogsController,
+        EnrollmentController,
+        UpdateJobController,
         MetricsExportController,
         PrometheusController,
         PrometheusAlertsController,
@@ -157,6 +178,10 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         UserService,
         MonitorService,
         CommandService,
+        SectionReader,
+        LogStreamManager,
+        EnrollmentService,
+        UpdateJobService,
         RateLimitService,
         PrometheusAlertsService,
         NotificationChannelsService,
@@ -224,6 +249,12 @@ const monitorOperation = (
 const commandOperation = (...definition: Parameters<typeof monitorOperation>) => {
     const operation = monitorOperation(...definition)
     return { ...operation, responses: { ...operation.responses, 403: problem, 422: problem, 429: problem } }
+}
+const sectionParam = {
+    name: 'name',
+    in: 'path',
+    required: true,
+    schema: { type: 'string', pattern: '^[a-z][A-Za-z0-9]{0,31}$' },
 }
 const commandParam = { name: 'commandId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }
 const nodeParam = { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }
@@ -534,6 +565,31 @@ const operations: Record<
         undefined,
         201,
     ),
+    'post /api/monitor/enrollments': monitorOperation(
+        'createNodeEnrollment',
+        'Create a short lived, single use enrollment for installing an agent',
+        EnrollmentCreatedSchema,
+        EnrollmentCreateSchema,
+        undefined,
+        201,
+    ),
+    'get /api/monitor/enrollments': monitorOperation(
+        'listNodeEnrollments',
+        'List the enrollments that can still be redeemed',
+        EnrollmentListSchema,
+    ),
+    'delete /api/monitor/enrollments/{id}': {
+        ...monitorOperation('revokeNodeEnrollment', 'Revoke a pending enrollment', ok),
+        parameters: [nodeParam],
+    },
+    'post /api/monitor/enroll/redeem': commandOperation(
+        'redeemNodeEnrollment',
+        'Exchange an enrollment token for a node credential',
+        EnrollmentRedeemResultSchema,
+        EnrollmentRedeemSchema,
+        [],
+        201,
+    ),
     'post /api/monitor/samples': monitorOperation(
         'ingestNodeSample',
         'Record a telemetry sample',
@@ -630,6 +686,27 @@ const operations: Record<
         'Read the control channel connection and the capabilities of a node',
         NodeControlStatusSchema,
     ),
+    'get /api/monitor/nodes/{id}/sections': {
+        ...monitorOperation(
+            'listNodeSections',
+            'Read the latest sections a node reported, with their freshness',
+            NodeSectionsSchema,
+        ),
+        parameters: [nodeParam],
+    },
+    'get /api/monitor/nodes/{id}/sections/{name}': {
+        ...monitorOperation(
+            'getNodeSection',
+            'Read one section of a node. A section the node never reported is unknown',
+            NodeSectionSchema,
+        ),
+        parameters: [nodeParam, sectionParam],
+    },
+    'get /api/monitor/nodes/{id}/update': monitorOperation(
+        'getNodeUpdate',
+        'Read the latest remote update of a node',
+        UpdateJobViewSchema,
+    ),
     'patch /api/monitor/nodes/{id}': monitorOperation(
         'updateNode',
         'Rename, move, reorder, or change the refresh rate of a node',
@@ -671,6 +748,7 @@ const operations: Record<
     ...energyOperations(monitorOperation, nodeParam, schema),
     ...benchmarkOperations(monitorOperation, nodeParam),
     ...cleanupOperations(monitorOperation, nodeParam),
+    ...logOperations(nodeParam, problem, schema),
     ...driftOperations(monitorOperation, nodeParam, schema),
     ...auditOperations(monitorOperation, nodeParam, schema),
     ...uptimeOperations(monitorOperation, nodeParam, schema),

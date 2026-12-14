@@ -12,6 +12,6 @@ export type StartBenchmarkRun202ReportCasesItemIoMode = {
      * @maxLength 32
      */
     method: string
-    /** @maxLength 300 */
+    /** @maxLength 512 */
     fallbackReason?: string
 }

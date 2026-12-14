@@ -38,7 +38,15 @@ function report(runId, overrides = {}) {
         startedAt: iso(-20_000),
         finishedAt: iso(-1_000),
         host: { os: 'linux', arch: 'x86_64', logicalCores: 8 },
-        settings: { cases: ['cpu', 'disk'], threads: 4, diskBytes: 134_217_728 },
+        settings: {
+            cases: ['cpu', 'disk'],
+            cpuIterations: 150_000_000,
+            threads: 4,
+            memoryBytes: 134_217_728,
+            diskBytes: 134_217_728,
+            blockBytes: 1_048_576,
+            randomReads: 2048,
+        },
         cases: [
             {
                 case: 'cpu',
@@ -314,6 +322,31 @@ try {
             assert.equal(corrected.status, 'succeeded')
             assert.equal(corrected.failure, null)
             assert.equal(corrected.report.testVersion, '1')
+        })
+
+        await pass('a run started on the command line never touches the runs of the server', async () => {
+            const cli = await harness.pair(user)
+            await connectAgent(cli)
+            const run = await startRun(cli)
+            const before = await service.history(user, cli.nodeId)
+            await harness.report(cli, {
+                benchmark: {
+                    version: 1,
+                    lastResult: report('cli_run-01', {
+                        cases: [
+                            { case: 'cpu', status: 'ok', durationMs: 9000, metrics: [] },
+                            { case: 'memory', status: 'skipped', reason: 'Not enough free memory', durationMs: 0 },
+                        ],
+                    }),
+                },
+            })
+            await harness.report(cli, { benchmark: { version: 1, lastResult: null } })
+            const after = await service.history(user, cli.nodeId)
+            assert.deepEqual(
+                after.runs.map(({ id, status }) => [id, status]),
+                before.runs.map(({ id, status }) => [id, status]),
+            )
+            assert.equal((await service.get(user, cli.nodeId, run.id)).status, 'queued')
         })
 
         await pass('a silent agent times the run out and a late result corrects it once', async () => {

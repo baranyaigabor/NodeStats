@@ -13,33 +13,33 @@ export type StartBenchmarkRun202ReportSettings = {
      */
     cases?: StartBenchmarkRun202ReportSettingsCasesItem[]
     /**
-     * @minimum 1
-     * @maximum 4000000000
+     * @minimum 0
+     * @maximum 9007199254740991
      */
     cpuIterations?: number
     /**
      * @minimum 1
-     * @maximum 256
+     * @maximum 64
      */
     threads?: number
     /**
-     * @minimum 1048576
-     * @maximum 68719476736
+     * @minimum 0
+     * @maximum 9007199254740991
      */
     memoryBytes?: number
     /**
-     * @minimum 4096
-     * @maximum 68719476736
+     * @minimum 0
+     * @maximum 9007199254740991
      */
     diskBytes?: number
     /**
-     * @minimum 4096
-     * @maximum 16777216
+     * @minimum 0
+     * @maximum 9007199254740991
      */
     blockBytes?: number
     /**
      * @minimum 0
-     * @maximum 100000
+     * @maximum 9007199254740991
      */
     randomReads?: number
 }

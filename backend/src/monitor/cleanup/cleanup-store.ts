@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common'
 import {
     CLEANUP_JOBS_PER_NODE,
     CleanupInventoryResourceSchema,
-    CleanupKindSummarySchema,
+    CleanupKindTotalsSchema,
     type CleanupAccess,
     type CleanupItemStatus,
     type CleanupJobMode,
@@ -136,7 +136,7 @@ function toCommand(row: CommandColumns): CleanupCommand | null {
 
 function toInventory(row: InventoryRow): StoredInventory {
     const resources = z.array(CleanupInventoryResourceSchema).safeParse(row.resources)
-    const summary = z.array(CleanupKindSummarySchema).safeParse(row.summary)
+    const summary = z.array(CleanupKindTotalsSchema).safeParse(row.summary)
     return {
         revision: row.revision,
         collectedAt: row.collected_at,

@@ -2,19 +2,15 @@
 
 import Link from 'next/link'
 import { useState, type ReactNode } from 'react'
+import type { EnrollmentPlatform } from '@fullstack-starter/shared'
 import { FaApple, FaLinux, FaWindows } from 'react-icons/fa'
 import { SiDocker, SiKubernetes } from 'react-icons/si'
-import {
-    LuArrowUpRight,
-    LuCheck,
-    LuCopy,
-    LuDownload,
-    LuGithub,
-    LuPackage,
-    LuShieldCheck,
-    LuTerminal,
-} from 'react-icons/lu'
+import { LuArrowUpRight, LuDownload, LuGithub, LuPackage, LuShieldCheck, LuTerminal } from 'react-icons/lu'
 import ComposeSnippet from './ComposeSnippet'
+import CopyButton from './CopyButton'
+import { composeTarget, kubernetesTarget } from './container-targets'
+import EnrollmentPanel, { type EnrollmentTarget } from './EnrollmentPanel'
+import { enrollmentLines, type InstallShell } from './install-command'
 
 export type DownloadFile = { label: string; file: string }
 export type DesktopPlatform = { name: string; id: 'macos' | 'windows' | 'linux'; files: DownloadFile[] }
@@ -37,19 +33,25 @@ export type DownloadsHubProps = {
 
 type InstallTabId = 'homebrew' | 'apt' | 'dnf' | 'script' | 'windows'
 
-const installTabs: {
+type InstallTab = {
     id: InstallTabId
     label: string
     badge: string
     commands: string[]
     note: string
-}[] = [
+    enrollment: { shell: InstallShell; binary: string; platform?: EnrollmentPlatform }
+}
+
+const posixEnrollment = { shell: 'posix', binary: 'nodestats' } as const
+
+const installTabs: InstallTab[] = [
     {
         id: 'homebrew',
         label: 'macOS',
         badge: 'Homebrew',
         commands: ['brew install nodestats', 'nodestats setup'],
         note: 'Or install directly from the tap before core merges: brew install baranyaigabor/tap/nodestats',
+        enrollment: { ...posixEnrollment, platform: 'macos' },
     },
     {
         id: 'apt',
@@ -62,6 +64,7 @@ const installTabs: {
             'nodestats setup',
         ],
         note: 'Signed repository upgrades automatically on sudo apt upgrade.',
+        enrollment: { ...posixEnrollment, platform: 'linux' },
     },
     {
         id: 'dnf',
@@ -73,6 +76,7 @@ const installTabs: {
             'nodestats setup',
         ],
         note: 'Supports Fedora, RHEL, Rocky Linux, and AlmaLinux via sudo dnf upgrade.',
+        enrollment: { ...posixEnrollment, platform: 'linux' },
     },
     {
         id: 'script',
@@ -83,6 +87,7 @@ const installTabs: {
             'nodestats setup',
         ],
         note: 'Detects OS and CPU arch, verifies SHA-256 checksums, and installs to /usr/local/bin.',
+        enrollment: posixEnrollment,
     },
     {
         id: 'windows',
@@ -90,8 +95,24 @@ const installTabs: {
         badge: 'PowerShell',
         commands: ['.\\nodestats-agent.exe setup'],
         note: 'Download the Windows agent or Desktop installer below, then run setup to register startup.',
+        enrollment: { shell: 'powershell', binary: '.\\nodestats-agent.exe', platform: 'windows' },
     },
 ]
+
+function installTarget(tab: InstallTab): EnrollmentTarget {
+    const { shell, binary, platform } = tab.enrollment
+    return {
+        slot: tab.id,
+        title: 'Personal install command',
+        caption: 'Personal install',
+        prompt: tab.id === 'windows' ? '>' : '$',
+        platform,
+        build: ({ server, token, label }) => [
+            ...tab.commands.slice(0, -1),
+            ...enrollmentLines({ shell, binary, server, token, label }),
+        ],
+    }
+}
 
 const platformIcons: Record<DesktopPlatform['id'], typeof FaApple> = {
     macos: FaApple,
@@ -104,25 +125,6 @@ function TabIcon({ id }: { id: InstallTabId }) {
     if (id === 'windows') return <FaWindows aria-hidden='true' />
     if (id === 'script') return <LuTerminal aria-hidden='true' />
     return <FaLinux aria-hidden='true' />
-}
-
-function CopyButton({ text, label = 'Copy' }: { text: string; label?: string }) {
-    const [copied, setCopied] = useState(false)
-    return (
-        <button
-            type='button'
-            className='dl-copy-btn'
-            onClick={() => {
-                void navigator.clipboard?.writeText(text).then(() => {
-                    setCopied(true)
-                    window.setTimeout(() => setCopied(false), 1600)
-                })
-            }}
-        >
-            {copied ? <LuCheck aria-hidden='true' /> : <LuCopy aria-hidden='true' />}
-            <span>{copied ? 'Copied' : label}</span>
-        </button>
-    )
 }
 
 function DownloadPill({ file, children }: { file: string; children: ReactNode }) {
@@ -259,6 +261,8 @@ export default function DownloadsHub({
                         </div>
                     </div>
 
+                    <EnrollmentPanel target={installTarget(currentTab)} listPending />
+
                     <div className='dl-steps'>
                         <div className='dl-step'>
                             <b>01</b>
@@ -384,6 +388,7 @@ export default function DownloadsHub({
                             , save this as <code>compose.yaml</code>, and start the collector:
                         </p>
                         <ComposeSnippet />
+                        <EnrollmentPanel target={composeTarget} />
                         <div className='dl-terminal'>
                             <div className='dl-terminal-head'>
                                 <LuTerminal aria-hidden='true' />
@@ -428,6 +433,7 @@ export default function DownloadsHub({
                             <LuDownload aria-hidden='true' />
                             Download manifest
                         </a>
+                        <EnrollmentPanel target={kubernetesTarget} />
                         <div className='dl-terminal'>
                             <div className='dl-terminal-head'>
                                 <LuTerminal aria-hidden='true' />

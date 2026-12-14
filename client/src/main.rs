@@ -1,12 +1,19 @@
 #[cfg(any(target_os = "linux", test))]
 mod auth_events;
+mod benchmark;
 mod capabilities;
+mod cleanup;
 mod config;
+mod control;
 mod devices;
 mod disk_activity;
+mod engine_access;
 mod engines;
+mod enroll;
 mod hardware;
 mod host;
+mod image_freshness;
+mod image_reference;
 mod io_metrics;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -26,6 +33,7 @@ mod section_command;
 mod section_wire;
 mod sections;
 mod service;
+mod service_map;
 mod smart;
 mod status;
 mod system_inventory;
@@ -35,6 +43,9 @@ mod uptime_checks;
 #[cfg(target_os = "windows")]
 mod windows;
 mod workload_control;
+mod workload_deep;
+mod workload_inventory;
+mod workload_sections;
 mod workloads;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -92,6 +103,10 @@ enum Cmd {
         #[arg(long, requires = "json")]
         exit_zero: bool,
     },
+    /// Redeem a one-time enrollment token from the dashboard and store the credential.
+    Enroll(enroll::Options),
+    /// Apply a signed update through the background service, or show how the last one ended.
+    Update(update::cli::Options),
     /// Start the configured background agent.
     Start,
     /// Stop the background agent until the next start or reboot.
@@ -103,6 +118,8 @@ enum Cmd {
     Run(RunOptions),
     /// Collect and print one local sample without pairing or uploading.
     Snapshot,
+    /// Run the fixed processor, memory and disk benchmark, or compare stored results.
+    Benchmark(benchmark::cli::BenchmarkArgs),
     /// Stream local samples and respond to process requests over standard I/O.
     #[command(hide = true)]
     DesktopLocal {
@@ -127,6 +144,9 @@ struct RunOptions {
     server: Option<String>,
     #[arg(long, env = "NODESTATS_NAME")]
     name: Option<String>,
+    /// One-time dashboard enrollment token, redeemed on the first start instead of pairing by code.
+    #[arg(long, env = "NODESTATS_ENROLL_TOKEN", hide_env_values = true)]
+    enroll_token: Option<String>,
     /// Compose project/service or Kubernetes namespace/workload.
     #[arg(long, env = "NODESTATS_WORKLOAD")]
     workload: Option<String>,
@@ -454,8 +474,7 @@ fn enroll(
     access: Option<&AccessCredentials>,
     pending_path: Option<&Path>,
 ) -> Result<Identity> {
-    let metadata = json!({"name":name,"platform":platform_name(),"workload":workload,"hostname":System::host_name(),
-        "arch":env::consts::ARCH,"osVersion":System::long_os_version()});
+    let metadata = enroll::host_identity(&name, workload.as_deref());
     let pending = pending_path
         .and_then(|path| fs::File::open(path).ok())
         .and_then(|file| serde_json::from_reader::<_, PairStart>(file).ok())
@@ -556,6 +575,7 @@ fn agent_http() -> ureq::Agent {
 struct Enrollment<'a> {
     server: Option<String>,
     name: Option<String>,
+    token: Option<String>,
     workload: Option<String>,
     pending: Option<&'a Path>,
     allow_pairing: bool,
@@ -587,15 +607,28 @@ fn load_identity(
                 bail!("The background agent has no saved pairing. Run nodestats setup first.");
             }
             let server = supplied.unwrap_or_else(|| options.default_server.into());
-            let name = node_name(options.name)?;
-            let identity = enroll(
-                http,
-                &server,
-                name,
-                workload_name(options.workload),
-                access,
-                options.pending,
-            )?;
+            let identity = match options.token {
+                Some(token) => enroll::redeem_for_host(
+                    http,
+                    &server,
+                    &enroll::Request {
+                        token,
+                        server: server.clone(),
+                        name: options.name,
+                        workload: workload_name(options.workload),
+                        force: false,
+                    },
+                    access,
+                )?,
+                None => enroll(
+                    http,
+                    &server,
+                    node_name(options.name)?,
+                    workload_name(options.workload),
+                    access,
+                    options.pending,
+                )?,
+            };
             write_private(&identity_path, &identity)?
                 .persist_noclobber(&identity_path)
                 .context("Saving paired identity")?;
@@ -611,7 +644,11 @@ fn setup(server: Option<String>, name: Option<String>, state: Option<PathBuf>) -
     let dir = resolve_state_dir(state)?;
     anstream::println!("\x1b[1;36mNodeStats\x1b[0m  Background agent setup");
     {
-        let _lock = lock_state(&dir)?;
+        let _lock = if dir.join("identity.json").is_file() {
+            None
+        } else {
+            Some(lock_state(&dir)?)
+        };
         let access = AccessCredentials::load(&dir)?;
         let identity = load_identity(
             &dir,
@@ -620,6 +657,7 @@ fn setup(server: Option<String>, name: Option<String>, state: Option<PathBuf>) -
             Enrollment {
                 server,
                 name,
+                token: None,
                 workload: None,
                 pending: None,
                 allow_pairing: true,
@@ -663,6 +701,28 @@ impl ReportingSample {
                 interval,
                 now,
             ),
+        }
+    }
+
+    fn workload_inventory(&self) -> Vec<serde_json::Value> {
+        match self {
+            Self::Native(sample) => sample
+                .metrics
+                .iter()
+                .filter(|metric| control::is_inventory_key(&metric.key))
+                .filter_map(|metric| serde_json::to_value(metric).ok())
+                .collect(),
+            Self::Desktop(value) => value["metrics"]
+                .as_array()
+                .map_or(&[][..], Vec::as_slice)
+                .iter()
+                .filter(|metric| {
+                    metric["key"]
+                        .as_str()
+                        .is_some_and(control::is_inventory_key)
+                })
+                .cloned()
+                .collect(),
         }
     }
 
@@ -722,6 +782,26 @@ impl Upload<'_> {
 const COMMAND_STATE_MAX_AGE: Duration = Duration::from_secs(5);
 const LOCAL_STATE_MAX_AGE: Duration = Duration::from_secs(60);
 
+fn control_settings(
+    identity: &Identity,
+    access: Option<&AccessCredentials>,
+    host: bool,
+    state_dir: &Path,
+) -> control::Settings {
+    control::Settings {
+        server: identity.server.clone(),
+        token: identity.token.clone(),
+        access: access
+            .filter(|credentials| credentials.server == identity.server)
+            .map(|credentials| control::AccessCredentials {
+                client_id: credentials.client_id.clone(),
+                client_secret: credentials.client_secret.clone(),
+            }),
+        host,
+        state_dir: state_dir.to_path_buf(),
+    }
+}
+
 fn env_lookup(name: &str) -> Option<String> {
     env::var(name).ok()
 }
@@ -740,6 +820,7 @@ fn run(options: RunOptions) -> Result<()> {
         name,
         workload,
         state_dir,
+        enroll_token,
         managed,
         skip_update,
         desktop_events,
@@ -804,6 +885,7 @@ fn run(options: RunOptions) -> Result<()> {
         Enrollment {
             server,
             name,
+            token: enroll_token,
             workload,
             pending: desktop_events.then_some(pending.as_path()),
             allow_pairing: !managed,
@@ -850,7 +932,12 @@ fn run(options: RunOptions) -> Result<()> {
     });
     let host = matches!(platform_name(), "linux" | "macos" | "windows")
         && workload_name(workload_for_tasks).is_none();
-    let mut registry = sections::standard(&scheduler, &policy, host);
+    let (mut registry, engines) = sections::standard_with_engines(&scheduler, &policy, host);
+    let control = control::ControlChannel::start(
+        control_settings(&identity, access.as_ref(), host, &dir),
+        Arc::clone(&policy),
+        engines,
+    );
     let status_cache = status::StatusWriter::new(dir.clone(), true);
     let mut status_cache = if managed {
         status_cache.with_system_copy(status::system_status_directory())
@@ -906,6 +993,9 @@ fn run(options: RunOptions) -> Result<()> {
         };
         let mut pending = registry.pending(Instant::now());
         sample.attach(pending.take_sections());
+        if let Some(control) = &control {
+            control.publish_inventory(sample.workload_inventory());
+        }
         status_cache.publish(&sample.status_snapshot(interval));
         let manage_workloads = host && policy.allows(Capability::WorkloadManagement);
         sync_task_sharing(
@@ -977,12 +1067,21 @@ fn run(options: RunOptions) -> Result<()> {
                         workload_result = None;
                         let authority =
                             Authority::system(&policy, request_at.elapsed(), COMMAND_STATE_MAX_AGE);
+                        let handled = |id: &str| {
+                            control
+                                .as_ref()
+                                .is_some_and(|control| control.has_handled(id))
+                        };
+                        let task = body.task.filter(|task| !handled(&task.id));
+                        let workload_command = body
+                            .workload_command
+                            .filter(|command| !handled(command.id()));
                         if let (Some(manager), Some(processes), Some(task)) =
-                            (&tasks, &task_processes, body.task)
+                            (&tasks, &task_processes, task)
                         {
                             task_result = Some(manager.force_quit(task, processes, &authority));
                         }
-                        if manage_workloads && let Some(command) = body.workload_command {
+                        if manage_workloads && let Some(command) = workload_command {
                             workload_result = Some(
                                 match command_sample
                                     .as_ref()
@@ -1266,6 +1365,8 @@ fn main() -> Result<()> {
         Cmd::Status { json: false, .. } => {
             service::Manager::detect()?.control(service::Action::Status)
         }
+        Cmd::Enroll(options) => enroll::run(options),
+        Cmd::Update(options) => update::cli::run(options),
         Cmd::Start => service::Manager::detect()?.control(service::Action::Start),
         Cmd::Stop => service::Manager::detect()?.control(service::Action::Stop),
         #[cfg(target_os = "windows")]
@@ -1277,6 +1378,7 @@ fn main() -> Result<()> {
             state_dir,
             read_only,
         } => desktop_local(server, interval_ms, state_dir, read_only),
+        Cmd::Benchmark(args) => benchmark::cli::execute(args),
         Cmd::Snapshot => {
             let interval = sample_interval(platform_name(), false, desktop_app_installed());
             let mut c = Collector::new(

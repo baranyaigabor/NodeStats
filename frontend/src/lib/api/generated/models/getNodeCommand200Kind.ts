@@ -11,8 +11,8 @@ export const GetNodeCommand200Kind = {
     processForceQuit: 'processForceQuit',
     workloadAction: 'workloadAction',
     workloadLogs: 'workloadLogs',
+    selfUpdate: 'selfUpdate',
     runBenchmark: 'runBenchmark',
     cancelBenchmark: 'cancelBenchmark',
     cleanup: 'cleanup',
-    selfUpdate: 'selfUpdate',
 } as const

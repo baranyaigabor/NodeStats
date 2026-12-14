@@ -1,13 +1,13 @@
 'use client'
 
 import { useState } from 'react'
-import { type BenchmarkRun, type BenchmarkRunStatus } from '@fullstack-starter/shared'
+import { type BenchmarkRun, type BenchmarkRunState } from '@fullstack-starter/shared'
 import { canCompare, headlineMetrics, ioModeLabel, outcomeText, settingsSummary, statusLabel } from './benchmark-model'
 import { formatDuration } from '../operation-format'
 
 const VISIBLE_ROWS = 8
 
-const STATUS_TONES: Record<BenchmarkRunStatus, string> = {
+const STATUS_TONES: Record<BenchmarkRunState, string> = {
     queued: 'border-[#33353e] bg-[#1d1f25] text-muted-foreground',
     running: 'border-primary/40 bg-primary/12 text-primary',
     succeeded: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300',

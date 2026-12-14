@@ -13,8 +13,9 @@ import {
     type CleanupRetryInput,
 } from '@fullstack-starter/shared'
 import type { PoolClient } from 'pg'
-import { missingRefusal } from '../control/capability-errors.js'
+import { capabilityRefusal, missingRefusal } from '../control/capability-errors.js'
 import { CommandService } from '../control/command-service.js'
+import { buildNodeControlState, nodeCapabilityStatus, type NodeControlRow } from '../control/node-control-state.js'
 import { NodeControlStore } from '../control/node-control-store.js'
 import type { Queryable } from '../domain-transaction.js'
 import { inventoryIsStale, inventoryView, selectionChanges, type StoredInventory } from './cleanup-inventory.js'
@@ -24,6 +25,8 @@ import { toCleanupJob } from './cleanup-view.js'
 
 const NO_INVENTORY = 'The agent has not reported a cleanup inventory yet'
 const STALE_INVENTORY = 'The cleanup inventory is stale, wait for the next report of the agent'
+const DOCKER_ID_PREFIX = 'docker/'
+const ENGINE_CONTROL_CONTEXT = 'Removing Docker objects also needs container engine control'
 
 type Created = { stored: StoredJob; created: boolean }
 
@@ -96,11 +99,12 @@ export class CleanupService {
     async dryRun(userId: string, nodeId: string, input: CleanupDryRunInput): Promise<CleanupJob> {
         const jobId = input.jobId ?? randomUUID()
         const { stored, created } = await this.store.transaction<Created>(async (client) => {
-            await this.guardedStart(client, userId, nodeId)
+            const node = await this.guardedStart(client, userId, nodeId)
             const prior = await this.store.load(client, nodeId, jobId)
             if (prior) return { stored: prior, created: false }
             const inventory = await this.usableInventory(client, nodeId)
             this.requireUnchanged(input.items, inventory)
+            this.requireEngineControl(node, input.items)
             await this.requireIdle(client, nodeId)
             const byId = new Map(inventory.resources.map((resource) => [resource.id, resource]))
             const items = input.items.map(({ id }, index) => {
@@ -123,7 +127,7 @@ export class CleanupService {
     async approve(userId: string, nodeId: string, input: CleanupApprovalInput): Promise<CleanupJob> {
         const jobId = input.jobId ?? randomUUID()
         const { stored, created } = await this.store.transaction<Created>(async (client) => {
-            await this.guardedStart(client, userId, nodeId)
+            const node = await this.guardedStart(client, userId, nodeId)
             const prior = await this.store.load(client, nodeId, jobId)
             if (prior) return { stored: prior, created: false }
             const approved = await this.store.approvalOf(client, nodeId, input.dryRunId)
@@ -133,6 +137,7 @@ export class CleanupService {
             if (selected.length === 0) throw conflict('NOTHING_TO_REMOVE', 'The dry run found nothing to remove')
             const inventory = await this.usableInventory(client, nodeId)
             this.requireUnchanged(selected, inventory)
+            this.requireEngineControl(node, selected)
             await this.requireIdle(client, nodeId)
             const items = selected.map((item, index) => this.fresh(item, index, item.estimatedBytes))
             const job = await this.insert(client, jobId, userId, nodeId, 'execute', inventory.revision, items, {
@@ -150,7 +155,7 @@ export class CleanupService {
     async retry(userId: string, nodeId: string, sourceId: string, input: CleanupRetryInput): Promise<CleanupJob> {
         const jobId = input.jobId ?? randomUUID()
         const { stored, created } = await this.store.transaction<Created>(async (client) => {
-            await this.guardedStart(client, userId, nodeId)
+            const node = await this.guardedStart(client, userId, nodeId)
             const prior = await this.store.load(client, nodeId, jobId)
             if (prior) return { stored: prior, created: false }
             const source = await this.store.load(client, nodeId, sourceId, true)
@@ -161,6 +166,7 @@ export class CleanupService {
             }
             const retryable = retryableCleanupItems(source.items)
             if (retryable.length === 0) throw conflict('NOTHING_TO_RETRY', 'No item is left that is worth a retry')
+            this.requireEngineControl(node, retryable)
             await this.requireIdle(client, nodeId)
             const items = retryable.map((item, index) => this.fresh(item, index, item.estimatedBytes, item.attempts))
             const job = await this.insert(
@@ -180,13 +186,28 @@ export class CleanupService {
         return this.dispatched(userId, stored, created)
     }
 
-    private async guardedStart(client: PoolClient, userId: string, nodeId: string): Promise<void> {
+    private async guardedStart(client: PoolClient, userId: string, nodeId: string): Promise<NodeControlRow> {
         await this.store.lockNode(client, nodeId)
-        await this.requireNode(client, userId, nodeId)
+        return this.requireNode(client, userId, nodeId)
     }
 
-    private async requireNode(db: Queryable, userId: string, nodeId: string): Promise<void> {
-        if (!(await this.nodes.loadForUser(db, userId, nodeId))) throw missingRefusal('Node not found')
+    private async requireNode(db: Queryable, userId: string, nodeId: string): Promise<NodeControlRow> {
+        const row = await this.nodes.loadForUser(db, userId, nodeId)
+        if (!row) throw missingRefusal('Node not found')
+        return row
+    }
+
+    /**
+     * The agent also authorizes the control of the container engine before it touches a Docker object, so a job
+     * with Docker objects is refused here, with the reason of the capability, while that control is off.
+     */
+    private requireEngineControl(row: NodeControlRow, items: readonly Pick<CleanupItemRecord, 'id'>[]): void {
+        if (!items.some(({ id }) => id.startsWith(DOCKER_ID_PREFIX))) return
+        const now = Date.now()
+        const status = nodeCapabilityStatus(buildNodeControlState(row, now), now)
+        if (!status.effective.dockerControl) {
+            throw capabilityRefusal(status.reasons.dockerControl ?? 'unknown', 'dockerControl', ENGINE_CONTROL_CONTEXT)
+        }
     }
 
     private async usableInventory(db: Queryable, nodeId: string): Promise<StoredInventory> {

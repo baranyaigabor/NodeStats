@@ -1,4 +1,10 @@
 import { z } from 'zod'
+import {
+    CLEANUP_INVENTORY_MAX_RESOURCES,
+    CLEANUP_RESOURCE_KINDS,
+    CleanupResourceKindSchema,
+    type CleanupResourceKind,
+} from './sections/workloads.js'
 
 /** Largest number of items one cleanup job may carry. The agent accepts more, the result frame must stay small. */
 export const CLEANUP_MAX_ITEMS_PER_JOB = 64
@@ -15,9 +21,6 @@ export const CLEANUP_INVENTORY_STALE_MS = 3_600_000
 /** Number of jobs kept per node. Older finished jobs are removed when a new one is stored. */
 export const CLEANUP_JOBS_PER_NODE = 50
 
-/** Largest number of resources one inventory lists. The summary always covers every candidate. */
-export const CLEANUP_INVENTORY_MAX_RESOURCES = 300
-
 /** Time a cleanup command gets on the agent before its outcome counts as unknown. */
 export const CLEANUP_EXECUTION_TIMEOUT_MS = 300_000
 
@@ -32,19 +35,6 @@ const shortText = (max: number) =>
         .min(1)
         .max(max)
         .refine((text) => !text.includes('\u0000'), 'The text contains a null character')
-
-export const CLEANUP_RESOURCE_KINDS = [
-    'image',
-    'danglingLayer',
-    'volume',
-    'buildCache',
-    'stoppedContainer',
-    'unusedClaim',
-    'finishedPod',
-    'systemLog',
-] as const
-export const CleanupResourceKindSchema = z.enum(CLEANUP_RESOURCE_KINDS)
-export type CleanupResourceKind = z.infer<typeof CleanupResourceKindSchema>
 
 const SEGMENT = '[^/\\u0000-\\u001f]'
 const ITEM_ID_PATTERN = new RegExp(
@@ -82,13 +72,13 @@ export const CleanupInventoryResourceSchema = z.object({
 })
 export type CleanupInventoryResource = z.infer<typeof CleanupInventoryResourceSchema>
 
-export const CleanupKindSummarySchema = z.object({
+export const CleanupKindTotalsSchema = z.object({
     kind: CleanupResourceKindSchema,
     count: z.number().int().min(0),
     inUseCount: z.number().int().min(0),
     reclaimableBytes: z.number().int().min(0),
 })
-export type CleanupKindSummary = z.infer<typeof CleanupKindSummarySchema>
+export type CleanupKindTotals = z.infer<typeof CleanupKindTotalsSchema>
 
 const tolerantResources = z
     .array(z.unknown())
@@ -101,15 +91,15 @@ const tolerantResources = z
     )
 
 /** The `cleanupInventory` sample section as the agent delivers it. A resource that does not parse is dropped. */
-export const CleanupInventorySectionSchema = z.object({
+export const CleanupInventoryPayloadSchema = z.object({
     version: z.number().int().min(1),
     engines: z.object({ docker: CleanupAccessSchema, kubernetes: CleanupAccessSchema }),
     systemLog: CleanupAccessSchema,
     complete: z.boolean(),
-    summary: z.array(CleanupKindSummarySchema).max(CLEANUP_RESOURCE_KINDS.length),
+    summary: z.array(CleanupKindTotalsSchema).max(CLEANUP_RESOURCE_KINDS.length),
     resources: tolerantResources,
 })
-export type CleanupInventorySection = z.infer<typeof CleanupInventorySectionSchema>
+export type CleanupInventoryPayload = z.infer<typeof CleanupInventoryPayloadSchema>
 
 /** A resource of the inventory as the account sees it, with the reason it cannot be selected, if any. */
 export const CleanupResourceViewSchema = CleanupInventoryResourceSchema.extend({
@@ -129,7 +119,7 @@ export const CleanupInventoryViewSchema = z.object({
     complete: z.boolean(),
     engines: z.object({ docker: CleanupAccessSchema, kubernetes: CleanupAccessSchema }).nullable(),
     systemLog: CleanupAccessSchema.nullable(),
-    summary: z.array(CleanupKindSummarySchema),
+    summary: z.array(CleanupKindTotalsSchema),
     resources: z.array(CleanupResourceViewSchema).max(CLEANUP_INVENTORY_MAX_RESOURCES),
 })
 export type CleanupInventoryView = z.infer<typeof CleanupInventoryViewSchema>

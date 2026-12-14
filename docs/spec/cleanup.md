@@ -3,7 +3,7 @@
 This document specifies the cleanup wizard (section 4.4): a user frees disk space on a host by selecting unused container
 and cluster objects one by one, looking at a dry run, approving it and reading what happened to every single object. The
 wire contract lives in `shared/src/monitor-cleanup.ts`, the backend in `backend/src/monitor/cleanup/`, the tables are part of
-migration `0015_benchmark_cleanup` and the UI in `frontend/src/components/monitor/cleanup/`. The agent implements the
+migration `0017_benchmark_cleanup` and the UI in `frontend/src/components/monitor/cleanup/`. The agent implements the
 `cleanupInventory` section and the `cleanup` command below; the control channel that carries it is specified in
 `docs/spec/control-protocol.md`.
 
@@ -49,11 +49,11 @@ The agent publishes the `cleanupInventory` sample section:
     "summary": [{ "kind": "image", "count": 12, "inUseCount": 9, "reclaimableBytes": 2147483648 }],
     "resources": [
         {
-            "id": "docker/local/default/image/sha256:ab12",
+            "id": "docker/local/_/image/registry.example.com_app_web:1.4",
             "kind": "image",
             "engine": "docker",
-            "name": "registry.example/app:1.4",
-            "instance": "sha256:ab12",
+            "name": "registry.example.com/app/web:1.4",
+            "instance": "sha256:0f3a9c",
             "estimatedBytes": 1073741824,
             "inUse": false,
             "executable": true
@@ -63,8 +63,10 @@ The agent publishes the `cleanupInventory` sample section:
 ```
 
 - `id` is `engine/cluster/namespace/kind/name` with `engine` one of `docker`, `kubernetes`, `system` and `kind` one of `image`,
-  `danglingLayer`, `volume`, `buildCache`, `stoppedContainer`, `unusedClaim`, `finishedPod`, `systemLog`. A segment never contains
-  a slash or a control character, so the id can never be a path.
+  `danglingLayer`, `volume`, `buildCache`, `stoppedContainer`, `unusedClaim`, `finishedPod`, `systemLog`. The agent shortens a
+  segment to 96 characters and replaces every `/` and control character with `_`, so an id can be split and is never a path. A
+  local Docker object has the cluster `local` and the namespace placeholder `_`, the journal is `system/local/_/systemLog/journald`.
+  The server accepts exactly this shape and refuses everything else.
 - `instance` is the runtime identity of the object (image digest, volume creation id, container id). A recreated object keeps its
   `id` and gets a new `instance`, which is how a swap between selection and approval is noticed.
 - `inUse` is the agent's view at collection time. `executable` is `false` for objects the agent lists but would not remove.
@@ -141,18 +143,30 @@ than 64 items, an id that is not an inventory object id).
 
 ## Agent contract
 
+The agent side is specified in `docs/spec/sections/workloads.md` (`cleanupInventory`) and implemented in `client/src/cleanup/`
+(`cleanup::job::execute` and `retry` are its authorized entries for the control channel). The wire shape of the section is
+`CleanupInventorySectionSchema` of `shared/src/sections/workloads.ts`; the server reads it through the stricter
+`CleanupInventoryPayloadSchema`, which drops a resource that does not parse.
+
 The command `cleanup` carries `{ jobId, dryRun, items: [{ id, kind, name, instance, attempts }] }` and is only queued by the
 endpoints above. The agent:
 
-- refuses the whole command when its local policy does not allow `cleanup` (result `denied`);
-- validates every item again right before acting: the object exists, its runtime identity equals `instance`, it is not in use
-  (a container, an image used by a container, a volume or claim that is mounted, a pod that is not finished) and its kind is
-  supported; otherwise the item is `skippedMissing`, `skippedInUse` or `unsupported` and is never removed;
+- authorizes the `cleanup` capability **and**, when the job contains Docker objects, the `dockerControl` capability and the
+  reachability of the Docker daemon at the moment of execution, and refuses the whole job otherwise (result `denied`). The dry run
+  needs the same grants. The server checks both capabilities before it queues anything, so a missing grant is a `403` with the
+  reason of the capability gate ("Removing Docker objects also needs container engine control: …") and no job is stored;
+- accepts at most 200 items (the server sends at most 64), refuses a duplicate id and checks a cancel flag between items;
+- probes every item again right before acting: the object exists, its runtime identity equals `instance`, it is not in use;
+  otherwise the item is `skippedMissing` or `skippedInUse` and is never removed;
 - with `dryRun: true` removes nothing and reports `wouldRemove` with `estimatedBytes` for items that pass the checks;
-- never touches system logs, never accepts a path and never runs a shell;
+- removes exactly the selected object with exact-target commands, without a shell and without `--force` (a build cache record with
+  `docker builder prune --force --filter id=<one id>`); a failure of one item never stops the others;
+- lists Kubernetes claims and finished pods and the system log read-only (`executable: false`) and reports them `unsupported` if a
+  job names them anyway; it never touches system logs, never accepts a path and never runs a shell;
 - reports one result per item with the number of attempts and whether a retry is worth it (`retryable`: a transient failure such as
-  a busy engine, not a permission error);
-- stops after `attempts` reaches 3 for an item.
+  a busy engine, not a permission error), and stops after 3 attempts per item;
+- delivers the `cleanupInventory` section on change and at the latest every 15 minutes, sorted so the reclaimable objects come first.
+  `estimatedBytes` is an estimate (Docker reports decimal human sizes); `reclaimedBytes` of a result is what the engine reported.
 
 The result carries `output.cleanup`:
 
@@ -161,19 +175,19 @@ The result carries `output.cleanup`:
     "dryRun": false,
     "results": [
         {
-            "id": "docker/local/default/image/sha256:ab12",
+            "id": "docker/local/_/image/registry.example.com_app_web:1.4",
             "status": "removed",
             "attempts": 1,
             "reclaimedBytes": 1073741824
         },
         {
-            "id": "docker/local/default/volume/build-cache",
+            "id": "docker/local/_/volume/build_cache",
             "status": "skippedInUse",
             "attempts": 1,
             "message": "Mounted by a container"
         },
         {
-            "id": "docker/local/default/image/sha256:cd34",
+            "id": "docker/local/_/image/registry.example.com_app_worker:1.4",
             "status": "failed",
             "attempts": 1,
             "retryable": true,

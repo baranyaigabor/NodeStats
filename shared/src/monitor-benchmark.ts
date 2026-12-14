@@ -1,7 +1,13 @@
 import { z } from 'zod'
-
-/** Test cases an agent can run, in the order a run executes them. */
-export const BENCHMARK_CASES = ['cpu', 'memory', 'disk'] as const
+import {
+    BENCHMARK_CASES,
+    BenchmarkCaseSchema,
+    BenchmarkCaseStatusSchema,
+    BenchmarkIoModeSchema,
+    BenchmarkReportSchema as AgentBenchmarkReportSchema,
+    BenchmarkSettingsSchema as AgentBenchmarkSettingsSchema,
+    type BenchmarkCase,
+} from './sections/workloads.js'
 
 /** Shortest and longest wall clock budget a remote run may ask for. */
 export const BENCHMARK_MIN_DURATION_MS = 10_000
@@ -28,17 +34,30 @@ export const BENCHMARK_COMPARE_MAX_RUNS = 12
 /** Wire version of the `benchmark` section and of the report the agent sends as command output. */
 export const BENCHMARK_REPORT_VERSION = 1
 
-const timestamp = z.iso.datetime({ offset: true })
-const shortText = (max: number) => z.string().trim().min(1).max(max)
+/** Limits of the agent. It refuses settings beyond them and never clamps, so the server refuses them first. */
+export const BENCHMARK_MAX_THREADS = 8
+export const BENCHMARK_MIN_MEMORY_BYTES = 1_048_576
+export const BENCHMARK_MAX_MEMORY_BYTES = 536_870_912
+export const BENCHMARK_MAX_DISK_BYTES = 1_073_741_824
+export const BENCHMARK_BLOCK_ALIGNMENT_BYTES = 4096
+export const BENCHMARK_STANDARD_BLOCK_BYTES = 1_048_576
 
-export const BenchmarkCaseSchema = z.enum(BENCHMARK_CASES)
-export type BenchmarkCase = z.infer<typeof BenchmarkCaseSchema>
+const timestamp = z.iso.datetime({ offset: true })
+
+export type BenchmarkCaseStatus = z.infer<typeof BenchmarkCaseStatusSchema>
+export type BenchmarkIoMode = z.infer<typeof BenchmarkIoModeSchema>
+
+function diskSettingsAreAligned(settings: { diskBytes?: number; blockBytes?: number }): boolean {
+    const block = settings.blockBytes ?? BENCHMARK_STANDARD_BLOCK_BYTES
+    if (settings.blockBytes !== undefined && settings.blockBytes % BENCHMARK_BLOCK_ALIGNMENT_BYTES !== 0) return false
+    return settings.diskBytes === undefined || (settings.diskBytes >= block && settings.diskBytes % block === 0)
+}
 
 /**
  * What a run does. Every field is optional in a request: the agent fills in its standard test for the host.
- * The report carries the effective values.
+ * The bounds are the limits of the agent, which refuses settings outside them.
  */
-export const BenchmarkSettingsSchema = z
+export const BenchmarkRequestSettingsSchema = z
     .object({
         cases: z
             .array(BenchmarkCaseSchema)
@@ -46,77 +65,33 @@ export const BenchmarkSettingsSchema = z
             .max(BENCHMARK_CASES.length)
             .refine((cases) => new Set(cases).size === cases.length, 'A test is selected twice'),
         cpuIterations: z.number().int().min(1).max(4_000_000_000),
-        threads: z.number().int().min(1).max(256),
-        memoryBytes: z.number().int().min(1_048_576).max(68_719_476_736),
-        diskBytes: z.number().int().min(4096).max(68_719_476_736),
-        blockBytes: z.number().int().min(4096).max(16_777_216),
+        threads: z.number().int().min(1).max(BENCHMARK_MAX_THREADS),
+        memoryBytes: z.number().int().min(BENCHMARK_MIN_MEMORY_BYTES).max(BENCHMARK_MAX_MEMORY_BYTES),
+        diskBytes: z.number().int().min(BENCHMARK_BLOCK_ALIGNMENT_BYTES).max(BENCHMARK_MAX_DISK_BYTES),
+        blockBytes: z.number().int().min(BENCHMARK_BLOCK_ALIGNMENT_BYTES).max(16_777_216),
         randomReads: z.number().int().min(0).max(100_000),
     })
     .partial()
-export type BenchmarkSettings = z.infer<typeof BenchmarkSettingsSchema>
+    .refine(
+        diskSettingsAreAligned,
+        'The disk size must be a multiple of the block size and the block size a multiple of 4096',
+    )
+export type BenchmarkRequestSettings = z.infer<typeof BenchmarkRequestSettingsSchema>
 
-const BenchmarkMetricSchema = z.object({
-    name: shortText(64),
-    value: z.number().finite(),
-    unit: z.string().trim().max(24),
-})
-export type BenchmarkMetric = z.infer<typeof BenchmarkMetricSchema>
+/** The effective settings a report states. Tolerant of a missing field, the agent normally sends all of them. */
+export const BenchmarkReportedSettingsSchema = AgentBenchmarkSettingsSchema.partial()
+export type BenchmarkReportedSettings = z.infer<typeof BenchmarkReportedSettingsSchema>
 
-/** How the disk test reached the device. Without direct I/O the page cache may serve reads from memory. */
-export const BenchmarkIoModeSchema = z.object({
-    directIo: z.boolean(),
-    method: shortText(32),
-    fallbackReason: z.string().trim().max(300).optional(),
-})
-export type BenchmarkIoMode = z.infer<typeof BenchmarkIoModeSchema>
-
-export const BenchmarkCaseStatusSchema = z.enum(['ok', 'skipped', 'failed', 'cancelled'])
-export type BenchmarkCaseStatus = z.infer<typeof BenchmarkCaseStatusSchema>
-
-export const BenchmarkCaseResultSchema = z.object({
-    case: BenchmarkCaseSchema,
-    status: BenchmarkCaseStatusSchema,
-    reason: z.string().trim().max(300).optional(),
-    durationMs: z.number().int().min(0),
-    metrics: z.array(BenchmarkMetricSchema).max(16).default([]),
-    ioMode: BenchmarkIoModeSchema.optional(),
-    checksum: z.string().max(128).optional(),
-})
-export type BenchmarkCaseResult = z.infer<typeof BenchmarkCaseResultSchema>
-
-export const BenchmarkReportStatusSchema = z.enum(['completed', 'cancelled', 'failed'])
-
-/** Result of one run as the agent stores and delivers it. */
-export const BenchmarkReportSchema = z.object({
-    version: z.number().int().min(1),
-    runId: z.uuid(),
-    testVersion: shortText(32),
-    status: BenchmarkReportStatusSchema,
-    startedAt: timestamp,
-    finishedAt: timestamp,
-    host: z.object({
-        os: z.string().max(32),
-        arch: z.string().max(32),
-        logicalCores: z.number().int().min(1).max(4096),
-    }),
-    settings: BenchmarkSettingsSchema,
-    cases: z.array(BenchmarkCaseResultSchema).max(BENCHMARK_CASES.length),
-})
-export type BenchmarkReport = z.infer<typeof BenchmarkReportSchema>
-
-/** The `benchmark` sample section: the report of the last finished run, `null` until one finished. */
-export const BenchmarkSectionSchema = z.object({
-    version: z.number().int().min(1),
-    lastResult: BenchmarkReportSchema.nullable(),
-})
-export type BenchmarkSection = z.infer<typeof BenchmarkSectionSchema>
+/** Result of one run as the agent stores and delivers it. The run id may be any id the agent accepts. */
+export const BenchmarkRunReportSchema = AgentBenchmarkReportSchema.extend({ settings: BenchmarkReportedSettingsSchema })
+export type BenchmarkRunReport = z.infer<typeof BenchmarkRunReportSchema>
 
 /** Arguments of the `runBenchmark` command. The server supplies the run id, repeating it is a no-op. */
 export const RunBenchmarkArgsSchema = z
     .object({
         runId: z.uuid(),
         maxDurationMs: z.number().int().min(BENCHMARK_MIN_DURATION_MS).max(BENCHMARK_MAX_DURATION_MS),
-        settings: BenchmarkSettingsSchema.optional(),
+        settings: BenchmarkRequestSettingsSchema.optional(),
     })
     .strict()
 
@@ -128,14 +103,14 @@ export const BenchmarkStartInputSchema = z
     .object({
         runId: z.uuid().optional(),
         maxDurationMs: RunBenchmarkArgsSchema.shape.maxDurationMs.optional(),
-        settings: BenchmarkSettingsSchema.optional(),
+        settings: BenchmarkRequestSettingsSchema.optional(),
     })
     .strict()
 export type BenchmarkStartInput = z.infer<typeof BenchmarkStartInputSchema>
 
-export const BENCHMARK_RUN_STATUSES = ['queued', 'running', 'succeeded', 'failed', 'cancelled', 'expired'] as const
-export const BenchmarkRunStatusSchema = z.enum(BENCHMARK_RUN_STATUSES)
-export type BenchmarkRunStatus = z.infer<typeof BenchmarkRunStatusSchema>
+export const BENCHMARK_RUN_STATES = ['queued', 'running', 'succeeded', 'failed', 'cancelled', 'expired'] as const
+export const BenchmarkRunStateSchema = z.enum(BENCHMARK_RUN_STATES)
+export type BenchmarkRunState = z.infer<typeof BenchmarkRunStateSchema>
 
 /** Run states that are final. A late report may still correct a run that failed with a `timeout`. */
 export const BENCHMARK_FINAL_STATUSES = ['succeeded', 'failed', 'cancelled', 'expired'] as const
@@ -167,13 +142,13 @@ export type BenchmarkFailure = z.infer<typeof BenchmarkFailureSchema>
 export const BenchmarkRunSchema = z.object({
     id: z.uuid(),
     nodeId: z.uuid(),
-    status: BenchmarkRunStatusSchema,
+    status: BenchmarkRunStateSchema,
     testVersion: z.string().max(32).nullable(),
-    requestedSettings: BenchmarkSettingsSchema,
+    requestedSettings: BenchmarkRequestSettingsSchema,
     maxDurationMs: z.number().int(),
     cancelRequested: z.boolean(),
     failure: BenchmarkFailureSchema.nullable(),
-    report: BenchmarkReportSchema.nullable(),
+    report: BenchmarkRunReportSchema.nullable(),
     createdAt: timestamp,
     startedAt: timestamp.nullable(),
     finishedAt: timestamp.nullable(),
@@ -204,7 +179,7 @@ export const BenchmarkComparedRunSchema = z.object({
     nodeName: z.string().max(120),
     finishedAt: timestamp.nullable(),
     testVersion: z.string().max(32).nullable(),
-    settings: BenchmarkSettingsSchema,
+    settings: BenchmarkReportedSettingsSchema,
     ioMode: BenchmarkIoModeSchema.nullable(),
     hasResult: z.boolean(),
     note: z.string().max(200).nullable(),
@@ -242,7 +217,7 @@ export type BenchmarkComparable = Pick<BenchmarkRun, 'id' | 'nodeId' | 'status' 
     nodeName: string
 }
 
-const HIGHER_IS_BETTER_UNITS = /\/s$|^ops$|^score$|^points$/i
+const HIGHER_IS_BETTER_UNITS = /\/s$|^iops$|^ops$|^score$|^points$/i
 const LOWER_IS_BETTER_UNITS = /^(ns|us|µs|ms|s|sec|seconds)$/i
 
 /** Whether a larger value of the metric is better, judged by its unit. Unknown units are not ranked. */
@@ -252,11 +227,11 @@ export function metricDirection(unit: string): BenchmarkMetricDirection {
     return 'neutral'
 }
 
-function diskMode(report: BenchmarkReport): BenchmarkIoMode | null {
+function diskMode(report: BenchmarkRunReport): BenchmarkIoMode | null {
     return report.cases.find((result) => result.case === 'disk')?.ioMode ?? null
 }
 
-function usable(run: BenchmarkComparable): run is BenchmarkComparable & { report: BenchmarkReport } {
+function usable(run: BenchmarkComparable): run is BenchmarkComparable & { report: BenchmarkRunReport } {
     return run.status === 'succeeded' && run.report !== null
 }
 
@@ -264,8 +239,8 @@ function skipReason(run: BenchmarkComparable): string {
     return `The run did not succeed (${run.status})`
 }
 
-function sameSettings(left: BenchmarkSettings, right: BenchmarkSettings): string[] {
-    const keys = new Set([...Object.keys(left), ...Object.keys(right)]) as Set<keyof BenchmarkSettings>
+function sameSettings(left: BenchmarkReportedSettings, right: BenchmarkReportedSettings): string[] {
+    const keys = new Set([...Object.keys(left), ...Object.keys(right)]) as Set<keyof BenchmarkReportedSettings>
     return [...keys].filter((key) => JSON.stringify(left[key]) !== JSON.stringify(right[key])).sort()
 }
 
@@ -280,11 +255,11 @@ function bestRun(
     return measured.every((entry) => entry.value === best.value) ? null : best.runId
 }
 
-function metricsOf(runs: readonly (BenchmarkComparable & { report: BenchmarkReport })[]): BenchmarkComparedMetric[] {
+function metricsOf(runs: readonly (BenchmarkComparable & { report: BenchmarkRunReport })[]): BenchmarkComparedMetric[] {
     const keys = new Map<string, { case: BenchmarkCase; name: string; unit: string }>()
     for (const run of runs) {
         for (const result of run.report.cases) {
-            for (const metric of result.metrics) {
+            for (const metric of result.metrics ?? []) {
                 const key = `${result.case}\u0000${metric.name}\u0000${metric.unit}`
                 if (!keys.has(key)) keys.set(key, { case: result.case, name: metric.name, unit: metric.unit })
             }
@@ -295,7 +270,7 @@ function metricsOf(runs: readonly (BenchmarkComparable & { report: BenchmarkRepo
         const values = runs.map((run) => {
             const found = run.report.cases
                 .find((result) => result.case === key.case && result.status === 'ok')
-                ?.metrics.find((metric) => metric.name === key.name && metric.unit === key.unit)
+                ?.metrics?.find((metric) => metric.name === key.name && metric.unit === key.unit)
             return { runId: run.id, value: found?.value ?? null }
         })
         return { ...key, direction, values, bestRunId: bestRun(values, direction) }
@@ -353,7 +328,7 @@ export function compareBenchmarkRuns(runs: readonly BenchmarkComparable[]): Benc
 }
 
 /** Short reason shown for a run that has none of its own: how the run ended in words. */
-export function benchmarkFailureReason(report: BenchmarkReport): string {
+export function benchmarkFailureReason(report: BenchmarkRunReport): string {
     const failed = report.cases.find((result) => result.status === 'failed' || result.status === 'cancelled')
     if (failed?.reason) return `${failed.case}: ${failed.reason}`
     return report.status === 'cancelled' ? 'The run was cancelled' : 'The run failed'

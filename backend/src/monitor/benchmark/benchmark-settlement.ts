@@ -1,5 +1,10 @@
 import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common'
-import { BenchmarkReportSchema, type BenchmarkReport, type SupportedCommandKind } from '@fullstack-starter/shared'
+import {
+    BenchmarkRunReportSchema,
+    RunBenchmarkArgsSchema,
+    type BenchmarkRunReport,
+    type SupportedCommandKind,
+} from '@fullstack-starter/shared'
 import type { PoolClient } from 'pg'
 import { CommandOutputRegistry, type CommandOutputHandler, type FinishedCommand } from '../control/command-output.js'
 import {
@@ -52,7 +57,7 @@ export class BenchmarkSettlement implements CommandOutputHandler, OnModuleInit, 
     async handle(client: PoolClient, { record, output }: FinishedCommand): Promise<void> {
         if (record.kind !== 'runBenchmark') return
         const now = new Date()
-        const report = BenchmarkReportSchema.safeParse(output?.benchmark)
+        const report = BenchmarkRunReportSchema.safeParse(output?.benchmark)
         if (report.success && report.data.runId === record.args.runId) {
             await this.acceptReport(client, record.nodeId, report.data, now)
             return
@@ -107,11 +112,13 @@ export class BenchmarkSettlement implements CommandOutputHandler, OnModuleInit, 
     }
 
     /**
-     * Settles a run from a report of the agent, inside the transaction of the caller.
+     * Settles a run from a report of the agent, inside the transaction of the caller. A report whose run id is
+     * not one the server hands out, such as a run started on the command line, matches no run.
      *
      * @returns `true` when the report changed the run.
      */
-    async acceptReport(client: PoolClient, nodeId: string, report: BenchmarkReport, now: Date): Promise<boolean> {
+    async acceptReport(client: PoolClient, nodeId: string, report: BenchmarkRunReport, now: Date): Promise<boolean> {
+        if (!RunBenchmarkArgsSchema.shape.runId.safeParse(report.runId).success) return false
         const run = await this.store.find(client, nodeId, report.runId, true)
         if (!run) return false
         return this.apply(client, run, settleFromReport(run, report, now))

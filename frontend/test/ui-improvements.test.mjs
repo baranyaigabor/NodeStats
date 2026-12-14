@@ -892,6 +892,10 @@ test('DownloadsHub renders package manager commands, checksums, and desktop inst
         'react-icons/si': makeNamedModule('Si'),
         'react-icons/lu': makeNamedModule('Lu'),
         './ComposeSnippet': () => jsx('ComposeSnippet', {}),
+        './CopyButton': () => jsx('CopyButton', {}),
+        './container-targets': {},
+        './EnrollmentPanel': () => jsx('EnrollmentPanel', {}),
+        './install-command': {},
     }).default
 
     const tree = renderTree(

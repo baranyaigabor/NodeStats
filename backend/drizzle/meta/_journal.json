@@ -110,8 +110,22 @@
     {
       "idx": 15,
       "version": "7",
-      "when": 1797213705866,
-      "tag": "0015_benchmark_cleanup",
+      "when": 1797213608805,
+      "tag": "0015_agent_enrollment",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797214617506,
+      "tag": "0016_node_sections",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797216193750,
+      "tag": "0017_benchmark_cleanup",
       "breakpoints": true
     }
   ]

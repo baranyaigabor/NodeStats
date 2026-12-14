@@ -142,34 +142,44 @@ try {
             },
         )
 
-        await pass('a node without the effective cleanup capability is refused and leaves no job behind', async () => {
-            const denied = await harness.pair(user)
-            await connectAgent(denied, { capabilities: capabilityReport() })
-            const missing = await refusal(service.dryRun(user, denied.nodeId, { items: select(IMAGE) }))
-            assert.deepEqual([missing.status, missing.code], [403, 'CAPABILITY_MISSING'])
-            const readOnly = await harness.pair(user)
-            await connectAgent(readOnly, {
-                capabilities: capabilityReport({ readOnly: true, policy: { cleanup: true } }),
-            })
-            const locked = await refusal(service.dryRun(user, readOnly.nodeId, { items: select(IMAGE) }))
-            assert.deepEqual([locked.status, locked.code], [403, 'CAPABILITY_READ_ONLY'])
-            const legacy = await harness.pair(user)
-            await publish(legacy)
-            const unknown = await refusal(service.dryRun(user, legacy.nodeId, { items: select(IMAGE) }))
-            assert.deepEqual([unknown.status, unknown.code], [403, 'NOT_SUPPORTED'])
-            const offline = await harness.pair(user)
-            await harness.report(offline, {
-                capabilities: ALLOWED,
-                cleanupInventory: inventorySection(DEFAULT_RESOURCES),
-            })
-            const detached = await refusal(service.dryRun(user, offline.nodeId, { items: select(IMAGE) }))
-            assert.deepEqual([detached.status, detached.code], [409, 'AGENT_OFFLINE'])
-            for (const node of [denied, readOnly, legacy, offline]) {
-                assert.equal((await service.jobs(user, node.nodeId)).jobs.length, 0)
-                assert.equal((await commandsOf(node.nodeId)).length, 0)
-                assert.equal(await countRows('monitor_cleanup_item', node.nodeId), 0)
-            }
-        })
+        await pass(
+            'a node without the effective cleanup or container engine capability is refused and leaves no job behind',
+            async () => {
+                const denied = await harness.pair(user)
+                await connectAgent(denied, { capabilities: capabilityReport() })
+                const missing = await refusal(service.dryRun(user, denied.nodeId, { items: select(IMAGE) }))
+                assert.deepEqual([missing.status, missing.code], [403, 'CAPABILITY_MISSING'])
+                const readOnly = await harness.pair(user)
+                await connectAgent(readOnly, {
+                    capabilities: capabilityReport({ readOnly: true, policy: { cleanup: true } }),
+                })
+                const locked = await refusal(service.dryRun(user, readOnly.nodeId, { items: select(IMAGE) }))
+                assert.deepEqual([locked.status, locked.code], [403, 'CAPABILITY_READ_ONLY'])
+                const noEngine = await harness.pair(user)
+                await connectAgent(noEngine, {
+                    capabilities: capabilityReport({ policy: { cleanup: true, dockerControl: false } }),
+                })
+                const engineOff = await refusal(service.dryRun(user, noEngine.nodeId, { items: select(IMAGE) }))
+                assert.deepEqual([engineOff.status, engineOff.code], [403, 'CAPABILITY_MISSING'])
+                assert.match(engineOff.message, /container engine control/)
+                const legacy = await harness.pair(user)
+                await publish(legacy)
+                const unknown = await refusal(service.dryRun(user, legacy.nodeId, { items: select(IMAGE) }))
+                assert.deepEqual([unknown.status, unknown.code], [403, 'NOT_SUPPORTED'])
+                const offline = await harness.pair(user)
+                await harness.report(offline, {
+                    capabilities: ALLOWED,
+                    cleanupInventory: inventorySection(DEFAULT_RESOURCES),
+                })
+                const detached = await refusal(service.dryRun(user, offline.nodeId, { items: select(IMAGE) }))
+                assert.deepEqual([detached.status, detached.code], [409, 'AGENT_OFFLINE'])
+                for (const node of [denied, readOnly, noEngine, legacy, offline]) {
+                    assert.equal((await service.jobs(user, node.nodeId)).jobs.length, 0)
+                    assert.equal((await commandsOf(node.nodeId)).length, 0)
+                    assert.equal(await countRows('monitor_cleanup_item', node.nodeId), 0)
+                }
+            },
+        )
 
         await pass('selection is item by item: no prune-all, no path, no system log, no unknown object', async () => {
             assert.equal(CleanupDryRunInputSchema.safeParse({ all: true }).success, false)

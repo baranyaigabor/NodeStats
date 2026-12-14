@@ -67,10 +67,19 @@ function build(refusal: Refusal, message: string): HttpException {
 /**
  * The refusal sent when the capability gate denies a command, with a stable `code` the UI can explain.
  * An unknown capability keeps the wording of the original Task Manager and workload endpoints.
+ *
+ * @param reason Why the capability is not effective.
+ * @param capability The capability the command needs.
+ * @param context Optional words put in front of the reason when a command needs a second capability.
  */
-export function capabilityRefusal(reason: CapabilityDenialReason, capability: ControlCapability): HttpException {
+export function capabilityRefusal(
+    reason: CapabilityDenialReason,
+    capability: ControlCapability,
+    context?: string,
+): HttpException {
     const refusal = REFUSALS[reason]
-    return build(refusal, reason === 'unknown' ? UNKNOWN_MESSAGES[capability] : refusal.message)
+    const message = reason === 'unknown' ? UNKNOWN_MESSAGES[capability] : refusal.message
+    return build(refusal, context ? `${context}: ${message}` : message)
 }
 
 /** The node cannot be reached at all. */
@@ -94,14 +103,6 @@ export function queueFullRefusal(): HttpException {
         { message: 'Too many active commands on this node', code: 'RATE_LIMITED' },
         HttpStatus.TOO_MANY_REQUESTS,
     )
-}
-
-/** The command kind is part of the schema but not enabled yet. */
-export function reservedKindRefusal(kind: string): HttpException {
-    return new UnprocessableEntityException({
-        message: `The command kind ${kind} is not available yet`,
-        code: 'COMMAND_KIND_RESERVED',
-    })
 }
 
 /** The command kind has its own endpoint and is not accepted by the generic command endpoint. */

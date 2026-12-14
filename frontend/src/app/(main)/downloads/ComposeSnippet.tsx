@@ -8,8 +8,10 @@ const compose = `services:
     build: https://github.com/baranyaigabor/NodeStats.git
     image: nodestats-client:local
     restart: unless-stopped
+    env_file:
+      - path: nodestats.env
+        required: false
     environment:
-      NODESTATS_SERVER: http://host.docker.internal:8081
       NODESTATS_NAME: Docker client
       NODESTATS_WORKLOAD: \${COMPOSE_PROJECT_NAME}/nodestats-client
     volumes:
