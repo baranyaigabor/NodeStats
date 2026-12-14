@@ -179,6 +179,8 @@ export interface PanelSummaryInput {
     readonly observation?: SectionObservation
     readonly nowMs: number
     readonly capability?: ControlCapability
+    /** The panel explains a missing section itself, so it is mounted even when no section has data. */
+    readonly mountsWithoutData?: boolean
 }
 
 interface JudgedSection {
@@ -254,9 +256,19 @@ export function describeSection(
     return { status: describeState(state, { ageMs, partial: section.partial, capability }), ageMs }
 }
 
+function mountedWithoutData(items: readonly JudgedSection[], input: PanelSummaryInput): PanelSummary {
+    return {
+        body: 'content',
+        status: items.length > 0 ? describeState(emptyState(items), { capability: input.capability }) : undefined,
+        issues: [],
+        refreshFailure: input.observation?.failure,
+    }
+}
+
 /**
  * Decides what the frame of a panel shows. It shows the data when at least one section has any, and
- * otherwise explains why there is none: permission missing first, then never reported, then not available.
+ * otherwise explains why there is none: permission missing first, then never reported, then not available. A panel
+ * that explains a missing section itself is mounted without data too and keeps that state as its badge.
  * @param input The sections of the panel and the state of their read.
  */
 export function summarizePanel(input: PanelSummaryInput): PanelSummary {
@@ -264,6 +276,7 @@ export function summarizePanel(input: PanelSummaryInput): PanelSummary {
     if (input.resource === 'error') return { body: 'error', issues: [], error: input.error }
     const items = input.sections.map((section) => judge(section, input.nowMs, input.observation))
     if (items.some(isData)) return contentSummary(items, input)
+    if (input.mountsWithoutData) return mountedWithoutData(items, input)
     return {
         body: 'empty',
         status: describeState(emptyState(items), { capability: input.capability }),

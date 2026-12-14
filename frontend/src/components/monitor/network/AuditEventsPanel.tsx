@@ -478,19 +478,20 @@ function AuditContent({
  * out. The failed login rules that cover the node can be added, changed, switched off and deleted. User names and
  * addresses appear only when the host opted in to share them. The inventory is opt-in, so a host that has it switched
  * off gets the setting to change.
- * @param props.sections The `authEvents` and `capabilities` sections of the node.
+ * @param props.sections The `authEvents` section of the node.
+ * @param props.capabilities Capability view of the node, which tells the `allow_audit_events` policy flag apart from a host that never reported.
  * @param props.nodeId Node the panel belongs to.
  * @param props.nowMs Time of this render, for the ages and the window.
  * @param props.active Whether the workspace is visible, the history and the rules are read only then.
  * @param props.local Whether the node is the local desktop machine. The server keeps no history of it and holds no
  * rules for it, so the panel shows the report of the agent and the rules block says what it requires.
  */
-export default function AuditEventsPanel({ sections, nodeId, nowMs, active, local }: SectionPanelProps) {
+export default function AuditEventsPanel({ sections, nodeId, nowMs, active, local, capabilities }: SectionPanelProps) {
     const reading = readAuthEvents(sections.authEvents)
     const gap = explainMissingSection({
         section: sections.authEvents,
         capability: 'auditEvents',
-        flag: readPolicyFlag(sections.capabilities, 'auditEvents'),
+        flag: readPolicyFlag(capabilities, 'auditEvents'),
         subject: 'Audit events',
         deniedHint:
             'The agent is not allowed to read the login sources of this host. On Linux give it access to the journal, on Windows run nodestats setup --audit-log-access or add its account to Event Log Readers, on macOS run it as an administrator.',

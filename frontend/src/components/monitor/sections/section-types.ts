@@ -70,7 +70,10 @@ export interface SectionPanelDefinition {
     readonly group: Group
     /** Where the panel is shown. */
     readonly placement: SectionPlacement
-    /** Sections the panel reads, one to eight camel case names. */
+    /**
+     * Sections the panel reads, one to eight camel case names. The name `capabilities` is not a section: it stands for
+     * the capability view of the node, which the panel receives as `capabilities` and which mounts the panel without data.
+     */
     readonly sectionNames: readonly string[]
     /** Extra search terms of the palette entry that jumps to the panel. They never render. */
     readonly keywords?: readonly string[]
