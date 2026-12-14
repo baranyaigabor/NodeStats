@@ -19614,6 +19614,11 @@
                                                                 "type": "integer",
                                                                 "minimum": 0,
                                                                 "maximum": 9007199254740991
+                                                            },
+                                                            "reclaimedUnmeasured": {
+                                                                "type": "integer",
+                                                                "minimum": 0,
+                                                                "maximum": 9007199254740991
                                                             }
                                                         },
                                                         "required": [
@@ -19625,7 +19630,8 @@
                                                             "unsupported",
                                                             "failed",
                                                             "cancelled",
-                                                            "reclaimedBytes"
+                                                            "reclaimedBytes",
+                                                            "reclaimedUnmeasured"
                                                         ],
                                                         "additionalProperties": false
                                                     },
@@ -19686,6 +19692,7 @@
                                                                     "minimum": 0,
                                                                     "maximum": 9007199254740991
                                                                 },
+                                                                "reclaimedExact": { "type": "boolean" },
                                                                 "message": {
                                                                     "nullable": true,
                                                                     "type": "string",
@@ -19703,6 +19710,7 @@
                                                                 "retryable",
                                                                 "estimatedBytes",
                                                                 "reclaimedBytes",
+                                                                "reclaimedExact",
                                                                 "message",
                                                                 "label"
                                                             ],
@@ -20011,6 +20019,11 @@
                                                     "type": "integer",
                                                     "minimum": 0,
                                                     "maximum": 9007199254740991
+                                                },
+                                                "reclaimedUnmeasured": {
+                                                    "type": "integer",
+                                                    "minimum": 0,
+                                                    "maximum": 9007199254740991
                                                 }
                                             },
                                             "required": [
@@ -20022,7 +20035,8 @@
                                                 "unsupported",
                                                 "failed",
                                                 "cancelled",
-                                                "reclaimedBytes"
+                                                "reclaimedBytes",
+                                                "reclaimedUnmeasured"
                                             ],
                                             "additionalProperties": false
                                         },
@@ -20083,6 +20097,7 @@
                                                         "minimum": 0,
                                                         "maximum": 9007199254740991
                                                     },
+                                                    "reclaimedExact": { "type": "boolean" },
                                                     "message": { "nullable": true, "type": "string", "maxLength": 300 },
                                                     "label": { "type": "string", "maxLength": 340 }
                                                 },
@@ -20096,6 +20111,7 @@
                                                     "retryable",
                                                     "estimatedBytes",
                                                     "reclaimedBytes",
+                                                    "reclaimedExact",
                                                     "message",
                                                     "label"
                                                 ],
@@ -20393,6 +20409,11 @@
                                                     "type": "integer",
                                                     "minimum": 0,
                                                     "maximum": 9007199254740991
+                                                },
+                                                "reclaimedUnmeasured": {
+                                                    "type": "integer",
+                                                    "minimum": 0,
+                                                    "maximum": 9007199254740991
                                                 }
                                             },
                                             "required": [
@@ -20404,7 +20425,8 @@
                                                 "unsupported",
                                                 "failed",
                                                 "cancelled",
-                                                "reclaimedBytes"
+                                                "reclaimedBytes",
+                                                "reclaimedUnmeasured"
                                             ],
                                             "additionalProperties": false
                                         },
@@ -20465,6 +20487,7 @@
                                                         "minimum": 0,
                                                         "maximum": 9007199254740991
                                                     },
+                                                    "reclaimedExact": { "type": "boolean" },
                                                     "message": { "nullable": true, "type": "string", "maxLength": 300 },
                                                     "label": { "type": "string", "maxLength": 340 }
                                                 },
@@ -20478,6 +20501,7 @@
                                                     "retryable",
                                                     "estimatedBytes",
                                                     "reclaimedBytes",
+                                                    "reclaimedExact",
                                                     "message",
                                                     "label"
                                                 ],
@@ -20858,6 +20882,11 @@
                                                     "type": "integer",
                                                     "minimum": 0,
                                                     "maximum": 9007199254740991
+                                                },
+                                                "reclaimedUnmeasured": {
+                                                    "type": "integer",
+                                                    "minimum": 0,
+                                                    "maximum": 9007199254740991
                                                 }
                                             },
                                             "required": [
@@ -20869,7 +20898,8 @@
                                                 "unsupported",
                                                 "failed",
                                                 "cancelled",
-                                                "reclaimedBytes"
+                                                "reclaimedBytes",
+                                                "reclaimedUnmeasured"
                                             ],
                                             "additionalProperties": false
                                         },
@@ -20930,6 +20960,7 @@
                                                         "minimum": 0,
                                                         "maximum": 9007199254740991
                                                     },
+                                                    "reclaimedExact": { "type": "boolean" },
                                                     "message": { "nullable": true, "type": "string", "maxLength": 300 },
                                                     "label": { "type": "string", "maxLength": 340 }
                                                 },
@@ -20943,6 +20974,7 @@
                                                     "retryable",
                                                     "estimatedBytes",
                                                     "reclaimedBytes",
+                                                    "reclaimedExact",
                                                     "message",
                                                     "label"
                                                 ],
@@ -21316,6 +21348,11 @@
                                                     "type": "integer",
                                                     "minimum": 0,
                                                     "maximum": 9007199254740991
+                                                },
+                                                "reclaimedUnmeasured": {
+                                                    "type": "integer",
+                                                    "minimum": 0,
+                                                    "maximum": 9007199254740991
                                                 }
                                             },
                                             "required": [
@@ -21327,7 +21364,8 @@
                                                 "unsupported",
                                                 "failed",
                                                 "cancelled",
-                                                "reclaimedBytes"
+                                                "reclaimedBytes",
+                                                "reclaimedUnmeasured"
                                             ],
                                             "additionalProperties": false
                                         },
@@ -21388,6 +21426,7 @@
                                                         "minimum": 0,
                                                         "maximum": 9007199254740991
                                                     },
+                                                    "reclaimedExact": { "type": "boolean" },
                                                     "message": { "nullable": true, "type": "string", "maxLength": 300 },
                                                     "label": { "type": "string", "maxLength": 340 }
                                                 },
@@ -21401,6 +21440,7 @@
                                                     "retryable",
                                                     "estimatedBytes",
                                                     "reclaimedBytes",
+                                                    "reclaimedExact",
                                                     "message",
                                                     "label"
                                                 ],

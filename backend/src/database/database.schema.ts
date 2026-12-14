@@ -742,6 +742,7 @@ export const monitorCleanupItem = pgTable(
         retryable: boolean('retryable').notNull().default(false),
         estimatedBytes: doublePrecision('estimated_bytes'),
         reclaimedBytes: doublePrecision('reclaimed_bytes'),
+        reclaimedExact: boolean('reclaimed_exact').notNull().default(false),
         message: text('message'),
         updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
     },

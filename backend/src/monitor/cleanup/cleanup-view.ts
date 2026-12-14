@@ -60,6 +60,7 @@ export function toCleanupJob(
             retryable: item.retryable,
             estimatedBytes: item.estimatedBytes,
             reclaimedBytes: item.reclaimedBytes,
+            reclaimedExact: item.reclaimedExact,
             message: item.message,
             label: cleanupItemLabel(item.status, item.message),
         })),

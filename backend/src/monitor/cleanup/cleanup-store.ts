@@ -21,7 +21,7 @@ const JOB_COLUMNS = `j.id, j.user_id, j.node_id, j.mode, j.status, j.retry_of, j
     j.failure_code, j.failure_message, j.created_at, j.started_at, j.finished_at`
 
 const ITEM_COLUMNS = `i.item_id, i.job_id, i.position, i.kind, i.name, i.instance, i.status, i.attempts, i.retryable,
-    i.estimated_bytes, i.reclaimed_bytes, i.message`
+    i.estimated_bytes, i.reclaimed_bytes, i.reclaimed_exact, i.message`
 
 const ACTIVE_SQL = `j.status IN ('queued','running')`
 
@@ -53,6 +53,7 @@ type ItemRow = {
     retryable: boolean
     estimated_bytes: number | null
     reclaimed_bytes: number | null
+    reclaimed_exact: boolean
     message: string | null
 }
 
@@ -119,6 +120,7 @@ function toItem(row: ItemRow): CleanupItemRecord {
         retryable: row.retryable,
         estimatedBytes: row.estimated_bytes === null ? null : Math.round(row.estimated_bytes),
         reclaimedBytes: row.reclaimed_bytes === null ? null : Math.round(row.reclaimed_bytes),
+        reclaimedExact: row.reclaimed_exact,
         message: row.message,
     }
 }
@@ -357,7 +359,7 @@ export class CleanupStore {
             await db.query(
                 `UPDATE monitor_cleanup_item
                  SET status = $4, attempts = $5, retryable = $6, estimated_bytes = $7, reclaimed_bytes = $8,
-                     message = $9, updated_at = now()
+                     reclaimed_exact = $9, message = $10, updated_at = now()
                  WHERE node_id = $1 AND job_id = $2 AND item_id = $3`,
                 [
                     nodeId,
@@ -368,6 +370,7 @@ export class CleanupStore {
                     item.retryable,
                     item.estimatedBytes,
                     item.reclaimedBytes,
+                    item.reclaimedExact,
                     item.message,
                 ],
             )

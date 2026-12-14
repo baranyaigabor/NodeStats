@@ -37,6 +37,7 @@ export type ApproveCleanup202ItemsItem = {
      * @nullable
      */
     reclaimedBytes: number | null
+    reclaimedExact: boolean
     /**
      * @maxLength 300
      * @nullable

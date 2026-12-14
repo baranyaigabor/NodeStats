@@ -51,4 +51,9 @@ export type ApproveCleanup202Totals = {
      * @maximum 9007199254740991
      */
     reclaimedBytes: number
+    /**
+     * @minimum 0
+     * @maximum 9007199254740991
+     */
+    reclaimedUnmeasured: number
 }

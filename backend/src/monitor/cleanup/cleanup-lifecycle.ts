@@ -29,6 +29,7 @@ export type CleanupItemRecord = {
     retryable: boolean
     estimatedBytes: number | null
     reclaimedBytes: number | null
+    reclaimedExact: boolean
     message: string | null
 }
 
@@ -117,12 +118,20 @@ function applyResult(item: CleanupItemRecord, result: CleanupItemResult, dryRun:
         retryable: result.status === 'failed' && result.retryable,
         estimatedBytes: result.estimatedBytes ?? item.estimatedBytes,
         reclaimedBytes: removed ? (result.reclaimedBytes ?? null) : null,
+        reclaimedExact: removed && result.reclaimedBytes !== undefined && result.reclaimedExact === true,
         message: result.message?.replace(CONTROL_CHARACTERS, ' ').trim() || null,
     }
 }
 
 function withoutResult(item: CleanupItemRecord): CleanupItemRecord {
-    return { ...item, status: 'failed', retryable: true, reclaimedBytes: null, message: MISSING_RESULT_MESSAGE }
+    return {
+        ...item,
+        status: 'failed',
+        retryable: true,
+        reclaimedBytes: null,
+        reclaimedExact: false,
+        message: MISSING_RESULT_MESSAGE,
+    }
 }
 
 function finish(job: CleanupJobRecord, items: CleanupItemRecord[], now: Date): JobSettlement {
@@ -160,7 +169,9 @@ function pendingTo(
     message: string,
 ): CleanupItemRecord[] {
     return items.map((item) =>
-        item.status === 'pending' ? { ...item, status, retryable, reclaimedBytes: null, message } : item,
+        item.status === 'pending'
+            ? { ...item, status, retryable, reclaimedBytes: null, reclaimedExact: false, message }
+            : item,
     )
 }
 
@@ -287,6 +298,7 @@ function sameItem(left: CleanupItemRecord, right: CleanupItemRecord): boolean {
         left.retryable === right.retryable &&
         left.estimatedBytes === right.estimatedBytes &&
         left.reclaimedBytes === right.reclaimedBytes &&
+        left.reclaimedExact === right.reclaimedExact &&
         left.message === right.message
     )
 }
