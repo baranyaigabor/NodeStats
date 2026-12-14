@@ -1,10 +1,13 @@
 /**
  * Reader of the `cpuTopology` section for the per-core heatmap. The agent reports which logical processors a
- * machine has and, where the platform states it, whether a core is a performance or an efficiency core. A core
- * whose class is `unknown`, and a machine without the section, keep the plain index order.
+ * machine has and, where the platform states it, whether a core is a performance or an efficiency core. The
+ * field definitions come from the shared contract (`CpuTopologyCpuSchema`), and the reader stays tolerant per
+ * entry: one malformed processor is skipped instead of discarding the whole topology. A core whose class is
+ * `unknown`, and a machine without the section, keep the plain index order.
  * @module
  */
 import { z } from 'zod'
+import { CpuTopologyCpuSchema, type CpuCoreClass } from '@fullstack-starter/shared'
 import { parseSectionPayload } from '@/lib/monitor/sections/section-payload'
 import type { NodeSection } from '@/lib/monitor/sections/section-model'
 import type { CoreInfo } from './core-topology'
@@ -15,19 +18,23 @@ export const CPU_TOPOLOGY_SECTION = 'cpuTopology'
 /** Most processors a topology lists. A larger report is truncated by the agent and by this reader. */
 export const MAX_TOPOLOGY_CPUS = 1024
 
-const CLASSIFIED = ['performance', 'efficiency'] as const
-
 const CpuEntrySchema = z
     .object({
-        id: z.number().int().min(0).max(MAX_TOPOLOGY_CPUS).optional().catch(undefined),
-        class: z.string().optional().catch(undefined),
+        id: CpuTopologyCpuSchema.shape.id.catch(undefined),
+        class: CpuTopologyCpuSchema.shape.class.catch(undefined),
     })
     .catch({})
 
 const CpuTopologyPayloadSchema = z.object({ cpus: z.array(CpuEntrySchema).max(MAX_TOPOLOGY_CPUS) })
 
-function isClassified(value: string | undefined): value is (typeof CLASSIFIED)[number] {
-    return (CLASSIFIED as readonly (string | undefined)[]).includes(value)
+type ClassifiedCoreClass = Exclude<CpuCoreClass, 'unknown'>
+
+function isClassified(value: CpuCoreClass | undefined): value is ClassifiedCoreClass {
+    return value === 'performance' || value === 'efficiency'
+}
+
+function hasUsableId(id: number | undefined): id is number {
+    return id !== undefined && id <= MAX_TOPOLOGY_CPUS
 }
 
 /**
@@ -40,7 +47,7 @@ export function topologyFromSection(section: NodeSection | undefined): CoreInfo[
     const payload = parseSectionPayload(section, CpuTopologyPayloadSchema)
     if (payload === undefined) return undefined
     const cores = payload.cpus.flatMap(({ id, class: coreClass }) =>
-        id === undefined ? [] : [isClassified(coreClass) ? { id, class: coreClass } : { id }],
+        hasUsableId(id) ? [isClassified(coreClass) ? { id, class: coreClass } : { id }] : [],
     )
     return cores.length > 0 ? cores : undefined
 }
