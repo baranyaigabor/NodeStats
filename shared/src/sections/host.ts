@@ -1,27 +1,11 @@
 import { z } from 'zod'
+import { SECTION_META_SHAPE } from '../monitor-sections.js'
 
 const timestamp = z.iso.datetime({ offset: true })
 const count = z.number().int().nonnegative()
 
-/** Collection tier of a section as written by the agent scheduler. */
-export const HostSectionTierSchema = z.enum(['fast', 'medium', 'slow'])
-export type HostSectionTier = z.infer<typeof HostSectionTierSchema>
-
-/**
- * Freshness of a section. `denied` and `unsupported` carry only the metadata fields, so a missing
- * permission and a missing source stay distinguishable from a value that is simply not there.
- */
-export const HostSectionStatusSchema = z.enum(['ok', 'stale', 'unknown', 'denied', 'unsupported'])
-export type HostSectionStatus = z.infer<typeof HostSectionStatusSchema>
-
 /** Metadata the agent registry writes into every section. */
-const sectionMetadata = {
-    tier: HostSectionTierSchema.optional(),
-    status: HostSectionStatusSchema.optional(),
-    collectedAt: timestamp.optional(),
-    partial: z.boolean().optional(),
-    intervalMs: z.number().int().positive().optional(),
-}
+const sectionMetadata = SECTION_META_SHAPE
 
 /** Class of a logical processor. Absent means the platform does not state it. */
 export const CpuCoreClassSchema = z.enum(['performance', 'efficiency', 'unknown'])
