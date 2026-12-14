@@ -2,6 +2,7 @@ use super::*;
 use crate::{
     config::{CONFIG_FILE, Sampling},
     engines::{EngineState, Engines},
+    hardware,
     policy::{self, EntryPoint, Flags},
     scheduler::{Clock, ManualClock},
 };
@@ -618,6 +619,10 @@ fn the_standard_sections_depend_on_the_entry_point() {
     assert!(!without.contains(&"processSample"));
     let with = standard(&scheduler, &handle, true).names();
     assert_eq!(with[..2], ["capabilities", "processSample"]);
+    for name in hardware::section_names() {
+        assert!(with.contains(&name), "{name}");
+        assert!(!without.contains(&name), "{name}");
+    }
 }
 
 #[test]

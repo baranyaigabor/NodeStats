@@ -13,13 +13,34 @@ const defaultIntervalMs = 1000
 const minIntervalMs = 10
 const maxIntervalMs = 60_000
 const historyWriteIntervalMs = 1000
+const maxSampleMetrics = 4096
 
 function clampIntervalMs(value) {
     if (typeof value !== 'number' || !Number.isFinite(value)) return defaultIntervalMs
     return Math.min(maxIntervalMs, Math.max(minIntervalMs, Math.round(value)))
 }
 
-function createLocalCollector({ executable, stateDirectory, forward, server, spawnProcess = spawn }) {
+/**
+ * Starts the collector that supplies the local node's samples and history.
+ *
+ * @param {object} options Collector dependencies.
+ * @param {string} options.executable Path of the collector binary.
+ * @param {() => string} options.stateDirectory Directory for the local history database.
+ * @param {(sample: object, metalFps?: object) => void} options.forward Receives every collector sample unchanged.
+ * @param {string} [options.server] Server the collector reports to.
+ * @param {() => object[]} [options.extraMetrics] Local-only readings added to the sample kept for the app and its history.
+ * They are not part of what `forward` receives, so they never leave the machine.
+ * @param {typeof spawn} [options.spawnProcess] Process launcher, replaceable in tests.
+ * @returns {object} The collector controls.
+ */
+function createLocalCollector({
+    executable,
+    stateDirectory,
+    forward,
+    server,
+    extraMetrics = () => [],
+    spawnProcess = spawn,
+}) {
     let child, history, historyPath, historyError, historyWorker
     let enabled = false
     let intervalMs = defaultIntervalMs
@@ -84,6 +105,23 @@ function createLocalCollector({ executable, stateDirectory, forward, server, spa
         })
     }
 
+    function withExtraMetrics(next) {
+        let extra
+        try {
+            extra = extraMetrics()
+        } catch (error) {
+            console.error('Could not read extra local metrics', error)
+            return next
+        }
+        if (!Array.isArray(extra)) return next
+        const known = new Set(next.metrics.map(({ key }) => key))
+        const room = Math.max(0, maxSampleMetrics - next.metrics.length)
+        const additions = extra
+            .filter((metric) => typeof metric?.key === 'string' && !known.has(metric.key))
+            .slice(0, room)
+        return additions.length ? { ...next, metrics: [...next.metrics, ...additions] } : next
+    }
+
     function sendCommand(message) {
         if (!child || !enabled || child.killed || !child.stdin?.writable) return false
         child.stdin.write(JSON.stringify(message) + '\n')
@@ -115,10 +153,9 @@ function createLocalCollector({ executable, stateDirectory, forward, server, spa
             }
             if (event.node) node = { ...event.node, hostname: event.node.hostname || hostname }
             if (event.sample) {
-                sample = event.sample
                 status = 'collecting'
-                // Native frame timing is local to the overlay, outside persisted or reported samples.
-                forward(sample, event.metalFps)
+                forward(event.sample, event.metalFps)
+                sample = withExtraMetrics(event.sample)
                 if (shouldWriteHistory(sample)) {
                     const at = Date.parse(sample.at)
                     lastHistoryWriteAt = Number.isFinite(at) ? at : Date.now()

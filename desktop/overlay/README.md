@@ -21,6 +21,10 @@ Lightweight, click-through, always-on-top performance HUD binary bundled with No
 
 FPS shows `--` when no supported frame data is available. The separate Display refresh rate metric shows the current monitor rate in Hz. Windows capture uses the user's current ETW access and does not request elevation.
 
+## Frame statistics
+
+The optional HUD lines `frametime`, `low1` and `low01` show the latest frame time in milliseconds, the 1% low and the 0.1% low frame rate. They need one real interval per presented frame, so they are available for Windows PresentMon captures and Linux X11 Present captures. Estimated sources (XDamage, ScreenCaptureKit) and macOS Metal readings never produce a distribution and the lines show `--`. The window covers the last 60 seconds and at most 8192 frames, requires 30 frames for any value, 100 for the 1% low and 1000 for the 0.1% low, and restarts when the selected application changes. The formulas and thresholds are specified in `docs/spec/frametime.md`.
+
 ## Native Wayland support
 
 | Session | Overlay | App targeting and RAM |
@@ -84,6 +88,18 @@ Updates the displayed metric rows:
 - The HUD stays hidden while `lines` is empty or the selected app is in the background.
 - On macOS an optional `metalFps` object contains the frame rate `value`, reporting process `pid`, and timestamp `at` in Unix milliseconds. The HUD uses it only for the foreground process and for up to three seconds after the reading. When matching data is unavailable, the FPS row uses window frame capture if permission is granted.
 - Printable ASCII (`0x20..=0x7E`) and `°` (`U+00B0`) are supported; unsupported characters render as `?`.
+
+## Stdout Protocol (UTF-8 JSON Lines)
+
+The helper writes at most one statistics line per second on `stdout` while a frame source with real intervals is active. Consumers ignore any other line. The informational flags such as `--capabilities` print their own output and exit.
+
+```json
+{ "type": "frameStats", "generation": 3, "at": 1765712345678, "samples": 3600, "avgMs": 16.7, "p50Ms": 16.6, "p95Ms": 18.4, "p99Ms": 24.9, "avgFps": 59.9, "low1Fps": 41.2, "low01Fps": 33.0 }
+```
+
+- `generation` increases whenever the tracked application changes; consumers ignore lines of older generations.
+- `low1Fps` and `low01Fps` are omitted until their minimum frame counts are reached.
+- `{"type":"frameStats","generation":4,"reset":true}` tells the consumer to drop the previous statistics.
 
 ## Development
 

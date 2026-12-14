@@ -444,7 +444,7 @@ test('the footer reflects the HUD state and toggles it', () => {
     assert.equal(one(host, 'button.hud-switch').disabled, true)
 })
 
-test('Snooze 1h is disabled with a tooltip until a snooze action exists and then sends its intent', () => {
+test('Snooze 1h is disabled with a tooltip until snoozing is available and then pauses every alert', () => {
     const { host, panel, calls } = mounted()
     const snooze = one(host, 'button.snooze')
     assert.equal(snooze.textContent, 'Snooze 1h')
@@ -453,8 +453,40 @@ test('Snooze 1h is disabled with a tooltip until a snooze action exists and then
     snooze.click()
     assert.equal(calls.intents.length, 0)
     panel.render(panelState({ snoozeAvailable: true }))
+    assert.equal(one(host, 'button.snooze').title, 'Pause all alerts for 1 hour')
     one(host, 'button.snooze').click()
     assert.deepEqual(calls.intents, [{ kind: 'snooze' }])
+})
+
+test('with an open card Snooze 1h pauses only the alerts of that node and says so', () => {
+    const { host, panel, calls } = mounted()
+    panel.render(panelState({ snoozeAvailable: true }))
+    one(host, 'button.chevron[data-id="node-b"]').click()
+    assert.equal(one(host, 'button.snooze').title, 'Pause alerts of NODE-B for 1 hour')
+    one(host, 'button.snooze').click()
+    assert.deepEqual(calls.intents.at(-1), { kind: 'snooze', nodeId: 'node-b' })
+    one(host, 'button.chevron[data-id="node-b"]').click()
+    assert.equal(one(host, 'button.snooze').title, 'Pause all alerts for 1 hour')
+})
+
+test('the snooze result shows in the footer and disappears when the host clears it', () => {
+    const { host, panel } = mounted()
+    const notice = () => one(host, '.snooze-notice')
+    assert.equal(notice().hidden, true)
+    panel.render(
+        panelState({ snoozeAvailable: true, snoozeNotice: { tone: 'info', text: 'Snoozed all alerts for 1 hour.' } }),
+    )
+    assert.equal(notice().hidden, false)
+    assert.equal(notice().textContent, 'Snoozed all alerts for 1 hour.')
+    assert.equal(notice().getAttribute('role'), 'status')
+    panel.render(
+        panelState({ snoozeAvailable: true, snoozeNotice: { tone: 'error', text: 'Could not snooze alerts.' } }),
+    )
+    assert.equal(notice().dataset.tone, 'error')
+    assert.equal(notice().getAttribute('role'), 'alert')
+    panel.render(panelState({ snoozeAvailable: true, snoozeNotice: null }))
+    assert.equal(notice().hidden, true)
+    assert.equal(notice().textContent, '')
 })
 
 test('the header shows a red alert dot only while an alert is active and marks alerting nodes', () => {

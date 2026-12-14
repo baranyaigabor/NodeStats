@@ -33,6 +33,10 @@ import { MonitorService } from './monitor.service.js'
 import { RetentionService } from './retention.service.js'
 import { ServiceMapModule } from './service-map/service-map.module.js'
 import { UptimeModule } from './uptime/uptime.module.js'
+import { SummaryFeedController } from './summary-feed/summary-feed.controller.js'
+import { SummaryFeedHub } from './summary-feed/summary-feed-hub.js'
+import { SummaryFeedService } from './summary-feed/summary-feed.service.js'
+import { SummaryFeedSource } from './summary-feed/summary-feed-source.js'
 
 @Module({
     imports: [
@@ -55,6 +59,7 @@ import { UptimeModule } from './uptime/uptime.module.js'
         PrometheusAlertsController,
         NotificationChannelsController,
         AlertsController,
+        SummaryFeedController,
         AnomalyController,
     ],
     providers: [
@@ -68,6 +73,9 @@ import { UptimeModule } from './uptime/uptime.module.js'
         AlertMutesService,
         AlertOverviewService,
         AlertSettingsService,
+        SummaryFeedSource,
+        SummaryFeedHub,
+        SummaryFeedService,
         MemorySeriesStore,
         MemoryHistory,
         MemoryAnalysis,

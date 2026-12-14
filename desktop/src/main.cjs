@@ -4,6 +4,7 @@ const { existsSync, readFileSync } = require('node:fs')
 const { mkdir, readFile, rename, stat, unlink, writeFile } = require('node:fs/promises')
 const { dirname, isAbsolute, join, relative, resolve } = require('node:path')
 const { pathToFileURL } = require('node:url')
+const electron = require('electron')
 const {
     app,
     BrowserWindow,
@@ -20,13 +21,14 @@ const {
     session,
     shell,
     systemPreferences,
-} = require('electron')
+} = electron
 
 const { createCollector, collectorExecutable } = require('./collector.cjs')
 const { createLocalCollector } = require('./local-collector.cjs')
 const { createOverlayController } = require('./overlay-controller.cjs')
 const { createOverlayManager } = require('./overlay-manager.cjs')
 const { createOverlayPreferences } = require('./overlay-preferences.cjs')
+const { createThrottleMonitor } = require('./throttle-monitor.cjs')
 const { installApplicationMenu } = require('./tray/app-menu.cjs')
 const { createTray, normalizeSnapshot } = require('./tray.cjs')
 const { createNotificationChannels } = require('./notification-channels.cjs')
@@ -175,9 +177,12 @@ const overlayController = createOverlayController({
     onChange: () => publishOverlay(),
 })
 
+const throttleMonitor = createThrottleMonitor({ getPowerMonitor: () => electron.powerMonitor })
+
 const localCollector = createLocalCollector({
     executable: collectorExecutable(app, root),
     stateDirectory: () => app.getPath('userData'),
+    extraMetrics: () => [...overlay.frameMetrics(), ...throttleMonitor.metrics()],
     forward: (sample, metalFps) => {
         overlay.push(sample, metalFps)
         collector.forward(sample)
@@ -1052,6 +1057,7 @@ app.whenReady().then(async () => {
         hud: overlayController,
         openPanel: () => tray?.openPanel(),
     })
+    throttleMonitor.start()
     overlayController.restore().catch((error) => console.error('Could not restore the Performance Monitor', error))
     await Promise.race([tray?.ready(), new Promise((done) => setTimeout(done, trayProbeBudgetMs))])
     const background = startup.isStartupLaunch(app)
@@ -1083,6 +1089,7 @@ app.on('before-quit', () => {
     if (app.isReady()) session.defaultSession.flushStorageData()
     tray?.dispose()
     overlay.close()
+    throttleMonitor.stop()
     localCollector.close()
     void collector.stop()
 })

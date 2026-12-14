@@ -3,6 +3,8 @@ use std::time::{Duration, Instant};
 
 use csv::StringRecord;
 
+use crate::frametime::{FrameStats, FrameWindow};
+
 pub(super) struct Fields {
     process: usize,
     swap_chain: usize,
@@ -37,25 +39,61 @@ impl Fields {
     }
 }
 
+const MAX_CHAINS: usize = 8;
+const CHAIN_RETENTION: Duration = Duration::from_secs(10);
+
+struct ChainFrames {
+    window: FrameWindow,
+    timeline_micros: u64,
+    last_frame: Instant,
+}
+
 #[derive(Default)]
-pub(super) struct Displays(VecDeque<(Instant, u64, f64)>);
+pub(super) struct Displays {
+    recent: VecDeque<(Instant, u64, f64)>,
+    chains: HashMap<u64, ChainFrames>,
+}
 
 impl Displays {
     pub(super) fn push(&mut self, chain: u64, duration: f64, now: Instant) {
         while self
-            .0
+            .recent
             .front()
             .is_some_and(|(at, _, _)| now.duration_since(*at) > Duration::from_secs(1))
-            || self.0.len() >= 1024
+            || self.recent.len() >= 1024
         {
-            self.0.pop_front();
+            self.recent.pop_front();
         }
-        self.0.push_back((now, chain, duration));
+        self.recent.push_back((now, chain, duration));
+        self.record_interval(chain, duration, now);
     }
 
-    pub(super) fn rate(&self, now: Instant) -> Option<u32> {
+    fn record_interval(&mut self, chain: u64, duration: f64, now: Instant) {
+        self.chains
+            .retain(|_, frames| now.duration_since(frames.last_frame) <= CHAIN_RETENTION);
+        if !self.chains.contains_key(&chain) && self.chains.len() >= MAX_CHAINS {
+            let stalest = self
+                .chains
+                .iter()
+                .min_by_key(|(_, frames)| frames.last_frame)
+                .map(|(chain, _)| *chain);
+            if let Some(stalest) = stalest {
+                self.chains.remove(&stalest);
+            }
+        }
+        let frames = self.chains.entry(chain).or_insert_with(|| ChainFrames {
+            window: FrameWindow::default(),
+            timeline_micros: 0,
+            last_frame: now,
+        });
+        frames.timeline_micros += (duration * 1000.0) as u64;
+        frames.window.record(frames.timeline_micros, duration);
+        frames.last_frame = now;
+    }
+
+    fn dominant_chain(&self, now: Instant) -> Option<(u64, usize, f64)> {
         let mut chains = HashMap::<u64, (usize, f64)>::new();
-        for (at, chain, duration) in &self.0 {
+        for (at, chain, duration) in &self.recent {
             if now.duration_since(*at) <= Duration::from_secs(1) {
                 let current = chains.entry(*chain).or_default();
                 current.0 += 1;
@@ -64,10 +102,20 @@ impl Displays {
         }
         // Overlay and video swap chains can coexist with the game's main chain.
         // Use the dominant chain instead of summing presents across all of them.
-        let (count, duration) = chains
-            .into_values()
-            .max_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.total_cmp(&a.1)))?;
+        chains
+            .into_iter()
+            .map(|(chain, (count, duration))| (chain, count, duration))
+            .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.2.total_cmp(&a.2)))
+    }
+
+    pub(super) fn rate(&self, now: Instant) -> Option<u32> {
+        let (_, count, duration) = self.dominant_chain(now)?;
         (count >= 2).then(|| (count as f64 * 1000.0 / duration).round() as u32)
+    }
+
+    pub(super) fn stats(&self, now: Instant) -> Option<FrameStats> {
+        let (chain, _, _) = self.dominant_chain(now)?;
+        self.chains.get(&chain)?.window.stats()
     }
 }
 
@@ -89,5 +137,45 @@ mod tests {
         }
         assert_eq!(displays.rate(now), Some(60));
         assert_eq!(displays.rate(now + Duration::from_secs(2)), None);
+    }
+
+    #[test]
+    fn statistics_follow_the_dominant_chain_only() {
+        let mut displays = Displays::default();
+        let start = Instant::now();
+        for frame in 0..200_u32 {
+            let now = start + Duration::from_millis(u64::from(frame) * 5);
+            displays.push(1, 8.0, now);
+            if frame % 20 == 0 {
+                displays.push(2, 40.0, now);
+            }
+        }
+        let now = start + Duration::from_millis(1_000);
+        let stats = displays.stats(now).unwrap();
+        assert_eq!(stats.samples, 200);
+        assert!((stats.p99_ms - 8.0).abs() < f64::EPSILON);
+        assert!((stats.avg_fps - 125.0).abs() < 0.01);
+        assert_eq!(displays.stats(now + Duration::from_secs(3)), None);
+    }
+
+    #[test]
+    fn few_frames_produce_no_statistics() {
+        let mut displays = Displays::default();
+        let now = Instant::now();
+        for _ in 0..10 {
+            displays.push(1, 16.6667, now);
+        }
+        assert!(displays.rate(now).is_some());
+        assert_eq!(displays.stats(now), None);
+    }
+
+    #[test]
+    fn tracked_chains_are_bounded() {
+        let mut displays = Displays::default();
+        let start = Instant::now();
+        for chain in 0..64_u64 {
+            displays.push(chain, 16.0, start + Duration::from_millis(chain));
+        }
+        assert!(displays.chains.len() <= MAX_CHAINS);
     }
 }
