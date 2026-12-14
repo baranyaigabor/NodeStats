@@ -142,6 +142,28 @@ test('a Windows report names the event log, spells out a cleared log and files a
     assert.match(output, /\(wts\)/)
 })
 
+test('the documented Windows, macOS and denied Windows reports name their source and what is wrong', () => {
+    const render = (name) =>
+        rendered(AuditEvents, { authEvents: section('authEvents', example(name)), capabilities: policy({}) })
+    const windows = render('authEventsWindows')
+    assert.match(windows, /Source: Windows Event Log/)
+    assert.match(windows, /eventlog: ok/)
+    assert.match(windows, /Logoff \d+ .*console \d+/)
+    assert.match(windows, /Login succeeded 914 console 754 · sshd 158 · network 2/)
+    assert.match(
+        windows,
+        /Active sessions Session User Type From Service State Since 1 not shared console Local Console active/,
+    )
+    const macos = render('authEventsMacos')
+    assert.match(macos, /Source: Unified log/)
+    assert.match(macos, /unifiedlog: ok/)
+    assert.match(macos, /Privilege use \d+ sudo \d+/)
+    const denied = render('authEventsWindowsDenied')
+    assert.match(denied, /Source: No readable source/)
+    assert.match(denied, /eventlog: denied/)
+    assert.match(denied, /Login events is not readable/)
+})
+
 test('a denied journal is explained and an unsupported platform or a disabled policy has its own sentence', () => {
     const denied = rendered(AuditEvents, {
         authEvents: section('authEvents', {
