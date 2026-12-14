@@ -3,6 +3,8 @@
 import { useState, type FormEvent } from 'react'
 import type { LocalAlertMuteScope } from '@fullstack-starter/shared/workspace-panel'
 import { Button } from '@/components/ui/button'
+import { resolveRuleLabel } from '../monitor/insights/rule-labels'
+import { useRuleLabels } from '../monitor/insights/use-rule-labels'
 import { SNOOZE_RULE_LABELS, snoozeRows, type SnoozeNode } from './alert-routing'
 import { SNOOZE_DURATIONS, useAlertSnoozes } from './alert-snooze'
 
@@ -31,7 +33,8 @@ export function AlertSnooze({ user, nodes }: { user?: string; nodes: readonly Sn
     const [minutes, setMinutes] = useState<number>(SNOOZE_DURATIONS[1].minutes)
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState('')
-    const rows = snoozeRows(entries, nodes)
+    const ruleLabels = useRuleLabels(nodes)
+    const rows = snoozeRows(entries, nodes, (rule) => resolveRuleLabel(rule, ruleLabels))
 
     async function run(action: () => Promise<void>) {
         setBusy(true)
@@ -99,6 +102,11 @@ export function AlertSnooze({ user, nodes }: { user?: string; nodes: readonly Sn
                         <option value={ALL_ALERTS}>All alerts</option>
                         <optgroup label='Rules'>
                             {Object.entries(SNOOZE_RULE_LABELS).map(([rule, label]) => (
+                                <option key={rule} value={RULE_PREFIX + rule}>
+                                    {label}
+                                </option>
+                            ))}
+                            {[...ruleLabels].map(([rule, label]) => (
                                 <option key={rule} value={RULE_PREFIX + rule}>
                                     {label}
                                 </option>
