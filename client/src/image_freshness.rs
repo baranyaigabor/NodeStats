@@ -246,37 +246,59 @@ impl ImageFreshness {
     }
 
     fn observe(&mut self) -> Observed {
-        let mut observed = Observed::default();
-        match self.docker.get(DockerEngine::connect) {
-            Ok(engine) => match docker_running(engine) {
-                Ok((running, truncated)) => {
-                    observed.engines.docker = Access::Available;
-                    observed.truncated |= truncated;
-                    observed.running.extend(running);
-                }
-                Err(access) => observed.engines.docker = access,
-            },
-            Err(access) => observed.engines.docker = *access,
+        let docker = match self.docker.get(DockerEngine::connect) {
+            Ok(engine) => docker_running(engine),
+            Err(access) => Err(*access),
+        };
+        let kubernetes = match self.kubernetes.get(KubeEngine::connect) {
+            Ok(engine) => engine
+                .items("pods")
+                .map(|pods| candidates::from_pods(&pods)),
+            Err(access) => Err(*access),
+        };
+        if docker.is_err() {
+            self.docker.reset();
         }
-        match self.kubernetes.get(KubeEngine::connect) {
-            Ok(engine) => match engine.items("pods") {
-                Ok(pods) => {
-                    observed.engines.kubernetes = Access::Available;
-                    observed.running.extend(candidates::from_pods(&pods));
-                }
-                Err(access) => observed.engines.kubernetes = access,
-            },
-            Err(access) => observed.engines.kubernetes = *access,
+        if kubernetes.is_err() {
+            self.kubernetes.reset();
         }
-        observed
+        Observed::of(docker, kubernetes)
     }
 }
 
-#[derive(Default)]
 struct Observed {
     running: Vec<Running>,
     engines: EngineAccess,
     truncated: bool,
+}
+
+impl Observed {
+    fn of(
+        docker: Result<(Vec<Running>, bool), Access>,
+        kubernetes: Result<Vec<Running>, Access>,
+    ) -> Self {
+        let mut observed = Self {
+            running: Vec::new(),
+            engines: EngineAccess::default(),
+            truncated: false,
+        };
+        match docker {
+            Ok((running, truncated)) => {
+                observed.engines.docker = Access::Available;
+                observed.truncated = truncated;
+                observed.running.extend(running);
+            }
+            Err(access) => observed.engines.docker = access,
+        }
+        match kubernetes {
+            Ok(running) => {
+                observed.engines.kubernetes = Access::Available;
+                observed.running.extend(running);
+            }
+            Err(access) => observed.engines.kubernetes = access,
+        }
+        observed
+    }
 }
 
 fn docker_running(engine: &DockerEngine) -> Result<(Vec<Running>, bool), Access> {

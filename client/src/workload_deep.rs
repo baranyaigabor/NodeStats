@@ -10,7 +10,7 @@
 //! freshness of the images lives in its own section, [`crate::image_freshness`], so a slow registry
 //! can never delay this one.
 
-mod claims;
+pub(crate) mod claims;
 mod docker;
 mod kube;
 mod model;

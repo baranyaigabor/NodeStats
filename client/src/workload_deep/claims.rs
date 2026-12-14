@@ -33,7 +33,7 @@ type ClaimKey = (String, String);
 
 /// A Kubernetes quantity of bytes such as `10Gi` or `500M`. Fractions and unknown suffixes are
 /// rejected instead of guessed.
-pub(super) fn quantity_bytes(quantity: &str) -> Option<u64> {
+pub(crate) fn quantity_bytes(quantity: &str) -> Option<u64> {
     let text = quantity.trim();
     let split = text
         .find(|character: char| !character.is_ascii_digit())

@@ -135,6 +135,8 @@ pub(crate) struct Listing {
 pub(crate) enum Engine {
     Docker,
     Kubernetes,
+    /// The operating system of the machine, such as its journal.
+    System,
 }
 
 impl Engine {
@@ -143,6 +145,7 @@ impl Engine {
         match self {
             Self::Docker => "docker",
             Self::Kubernetes => "kubernetes",
+            Self::System => "system",
         }
     }
 }
@@ -208,7 +211,13 @@ pub(crate) fn short_id(id: &str) -> String {
     id.trim_start_matches("sha256:").chars().take(12).collect()
 }
 
-const COMPOSE_PROJECT_LABEL: &str = "com.docker.compose.project";
+/// The label that names the Compose project of a container.
+pub(crate) const COMPOSE_PROJECT_LABEL: &str = "com.docker.compose.project";
+
+/// The stable logical identifier of a Docker container of `project` (or [`NO_NAMESPACE`]).
+pub(crate) fn docker_container_id(project: &str, name: &str) -> String {
+    object_id(Engine::Docker, LOCAL_CLUSTER, project, "container", name)
+}
 
 /// The stable logical identity of a Docker container and the runtime id of its current instance.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -234,7 +243,7 @@ impl DockerIdentity {
             .filter(|project| !project.is_empty())
             .unwrap_or(NO_NAMESPACE);
         Some(Self {
-            id: object_id(Engine::Docker, LOCAL_CLUSTER, project, "container", name),
+            id: docker_container_id(project, name),
             name: name.to_owned(),
             instance,
         })

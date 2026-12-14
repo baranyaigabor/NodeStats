@@ -1,4 +1,5 @@
 mod capabilities;
+mod cleanup;
 mod config;
 mod devices;
 mod disk_activity;
