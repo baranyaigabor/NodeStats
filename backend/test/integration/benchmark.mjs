@@ -71,9 +71,6 @@ async function createAccount(id) {
     return id
 }
 
-const runRow = async (nodeId, runId) =>
-    (await pool.query('SELECT * FROM monitor_benchmark_run WHERE node_id=$1 AND id=$2', [nodeId, runId])).rows[0]
-
 const commandsOf = async (nodeId, kind = 'runBenchmark') =>
     (await pool.query('SELECT * FROM monitor_command WHERE node_id=$1 AND kind=$2 ORDER BY created_at', [nodeId, kind]))
         .rows

@@ -4,7 +4,6 @@ import {
     BenchmarkRunSchema,
     BenchmarkStartInputSchema,
 } from '@fullstack-starter/shared'
-import { z } from 'zod'
 import type { OperationDocument, OperationFactory } from '../energy/energy-openapi.js'
 
 const REFUSALS = ['403', '422', '429'] as const
@@ -21,12 +20,10 @@ function withRefusals(operation: OperationDocument): OperationDocument {
  * Documents the benchmark routes of the monitoring API.
  * @param operation Factory that documents a monitoring route.
  * @param idParameter Path parameter that carries the node UUID.
- * @param schema Converts a zod schema to OpenAPI JSON schema.
  */
 export function benchmarkOperations(
     operation: OperationFactory,
     idParameter: object,
-    schema: (value: z.ZodType, io: 'input' | 'output') => object,
 ): Record<string, OperationDocument> {
     const runParameter = { name: 'runId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }
     return {

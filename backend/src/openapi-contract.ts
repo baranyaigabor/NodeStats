@@ -669,7 +669,7 @@ const operations: Record<
         ],
     },
     ...energyOperations(monitorOperation, nodeParam, schema),
-    ...benchmarkOperations(monitorOperation, nodeParam, schema),
+    ...benchmarkOperations(monitorOperation, nodeParam),
     ...cleanupOperations(monitorOperation, nodeParam),
     ...driftOperations(monitorOperation, nodeParam, schema),
     ...auditOperations(monitorOperation, nodeParam, schema),
