@@ -24,6 +24,7 @@ export type IngestNodeSampleBodyAuthEvents =
           version?: number
           coverage?: 'journal' | 'authlog' | 'eventlog' | 'unifiedlog' | 'none'
           eventsStatus?: 'ok' | 'stale' | 'unknown' | 'denied' | 'unsupported'
+          eventsReason?: 'stateNotWritable'
           sourceStatus?: {
               journal?: 'ok' | 'stale' | 'unknown' | 'denied' | 'unsupported'
               authlog?: 'ok' | 'stale' | 'unknown' | 'denied' | 'unsupported'

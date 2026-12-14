@@ -3674,6 +3674,7 @@
                                                         "type": "string",
                                                         "enum": ["ok", "stale", "unknown", "denied", "unsupported"]
                                                     },
+                                                    "eventsReason": { "type": "string", "enum": ["stateNotWritable"] },
                                                     "sourceStatus": {
                                                         "type": "object",
                                                         "properties": {
