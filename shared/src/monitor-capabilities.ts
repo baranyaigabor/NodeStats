@@ -37,11 +37,12 @@ export const ControlCapabilitySchema = z.enum(CONTROL_CAPABILITIES)
 export type ControlCapability = z.infer<typeof ControlCapabilitySchema>
 
 /**
- * Read capabilities that switch an optional inventory section of the agent on. They are no command kinds, so they
- * are not part of `CONTROL_CAPABILITIES`, and they are never cleared by read-only mode. A report of an older agent
- * does not carry them: the policy flag is then absent, which is not the same as `false`.
+ * Read capabilities that switch an optional inventory section or an optional part of a section of the agent on. They
+ * are no command kinds, so they are not part of `CONTROL_CAPABILITIES`, and they are never cleared by read-only mode.
+ * A report of an older agent does not carry them: the policy flag is then absent, which is not the same as `false`.
+ * `trafficSummary` is off in the agent by default and lets the `serviceMap` section carry observed edges.
  */
-export const SECTION_CAPABILITIES = ['networkInventory', 'vpnInventory', 'auditEvents'] as const
+export const SECTION_CAPABILITIES = ['networkInventory', 'vpnInventory', 'auditEvents', 'trafficSummary'] as const
 
 export const SectionCapabilitySchema = z.enum(SECTION_CAPABILITIES)
 export type SectionCapability = z.infer<typeof SectionCapabilitySchema>
@@ -72,6 +73,7 @@ export const AgentPolicySchema = z.object({
     networkInventory: optionalFlag,
     vpnInventory: optionalFlag,
     auditEvents: optionalFlag,
+    trafficSummary: optionalFlag,
     remoteExec: z.literal(false).default(false),
 })
 
@@ -94,6 +96,7 @@ export const EffectiveCapabilitiesSchema = z.object({
     networkInventory: optionalFlag,
     vpnInventory: optionalFlag,
     auditEvents: optionalFlag,
+    trafficSummary: optionalFlag,
 })
 export type EffectiveCapabilities = z.infer<typeof EffectiveCapabilitiesSchema>
 
@@ -138,6 +141,7 @@ const denialReasons = z.object({
     networkInventory: CapabilityDenialReasonSchema.optional(),
     vpnInventory: CapabilityDenialReasonSchema.optional(),
     auditEvents: CapabilityDenialReasonSchema.optional(),
+    trafficSummary: CapabilityDenialReasonSchema.optional(),
 })
 
 /** Capability view of a node exposed to the UI. The UI enables a control only from `effective`. */
@@ -168,6 +172,7 @@ const engineForCapability = (report: AgentCapabilities, capability: GatedCapabil
         case 'networkInventory':
         case 'vpnInventory':
         case 'auditEvents':
+        case 'trafficSummary':
             return 'available'
         default: {
             const unreachable: never = capability

@@ -19,9 +19,10 @@ try {
     $identity = Join-Path $state 'identity.json'
     $lock = Join-Path $state 'agent.lock'
     $access = Join-Path $state 'cloudflare-access.json'
+    $config = Join-Path $state 'config.toml'
     $statusRoot = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'NodeStats'
     $status = Join-Path $statusRoot 'status'
-    foreach ($path in @($root, $agent, $state, $identity, $lock, $access, $statusRoot, $status)) {
+    foreach ($path in @($root, $agent, $state, $identity, $lock, $access, $config, $statusRoot, $status)) {
         Assert-RegularPath $path
     }
 
@@ -31,13 +32,11 @@ try {
     }
     New-Item -ItemType Directory -Path $root, $state -Force | Out-Null
 
-    # The service can read its credential and open its lock. Administrators own the
-    # directory and executable. Other local accounts have no access to the credential.
     $admins = '*S-1-5-32-544'
     $system = '*S-1-5-18'
     $service = '*S-1-5-19'
     Set-Access $root @("${admins}:(OI)(CI)F", "${system}:(OI)(CI)F", "${service}:(OI)(CI)RX")
-    Set-Access $state @("${admins}:(OI)(CI)F", "${system}:(OI)(CI)F", "${service}:(OI)(CI)RX")
+    Set-Access $state @("${admins}:(OI)(CI)F", "${system}:(OI)(CI)F", "${service}:(OI)(CI)M")
 
     $users = '*S-1-5-32-545'
     foreach ($path in @($statusRoot, $status)) {
@@ -53,6 +52,9 @@ try {
     elseif (Test-Path -LiteralPath $access) { Remove-Item -LiteralPath $access }
     if (-not (Test-Path -LiteralPath $lock)) { New-Item -ItemType File -Path $lock | Out-Null }
     Set-Access $lock @("${admins}:F", "${system}:F", "${service}:M")
+    foreach ($protected in @($identity, $access, $config)) {
+        if (Test-Path -LiteralPath $protected) { Set-Access $protected @("${admins}:F", "${system}:F", "${service}:R") }
+    }
 
     if ($auditLogAccess) {
         $eventLogReaders = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-573')

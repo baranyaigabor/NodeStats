@@ -45,8 +45,9 @@ function toStored(record: MapRecord): StoredServiceMap {
 
 /**
  * Stores the latest service map of a node and the earlier topologies. The latest map is overwritten by every delivery
- * that carries a graph, an earlier topology is only added when the topology changes, so repeated deliveries, traffic
- * changes and restarted pods never fill the history.
+ * that carries a graph, with its observed edges and traffic summary. An earlier topology holds the configured part of
+ * the graph only and is only added when that topology changes, so repeated deliveries, observed edges that come and go
+ * with the traffic and restarted pods never fill the history.
  */
 @Injectable()
 export class ServiceMapStore {
@@ -85,6 +86,7 @@ export class ServiceMapStore {
     ): Promise<number> {
         if (previous !== null && previous.snapshotId !== null && previous.graphHash === replacement.hash)
             return previous.snapshotId
+        const topology = topologyGraph(replacement.graph)
         const { rows } = await client.query<{ id: string }>(
             `INSERT INTO monitor_service_map_snapshot
                  (node_id, collected_at, received_at, graph_hash, node_count, edge_count, partial, graph, engines)
@@ -95,10 +97,10 @@ export class ServiceMapStore {
                 replacement.collectedAt,
                 receivedAt,
                 replacement.hash,
-                replacement.graph.nodes.length,
-                replacement.graph.edges.length,
+                topology.nodes.length,
+                topology.edges.length,
                 plan.partial,
-                JSON.stringify(topologyGraph(replacement.graph)),
+                JSON.stringify(topology),
                 JSON.stringify(plan.engines),
             ],
         )

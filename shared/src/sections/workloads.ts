@@ -1,7 +1,13 @@
 import { z } from 'zod'
 import { WorkloadInventorySectionSchema } from '../monitor-drift.js'
 import { withSectionMeta } from '../monitor-sections.js'
-import { ServiceMapEdgeSchema, ServiceMapSectionSchema } from '../monitor-service-map.js'
+import {
+    SERVICE_MAP_ACCESS_STATES,
+    ServiceMapEdgeSchema,
+    ServiceMapSectionSchema,
+    type ServiceMapEdge,
+    type ServiceMapSection,
+} from '../monitor-service-map.js'
 
 /** Wire version of every payload of the workload sections. A new vocabulary value is announced by a new version. */
 export const WORKLOAD_SECTION_VERSION = 1
@@ -17,9 +23,6 @@ export const CLEANUP_INVENTORY_MAX_RESOURCES = 300
 
 /** Most images of one `imageFreshness` report. */
 export const IMAGE_FRESHNESS_MAX_IMAGES = 100
-
-/** Most `observed` edges one `serviceMap` report carries. The ones with the most connections come first. */
-export const SERVICE_MAP_MAX_OBSERVED_EDGES = 300
 
 /** Name of the capability that lets the agent read the established TCP connections for observed edges. */
 export const TRAFFIC_SUMMARY_CAPABILITY = 'trafficSummary'
@@ -39,7 +42,7 @@ const unsignedInteger = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER)
 const timestamp = z.iso.datetime({ offset: true })
 
 /** Whether a source could be read. `unsupported` is a final answer, `denied` and `unknown` are not. */
-export const WORKLOAD_ACCESS_STATES = ['available', 'unavailable', 'denied', 'unsupported', 'unknown'] as const
+export const WORKLOAD_ACCESS_STATES = SERVICE_MAP_ACCESS_STATES
 export const WorkloadAccessSchema = z.enum(WORKLOAD_ACCESS_STATES).catch('unknown')
 export type WorkloadAccess = z.infer<typeof WorkloadAccessSchema>
 
@@ -323,70 +326,20 @@ export const BenchmarkSectionSchema = z.object({
 })
 export type BenchmarkSection = z.infer<typeof BenchmarkSectionSchema>
 
-/** Where the connections of the traffic summary come from on one platform. */
-export const TRAFFIC_METHODS = ['procNetTcp', 'netstat', 'lsof', 'extendedTcpTable', 'none'] as const
-export const TrafficMethodSchema = z.enum(TRAFFIC_METHODS)
-export type TrafficMethod = z.infer<typeof TrafficMethodSchema>
+/** The edge of the `serviceMap` section. The observed edge fields live in `monitor-service-map.ts`, which the server reads it with. */
+export const WorkloadServiceMapEdgeSchema = ServiceMapEdgeSchema
+export type WorkloadServiceMapEdge = ServiceMapEdge
 
-/**
- * Whether the connections of a workload can be told from the connections of its machine. `unsupported` means that the
- * platform keeps its workloads in another kernel or that its tables do not name them, so the summary only counts the
- * connections of the machine as unattributed.
- */
-export const TRAFFIC_ATTRIBUTIONS = ['supported', 'unsupported'] as const
-export const TrafficAttributionSchema = z.enum(TRAFFIC_ATTRIBUTIONS)
-export type TrafficAttribution = z.infer<typeof TrafficAttributionSchema>
-
-/**
- * How the established connections of one sample were counted. Every connection ends in exactly one of `attributed`
- * (an observed edge), `inbound` (the server end of a connection that is counted at its client), `internal` (loopback
- * or the workload to itself), `unattributed` (an end that no workload of the snapshot owns) and `ambiguous` (an end
- * that more than one workload could own, or a direction that cannot be told). `connections` is their sum.
- */
-export const TrafficSummarySchema = z.object({
-    method: TrafficMethodSchema,
-    attribution: TrafficAttributionSchema,
-    workloads: unsignedInteger,
-    /** Workloads that were running but whose sockets could not be read. */
-    unobserved: unsignedInteger,
-    connections: unsignedInteger,
-    attributed: unsignedInteger,
-    inbound: unsignedInteger,
-    internal: unsignedInteger,
-    unattributed: unsignedInteger,
-    ambiguous: unsignedInteger,
-    /** `true` when a limit cut the read or the edge list, so the counts are a lower bound. */
-    truncated: z.boolean(),
-})
-export type TrafficSummary = z.infer<typeof TrafficSummarySchema>
-
-/**
- * An edge of the `serviceMap` section. An `observed` edge counts the established TCP connections it was seen with in
- * `connections`. It never carries `bytes`, `requests` or `errors`: no counter that belongs to one connection and can be
- * attributed to a workload without privileges exists.
- */
-export const WorkloadServiceMapEdgeSchema = ServiceMapEdgeSchema.extend({
-    connections: unsignedInteger.optional().catch(undefined),
-})
-export type WorkloadServiceMapEdge = z.infer<typeof WorkloadServiceMapEdgeSchema>
-
-/**
- * The `serviceMap` section with the fields of the optional traffic summary. `trafficAccess` is `unsupported` while the
- * capability is not granted or the platform has no source, `trafficWindow` is the moment range the connections were
- * read in and `traffic` says how many of them could be attributed.
- */
-export const WorkloadServiceMapSectionSchema = ServiceMapSectionSchema.extend({
-    trafficAccess: WorkloadAccessSchema.optional().catch(undefined),
-    traffic: TrafficSummarySchema.optional().catch(undefined),
-})
-export type WorkloadServiceMapSection = z.infer<typeof WorkloadServiceMapSectionSchema>
+/** The `serviceMap` section with the optional fields of the traffic summary, as `monitor-service-map.ts` defines it. */
+export const WorkloadServiceMapSectionSchema = ServiceMapSectionSchema
+export type WorkloadServiceMapSection = ServiceMapSection
 
 /**
  * The typed workload sections with their metadata fields. `serviceMap` and `workloadInventory` are read by the
  * server through the schemas of `monitor-service-map.ts` and `monitor-drift.ts`, which the agent payload follows,
  * so they are listed here as they are, `serviceMap` with the optional fields of the traffic summary, and must stay
- * out of `SAMPLE_SECTION_SCHEMAS`, because their sinks already validate them. The other entries become typed in `MonitorSample` with one line each in `sample-sections.ts`, which
- * also changes the generated API files.
+ * out of `SAMPLE_SECTION_SCHEMAS`, because their sinks already validate them. The other four entries are registered
+ * in `sample-sections.ts`, so they are typed in `MonitorSample` and in the generated API files.
  */
 export const WORKLOAD_SECTION_SCHEMAS = {
     workloadDeep: withSectionMeta(WorkloadDeepSectionSchema),
