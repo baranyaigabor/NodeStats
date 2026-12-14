@@ -4,7 +4,8 @@ const { join } = require('node:path')
 
 const { createMenuBarImage } = require('./menu-bar-image.cjs')
 const { createWindowMotion } = require('./window-motion.cjs')
-const { displayReading, hudDimensions, presentPanel } = require('./workspace-panel.cjs')
+const { displayReading, hudDimensions, presentDetails, presentPanel } = require('./workspace-panel.cjs')
+const { workspaceNodePath } = require('./deep-links.cjs')
 const { primaryScaleFactor, trayIconPixels } = require('./tray/dpi.cjs')
 const { createIconProvider } = require('./tray/icon-renderer.cjs')
 const { deriveIconSpec, iconSpecKey } = require('./tray/icon-spec.cjs')
@@ -16,7 +17,9 @@ const {
     buildStats,
     tooltipText,
 } = require('./tray/presentation.cjs')
-const { normalizeSnapshot } = require('./tray/snapshot.cjs')
+const { normalizeDetails } = require('./tray/details.cjs')
+const { normalizeIntent } = require('./tray/intents.cjs')
+const { localNodeId, normalizeSnapshot } = require('./tray/snapshot.cjs')
 const { createToggleGuard } = require('./tray/toggle-guard.cjs')
 
 const paths = { workspace: '/', connect: '/?connect=1', settings: '/desktop/', profile: '/profile/', login: '/login/' }
@@ -61,6 +64,8 @@ function createInertTray() {
  *   setPosition(position: string): Promise<unknown>,
  * }} [options.hud] Performance Monitor controls shown in the tray menu.
  * @param {(visible: boolean) => void} [options.onPanelVisibility] Called when the quick panel is shown or hidden.
+ * @param {(intent: object) => boolean} [options.onIntent] Hands a validated panel intent to the workspace renderer and
+ * reports whether it was delivered.
  * @param {typeof import('electron')} [options.electron] Electron module, replaceable in tests.
  * @param {string} [options.platform] Operating system, replaceable in tests.
  * @param {typeof execFile} [options.run] Process launcher used to probe the Linux tray host.
@@ -73,6 +78,7 @@ function createTray({
     open,
     hud,
     onPanelVisibility = () => undefined,
+    onIntent = () => false,
     electron = require('electron'),
     platform = process.platform,
     run = execFile,
@@ -106,13 +112,91 @@ function createTray({
     let shownIcon
     let readings = ''
     let panelAnchor = null
+    let openCard = null
+    let details = null
     let hostState = platform === 'linux' ? 'unknown' : 'not-applicable'
+
+    function nodeLink(id) {
+        return workspaceNodePath({ nodeId: id, account: id === localNodeId ? null : published.account })
+    }
+
+    function hudView() {
+        const { supported, running } = hud?.state() ?? noHud
+        return { supported, running }
+    }
+
+    function panelState() {
+        return { ...state, hud: hudView() }
+    }
+
+    function pushState() {
+        if (panelMotion?.isOpen()) panel.webContents.send('tray:state', panelState())
+    }
+
+    function pushDetails() {
+        if (panel && !panel.isDestroyed()) panel.webContents.send('tray:details', details && presentDetails(details))
+    }
+
+    function showUnavailable(nodeId, message) {
+        if (nodeId !== openCard) return
+        details = { nodeId, status: 'unavailable', message }
+        pushDetails()
+    }
+
+    function releaseCard() {
+        const released = openCard !== null
+        openCard = null
+        details = null
+        if (released) onIntent({ kind: 'details', nodeId: null })
+    }
+
+    function selectCard(nodeId) {
+        const known = nodeId !== null && state.nodes.some(({ id }) => id === nodeId)
+        openCard = known ? nodeId : null
+        details = null
+        pushDetails()
+        if (!onIntent({ kind: 'details', nodeId: openCard }) && openCard) {
+            showUnavailable(openCard, 'Open the NodeStats window to load details.')
+        }
+    }
+
+    function deliver(intent, failure) {
+        if (!onIntent(intent)) showUnavailable(intent.nodeId, failure)
+    }
+
+    function handleIntent(raw) {
+        const intent = normalizeIntent(raw)
+        if (!intent) return
+        if (intent.kind === 'hud') {
+            void hud?.toggle().catch(logFailure('Could not toggle the Performance Monitor'))
+        } else if (intent.kind === 'details') {
+            selectCard(intent.nodeId)
+        } else if (intent.kind === 'snooze') {
+            onIntent(intent)
+        } else if (state.nodes.some(({ id }) => id === intent.nodeId)) {
+            deliver(intent, 'Open the NodeStats window to run this action.')
+        }
+    }
+
+    function acceptDetails(raw) {
+        const next = normalizeDetails(raw)
+        if (!next || next.nodeId !== openCard || !panelMotion?.isOpen()) return false
+        details = next
+        pushDetails()
+        return true
+    }
+
+    function refreshHud() {
+        refreshMenu()
+        pushState()
+    }
 
     function action(name, id) {
         if (name === 'quit') return app.quit()
         closePanel()
         if (name === 'node' && state.nodes.some((node) => node.id === id)) {
-            open('/?node=' + encodeURIComponent(id))
+            const link = nodeLink(id)
+            if (link) open(link)
         } else if (Object.hasOwn(paths, name)) {
             open(paths[name])
         }
@@ -193,13 +277,18 @@ function createTray({
         tray.setToolTip(tooltipText(state, stats))
         if (updateMenuBar) updateMenuBar(stats)
         else refreshMenu()
-        if (panelMotion?.isOpen()) panel.webContents.send('tray:state', state)
+        if (openCard && !state.nodes.some(({ id }) => id === openCard)) {
+            releaseCard()
+            pushDetails()
+        }
+        pushState()
     }
 
     function announceVisibility(visible) {
         if (!panel || panel.isDestroyed()) return
         panel.webContents.setBackgroundThrottling(!visible)
         panel.webContents.send('tray:visibility', visible)
+        if (!visible) releaseCard()
         onPanelVisibility(visible)
     }
 
@@ -229,6 +318,7 @@ function createTray({
         window.on('closed', () => {
             panel = undefined
             panelMotion = undefined
+            releaseCard()
         })
         window.on('show', () => announceVisibility(true))
         window.on('hide', () => announceVisibility(false))
@@ -261,7 +351,7 @@ function createTray({
         }
         panelAnchor = resolveAnchor(options)
         layoutPanel()
-        panel.webContents.send('tray:state', state)
+        panel.webContents.send('tray:state', panelState())
         panelMotion.show()
         panel.focus()
     }
@@ -306,7 +396,10 @@ function createTray({
     return {
         update,
         openPanel: () => openPanel({ nearCursor: false }),
-        refreshHud: refreshMenu,
+        refreshHud,
+        intent: handleIntent,
+        setDetails: acceptDetails,
+        openCard: () => openCard,
         resize(height) {
             if (!Number.isSafeInteger(height) || height < 1 || height === contentHeight) return
             contentHeight = height

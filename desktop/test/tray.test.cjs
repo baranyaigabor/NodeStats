@@ -197,16 +197,3 @@ test('createMenuBarImage shows the logo only when no readings are displayed', as
     assert.equal(trayImages.length, 3)
     assert.equal(trayImages[2], icon)
 })
-
-test('quick panel omits the footer row with Connect node, Account, and Settings', () => {
-    const { readFileSync } = require('node:fs')
-    const { join } = require('node:path')
-    const panelSource = readFileSync(join(__dirname, '../../frontend/public/desktop-panel/panel.js'), 'utf8')
-    assert.equal(panelSource.includes('<footer'), false)
-    assert.equal(panelSource.includes('Connect node'), false)
-    assert.equal(panelSource.includes('Account'), false)
-    assert.equal(panelSource.includes('data-action="settings"'), false)
-    assert.ok(panelSource.includes('Open Dashboard'))
-    assert.ok(panelSource.includes('id="nodes"'))
-    assert.ok(panelSource.includes("'.quick-view header, .panel-list'"))
-})

@@ -840,7 +840,12 @@ fn run(options: RunOptions) -> Result<()> {
     let host = matches!(platform_name(), "linux" | "macos" | "windows")
         && workload_name(workload_for_tasks).is_none();
     let mut registry = sections::standard(&scheduler, &policy, host);
-    let mut status_cache = status::StatusWriter::new(dir.clone(), true);
+    let status_cache = status::StatusWriter::new(dir.clone(), true);
+    let mut status_cache = if managed {
+        status_cache.with_system_copy(status::system_status_directory())
+    } else {
+        status_cache
+    };
     let mut tasks: Option<tasks::Tasks> = None;
     let mut workload_result: Option<workload_control::Result> = None;
     let mut task_result: Option<tasks::TaskResult> = None;
@@ -1243,7 +1248,7 @@ fn main() -> Result<()> {
             json: true,
             state_dir,
             exit_zero,
-        } => match status::print(&resolve_state_dir(state_dir)?, exit_zero)? {
+        } => match status::print(resolve_state_dir(state_dir).ok().as_deref(), exit_zero)? {
             0 => Ok(()),
             code => std::process::exit(code.into()),
         },

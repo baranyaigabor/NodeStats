@@ -11,6 +11,7 @@ import {
     LuTerminal,
 } from 'react-icons/lu'
 import {
+    capabilityGate,
     MONITOR_REFRESH_DEFAULT_MS,
     type MonitorWorkload,
     type WorkloadActions,
@@ -84,8 +85,14 @@ export default function WorkloadControls({
     }, [job, item.id, item.name, onObservedJob])
     const busy = sending || job?.status === 'queued' || job?.status === 'sent'
     const operations = workloadOperations(item, running)
-    const lifecycleOps = operations.filter((op) => op !== 'logs')
-    const hasLogsOp = operations.includes('logs')
+    const lifecycleGate = capabilityGate(
+        state?.capabilities,
+        item.kind === 'kubernetes' ? 'kubernetesControl' : 'dockerControl',
+    )
+    const logsGate = capabilityGate(state?.capabilities, 'logRead')
+    const gateOf = (operation: WorkloadOperation) => (operation === 'logs' ? logsGate : lifecycleGate)
+    const lifecycleOps = lifecycleGate.visible ? operations.filter((op) => op !== 'logs') : []
+    const hasLogsOp = logsGate.visible && operations.includes('logs')
     const handledQuickAction = useRef<typeof quickAction>(undefined)
 
     useEffect(() => {
@@ -130,6 +137,7 @@ export default function WorkloadControls({
 
     async function submit(operation: WorkloadOperation) {
         if (!allowed || !connected || !state?.available || busy || !operations.includes(operation)) return
+        if (!gateOf(operation).enabled) return
         setSending(true)
         setError('')
         try {
@@ -147,7 +155,7 @@ export default function WorkloadControls({
     }
 
     function openAction(operation: WorkloadOperation) {
-        if (!allowed) return
+        if (!allowed || !gateOf(operation).enabled) return
         if (operation === 'logs') void submit(operation)
         else setConfirm(operation)
     }
@@ -168,6 +176,8 @@ export default function WorkloadControls({
             setError('Another workload action is in progress.')
         } else if (!operations.includes(operation)) {
             setError('This action is unavailable for the current workload state.')
+        } else if (!gateOf(operation).enabled) {
+            setError(gateOf(operation).reason ?? 'This action is unavailable on this host.')
         } else {
             setError('')
             openAction(operation)
@@ -252,7 +262,8 @@ export default function WorkloadControls({
                                 <button
                                     key={operation}
                                     type='button'
-                                    disabled={Boolean(!allowed || busy || !state?.available)}
+                                    disabled={Boolean(!allowed || busy || !state?.available || !lifecycleGate.enabled)}
+                                    title={lifecycleGate.reason}
                                     onClick={() => openAction(operation)}
                                     className={`${operationButtonClass} ${operationStyles[operation]}`}
                                 >
@@ -271,7 +282,8 @@ export default function WorkloadControls({
                         {hasLogsOp && (
                             <button
                                 type='button'
-                                disabled={Boolean(!allowed || busy || !state?.available)}
+                                disabled={Boolean(!allowed || busy || !state?.available || !logsGate.enabled)}
+                                title={logsGate.reason}
                                 onClick={() => openAction('logs')}
                                 className={`${operationButtonClass} ${operationStyles.logs}`}
                             >
@@ -390,7 +402,10 @@ export default function WorkloadControls({
                         <AlertDialogAction
                             variant={confirm === 'stop' ? 'destructive' : 'default'}
                             disabled={Boolean(
-                                !allowed || busy || !state?.available || (confirm && !operations.includes(confirm)),
+                                !allowed ||
+                                busy ||
+                                !state?.available ||
+                                (confirm && (!operations.includes(confirm) || !gateOf(confirm).enabled)),
                             )}
                             onClick={() => {
                                 if (confirm) void submit(confirm)

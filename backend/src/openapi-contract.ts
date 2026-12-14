@@ -17,6 +17,9 @@ import { AlertMutesService } from './monitor/alerts/alert-mutes.service.js'
 import { AlertOverviewService } from './monitor/alerts/alert-overview.service.js'
 import { AlertSettingsService } from './monitor/alerts/alert-settings.service.js'
 import { AlertsController } from './monitor/alerts/alerts.controller.js'
+import { AnomalyController } from './monitor/anomaly/anomaly.controller.js'
+import { AnomalyRulesService } from './monitor/anomaly/anomaly-rules.service.js'
+import { AnomalyService } from './monitor/anomaly/anomaly.service.js'
 import { MetricsExportController } from './monitor/metrics-export.controller.js'
 import { Module } from '@nestjs/common'
 import { NestFactory } from '@nestjs/core'
@@ -31,6 +34,14 @@ import {
     alertSettingsInputSchema,
     alertSettingsSchema,
     CheckoutSessionSchema,
+    memoryGrowthConfigInputSchema,
+    memoryGrowthConfigSchema,
+    memoryGrowthSuspectsSchema,
+    processWatchInputSchema,
+    processWatchListSchema,
+    processWatchSchema,
+    ControlCommandStatusSchema,
+    ControlCommandSubmitSchema,
     MonitorIdentitySchema,
     MonitorSampleSchema,
     MonitorIngestResultSchema,
@@ -48,6 +59,7 @@ import {
     MonitorSeriesSchema,
     MonitorRangeSchema,
     NativeExchangeSchema,
+    NodeControlStatusSchema,
     NativeExchangeResponseSchema,
     NativeCallbackResponseSchema,
     NativeStartResponseSchema,
@@ -74,6 +86,12 @@ import { ProfileImageService } from './profile-image/profile-image.service.js'
 import { SearchService } from './search/search.service.js'
 import { StorageController } from './storage/storage.controller.js'
 import { StorageService } from './storage/storage.service.js'
+import { EnergyController } from './monitor/energy/energy.controller.js'
+import { EnergyService } from './monitor/energy/energy.service.js'
+import { energyOperations } from './monitor/energy/energy-openapi.js'
+import { TariffService } from './monitor/energy/tariff.service.js'
+import { CommandService } from './monitor/control/command-service.js'
+import { ControlController } from './monitor/control/control.controller.js'
 import { MonitorController } from './monitor/monitor.controller.js'
 import { MonitorService } from './monitor/monitor.service.js'
 import { UserController } from './user/user.controller.js'
@@ -87,11 +105,14 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         NativeAuthController,
         UserController,
         MonitorController,
+        ControlController,
         MetricsExportController,
         PrometheusController,
         PrometheusAlertsController,
         NotificationChannelsController,
         AlertsController,
+        AnomalyController,
+        EnergyController,
         ProfileImageController,
         PaymentController,
         StorageController,
@@ -105,12 +126,17 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         NativeAuthService,
         UserService,
         MonitorService,
+        CommandService,
         RateLimitService,
         PrometheusAlertsService,
         NotificationChannelsService,
         AlertMutesService,
         AlertOverviewService,
         AlertSettingsService,
+        AnomalyRulesService,
+        AnomalyService,
+        EnergyService,
+        TariffService,
         ProfileImageService,
         PaymentService,
         StorageService,
@@ -157,6 +183,11 @@ const monitorOperation = (
     ...(input ? { requestBody: { required: true, ...json(input, 'input') } } : {}),
     responses: { [status]: response(output), 400: problem, 401: problem, 404: problem, 409: problem, 410: problem },
 })
+const commandOperation = (...definition: Parameters<typeof monitorOperation>) => {
+    const operation = monitorOperation(...definition)
+    return { ...operation, responses: { ...operation.responses, 403: problem, 422: problem, 429: problem } }
+}
+const commandParam = { name: 'commandId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }
 const nodeParam = { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }
 const historyRangeParams = [
     {
@@ -355,6 +386,50 @@ const operations: Record<
         ...monitorOperation('clearAlertMute', 'End an alert snooze now', ok),
         parameters: [{ ...nodeParam, description: 'Snooze ID' }],
     },
+    'get /api/monitor/anomaly/config': monitorOperation(
+        'getMemoryGrowthConfig',
+        'Read the sustained memory growth rule of this account',
+        memoryGrowthConfigSchema,
+    ),
+    'put /api/monitor/anomaly/config': monitorOperation(
+        'updateMemoryGrowthConfig',
+        'Enable, disable or tune the sustained memory growth rule',
+        memoryGrowthConfigSchema,
+        memoryGrowthConfigInputSchema,
+    ),
+    'get /api/monitor/anomaly/suspects': {
+        ...monitorOperation(
+            'getMemoryGrowthSuspects',
+            'List the workloads and processes that show sustained memory growth',
+            memoryGrowthSuspectsSchema,
+        ),
+        parameters: [
+            {
+                name: 'nodeId',
+                in: 'query',
+                required: false,
+                schema: { type: 'string', format: 'uuid' },
+                description: 'Limit the answer to one node of the account.',
+            },
+        ],
+    },
+    'get /api/monitor/anomaly/watches': monitorOperation(
+        'listProcessWatches',
+        'List the processes this account watches for memory growth',
+        processWatchListSchema,
+    ),
+    'post /api/monitor/anomaly/watches': monitorOperation(
+        'watchProcessMemory',
+        'Watch the memory of a process by name on a node',
+        processWatchSchema,
+        processWatchInputSchema,
+        undefined,
+        201,
+    ),
+    'delete /api/monitor/anomaly/watches/{id}': {
+        ...monitorOperation('unwatchProcessMemory', 'Stop watching a process', ok),
+        parameters: [{ ...nodeParam, description: 'Watch ID' }],
+    },
     'get /api/monitor/prometheus/alerts': monitorOperation(
         'listPrometheusAlerts',
         'List Prometheus alerts for this account',
@@ -453,7 +528,7 @@ const operations: Record<
         ok,
     ),
     'get /api/monitor/nodes/{id}/tasks': monitorOperation('getNodeTasks', 'Get node processes', MonitorTasksSchema),
-    'post /api/monitor/nodes/{id}/tasks/force-quit': monitorOperation(
+    'post /api/monitor/nodes/{id}/tasks/force-quit': commandOperation(
         'forceQuitNodeTask',
         'Request a force quit for one process',
         ok,
@@ -468,13 +543,30 @@ const operations: Record<
             { name: 'target', in: 'query', required: true, schema: schema(WorkloadTargetSchema, 'input') },
         ],
     },
-    'post /api/monitor/nodes/{id}/workload-actions': monitorOperation(
+    'post /api/monitor/nodes/{id}/workload-actions': commandOperation(
         'requestWorkloadAction',
         'Request one workload action',
         ok,
         WorkloadActionInputSchema,
         undefined,
         201,
+    ),
+    'post /api/monitor/nodes/{id}/commands': commandOperation(
+        'submitNodeCommand',
+        'Queue one command for the agent of a node',
+        ControlCommandStatusSchema,
+        ControlCommandSubmitSchema,
+        undefined,
+        201,
+    ),
+    'get /api/monitor/nodes/{id}/commands/{commandId}': {
+        ...monitorOperation('getNodeCommand', 'Read the status of one command', ControlCommandStatusSchema),
+        parameters: [nodeParam, commandParam],
+    },
+    'get /api/monitor/nodes/{id}/control': monitorOperation(
+        'getNodeControl',
+        'Read the control channel connection and the capabilities of a node',
+        NodeControlStatusSchema,
     ),
     'patch /api/monitor/nodes/{id}': monitorOperation(
         'updateNode',
@@ -514,6 +606,7 @@ const operations: Record<
             },
         ],
     },
+    ...energyOperations(monitorOperation, nodeParam, schema),
     'get /api/health': {
         operationId: 'getHealth',
         tags: ['health'],

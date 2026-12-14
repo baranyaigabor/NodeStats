@@ -1,12 +1,15 @@
 //! The status cache and `nodestats status --json`.
 //!
-//! The running agent publishes a small private file in its state directory on every fast tick.
-//! `status --json` only reads that file, so a status bar polling it never starts a second
+//! The running agent publishes a small private file in its state directory on every fast tick. A
+//! system service also publishes a world-readable copy in a system location, see [`location`].
+//! `status --json` only reads those files, so a status bar polling it never starts a second
 //! collector. The output carries the `text`, `tooltip` and `class` fields of a Waybar module next
 //! to the machine readable values.
 
 use crate::metrics::Metric;
 use serde::{Deserialize, Serialize};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::{
     fs,
     io::{self, Read, Write},
@@ -15,6 +18,10 @@ use std::{
 };
 use tempfile::NamedTempFile;
 use time::OffsetDateTime;
+
+pub(crate) mod location;
+
+pub use location::{Found, Location, candidates, discover, system_status_directory};
 
 /// File name of the status cache inside the state directory.
 pub const STATUS_FILE: &str = "status.json";
@@ -188,31 +195,35 @@ fn clean_label(label: &str) -> String {
         .collect()
 }
 
-/// Publishes the status cache atomically with owner-only permissions.
-pub struct StatusWriter {
+const PUBLIC_FILE_MODE: u32 = 0o644;
+const PUBLIC_DIRECTORY_MODE: u32 = 0o755;
+
+/// Who may read a published cache.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Visibility {
+    /// Only the owner, as in a private state directory.
+    Private,
+    /// Every user of the machine, as in the system location.
+    Public,
+}
+
+struct Target {
     directory: PathBuf,
     create_directory: bool,
+    visibility: Visibility,
     failure_logged: bool,
 }
 
-impl StatusWriter {
-    /// A writer for `directory`. The directory is created only when `create_directory` is set,
-    /// otherwise publishing is skipped while it does not exist.
-    pub fn new(directory: PathBuf, create_directory: bool) -> Self {
-        Self {
-            directory,
-            create_directory,
-            failure_logged: false,
-        }
-    }
-
-    /// Replaces the cache. A failure is logged once and never interrupts reporting.
-    pub fn publish(&mut self, snapshot: &Snapshot) {
+impl Target {
+    fn publish(&mut self, snapshot: &Snapshot) {
         match self.write(snapshot) {
             Ok(()) => self.failure_logged = false,
             Err(error) if !self.failure_logged => {
                 self.failure_logged = true;
-                eprintln!("Cannot update the status cache ({error}).");
+                eprintln!(
+                    "Cannot update the status cache in {} ({error}).",
+                    self.directory.display()
+                );
             }
             Err(_) => {}
         }
@@ -224,6 +235,7 @@ impl StatusWriter {
                 return Ok(());
             }
             fs::create_dir_all(&self.directory)?;
+            self.open_created_directory()?;
         }
         let bytes = serde_json::to_vec(snapshot)?;
         if bytes.len() as u64 > MAX_STATUS_BYTES {
@@ -234,9 +246,88 @@ impl StatusWriter {
         }
         let mut file = NamedTempFile::new_in(&self.directory)?;
         file.write_all(&bytes)?;
+        self.open_file(&file)?;
         file.persist(status_path(&self.directory))
             .map_err(|error| error.error)?;
         Ok(())
+    }
+
+    fn open_created_directory(&self) -> io::Result<()> {
+        match self.visibility {
+            Visibility::Private => Ok(()),
+            Visibility::Public => set_directory_mode(&self.directory, PUBLIC_DIRECTORY_MODE),
+        }
+    }
+
+    fn open_file(&self, file: &NamedTempFile) -> io::Result<()> {
+        match self.visibility {
+            Visibility::Private => Ok(()),
+            Visibility::Public => set_file_mode(file.as_file(), PUBLIC_FILE_MODE),
+        }
+    }
+}
+
+#[cfg(unix)]
+fn set_directory_mode(directory: &Path, mode: u32) -> io::Result<()> {
+    fs::set_permissions(directory, fs::Permissions::from_mode(mode))
+}
+
+#[cfg(not(unix))]
+fn set_directory_mode(_directory: &Path, _mode: u32) -> io::Result<()> {
+    Ok(())
+}
+
+#[cfg(unix)]
+fn set_file_mode(file: &fs::File, mode: u32) -> io::Result<()> {
+    file.set_permissions(fs::Permissions::from_mode(mode))
+}
+
+#[cfg(not(unix))]
+fn set_file_mode(_file: &fs::File, _mode: u32) -> io::Result<()> {
+    Ok(())
+}
+
+/// Publishes the status cache atomically.
+///
+/// The cache in the state directory is owner-only. The optional system copy is readable by every
+/// user and never holds more than the snapshot, which carries no secrets.
+pub struct StatusWriter {
+    targets: Vec<Target>,
+}
+
+impl StatusWriter {
+    /// A writer for `directory`. The directory is created only when `create_directory` is set,
+    /// otherwise publishing is skipped while it does not exist.
+    pub fn new(directory: PathBuf, create_directory: bool) -> Self {
+        Self {
+            targets: vec![Target {
+                directory,
+                create_directory,
+                visibility: Visibility::Private,
+                failure_logged: false,
+            }],
+        }
+    }
+
+    /// Also publishes a world-readable copy in `directory`, which is created when it is missing.
+    ///
+    /// A pre-existing directory keeps its owner and mode, so a service manager can provision it.
+    pub fn with_system_copy(mut self, directory: PathBuf) -> Self {
+        self.targets.push(Target {
+            directory,
+            create_directory: true,
+            visibility: Visibility::Public,
+            failure_logged: false,
+        });
+        self
+    }
+
+    /// Replaces the caches. A failure is logged once per directory and never interrupts reporting
+    /// or the other directories.
+    pub fn publish(&mut self, snapshot: &Snapshot) {
+        for target in &mut self.targets {
+            target.publish(snapshot);
+        }
     }
 }
 
@@ -246,7 +337,7 @@ pub fn status_path(directory: &Path) -> PathBuf {
 }
 
 /// What reading the cache found.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Cache {
     /// Recent enough to describe the machine now.
     Fresh(Snapshot),
@@ -409,6 +500,8 @@ pub struct Output {
     pub power: Option<Power>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub temperature: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub location: Option<Location>,
 }
 
 impl Output {
@@ -426,6 +519,7 @@ impl Output {
             net: None,
             power: None,
             temperature: None,
+            location: None,
         }
     }
 
@@ -460,6 +554,7 @@ impl Output {
                     .filter(|label| !label.is_empty()),
             }),
             temperature: snapshot.temperature,
+            location: None,
         }
     }
 }
@@ -569,9 +664,9 @@ fn format_rate(bytes_per_second: f64) -> String {
     format!("{value:.1} TB/s")
 }
 
-/// Turns what the cache holds into the JSON and the process exit code.
-pub fn render(cache: &Cache, directory: &Path, now: OffsetDateTime) -> (Output, u8) {
-    match cache {
+/// Turns what the readers found into the JSON and the process exit code.
+pub fn render(found: &Found, now: OffsetDateTime) -> (Output, u8) {
+    let (mut output, code) = match &found.cache {
         Cache::Fresh(snapshot) => (
             Output::with_readings(snapshot, State::Fresh, now),
             EXIT_FRESH,
@@ -581,10 +676,13 @@ pub fn render(cache: &Cache, directory: &Path, now: OffsetDateTime) -> (Output, 
             EXIT_STALE,
         ),
         Cache::Missing => {
-            let tooltip = format!(
-                "The NodeStats agent has not published a status in {}.",
-                escape_markup(&directory.display().to_string())
-            );
+            let searched = found
+                .searched
+                .iter()
+                .map(|directory| escape_markup(&directory.display().to_string()))
+                .collect::<Vec<_>>()
+                .join(" or ");
+            let tooltip = format!("The NodeStats agent has not published a status in {searched}.");
             (
                 Output::without_readings("offline", tooltip, Class::Offline, State::Missing),
                 EXIT_MISSING,
@@ -602,16 +700,19 @@ pub fn render(cache: &Cache, directory: &Path, now: OffsetDateTime) -> (Output, 
             ),
             EXIT_CORRUPT,
         ),
-    }
+    };
+    output.location = found.location;
+    (output, code)
 }
 
-/// Prints the status of the agent that uses `directory` and returns the exit code to use.
+/// Prints the status of the agent and returns the exit code to use.
 ///
-/// `exit_zero` reports success whatever the state, for bars that hide a module whose command
-/// fails.
-pub fn print(directory: &Path, exit_zero: bool) -> anyhow::Result<u8> {
+/// The cache in `state_directory` is preferred, the system location is the fallback. `exit_zero`
+/// reports success whatever the state, for bars that hide a module whose command fails.
+pub fn print(state_directory: Option<&Path>, exit_zero: bool) -> anyhow::Result<u8> {
     let now = OffsetDateTime::now_utc();
-    let (output, code) = render(&load(directory, now), directory, now);
+    let candidates = candidates(state_directory, &system_status_directory());
+    let (output, code) = render(&discover(&candidates, now), now);
     let mut stdout = io::stdout().lock();
     serde_json::to_writer(&mut stdout, &output)?;
     writeln!(stdout)?;
