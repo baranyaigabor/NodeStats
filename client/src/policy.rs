@@ -257,7 +257,7 @@ impl Policy {
         let flags = flags.layer();
         grants.apply(&flags);
         read_only |= flags.read_only == Some(true);
-        grants.remote_exec = false;
+        grants.set(Capability::RemoteExec, false);
         Self {
             read_only: read_only || invalid.is_some(),
             grants,

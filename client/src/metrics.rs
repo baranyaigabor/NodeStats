@@ -188,9 +188,6 @@ impl Collector {
             energy: HashMap::new(),
         }
     }
-    pub fn scheduler(&self) -> &Scheduler {
-        &self.scheduler
-    }
     pub fn set_interval(&mut self, interval: Duration) {
         self.interval = interval;
         self.scheduler.set_interval(Tier::Fast, interval);

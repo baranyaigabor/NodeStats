@@ -38,8 +38,6 @@ use slot::Slot;
 /// What a provider learns about the tick that is being collected.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Context {
-    /// The tier the provider is registered in.
-    pub(crate) tier: Tier,
     /// The cadence of the tier at the time of the collection.
     pub(crate) interval: Duration,
 }
@@ -237,7 +235,7 @@ impl<P: Provider> Worker<P> {
         let tier = self.registration.tier;
         let interval = self.control.interval(tier);
         if self.pacer.is_due(self.clock.now()) {
-            self.collect(Context { tier, interval });
+            self.collect(Context { interval });
             self.pacer.finish(interval, self.clock.now());
         } else {
             self.pacer.retune(interval, self.clock.now());

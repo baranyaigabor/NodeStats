@@ -81,6 +81,7 @@ impl Capabilities {
     }
 
     /// What the UI may enable.
+    #[cfg(test)]
     pub(crate) fn effective(&self) -> &Effective {
         &self.effective
     }

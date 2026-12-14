@@ -90,9 +90,9 @@ impl Delivery {
         section.filter(|section| section.report.collected_at != self.confirmed)
     }
 
-    /// Records that the server accepted the section.
-    pub fn confirm(&mut self, section: &ProcessSection) {
-        self.confirmed = section.report.collected_at;
+    /// Records that the server accepted the collection made at `collected_at`.
+    pub fn confirm(&mut self, collected_at: Option<OffsetDateTime>) {
+        self.confirmed = collected_at;
     }
 }
 
@@ -109,7 +109,6 @@ mod tests {
 
     fn context() -> Context {
         Context {
-            tier: Tier::Medium,
             interval: std::time::Duration::from_secs(10),
         }
     }
@@ -233,7 +232,7 @@ mod tests {
                 .pending(Some(make(&mut sampler, first_time)))
                 .is_some()
         );
-        delivery.confirm(&first);
+        delivery.confirm(first.report.collected_at);
         assert!(
             delivery
                 .pending(Some(make(&mut sampler, first_time)))

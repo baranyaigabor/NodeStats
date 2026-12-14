@@ -137,12 +137,10 @@ impl Provider for Devices {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scheduler::Tier;
     use std::time::Duration;
 
     fn context() -> Context {
         Context {
-            tier: Tier::Fast,
             interval: Duration::from_secs(1),
         }
     }

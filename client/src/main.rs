@@ -27,8 +27,9 @@ use anyhow::{Context, Result, anyhow, bail};
 use clap::{Args, Parser, Subcommand};
 use flate2::{Compression, write::GzEncoder};
 use fs2::FileExt;
-use metrics::Collector;
+use metrics::{Collector, Options as CollectorOptions};
 use policy::{Authority, Capability, EntryPoint, Flags, PolicyHandle};
+use scheduler::{Registration, Scheduler, Tier};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
@@ -620,6 +621,30 @@ enum ReportingSample {
     Desktop(serde_json::Value),
 }
 
+impl ReportingSample {
+    fn attach(
+        &mut self,
+        capabilities: Option<capabilities::Capabilities>,
+        process_sample: Option<process_sample::ProcessSection>,
+    ) -> Result<()> {
+        match self {
+            Self::Native(sample) => {
+                sample.capabilities = capabilities;
+                sample.process_sample = process_sample;
+            }
+            Self::Desktop(value) => {
+                if let Some(capabilities) = capabilities {
+                    value["capabilities"] = serde_json::to_value(capabilities)?;
+                }
+                if let Some(section) = process_sample {
+                    value["processSample"] = serde_json::to_value(section)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 struct Upload<'a> {
     http: &'a ureq::Agent,
     identity: &'a Identity,
@@ -772,16 +797,34 @@ fn run(options: RunOptions) -> Result<()> {
             identity.server
         );
     }
+    let sampling = policy.sampling();
+    let scheduler = Scheduler::new(interval, &sampling);
     let mut collector = (!desktop_samples).then(|| {
-        Collector::new(
-            matches!(platform_name(), "docker" | "kubernetes"),
-            !managed && io::stdin().is_terminal(),
-            desktop_events,
+        Collector::with_scheduler(
+            &scheduler,
+            CollectorOptions {
+                workload: matches!(platform_name(), "docker" | "kubernetes"),
+                interactive: !managed && io::stdin().is_terminal(),
+                desktop: desktop_events,
+                smart: sampling.smart,
+            },
             interval,
         )
     });
     let host = matches!(platform_name(), "linux" | "macos" | "windows")
         && workload_name(workload_for_tasks).is_none();
+    let engine_probe = scheduler.register(
+        Registration::new(engines::SECTION, Tier::Medium),
+        engines::EngineProbe,
+    );
+    let process_sampler = host.then(|| {
+        scheduler.register(
+            Registration::new(process_sample::SECTION, Tier::Medium).partial(),
+            process_sample::ProcessSampler::new(Arc::clone(&policy)),
+        )
+    });
+    let mut capability_reports = capabilities::Reporter::default();
+    let mut process_delivery = process_sample::Delivery::default();
     let mut tasks: Option<tasks::Tasks> = None;
     let mut workload_result: Option<workload_control::Result> = None;
     let mut task_result: Option<tasks::TaskResult> = None;
@@ -802,14 +845,19 @@ fn run(options: RunOptions) -> Result<()> {
     let mut confirm_update = skip_update;
     loop {
         let start = Instant::now();
-        let sample = if let Some(collector) = &mut collector {
+        let sampling = policy.sampling();
+        scheduler.set_interval(Tier::Medium, sampling.medium);
+        scheduler.set_interval(Tier::Slow, sampling.slow);
+        let mut sample = if let Some(collector) = &mut collector {
             let mut sample = collector.sample();
             if let Some(ping) = &ping {
                 sample.metrics.push(ping.reading());
             }
-            sample
-                .metrics
-                .retain(|metric| !metric.key.starts_with("storage.smart."));
+            if !sampling.smart {
+                sample
+                    .metrics
+                    .retain(|metric| !metric.key.starts_with("storage.smart."));
+            }
             ReportingSample::Native(sample)
         } else {
             let Some((lock, ready)) = desktop_input.as_deref() else {
@@ -824,6 +872,20 @@ fn run(options: RunOptions) -> Result<()> {
             };
             ReportingSample::Desktop(sample)
         };
+        let engines = engines::current(&engine_probe.read());
+        let capabilities = capability_reports.due(
+            &policy.current(),
+            &engines,
+            Instant::now(),
+            OffsetDateTime::now_utc(),
+        );
+        let process_section = process_sampler
+            .as_ref()
+            .and_then(|handle| process_delivery.pending(process_sample::section(&handle.read())));
+        let process_collected_at = process_section
+            .as_ref()
+            .map(|section| section.report.collected_at);
+        sample.attach(capabilities.clone(), process_section)?;
         let manage_workloads = host && policy.allows(Capability::WorkloadManagement);
         sync_task_sharing(
             &mut tasks,
@@ -862,6 +924,12 @@ fn run(options: RunOptions) -> Result<()> {
         match upload.send() {
             Ok(response) => {
                 check_monitor_response(&response)?;
+                if let Some(report) = &capabilities {
+                    capability_reports.confirm(report, Instant::now());
+                }
+                if let Some(collected_at) = process_collected_at {
+                    process_delivery.confirm(collected_at);
+                }
                 if let Ok(body) = serde_json::from_reader::<_, IngestResponse>(
                     response.into_reader().take(65_536),
                 ) {
@@ -967,6 +1035,8 @@ enum LocalCommand {
 #[derive(Serialize)]
 struct LocalSample<'a> {
     sample: &'a metrics::Sample,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    capabilities: Option<&'a capabilities::Capabilities>,
     #[cfg(target_os = "macos")]
     #[serde(rename = "metalFps", skip_serializing_if = "Option::is_none")]
     metal_fps: Option<macos::MetalFrameRate>,
@@ -1025,7 +1095,23 @@ fn desktop_local(
     let mut interval = interval_ms
         .map(clamp_sample_interval)
         .unwrap_or_else(|| sample_interval(platform_name(), true, desktop_app_installed()));
-    let mut collector = Collector::new(false, false, true, interval);
+    let sampling = policy.sampling();
+    let scheduler = Scheduler::new(interval, &sampling);
+    let mut collector = Collector::with_scheduler(
+        &scheduler,
+        CollectorOptions {
+            workload: false,
+            interactive: false,
+            desktop: true,
+            smart: sampling.smart,
+        },
+        interval,
+    );
+    let engine_probe = scheduler.register(
+        Registration::new(engines::SECTION, Tier::Medium),
+        engines::EngineProbe,
+    );
+    let mut capability_reports = capabilities::Reporter::default();
     let (commands, requests) = mpsc::sync_channel(8);
     thread::spawn(move || {
         for line in io::stdin().lock().lines().map_while(Result::ok) {
@@ -1105,6 +1191,9 @@ fn desktop_local(
         }
         if Instant::now() >= next_sample {
             let started = Instant::now();
+            let sampling = policy.sampling();
+            scheduler.set_interval(Tier::Medium, sampling.medium);
+            scheduler.set_interval(Tier::Slow, sampling.slow);
             let mut sample = collector.sample();
             sample.metrics.push(ping.reading());
             workload_inventory = sample
@@ -1117,14 +1206,24 @@ fn desktop_local(
                 .filter_map(|metric| serde_json::to_value(metric).ok())
                 .collect();
             inventory_at = Instant::now();
+            let report = capability_reports.due(
+                &policy.current(),
+                &engines::current(&engine_probe.read()),
+                Instant::now(),
+                OffsetDateTime::now_utc(),
+            );
             write_json_line(
                 &mut output,
                 &LocalSample {
                     sample: &sample,
+                    capabilities: report.as_ref(),
                     #[cfg(target_os = "macos")]
                     metal_fps: sample.metal_fps,
                 },
             )?;
+            if let Some(report) = &report {
+                capability_reports.confirm(report, Instant::now());
+            }
             next_sample = started + interval;
         }
         io::stdout().flush()?;
@@ -1185,6 +1284,7 @@ mod tests {
         };
         let wire = serde_json::to_value(super::LocalSample {
             sample: &sample,
+            capabilities: None,
             metal_fps: sample.metal_fps,
         })
         .unwrap();
