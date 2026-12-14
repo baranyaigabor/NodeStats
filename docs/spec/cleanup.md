@@ -3,7 +3,7 @@
 This document specifies the cleanup wizard (section 4.4): a user frees disk space on a host by selecting unused container
 and cluster objects one by one, looking at a dry run, approving it and reading what happened to every single object. The
 wire contract lives in `shared/src/monitor-cleanup.ts`, the backend in `backend/src/monitor/cleanup/`, the tables are part of
-migration `0018_benchmark_cleanup` and the UI in `frontend/src/components/monitor/cleanup/`. The agent implements the
+migration `0019_benchmark_cleanup` and the UI in `frontend/src/components/monitor/cleanup/`. The agent implements the
 `cleanupInventory` section and the `cleanup` command below; the control channel that carries it is specified in
 `docs/spec/control-protocol.md`.
 

@@ -197,7 +197,7 @@ The specifications are `docs/spec/drift.md`, `docs/spec/audit-events.md`, `docs/
 
 ## Benchmark runs and cleanup jobs
 
-Migration `0018_benchmark_cleanup` adds four tables. All of them reference `monitor_node` and are deleted with the node (and with the
+Migration `0019_benchmark_cleanup` adds four tables. All of them reference `monitor_node` and are deleted with the node (and with the
 account). They are written by the benchmark and cleanup services in short transactions that lock the row they settle, so any
 backend instance may settle any run or job with the same outcome.
 

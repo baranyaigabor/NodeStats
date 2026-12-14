@@ -13,11 +13,11 @@ use crate::{
 };
 use std::sync::Arc;
 
-/// Registers every network section. `authEvents` exists on Linux only.
+/// Registers every network section. `authEvents` has a source on Linux, Windows and macOS.
 pub(crate) fn register(sections: &mut Sections, scheduler: &Scheduler, policy: &Arc<PolicyHandle>) {
     log_registration(sections.register(scheduler, listeners::Listeners::new(Arc::clone(policy))));
     log_registration(sections.register(scheduler, mesh_vpn::MeshVpn::new(Arc::clone(policy))));
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     log_registration(sections.register(
         scheduler,
         crate::auth_events::AuthEvents::new(Arc::clone(policy)),

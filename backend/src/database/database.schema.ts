@@ -825,6 +825,8 @@ export const monitorAuditState = pgTable('monitor_audit_state', {
     eventsStatus: text('events_status').notNull(),
     journalStatus: text('journal_status'),
     authlogStatus: text('authlog_status'),
+    eventlogStatus: text('eventlog_status'),
+    unifiedlogStatus: text('unifiedlog_status'),
     lastOkAt: timestamp('last_ok_at', { withTimezone: true }),
     bucketSeconds: integer('bucket_seconds'),
     eventsDropped: integer('events_dropped').notNull().default(0),
@@ -843,6 +845,7 @@ export const monitorAuditRule = pgTable(
             .notNull()
             .references(() => user.id, { onDelete: 'cascade' }),
         kinds: text('kinds').array().notNull(),
+        services: text('services').array().notNull().default([]),
         threshold: integer('threshold').notNull(),
         windowMinutes: integer('window_minutes').notNull(),
         nodeId: uuid('node_id').references(() => monitorNode.id, { onDelete: 'cascade' }),

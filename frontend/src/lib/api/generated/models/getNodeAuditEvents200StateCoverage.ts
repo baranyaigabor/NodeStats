@@ -14,5 +14,7 @@ export type GetNodeAuditEvents200StateCoverage =
 export const GetNodeAuditEvents200StateCoverage = {
     journal: 'journal',
     authlog: 'authlog',
+    eventlog: 'eventlog',
+    unifiedlog: 'unifiedlog',
     none: 'none',
 } as const

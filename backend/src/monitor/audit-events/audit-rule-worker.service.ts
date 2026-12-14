@@ -5,6 +5,7 @@ import {
     type AlertNoDataBehavior,
     type AuditBurstKind,
     type AuditCoverage,
+    type AuditEventService,
     type SectionStatus,
 } from '@fullstack-starter/shared'
 import { DatabaseService } from '../../database/database.service.js'
@@ -25,6 +26,7 @@ import {
 type RuleRecord = {
     id: string
     kinds: AuditBurstKind[]
+    services: AuditEventService[]
     threshold: number
     window_minutes: number
     node_id: string | null
@@ -59,6 +61,7 @@ function toRuleSpec(record: RuleRecord): AuditRuleSpec {
         threshold: record.threshold,
         windowMinutes: record.window_minutes,
         kinds: record.kinds,
+        services: record.services,
         nodeId: record.node_id,
         noData: record.no_data,
     }
@@ -188,7 +191,7 @@ export class AuditRuleWorker implements OnModuleInit, OnModuleDestroy {
 
     private async rules(userId: string): Promise<AuditRuleSpec[]> {
         const { rows } = await this.database.pool.query<RuleRecord>(
-            `SELECT id, kinds, threshold, window_minutes, node_id, no_data FROM monitor_audit_rule
+            `SELECT id, kinds, services, threshold, window_minutes, node_id, no_data FROM monitor_audit_rule
              WHERE user_id = $1 AND enabled ORDER BY id`,
             [userId],
         )
@@ -231,12 +234,14 @@ export class AuditRuleWorker implements OnModuleInit, OnModuleDestroy {
             `SELECT b.node_id, sum(b.count) AS total
              FROM monitor_audit_bucket b JOIN monitor_node n ON n.id = b.node_id
              WHERE n.user_id = $1 AND b.node_id = ANY($2::uuid[]) AND b.kind = ANY($3::text[])
-               AND b.bucket_start > $4 AND b.bucket_start + make_interval(secs => b.bucket_seconds) > $5
+               AND (cardinality($4::text[]) = 0 OR b.service = ANY($4::text[]))
+               AND b.bucket_start > $5 AND b.bucket_start + make_interval(secs => b.bucket_seconds) > $6
              GROUP BY b.node_id`,
             [
                 userId,
                 nodeIds,
                 rule.kinds,
+                rule.services,
                 new Date(windowStart - AUDIT_BUCKET_SECONDS_MAX * MS_PER_SECOND),
                 new Date(windowStart),
             ],

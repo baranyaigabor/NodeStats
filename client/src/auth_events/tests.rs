@@ -1,10 +1,11 @@
 use super::{
-    authlog::{FIRST_READ_BYTES, Mark, read_incremental},
+    authlog::{FIRST_READ_BYTES, read_incremental},
     classify::{Kind, Service, classify},
+    clock::local_epoch,
     journal::{classify_failure, parse_entries},
-    ledger::Ledger,
+    ledger::{Ledger, Mark},
     sessions::{SessionSource, Sessions, parse_list, parse_show, parse_utmp},
-    syslog::{local_epoch, parse_line},
+    syslog::parse_line,
     tally::{BUCKET_SECS, Tally, WINDOW_SECS},
     *,
 };
@@ -1010,3 +1011,8 @@ fn marks_carry_the_inode_and_the_offset() {
         json!({"inode": 7, "offset": 9})
     );
 }
+
+mod eventlog;
+mod sessions;
+#[cfg(unix)]
+mod unifiedlog;

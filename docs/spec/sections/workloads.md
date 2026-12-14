@@ -107,32 +107,105 @@ minutes, and one collection does at most 12 lookups.
 ## `serviceMap` (slow tier, 2.5)
 
 Delivered on change, at the latest every 15 minutes. The graph is **configured topology**, read from what the engines
-declare:
+declare, and, only when the `trafficSummary` capability is granted, **observed edges** drawn from established TCP
+connections (see below):
 
 - Docker: a `network` node per network that has members, a `container` node per container and a `member` edge from the
   network to every container attached to it.
 - Kubernetes: a `service` node per Service, a `pod` node per Pod it serves and a `serves` edge from the Service to the Pod
   through the EndpointSlice `targetRef`, one edge per port. Endpoints without a resolvable pod are counted in the
-  Service's `unresolvedEndpoints`.
+  Service's `unresolvedEndpoints`. A host network Pod keeps no address, because it shares the address of its node.
 
-Payload: `engines`, `nodes`, `edges`, `complete`, `trafficAccess`, `version`.
+Payload: `engines`, `nodes`, `edges`, `complete`, `trafficAccess`, `version` and, with the capability, `trafficWindow` and
+`traffic`.
 
 - `engines` is a list of `{ engine, cluster?, status }` with `status` `ok`, `denied`, `unsupported` or `unknown`. An engine
   that is absent or stopped has no entry, because the empty list of its nodes is the whole truth. An engine that is not
   `ok` contributes no nodes, and the server keeps what it knew of it instead of reading the gap as an empty map.
-- Node: `id`, `kind` (`network`, `container`, `service`, `pod`), `engine`, `cluster`, `namespace`, `name`, `instances` (the
-  current runtime ids), `addresses` (`{ network, address }`; the same address in two networks is two entries, a Pod's
-  network is its cluster) and the extras `state`, `driver`, `subnets`, `serviceType`, `unresolvedEndpoints`.
-- Edge: `from`, `to` (node ids), `type` (`configured`), `protocol` (lower case), `port` and the extras `id`, `relation`
-  (`member`, `serves`) and `ready`. The identity of an edge is `from`, `to`, `type`, `protocol` and `port`. An address is a
-  property of a node, so two nodes with the same address are never linked.
+- Node: `id`, `kind` (`network`, `container`, `service`, `pod`, `external`), `engine`, `cluster`, `namespace`, `name`,
+  `instances` (the current runtime ids), `addresses` (`{ network, address }`; the same address in two networks is two
+  entries, a Pod's network is its cluster) and the extras `state`, `driver`, `subnets`, `serviceType`,
+  `unresolvedEndpoints`.
+- Edge: `from`, `to` (node ids), `type` (`configured` or `observed`), `protocol` (lower case), `port` and the extras `id`,
+  `relation` (`member`, `serves`; configured edges only), `ready` (configured `serves` edges only) and `connections`
+  (observed edges only). The identity of an edge is `from`, `to`, `type`, `protocol` and `port`. An address is a property
+  of a node, so two nodes with the same address are never linked.
 
-At most 400 nodes and 1000 edges. `complete` is `false` when an engine could not be read or a list was cut. The server does
-not read it yet: it derives partial from the engine statuses.
+At most 400 nodes and 1000 configured edges, plus at most 300 observed edges. `complete` is `false` when an engine could not
+be read or a list was cut. When the whole value would exceed the section budget of 200 KiB, edges are cut from the end of
+the list, observed edges first, and `complete` is `false`. The server does not read `complete` yet: it derives partial from
+the engine statuses.
 
-`trafficAccess` is `unsupported`: no attributable traffic measurement exists yet, so edges are all `configured` and never
-carry request, byte or error counters, and there is no `trafficWindow`. An empty traffic window is not reported as "no
-traffic".
+### Observed edges (opt-in)
+
+Switch: capability `trafficSummary`, `allow_traffic_summary = true` in `config.toml` or
+`NODESTATS_ALLOW_TRAFFIC_SUMMARY=true`. It is **off by default** for the host agent and the desktop app, it is a read
+capability that read-only mode does not revoke, and while it is off the agent reads no connection at all. The live grant is
+checked at every collection.
+
+The summary is a **sample, not a recording**: it reads the TCP connections that are established at the moment of the read.
+A connection that opens and closes between two collections is not in it, and an edge only says that at least one
+connection was there. Counts are connections, never requests or errors, and **no byte count is reported**: no source has a
+counter that belongs to one connection and can be attributed to a workload without privileges (`/proc/net/tcp` has none,
+conntrack accounting is off by default and `/proc/net/nf_conntrack` needs root). A future privileged source may add `bytes`.
+
+Platform support:
+
+| Platform | `method`           | `attribution` | What it gives                                                                       |
+| -------- | ------------------ | ------------- | ----------------------------------------------------------------------------------- |
+| Linux    | `procNetTcp`       | `supported`   | Observed edges between Docker containers, Pods of this node, Services and endpoints |
+| macOS    | `netstat`, `lsof`  | `unsupported` | The number of established connections of the machine, counted as unattributed       |
+| Windows  | `extendedTcpTable` | `unsupported` | The number of established connections of the machine, counted as unattributed       |
+| Others   | `none`             | `unsupported` | Nothing: `trafficAccess` is `unsupported`                                           |
+
+On macOS and Windows the containers live in a virtual machine (or in a virtual network of their own), so their sockets are
+not in the tables of the host kernel and no connection can be attributed to a workload. That is stated as
+`attribution: unsupported` instead of guessing.
+
+On macOS `netstat` is read first. The system shows its table only to callers it knows, so a binary that is not signed gets
+an empty table. When `netstat` shows no established connection, `lsof -nP -iTCP -sTCP:ESTABLISHED -F n` is run instead and
+`method` says `lsof`: it asks about every process of the account, so it works for every caller but counts only the sockets
+of that account (every connection once, by its address pair).
+
+How Linux attributes connections without privileges: for every running workload that has an address of its own, the agent
+finds one process through its control group (`docker-<id>.scope`, `/docker/<id>`, `pod<uid>`), which `/proc/<pid>/cgroup`
+names for every account, and reads `/proc/<pid>/net/tcp` and `tcp6`, which show the network namespace of that process. A
+Pod is read through its uid, so every container of the Pod is covered. A workload without an address of its own (host
+network) shares the namespace of the machine and is not read.
+
+Attribution rules:
+
+- Every connection is counted once, at its **client end**. The server end (the local port is a listening port) is counted
+  as `inbound`.
+- Addresses are looked up **inside the network of the workload that holds the other end**, using the addresses of the same
+  snapshot (Docker network membership; Pod `status.podIPs`; Service `clusterIPs`). Two networks that hand out the same
+  address stay separate. A Pod address is scoped to its cluster, a Docker address to its network.
+- An address inside a known network range that no workload holds, an address held by more than one workload, and a
+  connection whose direction cannot be told (both ends look like clients) are **flagged, not guessed**: they count as
+  `unattributed` or `ambiguous` and draw no edge.
+- An address outside every known network range becomes an edge to an `external` node of its class: `public`, `private`
+  (private, unique-local and shared address space) or `linkLocal`, with the id `external/_/_/endpoint/<class>`. No external
+  address is ever named.
+- A restarted Pod or a recreated container is the same node with a new `instance`, so its edges keep their ids.
+- An empty window (no established connection) means **no observed edges**, and the summary says so with zero counts. It is
+  never an unreadable source: that is `trafficAccess`.
+
+Fields:
+
+- `trafficAccess`: `available` when the connections could be read, `denied` when the agent may not read the tables,
+  `unknown` for any other failure. It is `unsupported` while the capability is not granted and on a
+  platform without a source; the `capabilities` section tells which. Nothing reads as an empty window while the access is
+  not `available`.
+- `trafficWindow`: `{ from, to }`, the moment range the connections were read in. It is not part of the change detection of
+  the section.
+- `traffic`: `method`, `attribution`, `workloads` (read), `unobserved` (running but unreadable), `connections` (all
+  established connections that were read), `attributed` (counted into observed edges), `inbound`, `internal` (loopback or
+  the workload to itself), `unattributed`, `ambiguous` and `truncated`. `connections` is the sum of the five outcome
+  counts. `truncated` means a limit cut the read or the edge list, so the counts are a lower bound.
+
+Bounds: 400 workloads per read, 100000 connections, 200000 processes scanned in 10 seconds, 300 observed edges (the flows
+with the most connections are kept) and 5 seconds and 8 MiB for each of `netstat` and `lsof`. Because `connections` changes while the traffic
+changes, a granted summary makes the section deliver more often than the topology alone would.
 
 ## `cleanupInventory` (slow tier, 4.4)
 

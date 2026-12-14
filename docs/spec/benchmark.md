@@ -3,7 +3,7 @@
 This document specifies the benchmark feature (section 4.1): a user starts a short CPU, memory and disk benchmark on a
 host from the web UI, follows it, cancels it and compares the results of runs that used the same test version. The wire
 contract lives in `shared/src/monitor-benchmark.ts`, the backend in `backend/src/monitor/benchmark/`, the table is part of
-migration `0018_benchmark_cleanup` and the UI in `frontend/src/components/monitor/benchmark/`. The agent implements the
+migration `0019_benchmark_cleanup` and the UI in `frontend/src/components/monitor/benchmark/`. The agent implements the
 command and report contract below; the control channel that carries it is specified in `docs/spec/control-protocol.md`.
 
 ## Principles

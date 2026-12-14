@@ -60,6 +60,7 @@ const input = (overrides = {}) => ({
     threshold: 5,
     windowMinutes: 10,
     kinds: ['loginFailure'],
+    services: [],
     nodeId: null,
     noData: 'keep',
     enabled: true,
@@ -176,6 +177,45 @@ try {
         [`auth:${scoped.id}:${alpha}`],
     )
     console.log('PASS a rule scoped to one node covers only that node')
+
+    const windows = await createNode(pool, owner, 'edge-windows')
+    await report(
+        windows,
+        77,
+        [
+            bucket(at(77), 'loginFailure', 30, 'system'),
+            bucket(at(77), 'loginFailure', 6, 'rdp'),
+            bucket(at(77), 'logoff', 40, 'console'),
+        ],
+        { coverage: 'eventlog', sourceStatus: { eventlog: 'ok' } },
+    )
+    const allServices = await rules.create(owner, input({ threshold: 20, nodeId: windows }))
+    const farAbove = await rules.create(owner, input({ threshold: 20, nodeId: windows, services: ['rdp', 'network'] }))
+    const rdpOnly = AuditRuleSchema.parse(
+        await rules.create(owner, input({ threshold: 5, nodeId: windows, services: ['rdp', 'network'] })),
+    )
+    assert.deepEqual(rdpOnly.services, ['rdp', 'network'])
+    await worker.evaluateAccount(owner, at(78))
+    assert.deepEqual(await transitions(owner, allServices.id), ['firing'])
+    assert.deepEqual(await transitions(owner, farAbove.id), [])
+    assert.deepEqual(await transitions(owner, rdpOnly.id), ['firing'])
+    assert.match(
+        (await events(owner, rdpOnly.id))[0].body,
+        /6 failed authentication events on rdp, network in the last/,
+    )
+    console.log('PASS the Windows event log is a readable source and the services of a rule limit what it counts')
+
+    const mac = await createNode(pool, owner, 'edge-macos')
+    await report(mac, 79, [bucket(at(79), 'loginFailure', 8, 'sudo')], {
+        coverage: 'unifiedlog',
+        sourceStatus: { unifiedlog: 'ok' },
+    })
+    const sudoRule = await rules.create(owner, input({ threshold: 5, nodeId: mac, services: ['sudo'] }))
+    await worker.evaluateAccount(owner, at(80))
+    assert.deepEqual(await transitions(owner, sudoRule.id), ['firing'])
+    const listed = (await rules.list(owner)).rules.find((entry) => entry.id === sudoRule.id)
+    assert.deepEqual(listed.services, ['sudo'])
+    console.log('PASS the macOS unified log is a readable source of a rule')
 
     const strangerNode = await createNode(pool, stranger, 'foreign')
     await report(strangerNode, 74, [bucket(at(74), 'loginFailure', 99)])

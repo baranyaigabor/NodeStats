@@ -1,15 +1,16 @@
 use super::*;
-use model::{Address, EdgeKind, EngineStatus, NodeKind, Relation};
+use crate::policy::{EntryPoint, Flags, testing::handle};
+use model::{Address, EngineStatus, NodeKind, Relation};
 use serde_json::json;
 
 const DOCKER_CONTAINERS: &str = include_str!("fixtures/docker_containers.json");
 const DOCKER_NETWORKS: &str = include_str!("fixtures/docker_networks.json");
 const KUBE_TOPOLOGY: &str = include_str!("fixtures/kube_topology.json");
 
-const NETWORK_BACK: &str = "docker/local/_/network/ns-wp14-map-back";
-const NETWORK_FRONT: &str = "docker/local/_/network/ns-wp14-map-front";
-const CONTAINER_API: &str = "docker/local/ns-wp14-shop/container/ns-wp14-map-api";
-const CONTAINER_WEB: &str = "docker/local/_/container/ns-wp14-map-web";
+pub(super) const NETWORK_BACK: &str = "docker/local/_/network/ns-wp14-map-back";
+pub(super) const NETWORK_FRONT: &str = "docker/local/_/network/ns-wp14-map-front";
+pub(super) const CONTAINER_API: &str = "docker/local/ns-wp14-shop/container/ns-wp14-map-api";
+pub(super) const CONTAINER_WEB: &str = "docker/local/_/container/ns-wp14-map-web";
 const CONTAINER_STOPPED: &str = "docker/local/_/container/ns-wp14-map-stopped";
 const API_RUNTIME_ID: &str = "e78bf2e2e3f76e5843e0e4d7361d6528b84168d987bbdd02f117a6bceb5d628f";
 const SHOP_WEB: &str = "kubernetes/local/shop/service/web";
@@ -27,7 +28,7 @@ fn kube_objects() -> Vec<Value> {
     kube_objects_from(KUBE_TOPOLOGY)
 }
 
-fn kube_objects_from(text: &str) -> Vec<Value> {
+pub(super) fn kube_objects_from(text: &str) -> Vec<Value> {
     let list: Value = serde_json::from_str(text).unwrap();
     list["items"].as_array().unwrap().clone()
 }
@@ -55,7 +56,7 @@ fn has_edge(graph: &Graph, source: &str, target: &str) -> bool {
         .any(|edge| edge.from == source && edge.to == target)
 }
 
-fn docker_sources() -> Sources {
+pub(super) fn docker_sources() -> Sources {
     Sources {
         docker: Ok(DockerTopology {
             containers: Listing {
@@ -99,7 +100,7 @@ fn network_membership_becomes_configured_edges_with_stable_ids() {
 
     let membership = edge(&graph, NETWORK_BACK, CONTAINER_API);
     assert_eq!(membership.kind, EdgeKind::Configured);
-    assert_eq!(membership.relation, Relation::Member);
+    assert_eq!(membership.relation, Some(Relation::Member));
     assert!(membership.protocol.is_none() && membership.port.is_none());
     assert_eq!(
         api.addresses,
@@ -232,7 +233,7 @@ fn services_link_to_pods_through_endpoint_slices() {
     assert_eq!(web.service_type.as_deref(), Some("ClusterIP"));
 
     let to_aaa = edge(&graph, SHOP_WEB, "kubernetes/local/shop/pod/web-7d9-aaa");
-    assert_eq!(to_aaa.relation, Relation::Serves);
+    assert_eq!(to_aaa.relation, Some(Relation::Serves));
     assert_eq!(to_aaa.ready, Some(true));
     assert_eq!(to_aaa.port, Some(8080));
     assert_eq!(to_aaa.protocol.as_deref(), Some("tcp"));
@@ -382,7 +383,7 @@ fn a_missing_engine_is_reported_and_never_shown_as_an_empty_graph() {
     for access in [Access::Denied, Access::Unknown] {
         let mut sources = kube_sources();
         sources.docker = Err(access);
-        let report = build(&sources);
+        let report = build(&sources, None);
         assert_eq!(report.access.docker, access);
         let docker = report.engines.iter().find(|entry| entry.engine == "docker");
         assert_ne!(docker.map(|entry| entry.status), Some(EngineStatus::Ok));
@@ -392,7 +393,7 @@ fn a_missing_engine_is_reported_and_never_shown_as_an_empty_graph() {
     }
     let mut sources = docker_sources();
     sources.kubernetes = Err(Access::Denied);
-    let report = build(&sources);
+    let report = build(&sources, None);
     assert_eq!(report.access.kubernetes, Access::Denied);
     let kubernetes = report
         .engines
@@ -408,10 +409,13 @@ fn a_missing_engine_is_reported_and_never_shown_as_an_empty_graph() {
 
 #[test]
 fn engines_that_are_absent_give_a_complete_empty_graph() {
-    let report = build(&Sources {
-        docker: Err(Access::Unavailable),
-        kubernetes: Err(Access::Unavailable),
-    });
+    let report = build(
+        &Sources {
+            docker: Err(Access::Unavailable),
+            kubernetes: Err(Access::Unavailable),
+        },
+        None,
+    );
     assert!(report.complete);
     assert!(report.nodes.is_empty());
     assert!(report.engines.is_empty());
@@ -420,10 +424,13 @@ fn engines_that_are_absent_give_a_complete_empty_graph() {
 
 #[test]
 fn both_engines_are_combined_into_one_complete_graph() {
-    let report = build(&Sources {
-        docker: docker_sources().docker,
-        kubernetes: kube_sources().kubernetes,
-    });
+    let report = build(
+        &Sources {
+            docker: docker_sources().docker,
+            kubernetes: kube_sources().kubernetes,
+        },
+        None,
+    );
     assert!(report.complete);
     assert_eq!(report.nodes.len(), 17);
     assert_eq!(report.edges.len(), 10);
@@ -443,15 +450,18 @@ fn a_truncated_docker_listing_makes_the_report_incomplete() {
     if let Ok(topology) = &mut sources.docker {
         topology.containers.truncated = true;
     }
-    assert!(!build(&sources).complete);
+    assert!(!build(&sources, None).complete);
 }
 
 #[test]
 fn an_empty_traffic_window_leaves_every_edge_without_counters() {
-    let report = build(&Sources {
-        docker: docker_sources().docker,
-        kubernetes: kube_sources().kubernetes,
-    });
+    let report = build(
+        &Sources {
+            docker: docker_sources().docker,
+            kubernetes: kube_sources().kubernetes,
+        },
+        None,
+    );
     assert_eq!(report.traffic_access, Access::Unsupported);
     let wire = serde_json::to_value(&report).unwrap();
     assert_eq!(wire["trafficAccess"], "unsupported");
@@ -475,14 +485,20 @@ fn the_report_is_ordered_by_identifier_whatever_the_input_order() {
     if let Ok(topology) = &mut reversed_kube.kubernetes {
         topology.objects.reverse();
     }
-    let forward = build(&Sources {
-        docker: docker_sources().docker,
-        kubernetes: kube_sources().kubernetes,
-    });
-    let backward = build(&Sources {
-        docker: reversed_docker.docker,
-        kubernetes: reversed_kube.kubernetes,
-    });
+    let forward = build(
+        &Sources {
+            docker: docker_sources().docker,
+            kubernetes: kube_sources().kubernetes,
+        },
+        None,
+    );
+    let backward = build(
+        &Sources {
+            docker: reversed_docker.docker,
+            kubernetes: reversed_kube.kubernetes,
+        },
+        None,
+    );
     assert_eq!(forward, backward);
     let ids: Vec<&str> = forward.nodes.iter().map(|node| node.id.as_str()).collect();
     let mut sorted = ids.clone();
@@ -504,13 +520,16 @@ fn bulk_services(count: usize) -> Vec<Value> {
 
 #[test]
 fn the_number_of_nodes_is_bounded_and_the_report_says_it_was_cut() {
-    let report = build(&Sources {
-        docker: Err(Access::Unavailable),
-        kubernetes: Ok(KubeTopology {
-            cluster: "local".to_owned(),
-            objects: bulk_services(MAX_NODES + 10),
-        }),
-    });
+    let report = build(
+        &Sources {
+            docker: Err(Access::Unavailable),
+            kubernetes: Ok(KubeTopology {
+                cluster: "local".to_owned(),
+                objects: bulk_services(MAX_NODES + 10),
+            }),
+        },
+        None,
+    );
     assert_eq!(report.nodes.len(), MAX_NODES);
     assert!(!report.complete);
 }
@@ -519,13 +538,16 @@ fn the_number_of_nodes_is_bounded_and_the_report_says_it_was_cut() {
 fn edges_to_nodes_that_were_cut_are_dropped() {
     let mut objects = bulk_services(MAX_NODES);
     objects.extend(kube_objects());
-    let report = build(&Sources {
-        docker: Err(Access::Unavailable),
-        kubernetes: Ok(KubeTopology {
-            cluster: "local".to_owned(),
-            objects,
-        }),
-    });
+    let report = build(
+        &Sources {
+            docker: Err(Access::Unavailable),
+            kubernetes: Ok(KubeTopology {
+                cluster: "local".to_owned(),
+                objects,
+            }),
+        },
+        None,
+    );
     let kept: BTreeSet<&str> = report.nodes.iter().map(|node| node.id.as_str()).collect();
     assert_eq!(kept.len(), MAX_NODES);
     assert!(
@@ -539,7 +561,7 @@ fn edges_to_nodes_that_were_cut_are_dropped() {
 
 #[test]
 fn the_wire_format_uses_camel_case_and_omits_what_is_unknown() {
-    let report = build(&kube_sources());
+    let report = build(&kube_sources(), None);
     let wire = serde_json::to_value(&report).unwrap();
     assert_eq!(wire["version"], 1);
     assert_eq!(
@@ -561,7 +583,8 @@ fn the_wire_format_uses_camel_case_and_omits_what_is_unknown() {
 
 #[test]
 fn the_provider_runs_on_the_slow_tier_and_delivers_on_change() {
-    let provider = ServiceMap::default();
+    let (_dir, policy) = handle(EntryPoint::Host, Flags::default());
+    let provider = ServiceMap::new(policy);
     assert_eq!(provider.name(), "serviceMap");
     assert_eq!(provider.tier(), Tier::Slow);
     assert!(matches!(provider.delivery(), Delivery::OnChange { .. }));

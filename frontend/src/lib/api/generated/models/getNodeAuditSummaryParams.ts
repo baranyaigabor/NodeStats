@@ -19,5 +19,9 @@ export type GetNodeAuditSummaryParams = {
      * @pattern ^[A-Za-z][A-Za-z0-9]{0,31}$
      */
     kind?: string
+    /**
+     * @pattern ^[A-Za-z][A-Za-z0-9]{0,31}$
+     */
+    service?: string
     granularity?: GetNodeAuditSummaryGranularity
 }
