@@ -72,6 +72,20 @@ pub(crate) enum Delivery {
     },
 }
 
+impl Delivery {
+    /// The longest gap between two deliveries of a section that is collected every `collection`.
+    ///
+    /// This is the cadence a consumer can rely on, so it is what the section advertises as
+    /// `intervalMs`. A section that waits for a change is still sent again after its refresh
+    /// period, which can be much longer than the collection cadence of its tier.
+    pub(crate) fn cadence(self, collection: Duration) -> Duration {
+        match self {
+            Self::Always | Self::PerCollection => collection,
+            Self::OnChange { refresh, .. } => collection.max(refresh),
+        }
+    }
+}
+
 /// A source of one named section of a sample.
 pub(crate) trait SectionProvider: Send + 'static {
     /// The section name, a camelCase ASCII identifier of at most [`MAX_NAME_LEN`] characters. It is
@@ -321,6 +335,20 @@ struct Entry {
 }
 
 impl Entry {
+    /// The report with the delivery cadence of the section as `intervalMs`.
+    ///
+    /// The scheduler reports how often the tier collects. What a consumer needs for its freshness
+    /// rule is how often the section arrives, which is longer for a section that is only sent on
+    /// change and after its refresh period.
+    fn advertised(&self, report: &SectionReport) -> SectionReport {
+        let collection = Duration::from_millis(report.interval_ms);
+        let cadence = self.ledger.delivery.cadence(collection);
+        SectionReport {
+            interval_ms: u64::try_from(cadence.as_millis()).unwrap_or(u64::MAX),
+            ..report.clone()
+        }
+    }
+
     fn render(
         &self,
         index: usize,
@@ -341,7 +369,7 @@ impl Entry {
             return None;
         }
         Some((
-            envelope(object, &reading.report),
+            envelope(object, &self.advertised(&reading.report)),
             Stamp {
                 index,
                 collected_at,

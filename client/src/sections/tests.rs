@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    config::{CONFIG_FILE, Sampling},
+    config::{CONFIG_FILE, MEDIUM_INTERVAL_MAX, SLOW_INTERVAL_MAX, Sampling},
     engines::{EngineState, Engines},
     hardware,
     policy::{self, EntryPoint, Flags},
@@ -369,6 +369,105 @@ fn a_registered_section_carries_its_metadata_next_to_the_payload() {
 }
 
 #[test]
+fn the_cadence_of_a_delivery_is_the_longest_gap_between_two_deliveries() {
+    let collection = Duration::from_secs(10);
+    let refresh = Duration::from_secs(3600);
+    assert_eq!(Delivery::Always.cadence(collection), collection);
+    assert_eq!(Delivery::PerCollection.cadence(collection), collection);
+    let on_change = Delivery::OnChange {
+        ignore: &[],
+        refresh,
+    };
+    assert_eq!(on_change.cadence(collection), refresh);
+    assert_eq!(on_change.cadence(refresh * 2), refresh * 2);
+}
+
+#[test]
+fn a_section_that_waits_for_a_change_advertises_its_refresh_period() {
+    let refresh = Duration::from_secs(3600);
+    let mut harness = Harness::new(
+        "inventory",
+        Delivery::OnChange {
+            ignore: &[],
+            refresh,
+        },
+        false,
+    );
+    harness.collect(Some(json!({"hosts": 3})));
+    assert_eq!(harness.pending().unwrap()["intervalMs"], 3_600_000);
+}
+
+#[test]
+fn a_section_that_is_sent_every_collection_advertises_the_cadence_of_its_tier() {
+    for delivery in [Delivery::Always, Delivery::PerCollection] {
+        let mut harness = Harness::new("inventory", delivery, false);
+        harness.collect(Some(json!({"hosts": 3})));
+        assert_eq!(
+            harness.pending().unwrap()["intervalMs"],
+            1000,
+            "{delivery:?}"
+        );
+    }
+}
+
+fn samplings() -> [Sampling; 2] {
+    [
+        Sampling::default(),
+        Sampling {
+            medium: MEDIUM_INTERVAL_MAX,
+            slow: SLOW_INTERVAL_MAX,
+            ..Sampling::default()
+        },
+    ]
+}
+
+#[test]
+fn every_standard_section_arrives_before_the_server_calls_it_stale() {
+    const SERVER_FRESHNESS_FACTOR: u64 = 3;
+    const HORIZON_SECONDS: u64 = 3 * 24 * 3600;
+    for sampling in samplings() {
+        let scheduler = Scheduler::new(FAST, &sampling);
+        let (_dir, handle) = policy::testing::handle(EntryPoint::Host, Flags::default());
+        let registry = standard(&scheduler, &handle, true);
+        assert!(!registry.entries.is_empty());
+        for entry in &registry.entries {
+            let report = entry.handle.read().report;
+            let advertised = entry.advertised(&report).interval_ms;
+            let collection = report.interval_ms;
+            assert!(advertised >= collection, "{}", entry.name);
+            let start = Instant::now();
+            let digest = fingerprint(json!({"unchanged": true}));
+            let mut ledger = Ledger::new(entry.ledger.delivery);
+            let mut server_collected = 0u64;
+            let mut worst_age = 0u64;
+            for second in 0..HORIZON_SECONDS {
+                let collected = second - second % (collection / 1000).max(1);
+                let due = ledger.due(
+                    Some(at(i64::try_from(collected).unwrap())),
+                    Some(&digest),
+                    Status::Ok,
+                    start + Duration::from_secs(second),
+                );
+                if due {
+                    server_collected = collected;
+                    ledger.confirm(
+                        &stamp(i64::try_from(collected).unwrap(), Some(digest)),
+                        start + Duration::from_secs(second),
+                    );
+                }
+                worst_age = worst_age.max(second - server_collected);
+            }
+            assert!(
+                worst_age * 1000 <= SERVER_FRESHNESS_FACTOR * advertised,
+                "{} would be called stale after {worst_age} s although it advertises {advertised} ms (collected every {collection} ms, {:?})",
+                entry.name,
+                entry.ledger.delivery,
+            );
+        }
+    }
+}
+
+#[test]
 fn a_partial_section_is_marked_partial() {
     let mut harness = Harness::new("inventory", Delivery::PerCollection, true);
     harness.collect(Some(json!({"hosts": 3})));
@@ -551,7 +650,7 @@ fn a_new_provider_plugs_in_with_one_registration_as_the_readme_describes() {
     assert_eq!(section["bootedAt"], "2026-01-01T00:00:00Z");
     assert_eq!(section["tier"], "slow");
     assert_eq!(section["status"], "ok");
-    assert_eq!(section["intervalMs"], 300_000);
+    assert_eq!(section["intervalMs"], 3_600_000);
 }
 
 struct Journal {
