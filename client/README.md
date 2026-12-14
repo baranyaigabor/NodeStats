@@ -44,11 +44,11 @@ A managed agent built with the release public key checks for a signed update bef
 
 Every provider collects on its own thread into a timestamped slot, so a slow tool never delays the live readings.
 
-| Tier | Cadence | Providers |
-| --- | --- | --- |
-| Fast | The refresh interval the server sets, or the desktop local interval. The default is one to two seconds. | CPU and per-core load, RAM, network throughput, volumes and temperatures (`devices`), hardware sensors and power (`sensors`), NVIDIA boards (`gpu`) |
-| Medium | 10 seconds by default, 2 to 120 seconds | Workload discovery for Docker, Kubernetes, Multipass and libvirt (`workloads`), engine reachability for the capability report, the background process sample (`processSample` section), mesh VPN peers (`meshVpn`), login and audit events (`authEvents`), uptime checks (`uptimeChecks`) |
-| Slow | 5 minutes by default, 1 to 60 minutes | S.M.A.R.T. (`smart`), listening sockets (`listeners`), machine inventory (`inventory`) |
+| Tier   | Cadence                                                                                                 | Providers                                                                                                                                                                                                                                                                                 |
+| ------ | ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Fast   | The refresh interval the server sets, or the desktop local interval. The default is one to two seconds. | CPU and per-core load, RAM, network throughput, volumes and temperatures (`devices`), hardware sensors and power (`sensors`), NVIDIA boards (`gpu`)                                                                                                                                       |
+| Medium | 10 seconds by default, 2 to 120 seconds                                                                 | Workload discovery for Docker, Kubernetes, Multipass and libvirt (`workloads`), engine reachability for the capability report, the background process sample (`processSample` section), mesh VPN peers (`meshVpn`), login and audit events (`authEvents`), uptime checks (`uptimeChecks`) |
+| Slow   | 5 minutes by default, 1 to 60 minutes                                                                   | S.M.A.R.T. (`smart`), listening sockets (`listeners`), machine inventory (`inventory`)                                                                                                                                                                                                    |
 
 - Ticks sit on a fixed grid. A provider that overruns skips the ticks it missed and never runs a burst of catch-up collections.
 - A value that is older than its freshness window keeps its original `collectedAt` and is reported with `status: "stale"`. It is dropped after ten times its cadence, and the section then reports `stale` without values. A provider that never finished reports `unknown`. A source the agent may not read reports `denied`, and a source the machine does not have reports `unsupported`. A real zero is a number and never one of these.
@@ -102,19 +102,19 @@ log_registration(sections.register(scheduler, Uptime));
 
 The API in `src/sections.rs`:
 
-| Item | Meaning |
-| --- | --- |
-| `trait SectionProvider: Send + 'static` | One section. Implementors are moved to the worker thread of their tier. |
-| `fn name(&self) -> &'static str` | The top-level field name. A camelCase ASCII identifier of at most 32 characters that starts with a lower-case letter. It must be unique and must not be one of `RESERVED_NAMES` (`at`, `metrics`, `sections`, `tasks`, `workloadControl`, `sample`, `metalFps`). |
-| `fn tier(&self) -> Tier` | `Tier::Fast`, `Tier::Medium` or `Tier::Slow`. The scheduler runs `collect` on its own thread at the cadence of the tier, so a slow provider only delays its own section. |
-| `fn partial(&self) -> bool` | Defaults to `false`. Return `true` for a bounded sample, so the server never infers that something is gone because it is missing. |
-| `fn delivery(&self) -> Delivery` | Defaults to `Delivery::PerCollection`. See below. |
-| `fn availability(&self) -> Availability` | Defaults to `Availability::Available`. Called right after every `collect`. Return `Availability::Denied` when the source exists but the agent has no permission to read it, and `Availability::Unsupported` when the machine has no such source. The section then appears with `status` `denied` or `unsupported` even when `collect` returned `None`. |
-| `fn grant(&self) -> Grant` | Defaults to `Grant::Unconditional`. Return `Grant::of(switch_is_on)` (`Given` or `Withheld`) when a switch outside the provider, such as an opt-in capability, decides whether it collects. The worker then looks at the switch every 5 seconds. When it is turned on the section collects at once, after a spread of at most 5 seconds, so a freshly enabled section reports within seconds and not after the next slow tick. When it is turned off a section that reported a value is sent once with `status: "denied"` and `reason: "policy"`, so a consumer stops showing the old value as current. A section that never reported stays absent. |
-| `fn collect(&mut self, context: &Context) -> Option<Value>` | Returns the section payload. `Context::interval` is the current cadence of the tier. `None` means there is nothing to report, and the section is left out. It may block. |
-| `Sections::register(&mut self, &Scheduler, provider) -> Result<(), RegisterError>` | Validates the name (`InvalidName`, `Reserved`, `Duplicate`), starts the worker and adds the provider. |
-| `Sections::pending(&self, Instant) -> Batch` | The sections that are due for the next sample. The run loops call it, never a provider. |
-| `Sections::confirm(&mut self, &Batch, Instant)` | Called after the server accepted the sample. Until then a section stays due and is retried with the next sample. |
+| Item                                                                               | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `trait SectionProvider: Send + 'static`                                            | One section. Implementors are moved to the worker thread of their tier.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `fn name(&self) -> &'static str`                                                   | The top-level field name. A camelCase ASCII identifier of at most 32 characters that starts with a lower-case letter. It must be unique and must not be one of `RESERVED_NAMES` (`at`, `metrics`, `sections`, `tasks`, `workloadControl`, `sample`, `metalFps`).                                                                                                                                                                                                                                                                                                                                                                                    |
+| `fn tier(&self) -> Tier`                                                           | `Tier::Fast`, `Tier::Medium` or `Tier::Slow`. The scheduler runs `collect` on its own thread at the cadence of the tier, so a slow provider only delays its own section.                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `fn partial(&self) -> bool`                                                        | Defaults to `false`. Return `true` for a bounded sample, so the server never infers that something is gone because it is missing.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `fn delivery(&self) -> Delivery`                                                   | Defaults to `Delivery::PerCollection`. See below.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `fn availability(&self) -> Availability`                                           | Defaults to `Availability::Available`. Called right after every `collect`. Return `Availability::Denied` when the source exists but the agent has no permission to read it, and `Availability::Unsupported` when the machine has no such source. The section then appears with `status` `denied` or `unsupported` even when `collect` returned `None`.                                                                                                                                                                                                                                                                                              |
+| `fn grant(&self) -> Grant`                                                         | Defaults to `Grant::Unconditional`. Return `Grant::of(switch_is_on)` (`Given` or `Withheld`) when a switch outside the provider, such as an opt-in capability, decides whether it collects. The worker then looks at the switch every 5 seconds. When it is turned on the section collects at once, after a spread of at most 5 seconds, so a freshly enabled section reports within seconds and not after the next slow tick. When it is turned off a section that reported a value is sent once with `status: "denied"` and `reason: "policy"`, so a consumer stops showing the old value as current. A section that never reported stays absent. |
+| `fn collect(&mut self, context: &Context) -> Option<Value>`                        | Returns the section payload. `Context::interval` is the current cadence of the tier. `None` means there is nothing to report, and the section is left out. It may block.                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `Sections::register(&mut self, &Scheduler, provider) -> Result<(), RegisterError>` | Validates the name (`InvalidName`, `Reserved`, `Duplicate`), starts the worker and adds the provider.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `Sections::pending(&self, Instant) -> Batch`                                       | The sections that are due for the next sample. The run loops call it, never a provider.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `Sections::confirm(&mut self, &Batch, Instant)`                                    | Called after the server accepted the sample. Until then a section stays due and is retried with the next sample.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
 The payload must be a JSON object of at most 256 KiB serialized. Anything else is dropped and logged once. The registry adds the fields `tier`, `status` (`ok`, `stale`, `unknown`, `denied` or `unsupported`), `collectedAt`, `partial` (only when true) and `intervalMs` to the object and replaces any payload field of the same name. A section is therefore always flat: payload fields and metadata side by side. A value that is older than the freshness window of its tier keeps its original `collectedAt` and reports `stale`. A time field that changes with every collection counts as a change for `OnChange` unless it is listed in `ignore`.
 
@@ -122,11 +122,11 @@ The payload must be a JSON object of at most 256 KiB serialized. Anything else i
 
 `Delivery` decides when a collected section goes into a sample:
 
-| Delivery | The section is sent |
-| --- | --- |
-| `PerCollection` | Once for every collection, and again until an upload with it succeeded. Nothing is sent while the section is stale or empty, but a `denied` or `unsupported` section goes out once with only its metadata. Use it for results and snapshots. |
+| Delivery                       | The section is sent                                                                                                                                                                                                                                                                                                                        |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `PerCollection`                | Once for every collection, and again until an upload with it succeeded. Nothing is sent while the section is stale or empty, but a `denied` or `unsupported` section goes out once with only its metadata. Use it for results and snapshots.                                                                                               |
 | `OnChange { ignore, refresh }` | When its payload differs from the last confirmed one, not counting the top-level fields in `ignore`, and at the latest after `refresh`. A change of the `status` counts as a change. The first report always goes out. Use it for state that rarely changes, such as the capability report (`ignore: ["reportedAt"]`, `refresh` one hour). |
-| `Always` | With every sample. While nothing usable exists it still appears with only its metadata, so `unknown` and `stale` stay distinguishable from a real value. Use it only for small sections. |
+| `Always`                       | With every sample. While nothing usable exists it still appears with only its metadata, so `unknown` and `stale` stay distinguishable from a real value. Use it only for small sections.                                                                                                                                                   |
 
 A provider that depends on a permission or on optional hardware reports what it found through `availability`. The worker reads it right after `collect`, so `collect` records the outcome and `availability` returns it:
 
@@ -217,11 +217,11 @@ A file that cannot be read, is larger than 64 KiB, is not valid TOML or contains
 
 ### Legacy switches
 
-| Switch | Capabilities it grants |
-| --- | --- |
-| `--allow-task-management` or `allow_task_management` | `taskManagement`, `processKill` |
-| `--allow-workload-management` or `allow_workload_management` | `workloadManagement`, `dockerControl`, `kubernetesControl`, `logRead` |
-| No switch, desktop app (`desktop-local`) | `taskManagement`, `workloadManagement`, `dockerControl`, `kubernetesControl`, `processKill`, `logRead` |
+| Switch                                                       | Capabilities it grants                                                                                 |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| `--allow-task-management` or `allow_task_management`         | `taskManagement`, `processKill`                                                                        |
+| `--allow-workload-management` or `allow_workload_management` | `workloadManagement`, `dockerControl`, `kubernetesControl`, `logRead`                                  |
+| No switch, desktop app (`desktop-local`)                     | `taskManagement`, `workloadManagement`, `dockerControl`, `kubernetesControl`, `processKill`, `logRead` |
 
 Within one source a specific key refines a legacy switch of the same source. `allow_workload_management = true` with `allow_docker_control = false` leaves Docker control off. A switch of a stronger source wins over a key of a weaker one, so a flag grant is revoked at runtime with `read_only = true` in `config.toml` or by restarting without the flag. `benchmark` gates `runBenchmark`, `updater` gates `selfUpdate` and `cleanup` gates `cleanup` (together with `dockerControl`).
 
@@ -257,13 +257,13 @@ Adding an executor means implementing `CommandExecutor` (`src/control/executor.r
 
 Five sections describe the network side of a machine. They are plain section providers, so an old server ignores them, a missing section means "no change" and never "gone", and each one carries `tier`, `status`, `collectedAt` and `intervalMs` like every other section. The field reference, units and privacy rules are in `docs/spec/sections/network.md`.
 
-| Section | Tier | Platforms | Enabled by |
-| --- | --- | --- | --- |
-| `listeners` | Slow | Linux, macOS, Windows | `allow_network_inventory = true` |
-| `meshVpn` | Medium | Linux, macOS, Windows | `allow_vpn_inventory = true` |
-| `authEvents` | Medium | Linux, macOS, Windows | `allow_audit_events = true` |
-| `uptimeChecks` | Medium | Linux, macOS, Windows | at least one `[[uptime.check]]` |
-| `inventory` | Slow | Linux, macOS, Windows | always on, metadata only |
+| Section        | Tier   | Platforms             | Enabled by                       |
+| -------------- | ------ | --------------------- | -------------------------------- |
+| `listeners`    | Slow   | Linux, macOS, Windows | `allow_network_inventory = true` |
+| `meshVpn`      | Medium | Linux, macOS, Windows | `allow_vpn_inventory = true`     |
+| `authEvents`   | Medium | Linux, macOS, Windows | `allow_audit_events = true`      |
+| `uptimeChecks` | Medium | Linux, macOS, Windows | at least one `[[uptime.check]]`  |
+| `inventory`    | Slow   | Linux, macOS, Windows | always on, metadata only         |
 
 The three opt-in switches are capabilities (`networkInventory`, `vpnInventory`, `auditEvents`). They are off in a host agent until allowed, they are read capabilities that read-only mode does not revoke, and the sections stay silent and read nothing while they are off. `listeners` also needs no extra privilege: sockets of processes of other accounts are listed without owners and the section is marked `partial` with the reason.
 
@@ -410,27 +410,40 @@ Kubernetes collectors do not offer Task Manager.
 
 The agent publishes the file in two places:
 
-| Place | Who writes it | Who can read it |
-| --- | --- | --- |
-| The state directory (`--state-dir` or `NODESTATS_STATE_DIR`, the same directory as `identity.json`) | Every agent that reports, including `nodestats run` in the foreground | The owner only (`0600`) |
-| The system location: `/run/nodestats/status.json` (Linux), `/var/run/nodestats/status.json` (macOS), `%ProgramData%\NodeStats\status\status.json` (Windows) | The background service, installed by `nodestats setup` | Every user (`0644` in a `0755` directory) |
+| Place                                                                                                                                                       | Who writes it                                                         | Who can read it                           |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | ----------------------------------------- |
+| The state directory (`--state-dir` or `NODESTATS_STATE_DIR`, the same directory as `identity.json`)                                                         | Every agent that reports, including `nodestats run` in the foreground | The owner only (`0600`)                   |
+| The system location: `/run/nodestats/status.json` (Linux), `/var/run/nodestats/status.json` (macOS), `%ProgramData%\NodeStats\status\status.json` (Windows) | The background service, installed by `nodestats setup`                | Every user (`0644` in a `0755` directory) |
 
 `status --json` checks the state directory first and then the system location, so a user can read the status of the system service without access to its private state. A fresh cache wins over a stale one, a stale cache over an unusable one, and the state directory wins a tie. The output names the place it used in `location` (`state` or `system`), and a missing cache lists both directories in its tooltip. The file never holds a secret, and the system copy is replaced atomically like the private one.
 
 `nodestats setup` provisions the system directory: the systemd unit declares `RuntimeDirectory=nodestats` with mode `0755`, the OpenRC script runs `checkpath` before every start, a one-shot LaunchDaemon (`com.nodestats.agent.prepare`) recreates `/var/run/nodestats` for the agent's user at every boot because the agent itself does not run as root, and the Windows setup creates the directory owned by the Administrators group with read access for every local account and modify access for Local Service only, and keeps ordinary accounts from adding anything next to it. systemd removes the directory when the service stops, so a stopped service reports `missing` there. Elsewhere a cache left by a stopped service turns `stale`.
 
 ```json
-{"text":"CPU 12% RAM 41%","tooltip":"CPU 12.3%\nRAM 41.2%\nTemperature 55 °C (CPU die)\nUpdated 1 s ago","class":"ok","state":"fresh","stale":false,"updatedAt":"2026-12-14T09:30:00.123Z","cpu":12.34,"ram":41.2,"gpu":5.0,"net":{"down":1500.0,"up":250000.0},"power":{"watts":12.5,"label":"Package"},"temperature":55.0}
+{
+    "text": "CPU 12% RAM 41%",
+    "tooltip": "CPU 12.3%\nRAM 41.2%\nTemperature 55 °C (CPU die)\nUpdated 1 s ago",
+    "class": "ok",
+    "state": "fresh",
+    "stale": false,
+    "updatedAt": "2026-12-14T09:30:00.123Z",
+    "cpu": 12.34,
+    "ram": 41.2,
+    "gpu": 5.0,
+    "net": { "down": 1500.0, "up": 250000.0 },
+    "power": { "watts": 12.5, "label": "Package" },
+    "temperature": 55.0
+}
 ```
 
 `text`, `tooltip` and `class` are the fields of a Waybar module. The rest is the machine part. `cpu`, `ram` and `gpu` are percentages, `net` is bytes per second, `power.watts` is the largest single power reading (power domains overlap, so they are never added up), and `temperature` is the hottest sensor in °C. A reading the machine does not have is left out. It is never reported as zero. `location` is `state` or `system` and is left out when nothing was found.
 
-| `class` | `state` | Meaning | Exit code |
-| --- | --- | --- | --- |
-| `ok`, `warning`, `critical` | `fresh` | Updated within three reporting intervals, at least 10 seconds. `warning` starts at CPU 75%, RAM 85% or 80 °C. `critical` starts at CPU 90%, RAM 95% or 90 °C. | 0 |
-| `stale` | `stale` | The cache is older than that. The last values are still printed and `text` ends with `(stale)`. | 3 |
-| `offline` | `missing` | The agent never published a cache in the state directory or the system location. | 4 |
-| `offline` | `corrupt` | The file is unreadable, larger than the bound, malformed, from an unknown version or has out-of-range values. The tooltip says why. | 5 |
+| `class`                     | `state`   | Meaning                                                                                                                                                       | Exit code |
+| --------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
+| `ok`, `warning`, `critical` | `fresh`   | Updated within three reporting intervals, at least 10 seconds. `warning` starts at CPU 75%, RAM 85% or 80 °C. `critical` starts at CPU 90%, RAM 95% or 90 °C. | 0         |
+| `stale`                     | `stale`   | The cache is older than that. The last values are still printed and `text` ends with `(stale)`.                                                               | 3         |
+| `offline`                   | `missing` | The agent never published a cache in the state directory or the system location.                                                                              | 4         |
+| `offline`                   | `corrupt` | The file is unreadable, larger than the bound, malformed, from an unknown version or has out-of-range values. The tooltip says why.                           | 5         |
 
 Some status bars hide a custom module whose command exits with a non-zero code. Add `--exit-zero` to always exit with 0, so the module stays visible and shows the `stale` and `offline` classes. A usage error exits with 2 and any other failure with 1. The JSON is always one line and the tooltip lines are separated by `\n`. Characters that are special in Pango markup are escaped.
 
@@ -447,9 +460,16 @@ Waybar module (`~/.config/waybar/config.jsonc`):
 ```
 
 ```css
-#custom-nodestats.warning { color: #f5a97f; }
-#custom-nodestats.critical { color: #ed8796; }
-#custom-nodestats.stale, #custom-nodestats.offline { color: #6e738d; }
+#custom-nodestats.warning {
+    color: #f5a97f;
+}
+#custom-nodestats.critical {
+    color: #ed8796;
+}
+#custom-nodestats.stale,
+#custom-nodestats.offline {
+    color: #6e738d;
+}
 ```
 
 Polybar module with field selection through `jq`:

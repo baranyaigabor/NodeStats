@@ -151,7 +151,10 @@ await check('Prometheus scrape reads this host through its revocable credential'
     const first = await issue()
     const output = await scrape(first)
     assert.equal(output.status, 200)
-    const mediaType = output.headers.get('content-type').split(';').map((part) => part.trim())
+    const mediaType = output.headers
+        .get('content-type')
+        .split(';')
+        .map((part) => part.trim())
     assert.equal(mediaType[0], 'text/plain')
     assert.ok(mediaType.includes('version=0.0.4'))
     assert.equal(output.headers.get('cache-control'), 'no-store')

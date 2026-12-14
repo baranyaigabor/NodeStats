@@ -27,7 +27,9 @@ export function Combobox<T extends string | number>({
     const id = useId()
     return (
         <div className='grid min-w-0 gap-2 text-sm'>
-            <label htmlFor={id} className={hideLabel ? 'sr-only' : undefined}>{label}</label>
+            <label htmlFor={id} className={hideLabel ? 'sr-only' : undefined}>
+                {label}
+            </label>
             <Select.Root
                 disabled={disabled}
                 value={optionKey(value)}

@@ -322,9 +322,7 @@ export default function HostEvents({
                     clusters.map(({ at, events: group }) => {
                         const first = group[0]
                         const multiple = group.length > 1
-                        const label = multiple
-                            ? 'Nearby events'
-                            : first.title + ' · ' + fullTime.format(at)
+                        const label = multiple ? 'Nearby events' : first.title + ' · ' + fullTime.format(at)
                         return (
                             <button
                                 key={first.id}
@@ -406,7 +404,9 @@ export default function HostEvents({
                     onOpen={() => setExportError('')}
                     runExport={exportEvents}
                 >
-                    <p className='!mt-0 text-xs'>Includes all events matching the current filters, in the selected order.</p>
+                    <p className='!mt-0 text-xs'>
+                        Includes all events matching the current filters, in the selected order.
+                    </p>
                 </ExportDialog>
             </div>
             <div className='my-3 flex flex-wrap items-center gap-2'>
@@ -441,7 +441,10 @@ export default function HostEvents({
                     hideLabel
                     label='Event source'
                     value={source}
-                    options={[{ value: '', label: 'All sources' }, ...sources.map((value) => ({ value, label: value }))]}
+                    options={[
+                        { value: '', label: 'All sources' },
+                        ...sources.map((value) => ({ value, label: value })),
+                    ]}
                     onChange={setSource}
                 />
                 <Combobox<EventType | 'all'>

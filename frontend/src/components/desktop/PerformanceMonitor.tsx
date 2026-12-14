@@ -188,35 +188,40 @@ export default function PerformanceMonitor({
                         Shows live system stats in a floating overlay over your apps without blocking clicks.
                     </Dialog.Description>
                     <div className='mt-5 grid gap-4'>
-                        {platform?.listOverlayApplications && (status?.applicationTargeting !== false || selectedApp) && (
-                            <label className='grid gap-2 text-sm'>
-                                Show overlay over
-                                <select
-                                    className='rounded-md border border-border bg-background px-3 py-2'
-                                    value={settings.application ?? ''}
-                                    onChange={(event) => update({ application: event.target.value || undefined })}
-                                >
-                                    <option value=''>All applications</option>
-                                    {selectedApp && !applications[selectedApp] && (
-                                        <option value={selectedApp} disabled={status?.applicationTargeting === false}>
-                                            {selectedAppName} {status?.applicationTargeting === false ? '(unavailable)' : '(closed)'}
-                                        </option>
-                                    )}
-                                    {Object.entries(applications)
-                                        .sort((a, b) => a[1].localeCompare(b[1]))
-                                        .map(([id, name]) => (
-                                            <option key={id} value={id}>
-                                                {name}
+                        {platform?.listOverlayApplications &&
+                            (status?.applicationTargeting !== false || selectedApp) && (
+                                <label className='grid gap-2 text-sm'>
+                                    Show overlay over
+                                    <select
+                                        className='rounded-md border border-border bg-background px-3 py-2'
+                                        value={settings.application ?? ''}
+                                        onChange={(event) => update({ application: event.target.value || undefined })}
+                                    >
+                                        <option value=''>All applications</option>
+                                        {selectedApp && !applications[selectedApp] && (
+                                            <option
+                                                value={selectedApp}
+                                                disabled={status?.applicationTargeting === false}
+                                            >
+                                                {selectedAppName}{' '}
+                                                {status?.applicationTargeting === false ? '(unavailable)' : '(closed)'}
                                             </option>
-                                        ))}
-                                </select>
-                                {selectedApp && status?.applicationTargeting !== false && (
-                                    <span className='text-xs text-muted-foreground'>
-                                        Switch to {selectedAppName} to see the HUD, or choose All applications.
-                                    </span>
-                                )}
-                            </label>
-                        )}
+                                        )}
+                                        {Object.entries(applications)
+                                            .sort((a, b) => a[1].localeCompare(b[1]))
+                                            .map(([id, name]) => (
+                                                <option key={id} value={id}>
+                                                    {name}
+                                                </option>
+                                            ))}
+                                    </select>
+                                    {selectedApp && status?.applicationTargeting !== false && (
+                                        <span className='text-xs text-muted-foreground'>
+                                            Switch to {selectedAppName} to see the HUD, or choose All applications.
+                                        </span>
+                                    )}
+                                </label>
+                            )}
                         {status?.nativeWayland && status.applicationTargeting === false && (
                             <p className='text-xs text-muted-foreground'>
                                 {selectedApp
@@ -226,7 +231,8 @@ export default function PerformanceMonitor({
                         )}
                         {status?.nativeWayland && enabled.includes('fps') && (
                             <p className='text-xs text-muted-foreground'>
-                                FPS is available for supported XWayland apps. Native Wayland apps show a blank FPS reading.
+                                FPS is available for supported XWayland apps. Native Wayland apps show a blank FPS
+                                reading.
                             </p>
                         )}
                         {checkAccess && screenAccess !== true && (
@@ -292,11 +298,12 @@ export default function PerformanceMonitor({
                                                 />
                                                 <MetricIcon group={metricIcons[metric]} compact />
                                                 {name}
-                                                {frameStatistics.includes(metric) && platform?.platform === 'darwin' && (
-                                                    <span className='text-xs text-muted-foreground'>
-                                                        Not measurable on macOS
-                                                    </span>
-                                                )}
+                                                {frameStatistics.includes(metric) &&
+                                                    platform?.platform === 'darwin' && (
+                                                        <span className='text-xs text-muted-foreground'>
+                                                            Not measurable on macOS
+                                                        </span>
+                                                    )}
                                             </label>
                                             {active && (
                                                 <div className='flex gap-1'>
@@ -418,11 +425,10 @@ export default function PerformanceMonitor({
                                 disabled={
                                     pending ||
                                     outdated ||
-                                    (!running && (
-                                        status?.supported === false ||
-                                        enabled.length === 0 ||
-                                        (status?.applicationTargeting === false && !!selectedApp)
-                                    ))
+                                    (!running &&
+                                        (status?.supported === false ||
+                                            enabled.length === 0 ||
+                                            (status?.applicationTargeting === false && !!selectedApp)))
                                 }
                                 onClick={() => void toggle()}
                             >

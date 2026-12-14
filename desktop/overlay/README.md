@@ -12,12 +12,12 @@ Lightweight, click-through, always-on-top performance HUD binary bundled with No
 
 ## Frame-rate sources
 
-| Platform | FPS | Estimated FPS (`FPS~`) |
-| --- | --- | --- |
-| macOS | PID-matched Metal HUD readings | ScreenCaptureKit window updates with Screen Recording access |
-| Windows | Displayed frames for the foreground PID from the bundled PresentMon helper | — |
-| Linux X11/XWayland | X11 Present completions from the focused client window | XDamage window updates |
-| Linux native Wayland apps | — | — |
+| Platform                  | FPS                                                                        | Estimated FPS (`FPS~`)                                       |
+| ------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| macOS                     | PID-matched Metal HUD readings                                             | ScreenCaptureKit window updates with Screen Recording access |
+| Windows                   | Displayed frames for the foreground PID from the bundled PresentMon helper | —                                                            |
+| Linux X11/XWayland        | X11 Present completions from the focused client window                     | XDamage window updates                                       |
+| Linux native Wayland apps | —                                                                          | —                                                            |
 
 FPS shows `--` when no supported frame data is available. The separate Display refresh rate metric shows the current monitor rate in Hz. Windows capture uses the user's current ETW access and does not request elevation.
 
@@ -27,12 +27,12 @@ The optional HUD lines `frametime`, `low1` and `low01` show the latest frame tim
 
 ## Native Wayland support
 
-| Session | Overlay | App targeting and RAM |
-| --- | --- | --- |
-| Sway | Native layer-shell overlay | Sway IPC supplies the focused app, PID and output |
-| KDE Plasma | Native layer-shell overlay | KWin supplies the focused app, PID and placement when its window-management interface is available |
-| Other compositors with layer-shell and only a Wayland display | Native layer-shell overlay | All applications mode |
-| Other compositors with an X11 display | X11 or XWayland overlay | X11 or XWayland apps |
+| Session                                                       | Overlay                    | App targeting and RAM                                                                              |
+| ------------------------------------------------------------- | -------------------------- | -------------------------------------------------------------------------------------------------- |
+| Sway                                                          | Native layer-shell overlay | Sway IPC supplies the focused app, PID and output                                                  |
+| KDE Plasma                                                    | Native layer-shell overlay | KWin supplies the focused app, PID and placement when its window-management interface is available |
+| Other compositors with layer-shell and only a Wayland display | Native layer-shell overlay | All applications mode                                                                              |
+| Other compositors with an X11 display                         | X11 or XWayland overlay    | X11 or XWayland apps                                                                               |
 
 The Debian package declares the helper's KWin window-management interface for Plasma versions that require desktop-entry authorization. AppImage support for app targeting depends on the compositor advertising that interface to the helper. GNOME can use the XWayland backend when an X11 display is available.
 
@@ -40,13 +40,13 @@ The native surface uses a transparent input region and a compositor-assigned lay
 
 ## CLI Flags
 
-| Flag                | Description                                                                                                                                  |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--config '<json>'` | Optional initial configuration JSON object applied at startup before reading `stdin`.                                                        |
+| Flag                | Description                                                                                                          |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `--config '<json>'` | Optional initial configuration JSON object applied at startup before reading `stdin`.                                |
 | `--demo`            | Runs standalone with synthetic cycling metrics instead of reading `stdin`. Terminate (`Ctrl+C` / `SIGTERM`) to exit. |
-| `--capabilities`    | Prints Linux HUD support, native Wayland and app targeting capability flags as JSON. |
-| `--list-apps`       | Prints a JSON object mapping currently selectable app identifiers to display names. |
-| `-h`, `--help`      | Prints usage information and exits.                                                                                                          |
+| `--capabilities`    | Prints Linux HUD support, native Wayland and app targeting capability flags as JSON.                                 |
+| `--list-apps`       | Prints a JSON object mapping currently selectable app identifiers to display names.                                  |
+| `-h`, `--help`      | Prints usage information and exits.                                                                                  |
 
 ## Stdin Protocol (UTF-8 JSON Lines)
 
@@ -94,7 +94,19 @@ Updates the displayed metric rows:
 The helper writes at most one statistics line per second on `stdout` while a frame source with real intervals is active. Consumers ignore any other line. The informational flags such as `--capabilities` print their own output and exit.
 
 ```json
-{ "type": "frameStats", "generation": 3, "at": 1765712345678, "samples": 3600, "avgMs": 16.7, "p50Ms": 16.6, "p95Ms": 18.4, "p99Ms": 24.9, "avgFps": 59.9, "low1Fps": 41.2, "low01Fps": 33.0 }
+{
+    "type": "frameStats",
+    "generation": 3,
+    "at": 1765712345678,
+    "samples": 3600,
+    "avgMs": 16.7,
+    "p50Ms": 16.6,
+    "p95Ms": 18.4,
+    "p99Ms": 24.9,
+    "avgFps": 59.9,
+    "low1Fps": 41.2,
+    "low01Fps": 33.0
+}
 ```
 
 - `generation` increases whenever the tracked application changes; consumers ignore lines of older generations.

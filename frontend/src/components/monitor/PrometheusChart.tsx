@@ -45,13 +45,7 @@ export default function PrometheusChart(props: ChartProps) {
     return <ZoomablePrometheusChart key={start + '/' + end} {...props} />
 }
 
-function ZoomablePrometheusChart({
-    data,
-    unit,
-    timeZone,
-    markers = [],
-    cursor,
-}: ChartProps) {
+function ZoomablePrometheusChart({ data, unit, timeZone, markers = [], cursor }: ChartProps) {
     const [ranges, setRanges] = useState<[number, number][]>([])
     const [start, end] = ranges.at(-1) ?? [data.bounds.start, data.bounds.end]
     const duration = end - start

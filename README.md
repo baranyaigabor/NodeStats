@@ -28,12 +28,12 @@ Select a node in the sidebar, then a metric and time range. The client samples e
 
 Open **Fleet** to search hosts or workloads, check the last sample, and filter for offline hosts or high CPU. In a host, **Events** shows observed changes and links to the affected workload. **Investigate** compares sensors, hosts, workloads, and time windows. Drag across a chart to zoom the comparison. Gaps indicate missing observations. Sensor families appear according to what each collector reports.
 
-| Reading | Linux | macOS | Windows |
-| --- | --- | --- | --- |
-| Memory pressure | PSI memory stall percentage over 10 seconds | Kernel pressure level (normal, warning, critical) | Unreported |
-| Swap activity | Bytes swapped in and out per second | Bytes swapped in and out per second | Unreported |
-| Disk latency | Mean read/write latency per block device | Mean read/write latency per supported storage device | Mean read/write latency per physical disk |
-| Interface errors and drops | Per-interface rates | Per-interface rates | Per-interface rates |
+| Reading                    | Linux                                       | macOS                                                | Windows                                   |
+| -------------------------- | ------------------------------------------- | ---------------------------------------------------- | ----------------------------------------- |
+| Memory pressure            | PSI memory stall percentage over 10 seconds | Kernel pressure level (normal, warning, critical)    | Unreported                                |
+| Swap activity              | Bytes swapped in and out per second         | Bytes swapped in and out per second                  | Unreported                                |
+| Disk latency               | Mean read/write latency per block device    | Mean read/write latency per supported storage device | Mean read/write latency per physical disk |
+| Interface errors and drops | Per-interface rates                         | Per-interface rates                                  | Per-interface rates                       |
 
 Rates require two compatible counter samples. Disk latency needs at least one completed operation in the interval. An interface fault channel begins reporting after the OS records a fault for that channel. It can then report a measured zero during a quiet interval.
 
@@ -43,14 +43,14 @@ A Prometheus server can scrape a paired host through the NodeStats API. Issue a 
 
 ```yaml
 scrape_configs:
-  - job_name: nodestats-cedar
-    scheme: https
-    metrics_path: /api/monitor/metrics
-    authorization:
-      type: Bearer
-      credentials_file: /etc/prometheus/secrets/nodestats-cedar
-    static_configs:
-      - targets: ["nodestats.example.org"]
+    - job_name: nodestats-cedar
+      scheme: https
+      metrics_path: /api/monitor/metrics
+      authorization:
+          type: Bearer
+          credentials_file: /etc/prometheus/secrets/nodestats-cedar
+      static_configs:
+          - targets: ['nodestats.example.org']
 ```
 
 Replace the example domain with your NodeStats server. In Grafana, select your Prometheus data source and query `nodestats_cpu_utilization_percent{job="nodestats-cedar"}`. The token grants access to the selected host's exported metrics. Rotating or revoking it invalidates the previous credential.

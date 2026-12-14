@@ -176,23 +176,23 @@ export class UptimeSink implements SampleSectionSink<Uptime> {
 
 The API in detail:
 
-| Item | Meaning |
-| --- | --- |
-| `SampleSectionSink<Payload>` | `section` (name), `schema` (zod validator of the payload fields), `persist` (`false` when the sink keeps the section elsewhere), `ingest(context)`, `stateChanged(change)` and the optional `withdraw(withdrawal)`. |
+| Item                            | Meaning                                                                                                                                                                                                                                                                                                       |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SampleSectionSink<Payload>`    | `section` (name), `schema` (zod validator of the payload fields), `persist` (`false` when the sink keeps the section elsewhere), `ingest(context)`, `stateChanged(change)` and the optional `withdraw(withdrawal)`.                                                                                           |
 | `SampleSectionContext<Payload>` | `client` (the locked ingest transaction), `node` (the `SampleNode` row slice, including `user_id`), `sample` (the whole parsed sample), `receivedAt`, `payload` (validated, without metadata), `meta` (`SectionMeta`), `previousStatus` and `revoked` (the capabilities the policy of the node switched off). |
-| `SectionWithdrawal` | `client`, `nodeId`, `userId`, `capability` and `receivedAt`: a capability of the section was switched off, so the sink clears what it derived. It must be idempotent. |
-| `SectionStateChange` | `client`, `nodeId`, `userId`, `section`, `from` (absent on the first report), `to` and `receivedAt`. |
-| `@SectionSink()` | Class decorator that marks a provider for the discovery. |
-| `SampleSectionRegistry` | `new SampleSectionRegistry(store, drops, gate?)`, `register(sink)`, `sections()`, `validation(name)`, `ingest(input)` and `withdraw(input)`. Tests that build services by hand call `register` themselves. |
-| `sectionIsCurrent(meta)` | `true` for a missing or `ok` status. Replace stored state only then. It is a type guard: on a typed section of a sample (`MonitorSample['processSample']`, a full value or only metadata) it narrows to the variant that carries the payload. |
+| `SectionWithdrawal`             | `client`, `nodeId`, `userId`, `capability` and `receivedAt`: a capability of the section was switched off, so the sink clears what it derived. It must be idempotent.                                                                                                                                         |
+| `SectionStateChange`            | `client`, `nodeId`, `userId`, `section`, `from` (absent on the first report), `to` and `receivedAt`.                                                                                                                                                                                                          |
+| `@SectionSink()`                | Class decorator that marks a provider for the discovery.                                                                                                                                                                                                                                                      |
+| `SampleSectionRegistry`         | `new SampleSectionRegistry(store, drops, gate?)`, `register(sink)`, `sections()`, `validation(name)`, `ingest(input)` and `withdraw(input)`. Tests that build services by hand call `register` themselves.                                                                                                    |
+| `sectionIsCurrent(meta)`        | `true` for a missing or `ok` status. Replace stored state only then. It is a type guard: on a typed section of a sample (`MonitorSample['processSample']`, a full value or only metadata) it narrows to the variant that carries the payload.                                                                 |
 
 The hooks run once per accepted sample inside the transaction that holds the node row lock, after the metrics were stored, and only when the section is present, valid, within the size limit and accepted by the store. Sinks run in an undefined order and must not depend on each other. A sink uses `client` for every query, bounds what it stores, scopes it by `node.id` and never logs payload data.
 
 ### Built-in sections
 
-| Section | Sink | Stored in |
-| --- | --- | --- |
-| `capabilities` | `CapabilitiesSink` | `monitor_node.capabilities` (without metadata). An older `reportedAt` never replaces a newer one. |
+| Section         | Sink                         | Stored in                                                                                                                                                                                       |
+| --------------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `capabilities`  | `CapabilitiesSink`           | `monitor_node.capabilities` (without metadata). An older `reportedAt` never replaces a newer one.                                                                                               |
 | `processSample` | none, the shared schema only | The generic section store. The retention override keeps it for 15 minutes (`NODESTATS_SECTION_RETENTION_OVERRIDES`), because revoked task sharing only shows as the section no longer arriving. |
 
 ## Status cache location

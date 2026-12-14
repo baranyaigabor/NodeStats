@@ -8,7 +8,10 @@ const flag = '--nodestats-background'
 function desktopEntry(executable) {
     if (!isAbsolute(executable) || /[\r\n=]/.test(executable))
         throw new Error('Move NodeStats to a valid absolute path before enabling startup.')
-    const escaped = executable.replace(/[\\"$`]/g, '\\$&').replace(/\\/g, '\\\\').replace(/%/g, '%%')
+    const escaped = executable
+        .replace(/[\\"$`]/g, '\\$&')
+        .replace(/\\/g, '\\\\')
+        .replace(/%/g, '%%')
     return `[Desktop Entry]\nType=Application\nName=NodeStats\nExec="${escaped}" ${flag}\nTerminal=false\n`
 }
 
