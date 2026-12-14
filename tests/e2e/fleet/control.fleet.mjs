@@ -80,6 +80,19 @@ for (const member of REFUSING_MEMBERS) {
     })
 }
 
+test('the process list of the windows agent names the account of a process instead of a raw SID', async ({
+    page,
+}, info) => {
+    await openFleet(page)
+    const node = await findNode(page, 'fleet-windows')
+    const { body } = await api(page, `/monitor/nodes/${node.id}/tasks`)
+    const owners = [...new Set(body.processes.map((process) => process.user).filter(Boolean))]
+    expect(owners.length).toBeGreaterThan(1)
+    for (const owner of owners) expect(owner).not.toMatch(/Sid|Uid|\[\d+,/)
+    expect(owners.some((owner) => /SYSTEM/i.test(owner))).toBe(true)
+    await shoot(page, info, 'control-windows-process-owners')
+})
+
 test('a container restart from the palette restarts the real container', async ({ page }, info) => {
     test.setTimeout(CONTAINER_RESTART_TIMEOUT_MS * 3)
     await openFleet(page)

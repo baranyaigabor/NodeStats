@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { api, findNode } from './support/api.mjs'
 import { ORIGINS } from './support/bed.mjs'
 import { openOverview, panelFrame, shootPanel, slug } from './support/panels.mjs'
 import { signIn } from './support/session.mjs'
@@ -16,6 +17,20 @@ const SHARED_PANELS = [
     'Benchmark',
 ]
 const ABSENT_ON_EVERY_HOST = ['Workload deep detail']
+const SLOW_CADENCE_SECTIONS = [
+    'meshVpn',
+    'authEvents',
+    'uptimeChecks',
+    'listeners',
+    'inventory',
+    'workloadInventory',
+    'workloadDeep',
+    'cpuTopology',
+    'failedServices',
+    'imageFreshness',
+    'benchmark',
+]
+const STALE_SETTLE_TIMEOUT_MS = 90_000
 
 const HOSTS = {
     mac: {
@@ -85,15 +100,33 @@ for (const [member, expectation] of Object.entries(HOSTS)) {
 }
 
 test('a section that arrives on change is not called stale between two deliveries', async ({ page }) => {
-    test.fail(
-        true,
-        'DEFECT: the agent declares intervalMs 10000 for the on change section meshVpn but refreshes it every 5 minutes, so the panel is Stale for most of the time',
-    )
     await openHost(page, 'debian')
     const frame = panelFrame(page, 'VPN and mesh')
     await expect(frame).toBeVisible({ timeout: PANEL_TIMEOUT_MS })
     await expect(frame).not.toContainText('Stale', { timeout: 3000 })
 })
+
+for (const member of Object.keys(HOSTS)) {
+    test(`no section of the ${member} agent that is delivered slowly is called stale while the agent is online`, async ({
+        page,
+    }) => {
+        await signIn(page, ORIGINS.local)
+        const node = await findNode(page, `fleet-${member}`)
+        await expect
+            .poll(
+                async () => {
+                    const { body } = await api(page, `/monitor/nodes/${node.id}/sections`)
+                    return body.sections
+                        .filter((section) => SLOW_CADENCE_SECTIONS.includes(section.name) && section.state === 'stale')
+                        .map((section) => section.name)
+                },
+                { timeout: STALE_SETTLE_TIMEOUT_MS, intervals: [5000] },
+            )
+            .toEqual([])
+        const { body } = await api(page, `/monitor/nodes/${node.id}/sections`)
+        expect(body.sections.filter((section) => section.state === 'current').length).toBeGreaterThan(5)
+    })
+}
 
 test('the network panels do not list the capabilities section as never reported', async ({ page }) => {
     await openHost(page, 'debian')
