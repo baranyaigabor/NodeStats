@@ -894,6 +894,7 @@ test('DownloadsHub renders package manager commands, checksums, and desktop inst
         './ComposeSnippet': () => jsx('ComposeSnippet', {}),
         './CopyButton': () => jsx('CopyButton', {}),
         './container-targets': {},
+        './download-files': { KUBERNETES_MANIFEST_FILE: 'nodestats-kubernetes.yaml' },
         './EnrollmentPanel': () => jsx('EnrollmentPanel', {}),
         './install-command': {},
     }).default
@@ -935,6 +936,10 @@ test('DownloadsHub renders package manager commands, checksums, and desktop inst
     assert.ok(
         findElements(tree, (el) => el.type === 'a' && el.props?.href === 'https://github.com/baranyaigabor/NodeStats')
             .length >= 1,
+    )
+    assert.equal(
+        findElements(tree, (el) => el.type === 'a' && el.props?.href === '/downloads/nodestats-kubernetes.yaml').length,
+        1,
     )
 
     const hubSrc = readFileSync(new URL('../src/app/(main)/downloads/DownloadsHub.tsx', import.meta.url), 'utf8')
