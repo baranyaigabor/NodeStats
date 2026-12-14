@@ -4,6 +4,8 @@ import dynamic from 'next/dynamic'
 import SavedViews from './SavedViews'
 import MetricsExport from './MetricsExport'
 import { readViewRange, viewQuery, writeViewRange } from './saved-view'
+import { compareEntryHref } from './compare/compare-link'
+import CpuCoreHeatmap from './heatmap/CpuCoreHeatmap'
 import TimeRangePicker from './TimeRangePicker'
 import { hostViews, workspaceTreePath, type HostView } from './monitor-queries'
 import { supportsDriveHealth } from './storage-data'
@@ -510,6 +512,10 @@ function NodeView({
     const cores = metrics
         .filter((m) => /^cpu\.core\.\d+$/.test(m.key) && m.unit === '%')
         .sort((a, b) => Number(a.key.split('.').at(-1)) - Number(b.key.split('.').at(-1)))
+    const pickCore = (key: string) => {
+        setSelected(key)
+        graph.current?.scrollIntoView({ block: 'nearest' })
+    }
     const navigation = (
         <div className='host-view-toolbar'>
             <nav aria-label='Host views' className='host-view-nav'>
@@ -759,10 +765,7 @@ function NodeView({
                                         className='core-cell'
                                         aria-pressed={metric?.key === core.key}
                                         aria-label={core.label + ' ' + fmt(core.value, core.unit)}
-                                        onClick={() => {
-                                            setSelected(core.key)
-                                            graph.current?.scrollIntoView({ block: 'nearest' })
-                                        }}
+                                        onClick={() => pickCore(core.key)}
                                     >
                                         <span>{Number(core.key.split('.').at(-1)) + 1}</span>
                                         <b>{fmt(core.value, core.unit)}</b>
@@ -773,6 +776,14 @@ function NodeView({
                                     </button>
                                 ))}
                             </div>
+                            <CpuCoreHeatmap
+                                active={active}
+                                nodeId={node.id}
+                                local={isLocal}
+                                cores={cores}
+                                range={range}
+                                onPickCore={pickCore}
+                            />
                         </section>
                     )}
                     {metrics.length > 0 && (
@@ -1338,6 +1349,11 @@ export default function Dashboard() {
                     <Link href='/prometheus' className='outline-btn'>
                         Prometheus
                     </Link>
+                    {user && (
+                        <Link href={compareEntryHref(viewingLocal ? undefined : node?.id)} className='outline-btn'>
+                            Compare
+                        </Link>
+                    )}
                     <SavedViews
                         key={storageKey}
                         account={JSON.stringify([isDesktop ? 'desktop' : 'web', user ?? null])}

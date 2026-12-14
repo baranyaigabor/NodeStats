@@ -15,6 +15,8 @@ export default function ExportDialog({
     error,
     onOpen,
     runExport,
+    triggerLabel = 'Export',
+    actionLabel = 'Export',
 }: {
     title: string
     description: string
@@ -26,6 +28,8 @@ export default function ExportDialog({
     error: string
     onOpen?: () => void
     runExport: () => Promise<void>
+    triggerLabel?: string
+    actionLabel?: string
 }) {
     return (
         <Dialog.Root
@@ -41,7 +45,7 @@ export default function ExportDialog({
             <Dialog.Trigger asChild>
                 <button type='button' className='host-view-export' disabled={disabled}>
                     <LuDownload aria-hidden='true' />
-                    Export
+                    {triggerLabel}
                 </button>
             </Dialog.Trigger>
             <Dialog.Portal>
@@ -72,7 +76,7 @@ export default function ExportDialog({
                             disabled={pending}
                             onClick={() => void runExport()}
                         >
-                            {pending ? 'Exporting…' : 'Export'}
+                            {pending ? 'Exporting…' : actionLabel}
                         </button>
                     </div>
                 </Dialog.Content>
