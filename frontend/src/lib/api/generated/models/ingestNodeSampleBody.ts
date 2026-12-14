@@ -9,7 +9,9 @@ import type { IngestNodeSampleBodyCapabilities } from './ingestNodeSampleBodyCap
 import type { IngestNodeSampleBodyCpuTopology } from './ingestNodeSampleBodyCpuTopology'
 import type { IngestNodeSampleBodyFailedServices } from './ingestNodeSampleBodyFailedServices'
 import type { IngestNodeSampleBodyGpuDetails } from './ingestNodeSampleBodyGpuDetails'
+import type { IngestNodeSampleBodyListeners } from './ingestNodeSampleBodyListeners'
 import type { IngestNodeSampleBodyMemoryBreakdown } from './ingestNodeSampleBodyMemoryBreakdown'
+import type { IngestNodeSampleBodyMeshVpn } from './ingestNodeSampleBodyMeshVpn'
 import type { IngestNodeSampleBodyMetricsItem } from './ingestNodeSampleBodyMetricsItem'
 import type { IngestNodeSampleBodyOsLimits } from './ingestNodeSampleBodyOsLimits'
 import type { IngestNodeSampleBodyPower } from './ingestNodeSampleBodyPower'
@@ -40,6 +42,8 @@ export type IngestNodeSampleBody = {
     appleSilicon?: IngestNodeSampleBodyAppleSilicon
     gpuDetails?: IngestNodeSampleBodyGpuDetails
     power?: IngestNodeSampleBodyPower
+    listeners?: IngestNodeSampleBodyListeners
+    meshVpn?: IngestNodeSampleBodyMeshVpn
     sections?: IngestNodeSampleBodySections
     [key: string]: unknown
 }

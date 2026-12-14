@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common'
-import { AgentCapabilitiesSchema, type AgentCapabilities } from '@fullstack-starter/shared'
+import { AgentCapabilitiesSchema, sectionIsCurrent, type AgentCapabilities } from '@fullstack-starter/shared'
 import { NodeControlStore } from '../control/node-control-store.js'
 import { SectionSink, type SampleSectionContext, type SampleSectionSink } from './section-sink.js'
 
@@ -13,7 +13,8 @@ export class CapabilitiesSink implements SampleSectionSink<AgentCapabilities> {
 
     constructor(private readonly nodes: NodeControlStore) {}
 
-    async ingest({ client, node, receivedAt, payload }: SampleSectionContext<AgentCapabilities>): Promise<void> {
+    async ingest({ client, node, receivedAt, payload, meta }: SampleSectionContext<AgentCapabilities>): Promise<void> {
+        if (!sectionIsCurrent(meta)) return
         await this.nodes.recordCapabilities(client, node.id, payload, receivedAt)
     }
 }

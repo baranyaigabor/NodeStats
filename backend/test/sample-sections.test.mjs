@@ -89,6 +89,8 @@ test('the sample schema composes the registered sections and keeps their metadat
         'appleSilicon',
         'gpuDetails',
         'power',
+        'listeners',
+        'meshVpn',
     ])
     const sample = sampleOf({
         capabilities: { ...capabilityReport(), tier: 'fast', status: 'ok', partial: true, intervalMs: 2000 },
@@ -144,6 +146,23 @@ test('the hardware sections are typed: a bad field is dropped alone and unsuppor
     })
     assert.deepEqual(roundTrip(sample.gpuDetails), { tier: 'medium', status: 'ok', partial: true })
     assert.deepEqual(roundTrip(sample.appleSilicon), { tier: 'fast', status: 'unsupported' })
+})
+
+test('the network sections without a sink are typed and the ones with a sink pass through untouched', () => {
+    const listeners = {
+        tier: 'slow',
+        status: 'ok',
+        collectedAt: at,
+        coverage: 'partial',
+        partialReasons: ['permission'],
+        listeners: [{ protocol: 'tcp', family: 'ipv4', address: '0.0.0.0', port: 22, surplus: true }],
+    }
+    const inventory = { tier: 'slow', status: 'ok', collectedAt: at, engines: [{ name: 'docker' }], kernel: '6.1' }
+    const sample = sampleOf({ listeners, meshVpn: { tier: 'medium', status: 'denied' }, inventory })
+    assert.equal(roundTrip(sample.listeners).coverage, 'partial')
+    assert.equal(Object.hasOwn(roundTrip(sample.listeners).listeners[0], 'surplus'), false)
+    assert.deepEqual(roundTrip(sample.meshVpn), { tier: 'medium', status: 'denied' })
+    assert.deepEqual(roundTrip(sample.inventory), inventory)
 })
 
 test('the sample schema tolerates unknown sections, unknown keys and malformed typed sections', () => {
@@ -347,7 +366,7 @@ test('an invalid current section is dropped and counted while a non current one 
     )
 })
 
-test('the registry hands a current valid section to the upsert hook and reports a status change', async () => {
+test('the registry hands a valid section to the upsert hook and reports a status change', async () => {
     const { registry, store } = setup({ outcome: 'stored', previousStatus: 'stale' })
     const uptime = sink('uptime')
     registry.register(uptime)
@@ -369,12 +388,13 @@ test('the registry hands a current valid section to the upsert hook and reports 
     assert.deepEqual(client.queries, ['SAVEPOINT ingest_section_uptime', 'RELEASE SAVEPOINT ingest_section_uptime'])
 })
 
-test('hooks stay quiet for a non current value, a repeated status, an ignored or refused write', async () => {
+test('a non current value still reaches the upsert hook, a repeated status or an ignored or refused write stay quiet', async () => {
     const denied = setup({ outcome: 'stored', previousStatus: 'denied' })
     const deniedSink = sink('uptime')
     denied.registry.register(deniedSink)
     await denied.registry.ingest(ingestInput(sampleOf({ uptime: { status: 'denied', value: 'x' } })))
-    assert.deepEqual([deniedSink.calls.ingest.length, deniedSink.calls.changes.length], [0, 0])
+    assert.deepEqual([deniedSink.calls.ingest.length, deniedSink.calls.changes.length], [1, 0])
+    assert.equal(deniedSink.calls.ingest[0].meta.status, 'denied')
 
     const same = setup({ outcome: 'stored', previousStatus: 'ok' })
     const sameSink = sink('uptime')

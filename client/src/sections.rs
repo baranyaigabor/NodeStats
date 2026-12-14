@@ -473,6 +473,7 @@ pub(crate) fn standard(
         hardware::register(&mut sections, scheduler, policy);
     }
     host::register(&mut sections, scheduler, policy);
+    crate::network_sections::register(&mut sections, scheduler, policy);
     sections
 }
 

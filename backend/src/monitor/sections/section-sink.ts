@@ -44,7 +44,7 @@ export type SampleIngest = {
     receivedAt: Date
 }
 
-/** What a sink receives for one current section: the ingest context plus the validated payload and metadata. */
+/** What a sink receives for one section: the ingest context plus the validated payload and metadata. */
 export type SampleSectionContext<Payload = unknown> = SampleIngest & {
     payload: Payload
     meta: SectionMeta
@@ -76,7 +76,10 @@ export interface SampleSectionSink<Payload = unknown> {
     readonly schema: z.ZodType<Payload>
     /** Set to `false` when the sink keeps the section somewhere else and the generic store should skip it. */
     readonly persist?: boolean
-    /** Upsert hook: called after the store accepted a current value with a valid payload. */
+    /**
+     * Upsert hook: called after the store accepted a delivery with a valid payload, whatever its status. A sink
+     * replaces stored state only when `sectionIsCurrent(meta)` holds and may still record the reported status.
+     */
     ingest?(context: SampleSectionContext<Payload>): Promise<void>
     /** Event hook: called when the reported status differs from the stored one, for example `ok` to `denied`. */
     stateChanged?(change: SectionStateChange): Promise<void>
@@ -245,7 +248,7 @@ export class SampleSectionRegistry {
             return
         }
         const previousStatus = result?.previousStatus
-        if (sink?.ingest && section.payload !== undefined && sectionIsCurrent(meta)) {
+        if (sink?.ingest && section.payload !== undefined) {
             await sink.ingest({
                 ...input,
                 payload: section.payload,

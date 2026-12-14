@@ -330,9 +330,10 @@ async function checkExtensionPoint(h) {
     assert.deepEqual([seen.length, changes.length, seen[1].previousStatus], [2, 1, 'ok'])
     await h.ingest(node, extra({ status: 'denied' }, 'x'))
     assert.deepEqual(changes.at(-1).slice(0, 3), ['extra', 'ok', 'denied'])
+    assert.equal(seen.at(-1).status, 'denied', 'a non current delivery still reaches the hook with its status')
     await h.ingest(node, extra({}, 'back'))
     assert.deepEqual(changes.at(-1).slice(0, 3), ['extra', 'denied', 'ok'])
-    assert.equal(seen.length, 3)
+    assert.equal(seen.length, 4)
 
     await quietly(async () => {
         await h.ingest(node, { extra: { status: 'ok', value: 1 } })
@@ -340,7 +341,7 @@ async function checkExtensionPoint(h) {
         await h.ingest(node, { extra: [] })
         await h.ingest(node, { 'Not a name': { status: 'ok' }, noStatus: { value: 1 } })
     })
-    assert.equal(seen.length, 3)
+    assert.equal(seen.length, 4)
     assert.equal((await section(h, node, 'extra')).payload.value, 'back')
     assert.deepEqual(await sectionNames(h, node), ['extra', 'processSample', 'unknownSection'])
     const drops = h.stack.sectionDrops.snapshot()
