@@ -264,6 +264,19 @@ MTL_HUD_ENABLED=1 MTL_HUD_LOG_ENABLED=1 /path/to/App.app/Contents/MacOS/App
 NodeStats reports the most recent FPS sample from a logging Metal app. It
 uploads the FPS value with the node's metrics and discards the source log data.
 
+### Comparison links and snapshot export
+
+`nodestats://compare?t=<nodes>&from=<UTC>&to=<UTC>&ch=<channel>&u=<account>` opens the comparison page with the same
+selection, fixed window, channel and account that the web link `/compare?...` carries. The desktop shell accepts only
+the comparison parameters, each once, within 2048 characters and without credentials, a path or a fragment. The page
+validates every value again. It compares `u` with the signed-in account and loads nothing for another account.
+Links that arrive while the app is starting or closed wait until the window is ready.
+
+**Export snapshot** on the comparison page opens the native save dialog in the desktop app and writes the ZIP archive
+to the chosen path with owner-only permissions. Only files named `nodestats-snapshot-<UTC stamp>.zip` that start with a
+ZIP header and stay within 65 MiB are accepted. Cancelling the dialog keeps the export dialog open. The web app still
+downloads the archive in the browser.
+
 ### Frame time statistics and throttling
 
 On Windows and on Linux X11, the HUD can show **Frame time**, **1% low FPS** and **0.1% low FPS**. They are computed
@@ -271,6 +284,11 @@ from real presented frame intervals of the foreground app over the last minute a
 performance view draws them as a frame time chart, and the local Timeline marks the periods when the system throttled
 the processor. macOS does not provide frame intervals, so the lines show `--` there. The formulas, thresholds and the
 measured, estimated or missing status of every platform are in `docs/spec/frametime.md`.
+
+Frames are captured only while the HUD runs and shows **FPS** or one of the frame time lines. While no frame time is
+recorded, the frame time card of this machine says what is missing: enable the HUD, add FPS or Frame time to it, or
+wait for the foreground application to present frames. On macOS the card stays hidden because frame intervals cannot
+be measured.
 
 ## Build and deploy
 

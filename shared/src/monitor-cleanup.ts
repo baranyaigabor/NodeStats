@@ -1,0 +1,386 @@
+import { z } from 'zod'
+import {
+    CLEANUP_INVENTORY_MAX_RESOURCES,
+    CLEANUP_RESOURCE_KINDS,
+    CleanupResourceKindSchema,
+    type CleanupResourceKind,
+} from './sections/workloads.js'
+
+/** Largest number of items one cleanup job may carry. The agent accepts more, the result frame must stay small. */
+export const CLEANUP_MAX_ITEMS_PER_JOB = 64
+
+/** Attempts one item gets over the first run and its retries, equal to the limit of the agent. */
+export const CLEANUP_MAX_ATTEMPTS = 3
+
+/** How long a successful dry run may be approved. Afterwards the inventory is likely to have moved on. */
+export const CLEANUP_APPROVAL_WINDOW_MS = 900_000
+
+/** Age of the stored inventory after which it is shown as stale and cannot be used to start a job. */
+export const CLEANUP_INVENTORY_STALE_MS = 3_600_000
+
+/** Number of jobs kept per node. Older finished jobs are removed when a new one is stored. */
+export const CLEANUP_JOBS_PER_NODE = 50
+
+/** Time a cleanup command gets on the agent before its outcome counts as unknown. */
+export const CLEANUP_EXECUTION_TIMEOUT_MS = 300_000
+
+/** Wire version of the `cleanupInventory` section. */
+export const CLEANUP_INVENTORY_VERSION = 1
+
+const timestamp = z.iso.datetime({ offset: true })
+const shortText = (max: number) =>
+    z
+        .string()
+        .trim()
+        .min(1)
+        .max(max)
+        .refine((text) => !text.includes('\u0000'), 'The text contains a null character')
+
+const SEGMENT = '[^/\\u0000-\\u001f]'
+const ITEM_ID_PATTERN = new RegExp(
+    `^(docker|kubernetes|system)/${SEGMENT}{1,200}/${SEGMENT}{1,200}/(${CLEANUP_RESOURCE_KINDS.join('|')})/${SEGMENT}{1,200}$`,
+)
+
+/**
+ * Stable logical id of an inventory object, `engine/cluster/namespace/kind/name`. It is an opaque handle: the
+ * server resolves it against the stored inventory and never turns it into a path or a command line.
+ */
+export const CleanupItemIdSchema = z
+    .string()
+    .max(820)
+    .regex(ITEM_ID_PATTERN, 'The item id is not an inventory object id')
+
+/** Kind segment of an item id. */
+export function cleanupKindOfId(id: string): CleanupResourceKind | null {
+    const match = ITEM_ID_PATTERN.exec(id)
+    return (match?.[2] as CleanupResourceKind | undefined) ?? null
+}
+
+export const CleanupAccessSchema = z.enum(['available', 'unavailable', 'denied', 'unsupported', 'unknown'])
+export type CleanupAccess = z.infer<typeof CleanupAccessSchema>
+
+/** One selectable object of the `cleanupInventory` section. */
+export const CleanupInventoryResourceSchema = z.object({
+    id: CleanupItemIdSchema,
+    kind: CleanupResourceKindSchema,
+    engine: shortText(16),
+    name: shortText(300),
+    instance: shortText(300),
+    estimatedBytes: z.number().int().min(0).optional(),
+    inUse: z.boolean(),
+    executable: z.boolean(),
+})
+export type CleanupInventoryResource = z.infer<typeof CleanupInventoryResourceSchema>
+
+export const CleanupKindTotalsSchema = z.object({
+    kind: CleanupResourceKindSchema,
+    count: z.number().int().min(0),
+    inUseCount: z.number().int().min(0),
+    reclaimableBytes: z.number().int().min(0),
+})
+export type CleanupKindTotals = z.infer<typeof CleanupKindTotalsSchema>
+
+const tolerantResources = z
+    .array(z.unknown())
+    .max(CLEANUP_INVENTORY_MAX_RESOURCES)
+    .transform((entries) =>
+        entries.flatMap((entry) => {
+            const parsed = CleanupInventoryResourceSchema.safeParse(entry)
+            return parsed.success ? [parsed.data] : []
+        }),
+    )
+
+/** The `cleanupInventory` sample section as the agent delivers it. A resource that does not parse is dropped. */
+export const CleanupInventoryPayloadSchema = z.object({
+    version: z.number().int().min(1),
+    engines: z.object({ docker: CleanupAccessSchema, kubernetes: CleanupAccessSchema }),
+    systemLog: CleanupAccessSchema,
+    complete: z.boolean(),
+    summary: z.array(CleanupKindTotalsSchema).max(CLEANUP_RESOURCE_KINDS.length),
+    resources: tolerantResources,
+})
+export type CleanupInventoryPayload = z.infer<typeof CleanupInventoryPayloadSchema>
+
+/** A resource of the inventory as the account sees it, with the reason it cannot be selected, if any. */
+export const CleanupResourceViewSchema = CleanupInventoryResourceSchema.extend({
+    selectable: z.boolean(),
+    blockedReason: z.string().max(200).nullable(),
+})
+export type CleanupResourceView = z.infer<typeof CleanupResourceViewSchema>
+
+export const CLEANUP_INVENTORY_STATES = ['unknown', 'available', 'stale'] as const
+
+/** Inventory of one node. `revision` changes whenever the set of objects or their use changes, not their size. */
+export const CleanupInventoryViewSchema = z.object({
+    state: z.enum(CLEANUP_INVENTORY_STATES),
+    revision: z.string().max(64).nullable(),
+    collectedAt: timestamp.nullable(),
+    receivedAt: timestamp.nullable(),
+    complete: z.boolean(),
+    engines: z.object({ docker: CleanupAccessSchema, kubernetes: CleanupAccessSchema }).nullable(),
+    systemLog: CleanupAccessSchema.nullable(),
+    summary: z.array(CleanupKindTotalsSchema),
+    resources: z.array(CleanupResourceViewSchema).max(CLEANUP_INVENTORY_MAX_RESOURCES),
+})
+export type CleanupInventoryView = z.infer<typeof CleanupInventoryViewSchema>
+
+/** Why a resource cannot be selected, or `null` when it can. */
+export function cleanupBlockedReason(
+    resource: Pick<CleanupInventoryResource, 'kind' | 'inUse' | 'executable'>,
+): string | null {
+    if (resource.kind === 'systemLog') return 'System logs are rotated by their provider, not removed here'
+    if (!resource.executable) return 'This kind of object is listed read-only'
+    return resource.inUse ? 'The object is in use' : null
+}
+
+/** An object the user selected: its id and the runtime object the user saw, so a recreated object is noticed. */
+export const CleanupItemRefSchema = z.object({ id: CleanupItemIdSchema, instance: shortText(300) }).strict()
+export type CleanupItemRef = z.infer<typeof CleanupItemRefSchema>
+
+const uniqueIds = (items: readonly { id: string }[]) => new Set(items.map(({ id }) => id)).size === items.length
+
+/** Body that starts a dry run of the selected objects. Selecting is always item by item, never a prune of a kind. */
+export const CleanupDryRunInputSchema = z
+    .object({
+        jobId: z.uuid().optional(),
+        items: z
+            .array(CleanupItemRefSchema)
+            .min(1)
+            .max(CLEANUP_MAX_ITEMS_PER_JOB)
+            .refine(uniqueIds, 'An item is selected twice'),
+    })
+    .strict()
+export type CleanupDryRunInput = z.infer<typeof CleanupDryRunInputSchema>
+
+/** Body of the approval. It refers to a dry run, the items are the ones that dry run would remove. */
+export const CleanupApprovalInputSchema = z.object({ jobId: z.uuid().optional(), dryRunId: z.uuid() }).strict()
+export type CleanupApprovalInput = z.infer<typeof CleanupApprovalInputSchema>
+
+/** Body of the retry of the failed items of a job. */
+export const CleanupRetryInputSchema = z.object({ jobId: z.uuid().optional() }).strict()
+export type CleanupRetryInput = z.infer<typeof CleanupRetryInputSchema>
+
+/** One item of the `cleanup` command, exactly the four fields the agent reads. */
+export const CleanupCommandItemSchema = z
+    .object({
+        id: CleanupItemIdSchema,
+        kind: CleanupResourceKindSchema,
+        name: shortText(300),
+        instance: shortText(300),
+    })
+    .strict()
+
+/**
+ * Arguments of the `cleanup` command. The agent validates every item again right before it acts and refuses any
+ * other key. The job is found again by the request key of the command, so the arguments carry no job id.
+ */
+export const CleanupArgsSchema = z
+    .object({
+        dryRun: z.boolean(),
+        items: z.array(CleanupCommandItemSchema).min(1).max(CLEANUP_MAX_ITEMS_PER_JOB),
+    })
+    .strict()
+export type CleanupArgs = z.infer<typeof CleanupArgsSchema>
+
+export const CLEANUP_ITEM_STATUSES = [
+    'pending',
+    'removed',
+    'wouldRemove',
+    'skippedInUse',
+    'skippedMissing',
+    'unsupported',
+    'failed',
+    'cancelled',
+] as const
+export const CleanupItemStatusSchema = z.enum(CLEANUP_ITEM_STATUSES)
+export type CleanupItemStatus = z.infer<typeof CleanupItemStatusSchema>
+
+/** What the agent reports for one item. */
+export const CleanupItemResultSchema = z.object({
+    id: CleanupItemIdSchema,
+    status: CleanupItemStatusSchema.exclude(['pending']),
+    attempts: z.number().int().min(0).max(100).default(1),
+    retryable: z.boolean().default(false),
+    estimatedBytes: z.number().int().min(0).optional(),
+    reclaimedBytes: z.number().int().min(0).optional(),
+    message: z.string().trim().max(300).optional(),
+})
+export type CleanupItemResult = z.infer<typeof CleanupItemResultSchema>
+
+/**
+ * The outcome of a finished cleanup command. The agent of this repository reports it as text, which the server
+ * turns into this shape; an agent may also send it as `output.cleanup`.
+ */
+export const CleanupOutcomeSchema = z.object({
+    dryRun: z.boolean(),
+    results: z.array(CleanupItemResultSchema).max(CLEANUP_MAX_ITEMS_PER_JOB),
+})
+export type CleanupOutcome = z.infer<typeof CleanupOutcomeSchema>
+
+export const CLEANUP_JOB_STATUSES = [
+    'queued',
+    'running',
+    'succeeded',
+    'partial',
+    'failed',
+    'expired',
+    'cancelled',
+] as const
+export const CleanupJobStatusSchema = z.enum(CLEANUP_JOB_STATUSES)
+export type CleanupJobStatus = z.infer<typeof CleanupJobStatusSchema>
+
+export const CleanupJobModeSchema = z.enum(['dryRun', 'execute'])
+export type CleanupJobMode = z.infer<typeof CleanupJobModeSchema>
+
+export const CleanupJobItemSchema = z.object({
+    id: CleanupItemIdSchema,
+    kind: CleanupResourceKindSchema,
+    name: z.string().max(300),
+    instance: z.string().max(300),
+    status: CleanupItemStatusSchema,
+    attempts: z.number().int().min(0),
+    retryable: z.boolean(),
+    estimatedBytes: z.number().int().min(0).nullable(),
+    reclaimedBytes: z.number().int().min(0).nullable(),
+    message: z.string().max(300).nullable(),
+    label: z.string().max(340),
+})
+export type CleanupJobItem = z.infer<typeof CleanupJobItemSchema>
+
+export const CleanupTotalsSchema = z.object({
+    pending: z.number().int().min(0),
+    removed: z.number().int().min(0),
+    wouldRemove: z.number().int().min(0),
+    skippedInUse: z.number().int().min(0),
+    skippedMissing: z.number().int().min(0),
+    unsupported: z.number().int().min(0),
+    failed: z.number().int().min(0),
+    cancelled: z.number().int().min(0),
+    reclaimedBytes: z.number().int().min(0),
+})
+export type CleanupTotals = z.infer<typeof CleanupTotalsSchema>
+
+export const CleanupFailureSchema = z.object({ code: z.string().min(1).max(64), message: z.string().max(400) })
+
+/** Public view of one cleanup job with the result of every item. */
+export const CleanupJobSchema = z.object({
+    id: z.uuid(),
+    nodeId: z.uuid(),
+    mode: CleanupJobModeSchema,
+    status: CleanupJobStatusSchema,
+    retryOf: z.uuid().nullable(),
+    dryRunId: z.uuid().nullable(),
+    approvedJobId: z.uuid().nullable(),
+    retryJobIds: z.array(z.uuid()),
+    failure: CleanupFailureSchema.nullable(),
+    totals: CleanupTotalsSchema,
+    items: z.array(CleanupJobItemSchema).max(CLEANUP_MAX_ITEMS_PER_JOB),
+    canApprove: z.boolean(),
+    canRetry: z.boolean(),
+    approvableUntil: timestamp.nullable(),
+    createdAt: timestamp,
+    startedAt: timestamp.nullable(),
+    finishedAt: timestamp.nullable(),
+})
+export type CleanupJob = z.infer<typeof CleanupJobSchema>
+
+export const CleanupJobListSchema = z.object({ jobs: z.array(CleanupJobSchema).max(CLEANUP_JOBS_PER_NODE) })
+export type CleanupJobList = z.infer<typeof CleanupJobListSchema>
+
+export const CLEANUP_CHANGES = ['missing', 'recreated', 'inUse', 'notSelectable'] as const
+export const CleanupInventoryChangeSchema = z.object({
+    id: CleanupItemIdSchema,
+    change: z.enum(CLEANUP_CHANGES),
+})
+export type CleanupInventoryChange = z.infer<typeof CleanupInventoryChangeSchema>
+
+/** Body of the `INVENTORY_CHANGED` refusal: what moved between the selection and the approval. */
+export const CleanupInventoryChangedSchema = z.object({
+    code: z.literal('INVENTORY_CHANGED'),
+    message: z.string(),
+    changes: z.array(CleanupInventoryChangeSchema).max(CLEANUP_MAX_ITEMS_PER_JOB),
+})
+export type CleanupInventoryChanged = z.infer<typeof CleanupInventoryChangedSchema>
+
+const CHANGE_LABELS: Record<(typeof CLEANUP_CHANGES)[number], string> = {
+    missing: 'no longer in the inventory',
+    recreated: 'was recreated',
+    inUse: 'is now in use',
+    notSelectable: 'can no longer be selected',
+}
+
+/** Words for a change between selection and approval. */
+export function cleanupChangeLabel(change: CleanupInventoryChange['change']): string {
+    return CHANGE_LABELS[change]
+}
+
+/** Reads a status as the words the wizard shows for one item. */
+export function cleanupItemLabel(status: CleanupItemStatus, message: string | null | undefined): string {
+    switch (status) {
+        case 'pending':
+            return 'pending'
+        case 'removed':
+            return 'done'
+        case 'wouldRemove':
+            return 'would remove'
+        case 'skippedInUse':
+            return 'skipped: in use'
+        case 'skippedMissing':
+            return 'skipped: no longer present'
+        case 'unsupported':
+            return 'skipped: not supported'
+        case 'failed':
+            return `failed: ${message?.trim() || 'no reason reported'}`
+        case 'cancelled':
+            return 'cancelled'
+        default: {
+            const unreachable: never = status
+            return unreachable
+        }
+    }
+}
+
+/** Counts the items per status and adds up the bytes that were actually freed. */
+export function summarizeCleanupItems(
+    items: readonly Pick<CleanupJobItem, 'status' | 'reclaimedBytes'>[],
+): CleanupTotals {
+    const totals: CleanupTotals = {
+        pending: 0,
+        removed: 0,
+        wouldRemove: 0,
+        skippedInUse: 0,
+        skippedMissing: 0,
+        unsupported: 0,
+        failed: 0,
+        cancelled: 0,
+        reclaimedBytes: 0,
+    }
+    for (const item of items) {
+        totals[item.status] += 1
+        if (item.status === 'removed') totals.reclaimedBytes += item.reclaimedBytes ?? 0
+    }
+    return totals
+}
+
+function itemCount(totals: CleanupTotals): number {
+    return CLEANUP_ITEM_STATUSES.reduce((sum, status) => sum + totals[status], 0)
+}
+
+/**
+ * The status of a job whose results are in. Failed items next to completed ones make the job `partial`,
+ * only failed items make it `failed`, only cancelled items make it `cancelled`.
+ */
+export function cleanupStatusFromTotals(totals: CleanupTotals): CleanupJobStatus {
+    const total = itemCount(totals)
+    const unfinished = totals.failed + totals.cancelled + totals.pending
+    if (unfinished === 0) return 'succeeded'
+    if (totals.cancelled === total) return 'cancelled'
+    return unfinished === total ? 'failed' : 'partial'
+}
+
+/** Items a retry would run again: failed in a way that may pass the next time and not out of attempts. */
+export function retryableCleanupItems<Item extends Pick<CleanupJobItem, 'status' | 'retryable' | 'attempts'>>(
+    items: readonly Item[],
+): Item[] {
+    return items.filter((item) => item.status === 'failed' && item.retryable && item.attempts < CLEANUP_MAX_ATTEMPTS)
+}

@@ -60,6 +60,8 @@ function LoadedPanel({ definition, props }: { definition: SectionPanelDefinition
 function panelProps(definition: SectionPanelDefinition, { scope, resource, nowMs }: PanelContext): SectionPanelProps {
     return {
         nodeId: scope.nodeId,
+        nodeName: scope.nodeName,
+        capabilities: scope.capabilities,
         sections: Object.fromEntries(
             definition.sectionNames.map((name) => [name, sectionByName(resource.sections, name)]),
         ),

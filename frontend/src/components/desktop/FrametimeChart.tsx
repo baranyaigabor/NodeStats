@@ -7,12 +7,20 @@ import {
     type MonitorHistoryRange,
     type MonitorSeries,
 } from '@fullstack-starter/shared'
-import { desktopPlatform } from '@/lib/native/desktop'
+import { desktopPlatform, useDesktopPreferences, useOverlayStatus } from '@/lib/native/desktop'
+import { useSession } from '@/lib/use-session'
 import { clock } from '../monitor/data'
 import { activeIntervals, mergeMarkerPoints, throttleMarkers } from '../monitor/chart-markers'
 import { isLiveRange, isMovingRange, timeRangeBounds } from '../monitor/timeRange'
 import { appendLiveSamplePoint, type LiveSamplePoint } from '../monitor/Timeline'
-import { formatFrameValue, frameChartKeys, frameChartRows, frameTraces, type FrameRow } from './frame-chart-data'
+import {
+    formatFrameValue,
+    frameCaptureHint,
+    frameChartKeys,
+    frameChartRows,
+    frameTraces,
+    type FrameRow,
+} from './frame-chart-data'
 
 const refreshFloorMs = 5000
 
@@ -27,14 +35,14 @@ const emptyLive: LiveSamplePoint[] = []
 /**
  * Frame time percentiles with the 1 percent and 0.1 percent low frame rates of the local node.
  *
- * The chart draws nothing until the Performance Monitor has measured frame intervals. Thermal and
- * power limit periods are shaded on the same time axis.
+ * Until the Performance Monitor has measured frame intervals the card says why, for example that the HUD has to be
+ * enabled. Thermal and power limit periods are shaded on the same time axis.
  *
  * @param props.active Whether the workspace is visible and should read data.
  * @param props.liveSample The newest local sample, used between history reads.
  * @param props.range The time range shared with the other charts.
  * @param props.refreshIntervalMs The local sampling interval.
- * @returns The chart card, or nothing when no frame statistics exist in the range.
+ * @returns The chart card, an explanation while frame capture is off, or nothing when nothing can be done.
  */
 export default function FrametimeChart({
     active,
@@ -50,6 +58,9 @@ export default function FrametimeChart({
     const [series, setSeries] = useState<MonitorSeries | null>(null)
     const [live, setLive] = useState<LiveSamplePoint[]>([])
     const liveEnd = isLiveRange(range)
+    const { data: session } = useSession()
+    const preferences = useDesktopPreferences(session?.user.id)
+    const overlay = useOverlayStatus()
 
     useEffect(() => {
         if (!active || !liveEnd || !liveSample?.at) return
@@ -112,7 +123,29 @@ export default function FrametimeChart({
         [series, livePoints, start, end, gapMs],
     )
 
-    if (rows.length === 0) return null
+    if (rows.length === 0) {
+        const hint = frameCaptureHint({
+            platform: desktopPlatform()?.platform,
+            overlay,
+            metrics: preferences.overlay.metrics,
+        })
+        return hint ? (
+            <section className='plot-panel chart-card' aria-label='Frame time history'>
+                <div className='plot-heading flex-wrap'>
+                    <div>
+                        <div className='plot-kicker'>
+                            <LuGauge aria-hidden='true' />
+                            Frame time
+                        </div>
+                        <h2>Frame time and low frame rates</h2>
+                        <p className='text-sm text-muted-foreground' role='status'>
+                            {hint}
+                        </p>
+                    </div>
+                </div>
+            </section>
+        ) : null
+    }
     const latest = [...rows].reverse().find((row) => row['frame.time.avg'] != null || row['frame.fps.low1'] != null)
     const duration = end - start
     const usedTraces = frameTraces.filter(({ key }) => rows.some((row) => row[key] != null))

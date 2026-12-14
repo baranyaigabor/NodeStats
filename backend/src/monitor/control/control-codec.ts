@@ -13,7 +13,7 @@ import {
     type ServerMessage,
     type WelcomeMessage,
 } from '@fullstack-starter/shared'
-import { COMMAND_EXECUTION_TIMEOUT_MS, MAX_ERROR_DETAIL_CHARS } from './control.constants.js'
+import { MAX_ERROR_DETAIL_CHARS, executionTimeoutMs } from './control.constants.js'
 import type { CommandRecord } from './command-types.js'
 
 /** Outcome of decoding one inbound frame. */
@@ -86,7 +86,7 @@ export function commandMessage(record: CommandRecord): CommandMessage {
         args: record.args,
         issuedAt: record.createdAt.toISOString(),
         expiresAt: record.expiresAt.toISOString(),
-        timeoutMs: COMMAND_EXECUTION_TIMEOUT_MS[record.kind],
+        timeoutMs: executionTimeoutMs(record),
         attempt: record.attempts,
     } as CommandMessage
 }

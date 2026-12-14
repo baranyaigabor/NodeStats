@@ -633,6 +633,133 @@ export const monitorAnomalyWatch = pgTable(
     ],
 )
 
+export const monitorBenchmarkRun = pgTable(
+    'monitor_benchmark_run',
+    {
+        id: uuid('id').notNull(),
+        userId: text('user_id')
+            .notNull()
+            .references(() => user.id, { onDelete: 'cascade' }),
+        nodeId: uuid('node_id')
+            .notNull()
+            .references(() => monitorNode.id, { onDelete: 'cascade' }),
+        status: text('status').notNull(),
+        testVersion: text('test_version'),
+        requestedSettings: jsonb('requested_settings').notNull().default({}),
+        maxDurationMs: integer('max_duration_ms').notNull(),
+        report: jsonb('report'),
+        failureCode: text('failure_code'),
+        failureMessage: text('failure_message'),
+        cancelRequestedAt: timestamp('cancel_requested_at', { withTimezone: true }),
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+        startedAt: timestamp('started_at', { withTimezone: true }),
+        finishedAt: timestamp('finished_at', { withTimezone: true }),
+        leaseUntil: timestamp('lease_until', { withTimezone: true }),
+        updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
+    },
+    (table) => [
+        primaryKey({ columns: [table.nodeId, table.id] }),
+        index('monitor_benchmark_run_node_created_idx').on(table.nodeId, table.createdAt),
+        index('monitor_benchmark_run_user_active_idx')
+            .on(table.userId)
+            .where(sql`${table.status} IN ('queued','running')`),
+        index('monitor_benchmark_run_active_idx')
+            .on(table.status, table.leaseUntil)
+            .where(sql`${table.status} IN ('queued','running')`),
+        check(
+            'monitor_benchmark_run_status_valid',
+            sql`${table.status} IN ('queued','running','succeeded','failed','cancelled','expired')`,
+        ),
+        check('monitor_benchmark_run_budget_valid', sql`${table.maxDurationMs} > 0`),
+    ],
+)
+
+export const monitorCleanupInventory = pgTable('monitor_cleanup_inventory', {
+    nodeId: uuid('node_id')
+        .primaryKey()
+        .references(() => monitorNode.id, { onDelete: 'cascade' }),
+    revision: text('revision').notNull(),
+    collectedAt: timestamp('collected_at', { withTimezone: true }),
+    receivedAt: timestamp('received_at', { withTimezone: true }).notNull(),
+    complete: boolean('complete').notNull(),
+    engines: jsonb('engines').notNull(),
+    systemLog: text('system_log').notNull(),
+    summary: jsonb('summary').notNull(),
+    resources: jsonb('resources').notNull(),
+})
+
+export const monitorCleanupJob = pgTable(
+    'monitor_cleanup_job',
+    {
+        id: uuid('id').notNull(),
+        userId: text('user_id')
+            .notNull()
+            .references(() => user.id, { onDelete: 'cascade' }),
+        nodeId: uuid('node_id')
+            .notNull()
+            .references(() => monitorNode.id, { onDelete: 'cascade' }),
+        mode: text('mode').notNull(),
+        status: text('status').notNull(),
+        retryOf: uuid('retry_of'),
+        dryRunId: uuid('dry_run_id'),
+        inventoryRevision: text('inventory_revision').notNull(),
+        failureCode: text('failure_code'),
+        failureMessage: text('failure_message'),
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+        startedAt: timestamp('started_at', { withTimezone: true }),
+        finishedAt: timestamp('finished_at', { withTimezone: true }),
+        updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
+    },
+    (table) => [
+        primaryKey({ columns: [table.nodeId, table.id] }),
+        index('monitor_cleanup_job_node_created_idx').on(table.nodeId, table.createdAt),
+        index('monitor_cleanup_job_active_idx')
+            .on(table.status)
+            .where(sql`${table.status} IN ('queued','running')`),
+        uniqueIndex('monitor_cleanup_job_approval_idx')
+            .on(table.nodeId, table.dryRunId)
+            .where(sql`${table.dryRunId} IS NOT NULL`),
+        check('monitor_cleanup_job_mode_valid', sql`${table.mode} IN ('dryRun','execute')`),
+        check(
+            'monitor_cleanup_job_status_valid',
+            sql`${table.status} IN ('queued','running','succeeded','partial','failed','expired','cancelled')`,
+        ),
+    ],
+)
+
+export const monitorCleanupItem = pgTable(
+    'monitor_cleanup_item',
+    {
+        nodeId: uuid('node_id').notNull(),
+        jobId: uuid('job_id').notNull(),
+        itemId: text('item_id').notNull(),
+        position: integer('position').notNull(),
+        kind: text('kind').notNull(),
+        name: text('name').notNull(),
+        instance: text('instance').notNull(),
+        status: text('status').notNull().default('pending'),
+        attempts: integer('attempts').notNull().default(0),
+        retryable: boolean('retryable').notNull().default(false),
+        estimatedBytes: doublePrecision('estimated_bytes'),
+        reclaimedBytes: doublePrecision('reclaimed_bytes'),
+        message: text('message'),
+        updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
+    },
+    (table) => [
+        primaryKey({ columns: [table.nodeId, table.jobId, table.itemId] }),
+        foreignKey({
+            name: 'monitor_cleanup_item_job_fk',
+            columns: [table.nodeId, table.jobId],
+            foreignColumns: [monitorCleanupJob.nodeId, monitorCleanupJob.id],
+        }).onDelete('cascade'),
+        check(
+            'monitor_cleanup_item_status_valid',
+            sql`${table.status} IN ('pending','removed','wouldRemove','skippedInUse','skippedMissing','unsupported','failed','cancelled')`,
+        ),
+        check('monitor_cleanup_item_attempts_valid', sql`${table.attempts} >= 0`),
+    ],
+)
+
 const nodeReference = () =>
     uuid('node_id')
         .notNull()
@@ -700,6 +827,7 @@ export const monitorAuditState = pgTable('monitor_audit_state', {
     authlogStatus: text('authlog_status'),
     eventlogStatus: text('eventlog_status'),
     unifiedlogStatus: text('unifiedlog_status'),
+    eventsReason: text('events_reason'),
     lastOkAt: timestamp('last_ok_at', { withTimezone: true }),
     bucketSeconds: integer('bucket_seconds'),
     eventsDropped: integer('events_dropped').notNull().default(0),

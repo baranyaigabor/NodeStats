@@ -77,8 +77,7 @@ export default function CompareSnapshotExport({
                 appVersion: APP_VERSION,
                 zone: currentZone(generatedAt),
             })
-            saveBinary(snapshot.filename, snapshot.mime, snapshot.archive)
-            setOpen(false)
+            if (await saveBinary(snapshot.filename, snapshot.mime, snapshot.archive)) setOpen(false)
         } catch (failure) {
             if (!controller.signal.aborted) {
                 setError(failure instanceof Error ? failure.message : 'The snapshot could not be created.')

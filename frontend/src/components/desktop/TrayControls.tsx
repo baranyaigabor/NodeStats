@@ -9,7 +9,7 @@ const GNOME_HINT =
     'No system tray host is running, so the NodeStats tray icon is hidden. On GNOME, install and enable the AppIndicator and KStatusNotifierItem Support extension to show it.'
 const GENERIC_HINT = 'The system tray icon could not be created on this system.'
 const FALLBACK_HINT =
-    ' You can still open the quick panel with the button below, the keyboard shortcut or the NodeStats menu.'
+    ' You can still open the quick panel with the button above, the keyboard shortcut or the NodeStats menu.'
 
 /**
  * Explains why the tray icon is not visible and how to reach the quick panel without it.

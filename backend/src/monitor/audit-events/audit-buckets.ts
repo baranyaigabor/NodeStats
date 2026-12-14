@@ -25,6 +25,7 @@ export type AuditBuckets = {
 export type AuditStateRow = {
     coverage: AuditCoverage | null
     eventsStatus: SectionStatus
+    eventsReason: string | null
     journalStatus: SectionStatus | null
     authlogStatus: SectionStatus | null
     eventlogStatus: SectionStatus | null
@@ -90,6 +91,7 @@ export function readState(section: AuthEventsSection): AuditStateRow {
     return {
         coverage: section.coverage ?? null,
         eventsStatus: section.eventsStatus ?? section.status ?? 'unknown',
+        eventsReason: section.eventsReason ?? null,
         journalStatus: section.sourceStatus?.journal ?? null,
         authlogStatus: section.sourceStatus?.authlog ?? null,
         eventlogStatus: section.sourceStatus?.eventlog ?? null,
@@ -105,8 +107,9 @@ export function readState(section: AuthEventsSection): AuditStateRow {
 }
 
 /**
- * Combines a delivery with the stored state. A delivery that is not current only changes the status and the coverage
- * it names, so an old report is never replaced by a gap.
+ * Combines a delivery with the stored state. A delivery that is not current only changes the status, the reason of the
+ * status and the coverage it names, so an old report is never replaced by a gap. The reason always belongs to the
+ * status of the delivery that carries it, so a delivery without a reason clears the stored one.
  * @param previous Stored state, or null before the first delivery.
  * @param incoming State read from the delivery.
  * @param current Whether the section carries a fresh value.
@@ -117,6 +120,7 @@ export function mergeState(previous: AuditStateRow | null, incoming: AuditStateR
         ...previous,
         coverage: incoming.coverage ?? previous.coverage,
         eventsStatus: incoming.eventsStatus,
+        eventsReason: incoming.eventsReason,
         journalStatus: incoming.journalStatus ?? previous.journalStatus,
         authlogStatus: incoming.authlogStatus ?? previous.authlogStatus,
         eventlogStatus: incoming.eventlogStatus ?? previous.eventlogStatus,

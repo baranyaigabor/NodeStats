@@ -13,5 +13,6 @@ export const GetNodeCommand200Kind = {
     workloadLogs: 'workloadLogs',
     selfUpdate: 'selfUpdate',
     runBenchmark: 'runBenchmark',
+    cancelBenchmark: 'cancelBenchmark',
     cleanup: 'cleanup',
 } as const

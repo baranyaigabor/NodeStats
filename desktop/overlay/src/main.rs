@@ -1829,13 +1829,11 @@ fn main() {
     #[cfg(any(windows, target_os = "linux"))]
     if std::env::args().nth(1).as_deref() == Some("--list-apps") {
         #[cfg(target_os = "linux")]
-        let apps = linux_wayland_session().map(|session| session.list_apps());
+        let apps = linux_wayland_session()
+            .map_or_else(desktop_target::list_apps, |session| session.list_apps());
         #[cfg(windows)]
-        let apps: Option<std::collections::BTreeMap<String, String>> = None;
-        let _ = serde_json::to_writer(
-            io::stdout().lock(),
-            &apps.unwrap_or_else(desktop_target::list_apps),
-        );
+        let apps = desktop_target::list_apps();
+        let _ = serde_json::to_writer(io::stdout().lock(), &apps);
         return;
     }
     let (initial_config, demo_mode) = match parse_cli_args(std::env::args().skip(1)) {

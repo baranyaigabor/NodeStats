@@ -1,5 +1,6 @@
 import { AgentReports } from '../../dist/monitor/control/agent-reports.js'
 import { CommandDispatcher } from '../../dist/monitor/control/command-dispatcher.js'
+import { CommandOutputRegistry } from '../../dist/monitor/control/command-output.js'
 import { CommandService } from '../../dist/monitor/control/command-service.js'
 import { CommandStore } from '../../dist/monitor/control/command-store.js'
 import { ConnectionRegistry } from '../../dist/monitor/control/connection-registry.js'
@@ -44,8 +45,9 @@ export function createControlStack(pool, options = {}) {
     const dispatcher = new CommandDispatcher(store, nodes, registry)
     const exchange = new HttpExchange(store)
     const commands = new CommandService(store, nodes, dispatcher, exchange)
+    const outputs = new CommandOutputRegistry()
     const logHub = new LogStreamHub()
-    const reports = new AgentReports(store, nodes, dispatcher, undefined, logHub)
+    const reports = new AgentReports(store, nodes, dispatcher, undefined, logHub, outputs)
     const maintenance = new ControlMaintenance(registry, nodes)
     const adapterHost = { httpAdapter: { getHttpServer: () => undefined } }
     const gateway = new ControlGateway(adapterHost, nodes, registry, reports, dispatcher, logHub)
@@ -66,6 +68,7 @@ export function createControlStack(pool, options = {}) {
         exchange,
         commands,
         reports,
+        outputs,
         maintenance,
         gateway,
         sections,

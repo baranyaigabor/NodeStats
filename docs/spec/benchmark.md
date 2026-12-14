@@ -1,0 +1,269 @@
+# Benchmark
+
+This document specifies the benchmark feature (section 4.1): a user starts a short CPU, memory and disk benchmark on a
+host from the web UI, follows it, cancels it and compares the results of runs that used the same test version. The wire
+contract lives in `shared/src/monitor-benchmark.ts`, the backend in `backend/src/monitor/benchmark/`, the table is part of
+migration `0019_benchmark_cleanup` and the UI in `frontend/src/components/monitor/benchmark/`. The agent implements the
+command and report contract below; the control channel that carries it is specified in `docs/spec/control-protocol.md`.
+
+## Principles
+
+- **Explicit opt-in.** A benchmark loads the host on purpose. It only ever starts from an explicit request of the user, after
+  a confirmation dialog that states the longest the run can take, the load of every selected test and what a cancel does. There
+  is no schedule, no automatic run and no run on first connect.
+- **Capability gated.** The host decides. A run is dispatched only when the effective `benchmark` capability of the node is on
+  (default off in the local policy of the agent). A refusal carries the exact reason from the capability gate
+  (`CAPABILITY_MISSING`, `CAPABILITY_READ_ONLY`, `NOT_SUPPORTED`, `CAPABILITY_UNKNOWN`, `CAPABILITY_STALE`, `AGENT_OFFLINE`) and
+  stores nothing. The UI keeps the start button visible but disabled, with the reason next to it.
+- **Bounded.** One run per node, a few per account, a fixed time budget that the agent enforces itself, a lease and a bounded history.
+- **Comparable only like for like.** Results are compared per `testVersion`. Other versions are listed as not comparable and
+  never merged.
+
+## Limits
+
+| Limit                                   | Value                                  | Constant                            |
+| --------------------------------------- | -------------------------------------- | ----------------------------------- |
+| Queued or running runs per node         | 1                                      | `BENCHMARK_IN_PROGRESS` (409)       |
+| Queued or running runs per account      | 2                                      | `BENCHMARK_ACTIVE_RUNS_PER_ACCOUNT` |
+| Time budget of a run                    | 120 s, enforced by the agent           | `BENCHMARK_RUN_BUDGET_MS`           |
+| Time to confirm the result after budget | 60 s (the lease and the command)       | `BENCHMARK_LEASE_GRACE_MS`          |
+| Time to confirm a cancellation          | 30 s                                   | `BENCHMARK_CANCEL_GRACE_MS`         |
+| Time a queued run may wait for dispatch | 120 s                                  | `BENCHMARK_DISPATCH_GRACE_MS`       |
+| Runs kept per node                      | 100 (oldest finished ones are trimmed) | `BENCHMARK_HISTORY_PER_NODE`        |
+| Runs in one comparison                  | 12                                     | `BENCHMARK_COMPARE_MAX_RUNS`        |
+
+## Run lifecycle
+
+A run is created `queued` by the start request and ends in exactly one final state. The state machine is pure
+(`benchmark-lifecycle.ts`) and is applied under a row lock, so any backend instance may settle any run with the same outcome.
+
+| Status      | Meaning                                                                                   |
+| ----------- | ----------------------------------------------------------------------------------------- |
+| `queued`    | Stored and handed to the control channel. The agent has not acknowledged the command yet. |
+| `running`   | The agent acknowledged or started the command. `leaseUntil = startedAt + budget + 60 s`.  |
+| `succeeded` | A report with status `completed` arrived, or the agent answered the command `succeeded`.  |
+| `failed`    | The run produced no result. `failure.code` and `failure.message` say why.                 |
+| `cancelled` | The user cancelled it, or the command was cancelled before delivery.                      |
+| `expired`   | The command expired before the agent picked it up.                                        |
+
+A run settles from three sources, all through the same lifecycle:
+
+1. the optional `output.benchmark` report of the command result, in the same transaction as the result (the agent of this
+   repository does not send it: its result frame carries no numbers);
+2. the `benchmark` sample section (`lastResult`), which is how the numbers of a run reach the server. The agent delivers the
+   section on change, in its slow tier (every 5 to 15 minutes by default), so the numbers can arrive minutes after the run;
+3. the state of the command on a periodic pass (every 2 s): a lost dispatch, an expired command, a failed or cancelled command,
+   an agent restart, a lease that ran out and a cancellation the agent never confirmed.
+
+A command the agent answers `succeeded` without a report finishes the run as `succeeded` with `report: null` at once, because
+the agent said so. The section report then completes it (`testVersion`, settings, figures) and the run becomes comparable. A
+run that never gets its numbers (a newer run replaced the single `lastResult` before it was delivered) stays `succeeded`
+without figures and is skipped by the comparison. A report that arrives inside the result but does not parse settles the run
+`failed` with `invalidReport`.
+
+A final run that failed only changes again through a late report, and only when it ended for lack of news (`timeout`,
+`leaseExpired`, `agentRestarted`, `cancelUnconfirmed`, `invalidReport`). A report for another run id changes nothing.
+
+### Failure codes
+
+| Code                | Reason shown in the history                                                                             |
+| ------------------- | ------------------------------------------------------------------------------------------------------- |
+| `benchmarkFailed`   | The agent reported a failed run. The message is the reason of the failed test, for example a full disk. |
+| `timeBudget`        | The run used up its time budget without a cancellation.                                                 |
+| `cancelledByUser`   | The user cancelled the run.                                                                             |
+| `cancelUnconfirmed` | The cancellation was requested but the agent never confirmed it.                                        |
+| `leaseExpired`      | The run did not finish within its lease.                                                                |
+| `agentRestarted`    | The agent restarted and lost the run.                                                                   |
+| `timeout`           | The agent did not report a result in time.                                                              |
+| `commandExpired`    | The agent did not pick the run up in time (final status `expired`).                                     |
+| `dispatchLost`      | The run was never handed to the control channel.                                                        |
+| `policyDenied`      | The local policy of the agent refused the run.                                                          |
+| `targetUnavailable` | The agent could not run the benchmark.                                                                  |
+| `invalidReport`     | The agent finished without a valid report.                                                              |
+| `capabilityRevoked` | The benchmark capability was withdrawn before the run started.                                          |
+| `agentError`        | The agent reported an error.                                                                            |
+
+A full disk is a normal failure, not a crash: the disk test reports the reason (`reason` of its case), the run ends `failed`
+with `benchmarkFailed` and the reason is shown in the history row.
+
+### Cancel
+
+`POST .../cancel` marks the run (`cancelRequestedAt`). A run no agent holds yet is cancelled at once (the queued command is
+cancelled and the run settles `cancelled`). A delivered run gets a `cancelBenchmark` command and the run stays `running`. The
+agent of this repository has no such command: it answers `notSupported` and finishes the run it started, which its own
+120 s budget ends. If the agent does not confirm the cancellation within 30 s the server settles the run as `cancelled` with
+`cancelUnconfirmed`, and the numbers the agent delivers later still complete it (a `succeeded` run with figures). A command that
+fails with `benchmarkCancelled` settles `cancelled` when the user asked to stop, and otherwise `failed` with `timeBudget`.
+Cancelling a finished run changes nothing. The UI says all of this: "Stop requested: the agent ends the run it started within
+2 min".
+
+### Restart handling
+
+A restart of the agent loses the run in memory. The control channel marks the command it can no longer find failed with
+`agentRestarted` (or `timeout`); the run settles `failed`. If the agent finished and stored the
+report before it restarted, the next sample carries it in the `benchmark` section and the run is corrected to `succeeded`.
+A restart of the backend loses nothing: the state is in PostgreSQL and the periodic pass settles what is overdue.
+
+### Repeated dispatch
+
+A start request names a run id or lets the server generate it. Repeating a run id returns the stored run and queues nothing
+(`(node_id, id)` is the primary key). The command carries `requestKey = runId`, so the control channel's own idempotency
+also holds. The agent must treat a repeated `runId` the same way (see the agent contract).
+
+## API
+
+All routes are account scoped. A run of another account is `404`.
+
+| Route                                                  | Purpose                                                        |
+| ------------------------------------------------------ | -------------------------------------------------------------- |
+| `GET  /api/monitor/nodes/:id/benchmarks`               | History of the node, newest first.                             |
+| `POST /api/monitor/nodes/:id/benchmarks`               | Start a run. Body `{ runId?, settings? }`. `202` with the run. |
+| `GET  /api/monitor/nodes/:id/benchmarks/:runId`        | One run.                                                       |
+| `POST /api/monitor/nodes/:id/benchmarks/:runId/cancel` | Ask a run to stop. `202` with the run.                         |
+| `GET  /api/monitor/benchmarks/compare?runIds=a,b`      | Compare runs of the account, within a node or across nodes.    |
+
+Refusals: `409 BENCHMARK_IN_PROGRESS`, `429 BENCHMARK_LIMIT`, `403`/`409` capability codes, `404` unknown node or run, `400` for
+a body that does not match the schema. `settings` is validated and every field is optional and bounded (`cases` from `cpu`, `memory`, `disk`, `cpuIterations`,
+`threads`, `memoryBytes`, `diskBytes`, `blockBytes`, `randomReads`); unknown keys of `settings` are dropped, unknown keys of the body are
+refused.
+
+### Comparison
+
+The comparison reads finished runs with a report. It returns `comparable`, a `reason` (`noResults`, `testVersion` or
+`tooFewRuns`), the `versions` found, one entry per run (node name, finish time, settings, I/O mode, a note when the run has no
+result), one entry per metric (per run value, the best run when the unit tells a better direction) and what differs between the
+runs: `differingSettings` and `mixedIoModes` (some runs read the disk through the page cache). Runs of different test versions
+are reported with `reason: testVersion` and carry no metrics.
+
+## Agent contract
+
+The agent side is specified in `docs/spec/sections/workloads.md` (`benchmark`) and implemented in `client/src/benchmark/`
+(`benchmark::job::execute` is its authorized entry for the control channel). The wire shapes are `BenchmarkSectionSchema`,
+`BenchmarkReportSchema` and `BenchmarkSettingsSchema` of `shared/src/sections/workloads.ts`; the server reads them through
+`BenchmarkRunReportSchema`, which only makes the effective settings tolerant of a missing field.
+
+Commands (see `docs/spec/control-protocol.md` for the envelope, acknowledgement and result frames):
+
+| Kind              | `args`                                                                                             | Notes                                                                                                                              |
+| ----------------- | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `runBenchmark`    | `{ runId, cases?, threads?, cpuIterations?, memoryBytes?, diskBytes?, blockBytes?, randomReads? }` | Flat, unknown keys are refused (`invalidArguments`). Runs only when the local policy allows `benchmark`. `timeoutMs` is 180 000.   |
+| `cancelBenchmark` | `{ runId }`                                                                                        | Not implemented by the agent, which answers `unavailable` / `notSupported`. An agent that implements it should answer `succeeded`. |
+
+The agent answers a run with `succeeded` (numbers only in the `benchmark` section), `failed` with `benchmarkFailed`,
+`benchmarkCancelled` (its own 120 s ceiling or a shutdown) or `benchmarkStorage`, `unavailable` with `benchmarkBusy` (another
+run holds the lock) or `notSupported` (a container agent), or `denied`. The result of a command never carries the figures.
+
+The agent:
+
+- authorizes the `benchmark` capability at the moment of the run (a write capability: read-only mode turns it off), so nothing is
+  measured when it is not granted;
+- runs one benchmark at a time (an exclusive lock) and answers a second start with `busy`; the server allows one active run per
+  node, so this only happens when a run was started on the command line;
+- **refuses** settings outside its limits and never clamps them: threads at most the logical cores and 8, memory between 1 MiB and
+  512 MiB (and a quarter of the free memory), disk at most 1 GiB, a block size that is a multiple of 4096 up to 16 MiB, a disk size
+  that is a multiple of the block size, at most 100 000 random reads and 4 000 000 000 CPU iterations. The server validates the
+  same bounds before it queues anything, so a request outside them is a `400`, not a failed run;
+- answers a repeated `runId` with the stored result and never measures it again (it keeps the 20 newest results). The id is 1 to 64
+  letters, digits, `-` or `_`; the server always uses a UUID;
+- checks a cancel flag between units of work, keeps the report of a cancelled run, marks the interrupted test `cancelled` and the
+  rest `skipped`;
+- checks the free space (the file size plus a 1 GiB reserve) before the disk test and ends it `skipped` with the reason when there is
+  not enough; a write that fails because the disk filled up ends the test `failed` with the reason;
+- removes the scratch directory of the disk test when the run ends, however it ends;
+- delivers the last finished run in the `benchmark` section (`{ version, lastResult }`, `lastResult` is `null` until one finished),
+  on change and at the latest every 6 hours, so a lost result frame can be recovered. A run started on the command line shows up
+  there too; its id matches no run of the server and changes nothing;
+- bumps `testVersion` whenever a change makes figures incomparable with older ones (different workload, algorithm, seeds).
+  Changing only the settings does not change the version, they are part of the report.
+
+The command result carries `output.benchmark`, a report of version 1:
+
+```json
+{
+    "version": 1,
+    "runId": "5d7b2a6e-3f60-4e43-9d4b-9d2d6c3f6d11",
+    "testVersion": "1",
+    "status": "completed",
+    "startedAt": "2026-12-14T10:00:00.000Z",
+    "finishedAt": "2026-12-14T10:01:10.500Z",
+    "host": { "os": "linux", "arch": "aarch64", "logicalCores": 8 },
+    "settings": {
+        "cases": ["cpu", "memory", "disk"],
+        "cpuIterations": 150000000,
+        "threads": 4,
+        "memoryBytes": 134217728,
+        "diskBytes": 134217728,
+        "blockBytes": 1048576,
+        "randomReads": 2048
+    },
+    "cases": [
+        {
+            "case": "cpu",
+            "status": "ok",
+            "durationMs": 21300,
+            "metrics": [
+                { "name": "singleThread", "value": 118.412, "unit": "Mops/s" },
+                { "name": "multiThread", "value": 402.991, "unit": "Mops/s" }
+            ],
+            "checksum": "9f2c1d7a4b3e5f60"
+        },
+        { "case": "memory", "status": "skipped", "reason": "Not enough free memory", "durationMs": 0 },
+        {
+            "case": "disk",
+            "status": "ok",
+            "durationMs": 30000,
+            "metrics": [
+                { "name": "sequentialWrite", "value": 812.5, "unit": "MiB/s" },
+                { "name": "sequentialRead", "value": 3140.2, "unit": "MiB/s" },
+                { "name": "randomRead", "value": 41200.25, "unit": "IOPS" }
+            ],
+            "ioMode": { "directIo": true, "method": "o_direct" }
+        }
+    ]
+}
+```
+
+`status` is `completed`, `cancelled` or `failed`. A case has `status` `ok`, `skipped`, `failed` or `cancelled`, an optional `reason`
+and, for a test that measured, its `metrics`. The report states the **effective** settings, not the requested ones. The disk case
+states how it reached the device in `ioMode`: `directIo: true` with the method (`o_direct`, `f_nocache`, `no_buffering`), or
+`directIo: false` with the method `buffered` and a `fallbackReason` when the file system refuses direct I/O. A buffered disk run
+may measure memory speed, so the UI says so whenever runs with different I/O modes are compared.
+
+Every metric the agent reports is a throughput (`Mops/s`, `MiB/s`, `IOPS`), so a larger value is better. The server ranks a unit
+that ends in `/s` or is `IOPS`, `ops`, `score` or `points` as "higher is better", a time unit (`ns`, `us`, `ms`, `s`) as "lower
+is better" and shows every other unit without a ranking.
+
+## Database
+
+Table `monitor_benchmark_run` (primary key `(node_id, id)`, deleted with the node or the account): `status`, `test_version`,
+`requested_settings`, `max_duration_ms`, `report` (jsonb), `failure_code`, `failure_message`, `cancel_requested_at`, the
+timestamps and `lease_until`. Partial indexes cover the active runs per account and for the settlement pass. The report is
+validated again on read, so a corrupted row cannot break the history.
+
+## UI
+
+The panel `frontend/src/components/monitor/benchmark/BenchmarkPanel.tsx` is a registered panel of the node detail
+(`benchmark-panel.ts`, one line in `sections/panels.ts`; see [`frontend-panels.md`](frontend-panels.md)). It reads the
+`benchmark` section, so it is drawn once the host has reported that section, and the local desktop view and a host with an
+older agent do not show it. The declaration sets no `requiresCapability` on purpose: the registry would hide the panel on a host
+that does not offer the capability, while the history must stay readable and the start button must say why it is disabled.
+The frame, title and section status come from the registry. It shows:
+
+- the start button, which opens the confirmation (tests, time budget, load statement) and is disabled with an explanation when
+  the host does not allow benchmarks, runs an agent without control channel support, is not connected, has not reported yet or
+  already has an active run;
+- progress of the active run (time used of the budget, "Cancelling…" after a cancel) with a cancel button;
+- the history table: start time, status, test version, duration, outcome or failure reason, first figures, settings and I/O mode;
+- the comparison: tick runs, add the latest result of another host, a bar chart per metric with the best run marked, the settings
+  of every compared run, and a "not comparable" message for a mix of test versions.
+
+The history is read every 2 s while a run is active and every 15 s otherwise, only while the workspace is visible.
+
+## Tests
+
+- Unit: `backend/test/benchmark-model.test.mjs`, `backend/test/benchmark-lifecycle.test.mjs`, `frontend/test/benchmark-model.test.mjs`,
+  `frontend/test/operation-gate.test.mjs`, `frontend/test/benchmark-cleanup-panels.test.mjs`.
+- Integration (native PostgreSQL, `ControlTestClient`): `backend/test/integration/benchmark.mjs` covers start, cancel, restart,
+  a full disk, repeated dispatch, the capability refusals, the caps, two accounts and the same-version comparison.
+- Browser (Chromium and WebKit, mock backend): history, comparison, version mismatch, cross-node comparison, confirmation,
+  progress, cancel, full disk, restart, disabled states and account isolation.

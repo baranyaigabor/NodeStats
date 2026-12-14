@@ -87,6 +87,20 @@ test('the tooltip and the menu follow the published snapshot', () => {
     }
 })
 
+test('an unchanged tooltip text is not written to the tray again', () => {
+    const fake = setup()
+    try {
+        fake.tray.update(snapshot(20))
+        const written = fake.trays[0].tooltips.length
+        fake.tray.update(snapshot(20, { account: 'user-1', pins: ['node-a'] }))
+        assert.equal(fake.trays[0].tooltips.length, written)
+        fake.tray.update(snapshot(30))
+        assert.equal(fake.trays[0].tooltips.length, written + 1)
+    } finally {
+        fake.restore()
+    }
+})
+
 test('clicking the Windows tray icon opens the panel above the taskbar and signals visibility', async () => {
     const visibility = []
     const fake = setup({ onPanelVisibility: (visible) => visibility.push(visible) })

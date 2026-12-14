@@ -284,6 +284,8 @@ try {
                     'http',
                     'alerts',
                     'anomaly',
+                    'benchmark',
+                    'cleanup',
                     'enrollment',
                     'update-job',
                     'drift',
