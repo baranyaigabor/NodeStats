@@ -2,15 +2,8 @@
 
 import { useState } from 'react'
 import { type BenchmarkRun, type BenchmarkRunStatus } from '@fullstack-starter/shared'
-import {
-    canCompare,
-    formatDuration,
-    headlineMetrics,
-    ioModeLabel,
-    outcomeText,
-    settingsSummary,
-    statusLabel,
-} from './benchmark-model'
+import { canCompare, headlineMetrics, ioModeLabel, outcomeText, settingsSummary, statusLabel } from './benchmark-model'
+import { formatDuration } from '../operation-format'
 
 const VISIBLE_ROWS = 8
 

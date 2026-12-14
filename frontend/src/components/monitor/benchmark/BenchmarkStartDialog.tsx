@@ -12,7 +12,8 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { DURATION_CHOICES, formatDuration, loadStatement } from './benchmark-model'
+import { formatDuration } from '../operation-format'
+import { DURATION_CHOICES, loadStatement } from './benchmark-model'
 
 /** What the user confirmed. */
 export type BenchmarkChoice = { maxDurationMs: number; cases: BenchmarkCase[] }

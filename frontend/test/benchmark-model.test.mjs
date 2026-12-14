@@ -12,9 +12,11 @@ const unwrapped = (exports) =>
         ]),
     )
 
+const format = unwrapped(loadTs(new URL('../src/components/monitor/operation-format.ts', import.meta.url), {}))
 const model = unwrapped(
     loadTs(new URL('../src/components/monitor/benchmark/benchmark-model.ts', import.meta.url), {
         '@fullstack-starter/shared': shared,
+        '../operation-format': format,
     }),
 )
 
@@ -69,13 +71,13 @@ const pending = (id, overrides = {}) =>
     run(id, { status: 'queued', report: null, testVersion: null, startedAt: null, finishedAt: null, ...overrides })
 
 test('durations and sizes are written the way people read them', () => {
-    assert.equal(model.formatDuration(45_000), '45 s')
-    assert.equal(model.formatDuration(120_000), '2 min')
-    assert.equal(model.formatDuration(125_000), '2 min 5 s')
-    assert.equal(model.formatDuration(-5), '0 s')
-    assert.equal(model.formatBytes(512), '512 B')
-    assert.equal(model.formatBytes(134_217_728), '128 MiB')
-    assert.equal(model.formatBytes(1_610_612_736), '1.5 GiB')
+    assert.equal(format.formatDuration(45_000), '45 s')
+    assert.equal(format.formatDuration(120_000), '2 min')
+    assert.equal(format.formatDuration(125_000), '2 min 5 s')
+    assert.equal(format.formatDuration(-5), '0 s')
+    assert.equal(format.formatBytes(512), '512 B')
+    assert.equal(format.formatBytes(134_217_728), '128 MiB')
+    assert.equal(format.formatBytes(1_610_612_736), '1.5 GiB')
     assert.equal(model.formatMetric(1234.5, 'MiB/s'), '1,235 MiB/s')
     assert.equal(model.formatMetric(0.5, 's'), '0.5 s')
 })

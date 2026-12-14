@@ -53,6 +53,7 @@ import type { MetricEventGap } from './event-presentation'
 const StorageView = dynamic(() => import('./StorageView'))
 const EnergyCost = dynamic(() => import('./EnergyCost'))
 const BenchmarkPanel = dynamic(() => import('./benchmark/BenchmarkPanel'))
+const CleanupWizard = dynamic(() => import('./cleanup/CleanupWizard'))
 import { useAlertInbox } from '@/components/desktop/alert-inbox'
 import { useStorageViewPalette, useWorkspacePalette } from '@/components/palette/palette-hooks'
 import { useMemoryGrowthPalette } from './anomaly/useMemoryGrowthPalette'
@@ -769,6 +770,14 @@ function NodeView({
                     {!isLocal && <EnergyCost nodeId={node.id} active={active} />}
                     {!isLocal && (
                         <BenchmarkPanel
+                            nodeId={node.id}
+                            nodeName={node.name}
+                            capabilities={node.capabilities}
+                            active={active}
+                        />
+                    )}
+                    {!isLocal && (
+                        <CleanupWizard
                             nodeId={node.id}
                             nodeName={node.name}
                             capabilities={node.capabilities}
