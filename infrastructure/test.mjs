@@ -290,6 +290,7 @@ try {
                     'update-job',
                     'drift',
                     'audit',
+                    'audit-rules',
                     'uptime',
                     'service-map',
                     'events-http',

@@ -19,6 +19,8 @@ import type {
     CompareServiceMapParams,
     ConsumeNativeWebHandoff201,
     ConsumeNativeWebHandoffBody,
+    CreateAuditRule200,
+    CreateAuditRuleBody,
     CreateCheckoutSession201,
     CreateCheckoutSessionBody,
     CreateEnergyTariff201,
@@ -32,6 +34,7 @@ import type {
     CreatePrometheusAlertBody,
     CreateUptimeRule200,
     CreateUptimeRuleBody,
+    DeleteAuditRule200,
     DeleteEnergyTariff200,
     DeleteNode200,
     DeleteNodeFolder200,
@@ -96,6 +99,7 @@ import type {
     IngestNodeSampleBody,
     IssueMetricsToken201,
     ListAlertMutes200,
+    ListAuditRules200,
     ListBenchmarkRuns200,
     ListCleanupJobs200,
     ListEnergyTariffs200,
@@ -147,6 +151,8 @@ import type {
     UnwatchProcessMemory200,
     UpdateAlertSettings200,
     UpdateAlertSettingsBody,
+    UpdateAuditRule200,
+    UpdateAuditRuleBody,
     UpdateCurrentUserProfile200,
     UpdateCurrentUserProfileBody,
     UpdateEnergyTariff200,
@@ -2454,6 +2460,106 @@ export const getNodeAuditSummary = async (
     return generatedApiRequest<GetNodeAuditSummary200>(getGetNodeAuditSummaryUrl(id, params), {
         ...options,
         method: 'GET',
+    })
+}
+
+export const getListAuditRulesUrl = () => {
+    return `/api/monitor/audit/rules`
+}
+
+/**
+ * @summary List the failed authentication burst alert rules of your account
+ */
+export const listAuditRules = async (
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<ListAuditRules200> => {
+    return generatedApiRequest<ListAuditRules200>(getListAuditRulesUrl(), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getCreateAuditRuleUrl = () => {
+    return `/api/monitor/audit/rules`
+}
+
+/**
+ * @summary Create a failed authentication burst alert rule
+ */
+export const createAuditRule = async (
+    createAuditRuleBody: CreateAuditRuleBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<CreateAuditRule200> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<CreateAuditRule200>(getCreateAuditRuleUrl(), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(createAuditRuleBody),
+    })
+}
+
+export const getUpdateAuditRuleUrl = (id: string) => {
+    return `/api/monitor/audit/rules/${id}`
+}
+
+/**
+ * @summary Replace a failed authentication burst alert rule
+ */
+export const updateAuditRule = async (
+    id: string,
+    updateAuditRuleBody: UpdateAuditRuleBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<UpdateAuditRule200> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<UpdateAuditRule200>(getUpdateAuditRuleUrl(id), {
+        ...options,
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(updateAuditRuleBody),
+    })
+}
+
+export const getDeleteAuditRuleUrl = (id: string) => {
+    return `/api/monitor/audit/rules/${id}`
+}
+
+/**
+ * @summary Delete a failed authentication burst alert rule and close its incidents
+ */
+export const deleteAuditRule = async (
+    id: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<DeleteAuditRule200> => {
+    return generatedApiRequest<DeleteAuditRule200>(getDeleteAuditRuleUrl(id), {
+        ...options,
+        method: 'DELETE',
     })
 }
 
