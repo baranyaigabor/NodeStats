@@ -1,0 +1,71 @@
+.uptime-target {
+    margin-top: 2px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 11px;
+}
+.uptime-details > td {
+    padding: 12px;
+    background: #1f2023;
+}
+.uptime-history {
+    display: grid;
+    gap: 6px;
+    margin: 0;
+}
+.uptime-history svg {
+    width: 100%;
+    height: 72px;
+}
+.uptime-history figcaption {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 4px 12px;
+    color: var(--muted-foreground);
+    font-size: 11px;
+}
+.uptime-latency {
+    fill: none;
+    stroke: #8ab4f8;
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+}
+.uptime-history rect[data-state='up'] {
+    fill: #3f8f66;
+}
+.uptime-history rect[data-state='down'] {
+    fill: #d9695b;
+}
+.uptime-history rect[data-state='unknown'] {
+    fill: #5a5b5f;
+}
+.uptime-rule-action {
+    display: inline-flex;
+    flex-direction: column;
+    gap: 2px;
+    align-items: flex-start;
+}
+.uptime-rule-action button:disabled {
+    opacity: 0.6;
+}
+.uptime-rule-error {
+    color: #ffc5bb;
+    font-size: 11px;
+}
+.uptime-events {
+    display: grid;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: 12px;
+}
+.uptime-events li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+}
