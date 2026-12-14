@@ -624,8 +624,8 @@ fn the_standard_sections_depend_on_the_entry_point() {
     }
     assert_eq!(
         without.contains(&"authEvents"),
-        cfg!(target_os = "linux"),
-        "authEvents is Linux only"
+        cfg!(any(target_os = "linux", windows, target_os = "macos")),
+        "authEvents has a source on Linux, Windows and macOS"
     );
     for name in hardware::section_names() {
         assert!(with.contains(&name), "{name}");

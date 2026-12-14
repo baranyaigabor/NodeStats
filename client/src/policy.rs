@@ -479,7 +479,6 @@ impl PolicyHandle {
     }
 
     /// The agent state directory, when the entry point has one.
-    #[cfg(any(target_os = "linux", test))]
     pub(crate) fn state_dir(&self) -> Option<&Path> {
         self.state_dir.as_deref()
     }

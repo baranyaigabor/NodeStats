@@ -1,4 +1,3 @@
-#[cfg(any(target_os = "linux", test))]
 mod auth_events;
 mod capabilities;
 mod config;
