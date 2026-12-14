@@ -30,6 +30,7 @@ import { NumberStepper } from '@/components/ui/number-stepper'
 import { ExternalLinksSection } from './ExternalLinks'
 import { AlertSettings } from './AlertSettings'
 import { NotificationChannels } from './NotificationChannels'
+import { EnergyTariffs } from './EnergyTariffs'
 import { TrayControls } from './TrayControls'
 
 function SettingsBackLink() {
@@ -420,6 +421,14 @@ export default function DesktopSettings() {
                                     />
                                 </section>
                             </>
+                        ) : (
+                            <p className='text-sm text-muted-foreground'>Log in to use this feature</p>
+                        )}
+                    </fieldset>
+                    <fieldset id='energy' className='grid scroll-mt-20 gap-4 rounded-xl border border-border p-5'>
+                        <legend className='px-2 font-semibold'>Energy cost</legend>
+                        {user ? (
+                            <EnergyTariffs />
                         ) : (
                             <p className='text-sm text-muted-foreground'>Log in to use this feature</p>
                         )}
