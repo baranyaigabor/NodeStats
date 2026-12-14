@@ -1,13 +1,12 @@
 use crate::{
-    capabilities::Capabilities,
     config::Sampling,
     devices::Devices,
-    process_sample::ProcessSection,
     scheduler::{Handle, Registration, Scheduler, SectionReport, Tier},
     smart::{self, Smart},
     workloads::Discovery,
 };
 use serde::Serialize;
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap},
     time::{Duration, Instant},
@@ -93,10 +92,9 @@ pub struct Sample {
     pub metrics: Vec<Metric>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub sections: BTreeMap<&'static str, SectionReport>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub capabilities: Option<Capabilities>,
-    #[serde(rename = "processSample", skip_serializing_if = "Option::is_none")]
-    pub process_sample: Option<ProcessSection>,
+    /// The optional top-level sections of the registered section providers.
+    #[serde(flatten)]
+    pub extensions: BTreeMap<&'static str, Value>,
     #[cfg(target_os = "macos")]
     #[serde(skip)]
     pub(crate) metal_fps: Option<crate::macos::MetalFrameRate>,
@@ -423,8 +421,7 @@ impl Collector {
             at: OffsetDateTime::now_utc(),
             metrics: m,
             sections,
-            capabilities: None,
-            process_sample: None,
+            extensions: BTreeMap::new(),
             #[cfg(target_os = "macos")]
             metal_fps: extended.readings.metal_fps,
         }
@@ -435,6 +432,7 @@ impl Collector {
 mod tests {
     use super::*;
     use crate::scheduler::{Context, Provider};
+    use serde_json::json;
     use std::{
         sync::{Mutex, mpsc},
         thread,
@@ -507,6 +505,19 @@ mod tests {
         assert_eq!(json["sections"]["devices"]["tier"], "fast");
         assert!(json.get("capabilities").is_none());
         assert!(json.get("processSample").is_none());
+    }
+
+    #[test]
+    fn extension_sections_serialize_as_top_level_fields_beside_the_metrics() {
+        let mut collector = Collector::new(true, false, false, Duration::from_secs(1));
+        let mut sample = collector.sample();
+        let plain = serde_json::to_value(&sample).unwrap();
+        sample.extensions.insert("inventory", json!({"hosts": 3}));
+        let json = serde_json::to_value(&sample).unwrap();
+        assert_eq!(json["inventory"], json!({"hosts": 3}));
+        assert_eq!(json["metrics"], plain["metrics"]);
+        assert!(json["at"].is_string());
+        assert!(plain.get("inventory").is_none());
     }
 
     #[test]

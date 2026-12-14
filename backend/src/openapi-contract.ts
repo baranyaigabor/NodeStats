@@ -13,11 +13,23 @@ import {
     prometheusQuerySchema,
 } from './monitor/prometheus.controller.js'
 import { RateLimitService } from './rate-limit/rate-limit.service.js'
+import { AlertMutesService } from './monitor/alerts/alert-mutes.service.js'
+import { AlertOverviewService } from './monitor/alerts/alert-overview.service.js'
+import { AlertSettingsService } from './monitor/alerts/alert-settings.service.js'
+import { AlertsController } from './monitor/alerts/alerts.controller.js'
 import { MetricsExportController } from './monitor/metrics-export.controller.js'
 import { Module } from '@nestjs/common'
 import { NestFactory } from '@nestjs/core'
 import { DocumentBuilder, SwaggerModule, type OpenAPIObject } from '@nestjs/swagger'
 import {
+    alertMuteInputSchema,
+    alertMuteListSchema,
+    alertMuteSchema,
+    alertNoDataBehaviorSchema,
+    alertOverviewSchema,
+    alertQuickMuteInputSchema,
+    alertSettingsInputSchema,
+    alertSettingsSchema,
     CheckoutSessionSchema,
     ControlCommandStatusSchema,
     ControlCommandSubmitSchema,
@@ -85,6 +97,7 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         PrometheusController,
         PrometheusAlertsController,
         NotificationChannelsController,
+        AlertsController,
         ProfileImageController,
         PaymentController,
         StorageController,
@@ -102,6 +115,9 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         RateLimitService,
         PrometheusAlertsService,
         NotificationChannelsService,
+        AlertMutesService,
+        AlertOverviewService,
+        AlertSettingsService,
         ProfileImageService,
         PaymentService,
         StorageService,
@@ -185,6 +201,7 @@ const prometheusAlertInput = z.object({
     comparison: z.enum(['above', 'below']),
     threshold: z.number(),
     durationSeconds: z.number().int().min(0).max(86_400),
+    noData: alertNoDataBehaviorSchema.optional(),
 })
 const prometheusAlert = prometheusAlertInput.extend({
     id: z.uuid(),
@@ -199,6 +216,7 @@ const notificationChannelState = z.object({
     configured: z.boolean(),
     enabled: z.boolean(),
     excludedNodeIds: z.array(z.uuid()),
+    destination: z.object({ label: z.string() }).optional(),
     lastError: z.string().optional(),
 })
 const notificationChannelParam = {
@@ -300,6 +318,54 @@ const operations: Record<
             notificationChannelPublishInput,
         ),
         responses: { 200: response(ok), 400: problem, 401: problem, 429: problem },
+    },
+    'get /api/monitor/alerts/settings': monitorOperation(
+        'getAlertSettings',
+        'Read the alert settings of this account',
+        alertSettingsSchema,
+    ),
+    'put /api/monitor/alerts/settings': monitorOperation(
+        'updateAlertSettings',
+        'Update where alerts are evaluated, the time zone and the no-data behavior',
+        alertSettingsSchema,
+        alertSettingsInputSchema,
+    ),
+    'get /api/monitor/alerts/overview': {
+        ...monitorOperation(
+            'getAlertOverview',
+            'List open incidents, recent alert events and active snoozes',
+            alertOverviewSchema,
+        ),
+        parameters: [
+            {
+                name: 'events',
+                in: 'query',
+                required: false,
+                schema: { type: 'integer', minimum: 1, maximum: 100 },
+                description: 'Number of recent events. Defaults to 50.',
+            },
+        ],
+    },
+    'get /api/monitor/alerts/mutes': monitorOperation(
+        'listAlertMutes',
+        'List the active alert snoozes of this account',
+        alertMuteListSchema,
+    ),
+    'put /api/monitor/alerts/mutes': monitorOperation(
+        'setAlertMute',
+        'Snooze alert delivery for an account, a node or a rule until a UTC instant',
+        alertMuteSchema,
+        alertMuteInputSchema,
+    ),
+    'post /api/monitor/alerts/mutes/quick': monitorOperation(
+        'quickMuteAlerts',
+        'Snooze alert delivery for one hour or a custom number of minutes without shortening a longer snooze',
+        alertMuteSchema,
+        alertQuickMuteInputSchema,
+    ),
+    'delete /api/monitor/alerts/mutes/{id}': {
+        ...monitorOperation('clearAlertMute', 'End an alert snooze now', ok),
+        parameters: [{ ...nodeParam, description: 'Snooze ID' }],
     },
     'get /api/monitor/prometheus/alerts': monitorOperation(
         'listPrometheusAlerts',

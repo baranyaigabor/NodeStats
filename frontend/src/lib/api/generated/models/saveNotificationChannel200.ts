@@ -4,11 +4,13 @@
  * Fullstack application API
  * OpenAPI spec version: 1.0.0
  */
+import type { SaveNotificationChannel200Destination } from './saveNotificationChannel200Destination'
 
 export type SaveNotificationChannel200 = {
     configured: boolean
     enabled: boolean
     /** @items.pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
     excludedNodeIds: string[]
+    destination?: SaveNotificationChannel200Destination
     lastError?: string
 }

@@ -20,6 +20,8 @@ import {
     type PrometheusAlertSample,
 } from '@fullstack-starter/shared/prometheus-alerts'
 import { DatabaseService } from '../database/database.service.js'
+import { AlertEngine } from './alerts/alert-engine.js'
+import { prometheusRuleKey, prometheusTarget } from './alerts/prometheus-observations.js'
 import { configuredSource, readPrometheusReply } from './prometheus.controller.js'
 
 type AlertRow = { id: string; rule: unknown; status: unknown }
@@ -35,7 +37,10 @@ export class PrometheusAlertsService implements OnModuleInit, OnModuleDestroy {
     private stopping = false
     private readonly stoppingSignal = new AbortController()
 
-    constructor(private readonly database: DatabaseService) {}
+    constructor(
+        private readonly database: DatabaseService,
+        private readonly engine: AlertEngine,
+    ) {}
 
     onModuleInit() {
         void this.schedule()
@@ -88,6 +93,7 @@ export class PrometheusAlertsService implements OnModuleInit, OnModuleDestroy {
 
     async update(userId: string, id: string, rule: PrometheusAlertRule) {
         this.source(userId)
+        await this.engine.retire(userId, [prometheusRuleKey(id)], Date.now())
         const { rows } = await this.database.pool.query<AlertRow>(
             `UPDATE monitor_prometheus_alert SET rule=$3,status=$4,next_at=clock_timestamp(),attempt_id=NULL
              WHERE user_id=$1 AND id=$2 RETURNING id,rule,status`,
@@ -99,11 +105,13 @@ export class PrometheusAlertsService implements OnModuleInit, OnModuleDestroy {
 
     async remove(userId: string, id: string) {
         this.source(userId)
+        await this.engine.retire(userId, [prometheusRuleKey(id)], Date.now())
         const result = await this.database.pool.query(
             'DELETE FROM monitor_prometheus_alert WHERE user_id=$1 AND id=$2',
             [userId, id],
         )
         if (!result.rowCount) throw new NotFoundException('Prometheus alert not found.')
+        await this.engine.discard(userId, prometheusRuleKey(id))
         return { ok: true as const }
     }
 
@@ -134,18 +142,40 @@ export class PrometheusAlertsService implements OnModuleInit, OnModuleDestroy {
              FROM due WHERE alert.id=due.id RETURNING alert.id,alert.rule,alert.status`,
             [owner, attempt, prometheusAlertIntervalMs],
         )
+        const serverEvaluation = rows.length > 0 && (await this.serverEvaluation(owner))
         await Promise.all(
             rows.map(async (row) => {
                 const alert = toAlert(row)
                 const sample = await this.sample(url, alert.expression)
                 if (this.stopping) return
-                const status = evaluatePrometheusAlert(alert, alert, sample, Date.now())
-                await this.database.pool.query(
+                const checkedAt = Date.now()
+                const status = evaluatePrometheusAlert(alert, alert, sample, checkedAt)
+                const { rowCount } = await this.database.pool.query(
                     'UPDATE monitor_prometheus_alert SET status=$3 WHERE id=$1 AND attempt_id=$2',
                     [alert.id, attempt, status],
                 )
+                if (serverEvaluation && rowCount) await this.report(owner, alert, sample, checkedAt)
             }),
         )
+    }
+
+    private async serverEvaluation(userId: string): Promise<boolean> {
+        const { rows } = await this.database.pool.query<{ server_evaluation: boolean }>(
+            'SELECT server_evaluation FROM monitor_alert_settings WHERE user_id=$1',
+            [userId],
+        )
+        return rows[0]?.server_evaluation === true
+    }
+
+    private async report(userId: string, alert: PrometheusAlert, sample: PrometheusAlertSample, at: number) {
+        try {
+            await this.engine.apply(userId, [prometheusTarget(alert, sample)], at)
+        } catch (error) {
+            this.logger.warn(
+                'Prometheus alert delivery state was not saved.',
+                error instanceof Error ? error.message : '',
+            )
+        }
     }
 
     private async sample(base: URL, expression: string): Promise<PrometheusAlertSample> {

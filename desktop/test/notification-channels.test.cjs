@@ -54,6 +54,8 @@ test('encrypted channel settings persist, serialize independent saves and isolat
         telegram: { configured: true, enabled: false, excludedNodeIds: [] },
         slack: { configured: true, enabled: true, excludedNodeIds: [] },
         email: { configured: false, enabled: false, excludedNodeIds: [] },
+        ntfy: { configured: false, enabled: false, excludedNodeIds: [] },
+        webhook: { configured: false, enabled: false, excludedNodeIds: [] },
     })
     for (const scope of [undefined, 'bob']) {
         assert.equal((await reloaded.get(scope)).discord.configured, false)
@@ -195,4 +197,63 @@ test('legacy configuration receives all node alerts and respects paired aliases 
     await service.save('alice', 'discord', { enabled: true, excludedNodeIds: ['this-machine'] })
     await service.publish('alice', [{ ...local, id: 'paired-machine', aliasIds: ['this-machine'] }])
     assert.equal(sent.length, 2)
+})
+
+test('ntfy and webhook channels persist encrypted, expose only a host label and send structured details', async (context) => {
+    const sent = []
+    const { create, fileFor } = await setup(context, {
+        async send(channel, destination, notification, options) {
+            sent.push({ channel, destination, notification, meta: options?.meta })
+        },
+    })
+    const service = create()
+    const ntfy = {
+        server: 'https://ntfy.example.com/base/',
+        topic: 'nodestats-alerts',
+        token: 'tk_abcdefghij0123456789',
+    }
+    const webhook = { url: 'https://hooks.example.com/alerts/very-secret-path', secret: 'shared-secret-0123456789' }
+    assert.deepEqual(await service.save(undefined, 'ntfy', { enabled: true, destination: ntfy }), {
+        configured: true,
+        enabled: true,
+        excludedNodeIds: [],
+        destination: { label: 'ntfy.example.com' },
+    })
+    const saved = await service.save('alice', 'webhook', { enabled: true, destination: webhook })
+    assert.deepEqual(saved.destination, { label: 'hooks.example.com' })
+    const contents = Buffer.concat([await readFile(fileFor(undefined)), await readFile(fileFor('alice'))])
+    for (const secret of [ntfy.token, webhook.secret, 'very-secret-path'])
+        assert.equal(contents.includes(secret), false)
+    assert.equal(JSON.stringify(await service.get('alice')).includes('very-secret-path'), false)
+
+    const node = '0b1c0d1e-0405-4607-8809-0a0b0c0d0e01'
+    await service.publish('alice', [
+        {
+            id: 'this-machine',
+            aliasIds: [node.toUpperCase()],
+            name: 'Worker',
+            rule: 'cpu',
+            status: 'resolved',
+            at: 1_700_000_000_000,
+            title: 'CPU recovered',
+            body: 'Worker · ok',
+        },
+    ])
+    assert.deepEqual(sent[0].meta, {
+        kind: 'alert.resolved',
+        id: sent[0].meta.id,
+        at: 1_700_000_000_000,
+        rule: 'cpu',
+        node: { id: node, name: 'Worker' },
+    })
+    assert.match(sent[0].meta.id, /^[0-9a-f-]{36}$/)
+
+    await service.publish('alice', [
+        { id: 'a', title: 'One', body: 'x', status: 'firing' },
+        { id: 'b', title: 'Two', body: 'y', status: 'resolved' },
+    ])
+    assert.deepEqual([sent[1].meta.kind, sent[1].meta.rule, sent[1].meta.node], ['alert.firing', null, null])
+
+    await service.test('alice', 'webhook')
+    assert.deepEqual([sent.at(-1).meta.kind, sent.at(-1).meta.node], ['test', null])
 })
