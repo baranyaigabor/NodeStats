@@ -62,6 +62,14 @@ const COMMANDS = {
         const remote = (member) => member !== 'mac'
         if (action === 'start') {
             for (const member of members) {
+                if (agentRunning(member)) {
+                    if (remote(member)) {
+                        openTunnel(member)
+                        await waitForTunnel(member)
+                    }
+                    process.stdout.write(`${member}: already running (run "agents stop ${member}" to deploy again)\n`)
+                    continue
+                }
                 deployAgent(member, values.version)
                 if (remote(member)) {
                     openTunnel(member)

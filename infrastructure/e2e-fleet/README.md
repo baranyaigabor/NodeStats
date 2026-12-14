@@ -49,7 +49,8 @@ node infrastructure/e2e-fleet/fleet.mjs workloads up # labeled Docker test conta
 
 The `provision` spec signs in through the browser and uses `Generate install command` of the dashboard for each fleet
 member, so every agent is enrolled exactly the way a user would. `agents start` runs the stored command and starts the
-agent as a plain background process. Rebuilds of the backend and the frontend take about 20 seconds
+agent as a plain background process; an agent that already runs is left alone (its tunnel is reopened when it is gone),
+so run `agents stop` first to deploy a new binary. Rebuilds of the backend and the frontend take about 20 seconds
 (`fleet.mjs restart`); the agents, the workloads and the data stay.
 
 ## Run the flows
