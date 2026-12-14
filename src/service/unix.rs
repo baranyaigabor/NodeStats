@@ -1,4 +1,5 @@
 use super::{Action, Manager, checked};
+use crate::status::location::{Platform, system_directory};
 use anyhow::{Context, Result, bail};
 use std::{
     fs,
@@ -142,52 +143,117 @@ const PLIST: &str = "/Library/LaunchDaemons/com.nodestats.agent.plist";
 #[cfg(target_os = "macos")]
 const JOB: &str = "system/com.nodestats.agent";
 #[cfg(target_os = "macos")]
+const PREPARE_PLIST: &str = "/Library/LaunchDaemons/com.nodestats.agent.prepare.plist";
+#[cfg(target_os = "macos")]
+const PREPARE_JOB: &str = "system/com.nodestats.agent.prepare";
+#[cfg(target_os = "macos")]
 const LAUNCHCTL: &str = "/bin/launchctl";
 
 #[cfg(target_os = "macos")]
-fn install_launchd(binary: &str, state: &str) -> Result<()> {
-    use plist::{Dictionary, Value};
-    let config: Dictionary = [
-        ("Label".to_owned(), "com.nodestats.agent".into()),
-        ("UserName".to_owned(), username()?.into()),
-        (
-            "ProgramArguments".to_owned(),
-            Value::Array(
-                [binary, "run", "--managed", "--state-dir", state]
+fn plist_xml(config: plist::Dictionary) -> Result<Vec<u8>> {
+    let mut xml = Vec::new();
+    plist::Value::Dictionary(config).to_writer_xml(&mut xml)?;
+    Ok(xml)
+}
+
+/// The definition of the background agent. It runs as `user`, never as root.
+#[cfg(target_os = "macos")]
+fn launchd_agent_plist(binary: &str, state: &str, user: &str) -> Result<Vec<u8>> {
+    use plist::Value;
+    plist_xml(
+        [
+            ("Label".to_owned(), "com.nodestats.agent".into()),
+            ("UserName".to_owned(), user.into()),
+            (
+                "ProgramArguments".to_owned(),
+                Value::Array(
+                    [binary, "run", "--managed", "--state-dir", state]
+                        .into_iter()
+                        .map(Value::from)
+                        .collect(),
+                ),
+            ),
+            ("RunAtLoad".to_owned(), Value::Boolean(true)),
+            ("KeepAlive".to_owned(), Value::Boolean(true)),
+            ("ThrottleInterval".to_owned(), Value::Integer(30.into())),
+        ]
+        .into_iter()
+        .collect(),
+    )
+}
+
+/// The definition of the one-shot job that recreates the status directory on every boot.
+///
+/// `/var/run` is emptied at boot and the agent does not run as root, so a root job hands the
+/// directory to the agent's user before the agent publishes its world-readable status cache.
+#[cfg(target_os = "macos")]
+fn launchd_prepare_plist(user: &str, directory: &Path) -> Result<Vec<u8>> {
+    use plist::Value;
+    let directory = directory
+        .to_str()
+        .context("Use a UTF-8 path for the status directory")?;
+    plist_xml(
+        [
+            ("Label".to_owned(), "com.nodestats.agent.prepare".into()),
+            (
+                "ProgramArguments".to_owned(),
+                Value::Array(
+                    [
+                        "/usr/bin/install",
+                        "-d",
+                        "-m",
+                        "0755",
+                        "-o",
+                        user,
+                        directory,
+                    ]
                     .into_iter()
                     .map(Value::from)
                     .collect(),
+                ),
             ),
-        ),
-        ("RunAtLoad".to_owned(), Value::Boolean(true)),
-        ("KeepAlive".to_owned(), Value::Boolean(true)),
-        ("ThrottleInterval".to_owned(), Value::Integer(30.into())),
-    ]
-    .into_iter()
-    .collect();
-    let mut xml = Vec::new();
-    Value::Dictionary(config).to_writer_xml(&mut xml)?;
-    install_config(&xml, PLIST, "0644")?;
-    if installed(LAUNCHCTL, &["print", JOB])? {
+            ("RunAtLoad".to_owned(), Value::Boolean(true)),
+        ]
+        .into_iter()
+        .collect(),
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn load_launchd_job(job: &str, plist: &str, starting: &str) -> Result<()> {
+    if installed(LAUNCHCTL, &["print", job])? {
         manage(
             LAUNCHCTL,
-            &["bootout", JOB],
+            &["bootout", job],
             true,
             "Stopping the previous NodeStats job",
         )?;
     }
     manage(
         LAUNCHCTL,
-        &["enable", JOB],
+        &["enable", job],
         true,
         "Enabling NodeStats at boot",
     )?;
-    manage(
-        LAUNCHCTL,
-        &["bootstrap", "system", PLIST],
-        true,
-        "Starting NodeStats",
-    )
+    manage(LAUNCHCTL, &["bootstrap", "system", plist], true, starting)
+}
+
+#[cfg(target_os = "macos")]
+fn install_launchd(binary: &str, state: &str) -> Result<()> {
+    let user = username()?;
+    let directory = system_directory(Platform::Macos, None);
+    install_config(&launchd_agent_plist(binary, state, &user)?, PLIST, "0644")?;
+    install_config(
+        &launchd_prepare_plist(&user, &directory)?,
+        PREPARE_PLIST,
+        "0644",
+    )?;
+    load_launchd_job(
+        PREPARE_JOB,
+        PREPARE_PLIST,
+        "Preparing the NodeStats status directory",
+    )?;
+    load_launchd_job(JOB, PLIST, "Starting NodeStats")
 }
 
 #[cfg(target_os = "linux")]
@@ -195,7 +261,7 @@ fn systemctl() -> Result<&'static str> {
     find_tool(&["/usr/bin/systemctl", "/bin/systemctl"])
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 fn systemd_argument(value: &str) -> String {
     let mut quoted = String::from("\"");
     for character in value.chars() {
@@ -214,14 +280,28 @@ fn systemd_argument(value: &str) -> String {
     quoted
 }
 
+/// The unit of the background agent.
+///
+/// `RuntimeDirectory` makes systemd create the world-readable status directory for the agent's
+/// user at every start and remove it on stop, so a stopped service never leaves a stale cache.
+#[cfg(any(target_os = "linux", test))]
+fn systemd_unit(uid: u32, binary: &str, state: &str) -> Result<String> {
+    let directory = system_directory(Platform::Linux, None);
+    let runtime = directory
+        .file_name()
+        .and_then(|name| name.to_str())
+        .context("The status directory has no name")?;
+    let state = systemd_argument(state);
+    Ok(format!(
+        "[Unit]\nDescription=NodeStats agent\nAfter=network.target\n\n[Service]\nUser={uid}\nExecStart=:{binary} run --managed --state-dir {state}\nRuntimeDirectory={runtime}\nRuntimeDirectoryMode=0755\nRestart=always\nRestartSec=30s\nNoNewPrivileges=yes\n\n[Install]\nWantedBy=multi-user.target\n"
+    ))
+}
+
 #[cfg(target_os = "linux")]
 fn install_systemd(binary: &str, state: &str) -> Result<()> {
     // SAFETY: getuid has no arguments or side effects.
     let uid = unsafe { libc::getuid() };
-    let state = systemd_argument(state);
-    let service = format!(
-        "[Unit]\nDescription=NodeStats agent\nAfter=network.target\n\n[Service]\nUser={uid}\nExecStart=:{binary} run --managed --state-dir {state}\nRestart=always\nRestartSec=30s\nNoNewPrivileges=yes\n\n[Install]\nWantedBy=multi-user.target\n"
-    );
+    let service = systemd_unit(uid, binary, state)?;
     install_config(
         service.as_bytes(),
         "/etc/systemd/system/nodestats.service",
@@ -243,7 +323,7 @@ fn install_systemd(binary: &str, state: &str) -> Result<()> {
     )
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 fn sh_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
@@ -257,15 +337,30 @@ fn openrc_service() -> Result<&'static str> {
     ])
 }
 
+/// The init script of the background agent.
+///
+/// `start_pre` provisions the world-readable status directory for the agent's user, because
+/// `/run` is emptied at boot.
+#[cfg(any(target_os = "linux", test))]
+fn openrc_script(openrc_run: &str, user: &str, binary: &str, state: &str) -> Result<String> {
+    let directory = system_directory(Platform::Linux, None);
+    let directory = sh_quote(
+        directory
+            .to_str()
+            .context("Use a UTF-8 path for the status directory")?,
+    );
+    let user = sh_quote(user);
+    let command_path = sh_quote(binary);
+    let state = sh_quote(state);
+    Ok(format!(
+        "#!{openrc_run}\nname=NodeStats\ncommand={command_path}\ncommand_user={user}\ncommand_args='run --managed'\nexport NODESTATS_STATE_DIR={state}\nsupervisor=supervise-daemon\nrespawn_delay=30\nrespawn_max=0\n\nstart_pre() {{\n\tcheckpath --directory --owner {user} --mode 0755 {directory}\n}}\n"
+    ))
+}
+
 #[cfg(target_os = "linux")]
 fn install_openrc(binary: &str, state: &str) -> Result<()> {
     let openrc_run = find_tool(&["/sbin/openrc-run", "/usr/sbin/openrc-run"])?;
-    let user = sh_quote(&username()?);
-    let command_path = sh_quote(binary);
-    let state = sh_quote(state);
-    let service = format!(
-        "#!{openrc_run}\nname=NodeStats\ncommand={command_path}\ncommand_user={user}\ncommand_args='run --managed'\nexport NODESTATS_STATE_DIR={state}\nsupervisor=supervise-daemon\nrespawn_delay=30\nrespawn_max=0\n"
-    );
+    let service = openrc_script(openrc_run, &username()?, binary, state)?;
     install_config(service.as_bytes(), "/etc/init.d/nodestats", "0755")?;
     let update = find_tool(&[
         "/sbin/rc-update",
@@ -292,6 +387,7 @@ pub fn control(manager: &Manager, action: Action) -> Result<()> {
         Action::Status => ("status", "Checking the NodeStats service"),
         Action::Start => ("start", "Starting NodeStats"),
         Action::Stop => ("stop", "Stopping NodeStats"),
+        Action::Restart => ("restart", "Restarting NodeStats"),
     };
     match manager {
         #[cfg(target_os = "macos")]
@@ -302,6 +398,10 @@ pub fn control(manager: &Manager, action: Action) -> Result<()> {
             }
             Action::Start => manage(LAUNCHCTL, &["bootstrap", "system", PLIST], true, operation),
             Action::Stop => manage(LAUNCHCTL, &["bootout", JOB], true, operation),
+            Action::Restart if installed(LAUNCHCTL, &["print", JOB])? => {
+                manage(LAUNCHCTL, &["kickstart", "-k", JOB], true, operation)
+            }
+            Action::Restart => manage(LAUNCHCTL, &["bootstrap", "system", PLIST], true, operation),
         },
         #[cfg(target_os = "linux")]
         Manager::Systemd => manage(
@@ -358,8 +458,8 @@ mod common_tests {
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
-mod tests {
+#[cfg(test)]
+mod service_definition_tests {
     use super::*;
 
     #[test]
@@ -372,5 +472,90 @@ mod tests {
             sh_quote("/home/O'Brian/$(false)"),
             "'/home/O'\\''Brian/$(false)'"
         );
+    }
+
+    #[test]
+    fn the_systemd_unit_provisions_the_world_readable_status_directory() {
+        let unit = systemd_unit(1000, "/usr/local/bin/nodestats", "/home/a/state").unwrap();
+        assert!(unit.contains("User=1000\n"));
+        assert!(unit.contains("RuntimeDirectory=nodestats\n"));
+        assert!(unit.contains("RuntimeDirectoryMode=0755\n"));
+        assert!(unit.contains(
+            "ExecStart=:/usr/local/bin/nodestats run --managed --state-dir \"/home/a/state\"\n"
+        ));
+        assert!(unit.contains("NoNewPrivileges=yes\n"));
+    }
+
+    #[test]
+    fn the_systemd_runtime_directory_is_the_documented_system_location() {
+        let unit = systemd_unit(1000, "/usr/bin/nodestats", "/state").unwrap();
+        let name = unit
+            .lines()
+            .find_map(|line| line.strip_prefix("RuntimeDirectory="))
+            .unwrap();
+        assert_eq!(
+            Path::new("/run").join(name),
+            system_directory(Platform::Linux, None)
+        );
+        assert_eq!(
+            system_directory(Platform::Linux, None),
+            Path::new("/run/nodestats")
+        );
+    }
+
+    #[test]
+    fn the_openrc_script_checks_the_status_directory_before_every_start() {
+        let script =
+            openrc_script("/sbin/openrc-run", "alice", "/usr/bin/nodestats", "/state").unwrap();
+        assert!(script.starts_with("#!/sbin/openrc-run\n"));
+        assert!(script.contains("command_user='alice'\n"));
+        assert!(script.contains("command_args='run --managed'\n"));
+        assert!(script.contains(
+            "start_pre() {\n\tcheckpath --directory --owner 'alice' --mode 0755 '/run/nodestats'\n}\n"
+        ));
+    }
+
+    #[test]
+    fn a_hostile_user_name_cannot_break_out_of_the_openrc_script() {
+        let script = openrc_script(
+            "/sbin/openrc-run",
+            "a'; rm -rf /; '",
+            "/usr/bin/nodestats",
+            "/state",
+        )
+        .unwrap();
+        let quoted = "'a'\\''; rm -rf /; '\\'''";
+        assert!(script.contains(&format!("command_user={quoted}\n")));
+        assert!(script.contains(&format!("--owner {quoted} --mode")));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_launchd_agent_runs_unprivileged_and_the_prepare_job_hands_it_the_directory() {
+        let agent = String::from_utf8(
+            launchd_agent_plist("/usr/local/bin/nodestats", "/state", "alice").unwrap(),
+        )
+        .unwrap();
+        assert!(agent.contains("<key>UserName</key>\n\t<string>alice</string>"));
+        assert!(agent.contains("<string>--managed</string>"));
+        let prepare = String::from_utf8(
+            launchd_prepare_plist("alice", &system_directory(Platform::Macos, None)).unwrap(),
+        )
+        .unwrap();
+        assert!(prepare.contains("<string>com.nodestats.agent.prepare</string>"));
+        for argument in [
+            "/usr/bin/install",
+            "-d",
+            "0755",
+            "alice",
+            "/var/run/nodestats",
+        ] {
+            assert!(
+                prepare.contains(&format!("<string>{argument}</string>")),
+                "{argument}"
+            );
+        }
+        assert!(prepare.contains("<key>RunAtLoad</key>\n\t<true/>"));
+        assert!(!prepare.contains("UserName"));
     }
 }

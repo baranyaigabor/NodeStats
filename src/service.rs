@@ -13,6 +13,7 @@ pub enum Action {
     Status,
     Start,
     Stop,
+    Restart,
 }
 
 pub enum Manager {
@@ -60,12 +61,16 @@ impl Manager {
         Ok(())
     }
 
-    pub fn install(&self, state: &Path) -> Result<()> {
+    pub fn install(&self, state: &Path, audit_log_access: bool) -> Result<()> {
         let executable = std::env::current_exe().context("Locating the NodeStats executable")?;
+        #[cfg(unix)]
+        if audit_log_access {
+            bail!("The audit log access switch applies to Windows only.");
+        }
         #[cfg(unix)]
         return unix::install(self, &executable, state);
         #[cfg(target_os = "windows")]
-        return windows::install(&executable, state);
+        return windows::install(&executable, state, audit_log_access);
     }
 
     pub fn control(&self, action: Action) -> Result<()> {

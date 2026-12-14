@@ -1,0 +1,12 @@
+Energy Model	MCPU0_0	mJ	310
+Energy Model	PACC_0	mJ	220
+Energy Model	PCPM	mJ	95
+Energy Model	DCS0	mJ	130
+Energy Model	AMCC0	mJ	60
+Energy Model	DISP0	mJ	40
+Energy Model	FAB0	mJ	25
+Energy Model	PCIe Port 0 Energy	uJ	2100
+Energy Model	SoC CPU	mJ	2040
+Energy Model	SoC GPU	mJ	185
+Energy Model	NPU0	mJ	0
+Energy Model	Memory0	mJ	620

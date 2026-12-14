@@ -1,0 +1,130 @@
+//! The readers of the `gpuDetails` section behind one trait, in the order of trust.
+
+use super::model::{GpuAdapter, Reading};
+
+#[cfg(any(target_os = "linux", windows, test))]
+use super::nvml::{self, NvmlApi};
+
+#[cfg(target_os = "macos")]
+use super::macos_registry;
+#[cfg(windows)]
+use super::windows_counters;
+#[cfg(target_os = "linux")]
+use super::{drm_sysfs, fdinfo};
+#[cfg(target_os = "linux")]
+use crate::hardware::SourceState;
+#[cfg(target_os = "linux")]
+use std::path::Path;
+
+/// Kernel drivers that publish DRM usage statistics per open file.
+#[cfg(target_os = "linux")]
+const FDINFO_DRIVERS: [&str; 9] = [
+    "amdgpu", "i915", "xe", "msm", "panfrost", "panthor", "v3d", "nouveau", "asahi",
+];
+
+/// One reader of graphics hardware.
+pub(crate) trait GpuSource: Send {
+    /// The name of the source in the `sources` object of the section.
+    fn name(&self) -> &'static str;
+
+    /// Reads the source. `found` holds the adapters earlier sources already reported.
+    fn read(&mut self, found: &[GpuAdapter]) -> Reading;
+}
+
+/// NVIDIA devices and processes through an [`NvmlApi`].
+#[cfg(any(target_os = "linux", windows, test))]
+pub(crate) struct NvmlSource {
+    api: Box<dyn NvmlApi>,
+}
+
+#[cfg(any(target_os = "linux", windows, test))]
+impl NvmlSource {
+    /// A source over `api`.
+    pub(crate) fn new(api: Box<dyn NvmlApi>) -> Self {
+        Self { api }
+    }
+}
+
+#[cfg(any(target_os = "linux", windows, test))]
+impl GpuSource for NvmlSource {
+    fn name(&self) -> &'static str {
+        nvml::SOURCE
+    }
+
+    fn read(&mut self, _found: &[GpuAdapter]) -> Reading {
+        nvml::read(self.api.as_mut())
+    }
+}
+
+/// The DRM class of Linux.
+#[cfg(target_os = "linux")]
+pub(crate) struct SysfsSource;
+
+#[cfg(target_os = "linux")]
+impl GpuSource for SysfsSource {
+    fn name(&self) -> &'static str {
+        drm_sysfs::SOURCE
+    }
+
+    fn read(&mut self, _found: &[GpuAdapter]) -> Reading {
+        drm_sysfs::read(Path::new(drm_sysfs::DRM_ROOT))
+    }
+}
+
+/// The DRM usage statistics of Linux processes. They are only scanned when an adapter with a
+/// driver that publishes them exists, because the scan visits every process.
+#[cfg(target_os = "linux")]
+pub(crate) struct FdinfoSource;
+
+#[cfg(target_os = "linux")]
+impl GpuSource for FdinfoSource {
+    fn name(&self) -> &'static str {
+        fdinfo::SOURCE
+    }
+
+    fn read(&mut self, found: &[GpuAdapter]) -> Reading {
+        let supported = found.iter().any(|adapter| {
+            adapter
+                .driver
+                .as_deref()
+                .is_some_and(|driver| FDINFO_DRIVERS.contains(&driver))
+        });
+        if supported {
+            fdinfo::scan(Path::new(fdinfo::PROC_ROOT), fdinfo::Limits::STANDARD)
+        } else {
+            Reading::nothing(SourceState::unsupported(
+                "no adapter has a driver that reports per process statistics",
+            ))
+        }
+    }
+}
+
+/// The adapter registry and performance counters of Windows.
+#[cfg(windows)]
+pub(crate) struct WindowsSource;
+
+#[cfg(windows)]
+impl GpuSource for WindowsSource {
+    fn name(&self) -> &'static str {
+        windows_counters::SOURCE
+    }
+
+    fn read(&mut self, _found: &[GpuAdapter]) -> Reading {
+        windows_counters::read()
+    }
+}
+
+/// The accelerator entries of the macOS registry.
+#[cfg(target_os = "macos")]
+pub(crate) struct RegistrySource;
+
+#[cfg(target_os = "macos")]
+impl GpuSource for RegistrySource {
+    fn name(&self) -> &'static str {
+        macos_registry::SOURCE
+    }
+
+    fn read(&mut self, _found: &[GpuAdapter]) -> Reading {
+        macos_registry::read()
+    }
+}

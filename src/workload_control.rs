@@ -1,12 +1,22 @@
 use crate::{
+    engines::EngineKind,
     platform::probe_runtime,
+    policy::{Authority, Capability, Denial},
     workloads::{
-        KUBE_DEPLOYMENT_INVENTORY, KUBE_POD_IDS, docker_is_local, local_kube_server, output, tool,
+        KUBE_DEPLOYMENT_INVENTORY, KUBE_POD_IDS, docker_is_local, docker_runtime_id,
+        kube_cluster_id, local_kube_server, output, restartable_pod, tool,
     },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{
+    io::Write,
+    time::{Duration, Instant},
+};
+use time::OffsetDateTime;
+
+mod engine;
+pub(crate) use engine::Engine;
 
 #[derive(Clone, Copy, PartialEq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -17,11 +27,28 @@ enum Operation {
     Logs,
 }
 
+impl Operation {
+    fn verb(self) -> Option<&'static str> {
+        match self {
+            Self::Start => Some("start"),
+            Self::Stop => Some("stop"),
+            Self::Restart => Some("restart"),
+            Self::Logs => None,
+        }
+    }
+}
+
+/// A workload operation requested by the server or the local desktop app.
+///
+/// `expiresAt` is optional so commands from older servers keep working. A command past its
+/// expiry is refused.
 #[derive(Deserialize)]
 pub struct Command {
     id: String,
     target: String,
     operation: Operation,
+    #[serde(default, rename = "expiresAt", with = "time::serde::rfc3339::option")]
+    expires_at: Option<OffsetDateTime>,
 }
 
 #[derive(Serialize)]
@@ -30,6 +57,48 @@ pub struct Result {
     status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     logs: Option<String>,
+}
+
+impl Result {
+    /// The outcome in the vocabulary of the ingest protocol: `done`, `failed` or `unavailable`.
+    pub(crate) fn status(&self) -> &'static str {
+        self.status
+    }
+
+    /// The log excerpt of a log read, when there is one.
+    pub(crate) fn into_logs(self) -> Option<String> {
+        self.logs
+    }
+}
+
+/// Why a workload command cannot run right now.
+pub(crate) enum Refusal {
+    /// The target is not part of the reported inventory or is not a valid workload target.
+    UnknownTarget,
+    /// The policy, the freshness of the state or the engine refuses the operation.
+    Denied(Denial),
+}
+
+/// What a command resolved to in the reported inventory.
+struct Resolved<'a> {
+    marker: &'a Value,
+    control: bool,
+    scope: Option<&'a str>,
+    runtime: &'a str,
+    id: &'a str,
+    capability: Capability,
+    engine: EngineKind,
+}
+
+/// The capability and engine an operation on a workload runtime needs.
+fn requirement(runtime: &str, operation: Operation) -> Option<(Capability, EngineKind)> {
+    match (runtime, operation) {
+        ("docker", Operation::Logs) => Some((Capability::LogRead, EngineKind::Docker)),
+        ("docker", _) => Some((Capability::DockerControl, EngineKind::Docker)),
+        ("kubernetes", Operation::Logs) => Some((Capability::LogRead, EngineKind::Kubernetes)),
+        ("kubernetes", _) => Some((Capability::KubernetesControl, EngineKind::Kubernetes)),
+        _ => None,
+    }
 }
 
 impl Command {
@@ -41,30 +110,109 @@ impl Command {
         }
     }
 
-    pub fn execute(self, metrics: &[Value]) -> Result {
+    /// The identifier the server gave the command.
+    pub(crate) fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// Finds the target in the reported inventory and the capability and engine its operation needs.
+    fn resolve<'a>(&'a self, metrics: &'a [Value]) -> Option<Resolved<'a>> {
         let present = format!("{}.present", self.target);
-        if !metrics
+        let marker = metrics
             .iter()
-            .any(|metric| metric["key"].as_str() == Some(&present))
-        {
-            return self.unavailable();
-        }
-        let Some(target) = self.target.strip_prefix("workload.") else {
-            return self.unavailable();
-        };
-        let Some((runtime, id)) = target.split_once('.') else {
-            return self.unavailable();
-        };
+            .find(|metric| metric["key"].as_str() == Some(&present))?;
+        let control_key = format!("{}.control", self.target);
+        let control = metrics.iter().any(|metric| {
+            metric["key"].as_str() == Some(&control_key) && metric["value"].as_f64() == Some(1.)
+        });
+        let (runtime, id) = self.target.strip_prefix("workload.")?.split_once('.')?;
         if !(12..=64).contains(&id.len())
             || !id
                 .bytes()
                 .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
         {
+            return None;
+        }
+        let (capability, engine) = requirement(runtime, self.operation)?;
+        Some(Resolved {
+            marker,
+            control,
+            scope: marker["scope"].as_str(),
+            runtime,
+            id,
+            capability,
+            engine,
+        })
+    }
+
+    /// Authorizes the resolved operation again. Operations on the engine itself skip the engine
+    /// probe because starting a stopped engine must stay possible.
+    fn denial(&self, resolved: &Resolved, authority: &Authority) -> Option<Denial> {
+        let engine_scope = matches!(
+            resolved.scope,
+            Some("Docker runtime" | "Kubernetes cluster")
+        );
+        authority
+            .authorize(
+                resolved.capability,
+                (!engine_scope).then_some(resolved.engine),
+                self.expires_at,
+            )
+            .err()
+    }
+
+    /// Why the command cannot run against `metrics` right now, or `None` when it may.
+    ///
+    /// This is the check [`Command::execute`] starts with, exposed so a caller can report the
+    /// exact reason instead of the coarse `unavailable` outcome.
+    pub(crate) fn refusal(&self, metrics: &[Value], authority: &Authority) -> Option<Refusal> {
+        let Some(resolved) = self.resolve(metrics) else {
+            return Some(Refusal::UnknownTarget);
+        };
+        self.denial(&resolved, authority).map(Refusal::Denied)
+    }
+
+    /// Runs the command against the reported inventory after authorizing it again.
+    ///
+    /// The policy is re-read, the command expiry and the age of the inventory are checked and,
+    /// for container, deployment and pod operations, the engine is probed. Operations on the
+    /// engine itself skip the probe because starting a stopped engine must stay possible.
+    pub fn execute(self, metrics: &[Value], authority: &Authority) -> Result {
+        let Some(resolved) = self.resolve(metrics) else {
+            return self.unavailable();
+        };
+        if let Some(denial) = self.denial(&resolved, authority) {
+            eprintln!("Workload command {} refused: {denial}.", self.id);
             return self.unavailable();
         }
-        let outcome = match runtime {
-            "docker" => docker(id, self.operation),
-            "kubernetes" => kubernetes(id, self.operation),
+        let Resolved {
+            marker,
+            control,
+            scope,
+            runtime,
+            id,
+            ..
+        } = resolved;
+        let outcome = match (runtime, scope) {
+            ("docker", Some("Docker runtime")) if control && id == docker_runtime_id() => {
+                Engine::configured(runtime)
+                    .and_then(|engine| engine.execute(self.operation, authority))
+            }
+            ("kubernetes", Some("Kubernetes cluster")) if control && id == kube_cluster_id() => {
+                Engine::configured(runtime)
+                    .and_then(|engine| engine.execute(self.operation, authority))
+            }
+            ("docker", Some("Docker Compose project" | "Docker service")) if control => {
+                docker_compose(marker, self.operation)
+            }
+            ("docker", Some("Workload inventory") | None) => docker(id, self.operation),
+            ("kubernetes", Some("Kubernetes deployment")) => kubernetes(id, self.operation, true),
+            ("kubernetes", Some("Workload inventory") | None)
+                if self.operation == Operation::Logs
+                    || (control && self.operation == Operation::Restart) =>
+            {
+                kubernetes(id, self.operation, false)
+            }
             _ => return self.unavailable(),
         };
         match outcome {
@@ -126,7 +274,77 @@ fn docker(id: &str, operation: Operation) -> Option<Vec<u8>> {
     )
 }
 
-fn kubernetes(id: &str, operation: Operation) -> Option<Vec<u8>> {
+fn docker_compose(marker: &Value, operation: Operation) -> Option<Vec<u8>> {
+    let cli = tool("docker")?;
+    if !docker_is_local(&cli) {
+        return None;
+    }
+    let label = |key: &str| {
+        marker[key].as_str().filter(|label| {
+            !label.is_empty()
+                && label.len() <= 160
+                && label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
+        })
+    };
+    let project = format!(
+        "label=com.docker.compose.project={}",
+        label("composeProject")?
+    );
+    let mut args = vec!["ps", "--all", "--quiet", "--no-trunc", "--filter", &project];
+    let service;
+    if marker["scope"] == "Docker service" {
+        service = format!(
+            "label=com.docker.compose.service={}",
+            label("composeService")?
+        );
+        args.extend(["--filter", &service]);
+    }
+    if operation == Operation::Restart {
+        args.extend(["--filter", "status=running"]);
+    }
+    let list = output(&cli, &args)?;
+    let ids: Vec<_> = list.lines().collect();
+    if ids.is_empty()
+        || ids
+            .iter()
+            .any(|id| id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return None;
+    }
+    if let Some(verb) = operation.verb() {
+        let mut args = vec![verb];
+        if operation != Operation::Start {
+            args.extend(["--time", "5"]);
+        }
+        args.extend(ids);
+        return probe_runtime(&cli, &args, Duration::from_secs(30), false);
+    }
+    let deadline = Instant::now() + Duration::from_secs(14);
+    let mut combined = Vec::new();
+    let mut found = false;
+    for id in ids.iter().take(10) {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        if let Some(logs) = probe_runtime(
+            &cli,
+            &["logs", "--tail", "100", "--timestamps", id],
+            remaining.min(Duration::from_secs(3)),
+            true,
+        ) {
+            found = true;
+            for line in log_excerpt(&logs).lines() {
+                writeln!(combined, "[{}] {line}", &id[..12]).ok()?;
+            }
+        }
+    }
+    found.then_some(combined)
+}
+
+fn kubernetes(id: &str, operation: Operation, deployment: bool) -> Option<Vec<u8>> {
     let cli = tool("kubectl")?;
     let server = local_kube_server(&cli)?;
     let base = ["--server", &server, "--request-timeout=5s"];
@@ -153,11 +371,13 @@ fn kubernetes(id: &str, operation: Operation) -> Option<Vec<u8>> {
                 .then(|| (uuid.to_string(), namespace.to_string(), name.to_string()))
         })
     };
-    let deployment = locate("deployments", KUBE_DEPLOYMENT_INVENTORY);
-    let (kind, (uid, namespace, name)) = match deployment {
-        Some(deployment) => ("deployment", deployment),
-        None if operation == Operation::Logs => ("pod", locate("pods", KUBE_POD_IDS)?),
-        None => return None,
+    let (kind, (uid, namespace, name)) = if deployment {
+        (
+            "deployment",
+            locate("deployments", KUBE_DEPLOYMENT_INVENTORY)?,
+        )
+    } else {
+        ("pod", locate("pods", KUBE_POD_IDS)?)
     };
     let resource = format!("{kind}/{name}");
     let mut args = base.to_vec();
@@ -178,6 +398,26 @@ fn kubernetes(id: &str, operation: Operation) -> Option<Vec<u8>> {
     let current: Value = serde_json::from_str(&output(&cli, &get)?).ok()?;
     if current["metadata"]["uid"].as_str() != Some(&uid) {
         return None;
+    }
+    if !deployment {
+        if operation != Operation::Restart || !restartable_pod(&current) {
+            return None;
+        }
+        let mut file = tempfile::NamedTempFile::new().ok()?;
+        serde_json::to_writer(
+            &mut file,
+            &json!({
+                "apiVersion": "policy/v1",
+                "kind": "Eviction",
+                "metadata": { "name": name, "namespace": namespace },
+                "deleteOptions": { "preconditions": { "uid": uid } },
+            }),
+        )
+        .ok()?;
+        file.flush().ok()?;
+        let path = format!("/api/v1/namespaces/{namespace}/pods/{name}/eviction");
+        args.extend(["create", "--raw", &path, "-f", file.path().to_str()?]);
+        return probe_runtime(&cli, &args, Duration::from_secs(10), false);
     }
     let patch = deployment_patch(&current, operation)?;
     let Some(patch) = patch else {
@@ -245,6 +485,10 @@ fn deployment_patch(current: &Value, operation: Operation) -> Option<Option<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        engines::{EngineState, FixedReachability},
+        policy::{self, EntryPoint, Flags, Freshness, PolicyHandle},
+    };
 
     #[test]
     fn scale_patch_guards_identity_and_preserves_replica_count() {
@@ -286,5 +530,206 @@ mod tests {
     fn trims_logs_to_recent_text() {
         assert_eq!(log_excerpt(b"hello\x00\nthere\r\n"), "hello\nthere");
         assert!(log_excerpt("☃".repeat(4000).as_bytes()).len() <= 6000);
+    }
+
+    const CONTAINER: &str = "workload.docker.0123456789ab";
+
+    fn inventory() -> Vec<Value> {
+        vec![json!({
+            "key": format!("{CONTAINER}.present"),
+            "scope": "Workload inventory",
+            "value": 1.0
+        })]
+    }
+
+    fn command(operation: &str, expires_at: Option<&str>) -> Command {
+        let mut value = json!({"id": "job", "target": CONTAINER, "operation": operation});
+        if let Some(expires_at) = expires_at {
+            value["expiresAt"] = json!(expires_at);
+        }
+        serde_json::from_value(value).unwrap()
+    }
+
+    fn status(
+        command: Command,
+        policy: &PolicyHandle,
+        state_age_secs: u64,
+        engine: EngineState,
+    ) -> &'static str {
+        let reachability = FixedReachability(engine);
+        let authority = Authority {
+            policy,
+            reachability: &reachability,
+            freshness: Freshness {
+                state_age: Duration::from_secs(state_age_secs),
+                max_state_age: Duration::from_secs(5),
+            },
+        };
+        command.execute(&inventory(), &authority).status
+    }
+
+    fn granted() -> Flags {
+        Flags {
+            allow_workload_management: true,
+            ..Flags::default()
+        }
+    }
+
+    #[test]
+    fn requirement_maps_runtime_and_operation_to_capability_and_engine() {
+        assert_eq!(
+            requirement("docker", Operation::Logs),
+            Some((Capability::LogRead, EngineKind::Docker))
+        );
+        assert_eq!(
+            requirement("docker", Operation::Restart),
+            Some((Capability::DockerControl, EngineKind::Docker))
+        );
+        assert_eq!(
+            requirement("kubernetes", Operation::Stop),
+            Some((Capability::KubernetesControl, EngineKind::Kubernetes))
+        );
+        assert_eq!(
+            requirement("kubernetes", Operation::Logs),
+            Some((Capability::LogRead, EngineKind::Kubernetes))
+        );
+        assert_eq!(requirement("vm", Operation::Start), None);
+    }
+
+    #[test]
+    fn commands_parse_with_and_without_an_expiry() {
+        let old: Command = serde_json::from_str(
+            r#"{"id":"a","target":"workload.docker.0123456789ab","operation":"start"}"#,
+        )
+        .unwrap();
+        assert!(old.expires_at.is_none());
+        let new = command("start", Some("2030-01-01T00:00:00Z"));
+        assert!(new.expires_at.is_some());
+    }
+
+    #[test]
+    fn granted_fresh_commands_pass_the_policy_and_reach_the_engine() {
+        let (_dir, policy) = policy::testing::handle(EntryPoint::Host, granted());
+        assert_eq!(
+            status(command("restart", None), &policy, 0, EngineState::Available),
+            "failed"
+        );
+    }
+
+    #[test]
+    fn ungranted_commands_are_unavailable() {
+        let (_dir, policy) = policy::testing::handle(EntryPoint::Host, Flags::default());
+        assert_eq!(
+            status(command("restart", None), &policy, 0, EngineState::Available),
+            "unavailable"
+        );
+        assert_eq!(
+            status(command("logs", None), &policy, 0, EngineState::Available),
+            "unavailable"
+        );
+    }
+
+    #[test]
+    fn read_only_blocks_writes_but_keeps_log_reads() {
+        let flags = Flags {
+            read_only: true,
+            ..granted()
+        };
+        let (_dir, policy) = policy::testing::handle(EntryPoint::Host, flags);
+        for operation in ["start", "stop", "restart"] {
+            assert_eq!(
+                status(command(operation, None), &policy, 0, EngineState::Available),
+                "unavailable",
+                "{operation}"
+            );
+        }
+        assert_eq!(
+            status(command("logs", None), &policy, 0, EngineState::Available),
+            "failed"
+        );
+    }
+
+    #[test]
+    fn access_revoked_in_the_config_while_running_is_rejected_by_the_next_command() {
+        let (dir, policy) = policy::testing::handle(EntryPoint::Host, Flags::default());
+        let config = dir.path().join(crate::config::CONFIG_FILE);
+        std::fs::write(&config, "allow_workload_management = true\n").unwrap();
+        assert_eq!(
+            status(command("restart", None), &policy, 0, EngineState::Available),
+            "failed"
+        );
+        std::fs::write(
+            &config,
+            "allow_workload_management = true\nallow_docker_control = false\n",
+        )
+        .unwrap();
+        assert_eq!(
+            status(command("restart", None), &policy, 0, EngineState::Available),
+            "unavailable"
+        );
+        assert_eq!(
+            status(command("logs", None), &policy, 0, EngineState::Available),
+            "failed"
+        );
+    }
+
+    #[test]
+    fn read_only_in_the_config_revokes_a_grant_given_by_a_flag() {
+        let (dir, policy) = policy::testing::handle(EntryPoint::Host, granted());
+        assert_eq!(
+            status(command("stop", None), &policy, 0, EngineState::Available),
+            "failed"
+        );
+        std::fs::write(
+            dir.path().join(crate::config::CONFIG_FILE),
+            "read_only = true\n",
+        )
+        .unwrap();
+        assert_eq!(
+            status(command("stop", None), &policy, 0, EngineState::Available),
+            "unavailable"
+        );
+    }
+
+    #[test]
+    fn an_engine_that_became_unreachable_rejects_the_command() {
+        let (_dir, policy) = policy::testing::handle(EntryPoint::Host, granted());
+        for state in [
+            EngineState::Unavailable,
+            EngineState::Denied,
+            EngineState::Unknown,
+        ] {
+            assert_eq!(
+                status(command("restart", None), &policy, 0, state),
+                "unavailable"
+            );
+        }
+    }
+
+    #[test]
+    fn expired_commands_and_stale_state_are_rejected() {
+        let (_dir, policy) = policy::testing::handle(EntryPoint::Host, granted());
+        assert_eq!(
+            status(
+                command("restart", Some("2001-01-01T00:00:00Z")),
+                &policy,
+                0,
+                EngineState::Available
+            ),
+            "unavailable"
+        );
+        assert_eq!(
+            status(
+                command("restart", Some("2999-01-01T00:00:00Z")),
+                &policy,
+                0,
+                EngineState::Available
+            ),
+            "failed"
+        );
+        assert_eq!(
+            status(command("restart", None), &policy, 6, EngineState::Available),
+            "unavailable"
+        );
     }
 }

@@ -1,12 +1,38 @@
+use crate::{
+    engines::EngineKind,
+    policy::{Authority, Capability},
+};
 use serde::{Deserialize, Serialize};
-#[cfg(unix)]
 use std::collections::HashMap;
-use std::{env, ffi::OsString, path::Path, process};
+#[cfg(windows)]
+use std::fmt::Write;
+use std::{
+    env,
+    ffi::OsString,
+    path::Path,
+    process,
+    time::{Duration, Instant},
+};
 use sysinfo::{
     Pid, Process, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System, UpdateKind,
 };
+use time::OffsetDateTime;
 
 const MAX_JS_SAFE_INT: u64 = (1 << 53) - 1;
+
+#[cfg(target_os = "linux")]
+#[path = "tasks_linux.rs"]
+mod linux_resources;
+#[cfg(target_os = "macos")]
+mod macos;
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[derive(Clone, Copy, Default)]
+struct ProcessReading {
+    gpu_percent: Option<f64>,
+    network_received_per_sec: Option<u64>,
+    network_sent_per_sec: Option<u64>,
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -30,6 +56,12 @@ pub struct TaskProcess {
     #[serde(skip_serializing_if = "Option::is_none")]
     virtual_memory: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    gpu_percent: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    network_received_per_sec: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    network_sent_per_sec: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     disk_read: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     disk_written: Option<u64>,
@@ -45,11 +77,17 @@ pub struct TaskProcess {
     command: Option<String>,
 }
 
+/// A force quit requested for one process.
+///
+/// `expiresAt` is optional so commands from older servers keep working. A command past its
+/// expiry is refused.
 #[derive(Deserialize)]
 pub struct TaskCommand {
     pub id: String,
     pid: u32,
     started: String,
+    #[serde(default, rename = "expiresAt", with = "time::serde::rfc3339::option")]
+    expires_at: Option<OffsetDateTime>,
 }
 
 #[derive(Serialize)]
@@ -58,13 +96,87 @@ pub struct TaskResult {
     pub status: &'static str,
 }
 
+/// The operating system's identifier of a process owner: the numeric user id on Unix.
+#[cfg(unix)]
+type Owner = u32;
+
+/// The operating system's identifier of a process owner: the security identifier text on Windows.
+#[cfg(windows)]
+type Owner = String;
+
+#[cfg(unix)]
+fn owner_of(uid: &sysinfo::Uid) -> Option<Owner> {
+    Some(**uid)
+}
+
+#[cfg(windows)]
+fn owner_of(uid: &sysinfo::Uid) -> Option<Owner> {
+    let mut sid = String::new();
+    write!(sid, "{}", **uid).ok()?;
+    Some(sid)
+}
+
+/// The most process owners whose names stay cached.
+const MAX_CACHED_USERS: usize = 1024;
+
 pub struct Tasks {
     system: System,
     own_pid: Pid,
     can_signal: bool,
     total_memory: u64,
+    io: ProcessIo,
+    #[cfg(target_os = "linux")]
+    resources: linux_resources::ProcessResources,
+    #[cfg(target_os = "macos")]
+    resources: macos::Collector,
+    #[cfg(target_os = "windows")]
+    gpu: crate::windows::process_gpu::ProcessGpu,
     #[cfg(unix)]
     users: HashMap<u32, String>,
+    #[cfg(windows)]
+    accounts: HashMap<String, String>,
+}
+
+#[derive(Default)]
+struct ProcessIo {
+    sampled_at: Option<Instant>,
+    readings: HashMap<u32, (u64, IoReading)>,
+}
+
+struct IoReading {
+    totals: (u64, u64),
+    delta: Option<(u64, u64)>,
+}
+
+impl ProcessIo {
+    fn sample(&mut self, pids: &[(u32, u64)]) {
+        let now = Instant::now();
+        if self
+            .sampled_at
+            .is_some_and(|at| now.duration_since(at) < Duration::from_secs(1))
+        {
+            return;
+        }
+        self.sampled_at = Some(now);
+        self.readings = pids
+            .iter()
+            .filter_map(|&(pid, start)| {
+                let totals = platform::io_totals(pid, start)?;
+                let delta = self.get(pid, start).and_then(|previous| {
+                    Some((
+                        totals.0.checked_sub(previous.totals.0)?,
+                        totals.1.checked_sub(previous.totals.1)?,
+                    ))
+                });
+                Some((pid, (start, IoReading { totals, delta })))
+            })
+            .collect();
+    }
+
+    fn get(&self, pid: u32, start: u64) -> Option<&IoReading> {
+        let (measured_start, reading) = self.readings.get(&pid)?;
+        (*measured_start == start).then_some(reading)
+    }
 }
 
 fn refresh_kind() -> ProcessRefreshKind {
@@ -249,6 +361,17 @@ fn lookup_username(uid: u32) -> Option<String> {
 }
 
 impl Tasks {
+    pub fn for_remote() -> Self {
+        let tasks = Self::new();
+        #[cfg(target_os = "macos")]
+        let tasks = {
+            let mut tasks = tasks;
+            tasks.resources.keep_warm();
+            tasks
+        };
+        tasks
+    }
+
     pub fn new() -> Self {
         let mut system = System::new();
         system.refresh_memory();
@@ -258,8 +381,15 @@ impl Tasks {
             own_pid: Pid::from_u32(process::id()),
             can_signal: can_signal(),
             total_memory,
+            io: ProcessIo::default(),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            resources: Default::default(),
+            #[cfg(target_os = "windows")]
+            gpu: Default::default(),
             #[cfg(unix)]
             users: HashMap::new(),
+            #[cfg(windows)]
+            accounts: HashMap::new(),
         }
     }
 
@@ -274,14 +404,13 @@ impl Tasks {
             refresh_kind()
                 .with_cpu()
                 .with_memory()
-                .with_disk_usage()
                 .with_cmd(UpdateKind::OnlyIfNotSet),
         );
         let can_signal = self.can_signal;
         let own_pid = self.own_pid;
         let total_memory = self.total_memory;
 
-        let mut sorted_entries: Vec<(TaskProcess, Option<u32>, Option<String>)> = self
+        let mut sorted_entries: Vec<(TaskProcess, Option<Owner>)> = self
             .system
             .processes()
             .values()
@@ -300,21 +429,11 @@ impl Tasks {
                     let pct = ((memory as f64 / total_memory as f64) * 1000.0).round() / 10.0;
                     (pct as f32).clamp(0.0, 100.0)
                 });
-                let disk = process.disk_usage();
                 let exe_path = process.exe();
                 let app_name = extract_app_name(exe_path);
                 let exe = exe_path.and_then(|path| sanitize_text(&path.to_string_lossy(), 240));
                 let command = redact_command(process.cmd());
-                #[cfg(unix)]
-                let uid_num = process.user_id().map(|uid| **uid);
-                #[cfg(not(unix))]
-                let uid_num: Option<u32> = None;
-                #[cfg(unix)]
-                let uid_raw: Option<String> = None;
-                #[cfg(not(unix))]
-                let uid_raw = process
-                    .user_id()
-                    .and_then(|uid| sanitize_text(&format!("{uid:?}"), 64));
+                let owner = process.user_id().and_then(owner_of);
                 let entry = TaskProcess {
                     pid,
                     can_quit: identity.is_some(),
@@ -331,19 +450,22 @@ impl Tasks {
                         .filter(|&p| p <= i32::MAX as u32),
                     memory_percent,
                     virtual_memory: Some(virtual_memory),
-                    disk_read: Some(disk.read_bytes.min(MAX_JS_SAFE_INT)),
-                    disk_written: Some(disk.written_bytes.min(MAX_JS_SAFE_INT)),
-                    total_disk_read: Some(disk.total_read_bytes.min(MAX_JS_SAFE_INT)),
-                    total_disk_written: Some(disk.total_written_bytes.min(MAX_JS_SAFE_INT)),
+                    gpu_percent: None,
+                    network_received_per_sec: None,
+                    network_sent_per_sec: None,
+                    disk_read: None,
+                    disk_written: None,
+                    total_disk_read: None,
+                    total_disk_written: None,
                     run_time: Some(process.run_time().min(MAX_JS_SAFE_INT)),
                     exe,
                     command,
                 };
-                (entry, uid_num, uid_raw)
+                (entry, owner)
             })
             .collect();
 
-        sorted_entries.sort_unstable_by(|(a, _, _), (b, _, _)| {
+        sorted_entries.sort_unstable_by(|(a, _), (b, _)| {
             b.cpu
                 .total_cmp(&a.cpu)
                 .then(b.memory.cmp(&a.memory))
@@ -351,40 +473,112 @@ impl Tasks {
         });
         sorted_entries.truncate(200);
 
+        let identities: Vec<_> = sorted_entries
+            .iter()
+            .filter_map(|(entry, _)| {
+                let start = if entry.can_quit {
+                    entry.started.parse().ok()
+                } else {
+                    platform::identity(entry.pid)
+                }?;
+                Some((entry.pid, start))
+            })
+            .collect();
+        self.io.sample(&identities);
+        let identities_by_pid: HashMap<_, _> = identities.iter().copied().collect();
+        #[cfg(target_os = "linux")]
+        let resources = self.resources.sample(&identities);
+        #[cfg(target_os = "macos")]
+        let resources = self.resources.read(&identities);
+        #[cfg(target_os = "windows")]
+        let gpu = self.gpu.read();
+
         sorted_entries
             .into_iter()
-            .map(|(mut entry, uid_num, uid_raw)| {
-                #[cfg(unix)]
+            .map(|(mut entry, owner)| {
+                if let Some(io) = identities_by_pid
+                    .get(&entry.pid)
+                    .and_then(|&started| self.io.get(entry.pid, started))
                 {
-                    let _ = uid_raw;
-                    if let Some(numeric) = uid_num {
-                        let resolved = if let Some(cached) = self.users.get(&numeric) {
-                            Some(cached.clone())
-                        } else if let Some(name) =
-                            lookup_username(numeric).or_else(|| Some(numeric.to_string()))
-                        {
-                            if self.users.len() < 1024 {
-                                self.users.insert(numeric, name.clone());
-                            }
-                            Some(name)
-                        } else {
-                            None
-                        };
-                        entry.user = resolved;
+                    entry.total_disk_read = Some(io.totals.0.min(MAX_JS_SAFE_INT));
+                    entry.total_disk_written = Some(io.totals.1.min(MAX_JS_SAFE_INT));
+                    if let Some((read, written)) = io.delta {
+                        entry.disk_read = Some(read.min(MAX_JS_SAFE_INT));
+                        entry.disk_written = Some(written.min(MAX_JS_SAFE_INT));
                     }
                 }
-                #[cfg(not(unix))]
-                {
-                    let _ = uid_num;
-                    entry.user = uid_raw;
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                if let Some(reading) = resources.get(&entry.pid) {
+                    entry.gpu_percent = reading.gpu_percent;
+                    entry.network_received_per_sec = reading
+                        .network_received_per_sec
+                        .map(|value| value.min(MAX_JS_SAFE_INT));
+                    entry.network_sent_per_sec = reading
+                        .network_sent_per_sec
+                        .map(|value| value.min(MAX_JS_SAFE_INT));
                 }
+                #[cfg(target_os = "windows")]
+                if let (Some(gpu), Some(process)) =
+                    (&gpu, self.system.process(Pid::from_u32(entry.pid)))
+                {
+                    entry.gpu_percent = gpu.usage(entry.pid, process.start_time()).map(f64::from);
+                }
+                entry.user = owner.and_then(|owner| self.owner_name(owner));
                 entry
             })
             .collect()
     }
 
-    pub fn force_quit(&self, task: TaskCommand, reported: &[TaskProcess]) -> TaskResult {
-        let status = self.execute(&task, reported);
+    /// The name of the account that owns a process, cached so a process list resolves every
+    /// owner once. An owner without a known name is reported by its raw identifier.
+    #[cfg(unix)]
+    fn owner_name(&mut self, uid: Owner) -> Option<String> {
+        if let Some(known) = self.users.get(&uid) {
+            return Some(known.clone());
+        }
+        let name = lookup_username(uid).unwrap_or_else(|| uid.to_string());
+        if self.users.len() < MAX_CACHED_USERS {
+            self.users.insert(uid, name.clone());
+        }
+        Some(name)
+    }
+
+    /// The `DOMAIN\name` of the account that owns a process, cached so a process list resolves
+    /// every owner once. An owner without a known account is reported by its security identifier.
+    #[cfg(windows)]
+    fn owner_name(&mut self, sid: Owner) -> Option<String> {
+        if let Some(known) = self.accounts.get(&sid) {
+            return Some(known.clone());
+        }
+        let name = crate::windows::account::account_name(&sid)
+            .and_then(|name| sanitize_text(&name, 64))
+            .unwrap_or_else(|| sid.clone());
+        if self.accounts.len() < MAX_CACHED_USERS {
+            self.accounts.insert(sid, name.clone());
+        }
+        Some(name)
+    }
+
+    /// Force quits the reported process after authorizing the command again.
+    ///
+    /// Refused commands report `unavailable`, the same outcome as a process that is gone.
+    pub fn force_quit(
+        &self,
+        task: TaskCommand,
+        reported: &[TaskProcess],
+        authority: &Authority,
+    ) -> TaskResult {
+        let status = match authority.authorize(
+            Capability::ProcessKill,
+            Some(EngineKind::Processes),
+            task.expires_at,
+        ) {
+            Ok(()) => self.execute(&task, reported),
+            Err(denial) => {
+                eprintln!("Force quit {} refused: {denial}.", task.id);
+                "unavailable"
+            }
+        };
         TaskResult {
             id: task.id,
             status,
@@ -447,7 +641,13 @@ fn can_quit_in(system: &System, own_pid: Pid, can_signal: bool, target: &Process
     !protected_executable(exe)
 }
 
-fn can_signal() -> bool {
+/// The start identity of a process, the value the Task Manager reports as `started`.
+pub(crate) fn process_identity(pid: u32) -> Option<u64> {
+    platform::identity(pid)
+}
+
+/// Whether this account may signal its own processes. Elevated accounts are refused by design.
+pub(crate) fn can_signal() -> bool {
     #[cfg(unix)]
     return unsafe { libc::getuid() != 0 && libc::geteuid() == libc::getuid() };
     #[cfg(windows)]
@@ -500,6 +700,24 @@ mod platform {
             .ok()
     }
 
+    pub fn io_totals(pid: u32, expected: u64) -> Option<(u64, u64)> {
+        let counters = fs::read_to_string(format!("/proc/{pid}/io")).ok()?;
+        (identity(pid)? == expected).then_some(())?;
+        let read = counters
+            .lines()
+            .find_map(|line| line.strip_prefix("read_bytes:"))?
+            .trim()
+            .parse()
+            .ok()?;
+        let written = counters
+            .lines()
+            .find_map(|line| line.strip_prefix("write_bytes:"))?
+            .trim()
+            .parse()
+            .ok()?;
+        Some((read, written))
+    }
+
     pub fn force_quit(pid: u32, expected: u64) -> &'static str {
         let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0u32) };
         if fd < 0 {
@@ -545,6 +763,18 @@ mod platform {
             .checked_add(info.pbi_start_tvusec)
     }
 
+    pub fn io_totals(pid: u32, expected: u64) -> Option<(u64, u64)> {
+        let mut usage = std::mem::MaybeUninit::<libc::rusage_info_v2>::uninit();
+        let result = unsafe {
+            libc::proc_pid_rusage(pid as i32, libc::RUSAGE_INFO_V2, usage.as_mut_ptr().cast())
+        };
+        if result != 0 || identity(pid)? != expected {
+            return None;
+        }
+        let usage = unsafe { usage.assume_init() };
+        Some((usage.ri_diskio_bytesread, usage.ri_diskio_byteswritten))
+    }
+
     pub fn force_quit(pid: u32, expected: u64) -> &'static str {
         if identity(pid) != Some(expected) {
             return "unavailable";
@@ -563,8 +793,9 @@ mod platform {
         Foundation::{CloseHandle, FILETIME, HANDLE},
         Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation},
         System::Threading::{
-            GetCurrentProcess, GetProcessTimes, OpenProcess, OpenProcessToken,
-            PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, TerminateProcess,
+            GetCurrentProcess, GetProcessIoCounters, GetProcessTimes, IO_COUNTERS, OpenProcess,
+            OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+            TerminateProcess,
         },
     };
 
@@ -607,6 +838,15 @@ mod platform {
     pub fn identity(pid: u32) -> Option<u64> {
         started(&open(pid, PROCESS_QUERY_LIMITED_INFORMATION)?)
     }
+    pub fn io_totals(pid: u32, expected: u64) -> Option<(u64, u64)> {
+        let handle = open(pid, PROCESS_QUERY_LIMITED_INFORMATION)?;
+        if started(&handle)? != expected {
+            return None;
+        }
+        let mut counters = IO_COUNTERS::default();
+        (unsafe { GetProcessIoCounters(handle.0, &mut counters) } != 0)
+            .then_some((counters.ReadTransferCount, counters.WriteTransferCount))
+    }
     pub fn force_quit(pid: u32, expected: u64) -> &'static str {
         let Some(handle) = open(pid, PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE) else {
             return "failed";
@@ -627,6 +867,9 @@ mod platform {
     pub fn identity(_: u32) -> Option<u64> {
         None
     }
+    pub fn io_totals(_: u32, _: u64) -> Option<(u64, u64)> {
+        None
+    }
     pub fn force_quit(_: u32, _: u64) -> &'static str {
         "unavailable"
     }
@@ -635,6 +878,12 @@ mod platform {
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod tests {
     use super::*;
+    use crate::{
+        engines::{EngineState, FixedReachability},
+        policy::{self, EntryPoint, Flags, Freshness},
+    };
+    #[cfg(target_os = "linux")]
+    use std::fs;
 
     #[test]
     fn rejects_unreported_and_changed_processes_and_can_stop_a_reported_child() {
@@ -654,6 +903,7 @@ mod tests {
                 id: String::from("test"),
                 pid: child.id(),
                 started,
+                expires_at: None,
             };
             let entry = TaskProcess {
                 pid: child.id(),
@@ -668,6 +918,9 @@ mod tests {
                 parent_pid: None,
                 memory_percent: None,
                 virtual_memory: None,
+                gpu_percent: None,
+                network_received_per_sec: None,
+                network_sent_per_sec: None,
                 disk_read: None,
                 disk_written: None,
                 total_disk_read: None,
@@ -676,9 +929,20 @@ mod tests {
                 exe: None,
                 command: None,
             };
+            let (_dir, policy) =
+                policy::testing::handle(EntryPoint::DesktopLocal, Flags::default());
+            let reachability = FixedReachability(EngineState::Available);
+            let authority = Authority {
+                policy: &policy,
+                reachability: &reachability,
+                freshness: Freshness {
+                    state_age: Duration::ZERO,
+                    max_state_age: Duration::from_secs(5),
+                },
+            };
             assert_eq!(
                 manager
-                    .force_quit(make_command(started.clone()), &[])
+                    .force_quit(make_command(started.clone()), &[], &authority)
                     .status,
                 "unavailable"
             );
@@ -686,14 +950,17 @@ mod tests {
                 manager
                     .force_quit(
                         make_command(String::from("0")),
-                        std::slice::from_ref(&entry)
+                        std::slice::from_ref(&entry),
+                        &authority
                     )
                     .status,
                 "unavailable"
             );
             if manager.can_signal {
                 assert_eq!(
-                    manager.force_quit(make_command(started), &[entry]).status,
+                    manager
+                        .force_quit(make_command(started), &[entry], &authority)
+                        .status,
                     "stopped"
                 );
             }
@@ -703,6 +970,96 @@ mod tests {
         if let Err(failure) = check {
             std::panic::resume_unwind(failure);
         }
+    }
+
+    fn refused_status(
+        flags: Flags,
+        expires_at: Option<OffsetDateTime>,
+        config: Option<&str>,
+    ) -> bool {
+        let executable = if cfg!(target_os = "macos") {
+            "/bin/sleep"
+        } else {
+            "/usr/bin/sleep"
+        };
+        let Ok(mut child) = std::process::Command::new(executable).arg("30").spawn() else {
+            return true;
+        };
+        let (dir, policy) = policy::testing::handle(EntryPoint::DesktopLocal, flags);
+        if let Some(config) = config {
+            std::fs::write(dir.path().join(crate::config::CONFIG_FILE), config).unwrap();
+        }
+        let mut manager = Tasks::new();
+        manager.snapshot();
+        let started = platform::identity(child.id()).unwrap().to_string();
+        let reported = TaskProcess {
+            pid: child.id(),
+            started: started.clone(),
+            name: String::from("sleep"),
+            cpu: 0.0,
+            memory: 0,
+            can_quit: true,
+            app_name: None,
+            status: Some("Sleeping"),
+            user: None,
+            parent_pid: None,
+            memory_percent: None,
+            virtual_memory: None,
+            gpu_percent: None,
+            network_received_per_sec: None,
+            network_sent_per_sec: None,
+            disk_read: None,
+            disk_written: None,
+            total_disk_read: None,
+            total_disk_written: None,
+            run_time: None,
+            exe: None,
+            command: None,
+        };
+        let reachability = FixedReachability(EngineState::Available);
+        let authority = Authority {
+            policy: &policy,
+            reachability: &reachability,
+            freshness: Freshness {
+                state_age: Duration::ZERO,
+                max_state_age: Duration::from_secs(5),
+            },
+        };
+        let command = TaskCommand {
+            id: String::from("test"),
+            pid: child.id(),
+            started,
+            expires_at,
+        };
+        let status = manager.force_quit(command, &[reported], &authority).status;
+        let survived = child.try_wait().unwrap().is_none();
+        let _ = child.kill();
+        let _ = child.wait();
+        status == "unavailable" && survived
+    }
+
+    #[test]
+    fn force_quit_is_refused_in_read_only_mode_after_revocation_and_when_expired() {
+        let read_only = Flags {
+            read_only: true,
+            ..Flags::default()
+        };
+        assert!(refused_status(read_only, None, None));
+        assert!(refused_status(
+            Flags::default(),
+            None,
+            Some("allow_process_kill = false\n")
+        ));
+        assert!(refused_status(
+            Flags::default(),
+            Some(OffsetDateTime::now_utc() - Duration::from_secs(1)),
+            None
+        ));
+        assert!(refused_status(
+            Flags::default(),
+            None,
+            Some("not valid = = toml")
+        ));
     }
 
     #[test]
@@ -740,5 +1097,79 @@ mod tests {
                 .iter()
                 .any(|item| item.status.is_some() && item.run_time.is_some())
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    fn current_thread_id() -> Option<u32> {
+        fs::read_link("/proc/thread-self")
+            .ok()?
+            .file_name()?
+            .to_str()?
+            .parse()
+            .ok()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn threads_are_never_listed_as_processes() {
+        let (id_sender, id_receiver) = std::sync::mpsc::channel();
+        let (stop_sender, stop_receiver) = std::sync::mpsc::channel::<()>();
+        let worker = std::thread::spawn(move || {
+            id_sender.send(current_thread_id()).unwrap();
+            let _ = stop_receiver.recv();
+        });
+        let thread_id = id_receiver
+            .recv()
+            .unwrap()
+            .expect("the thread id is readable");
+        let snapshot = Tasks::new().snapshot();
+        drop(stop_sender);
+        worker.join().unwrap();
+        assert_ne!(thread_id, process::id());
+        assert!(snapshot.iter().any(|item| item.pid == process::id()));
+        assert!(snapshot.iter().all(|item| item.pid != thread_id));
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    fn own_process(tasks: &Tasks) -> &Process {
+        tasks
+            .system
+            .process(Pid::from_u32(process::id()))
+            .expect("the test process is listed")
+    }
+
+    #[test]
+    fn the_owner_of_a_process_is_the_text_of_its_security_identifier() {
+        let mut tasks = Tasks::new();
+        tasks.snapshot();
+        let owner = own_process(&tasks)
+            .user_id()
+            .and_then(owner_of)
+            .expect("the test process has an owner");
+        assert!(owner.starts_with("S-1-"), "{owner}");
+    }
+
+    #[test]
+    fn the_owner_of_a_process_is_listed_by_account_name() {
+        let mut tasks = Tasks::new();
+        let user = tasks
+            .snapshot()
+            .into_iter()
+            .find(|item| item.pid == process::id())
+            .and_then(|item| item.user)
+            .expect("the test process is listed with an owner");
+        assert!(user.contains('\\'), "{user}");
+        assert!(!user.contains("Uid(") && !user.contains("Sid {"), "{user}");
+    }
+
+    #[test]
+    fn an_owner_without_an_account_is_listed_by_its_security_identifier() {
+        let mut tasks = Tasks::new();
+        let sid = String::from("S-1-5-21-1-2-3-999999");
+        assert_eq!(tasks.owner_name(sid.clone()), Some(sid));
     }
 }
