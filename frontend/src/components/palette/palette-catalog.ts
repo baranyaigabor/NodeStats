@@ -1,6 +1,6 @@
 import type { MonitorWorkload, WorkloadOperation } from '@fullstack-starter/shared'
 import type { NodeInfo } from '@/components/monitor/data'
-import type { HostView } from '@/components/monitor/monitor-queries'
+import type { BuiltInHostView } from '@/components/monitor/monitor-queries'
 import type { WorkloadBranch, WorkloadTarget } from '@/components/monitor/workload-hierarchy'
 import type { NodeActionPolicy } from './palette-availability'
 import type { PaletteAvailability, PaletteEntry, PaletteIconKey } from './palette-types'
@@ -18,13 +18,13 @@ const OPERATION_KEYWORDS: Record<WorkloadOperation, readonly string[]> = {
     logs: ['logs', 'log', 'tail', 'output', 'stdout', 'stderr'],
 }
 
-const HOST_VIEW_KEYWORDS: Record<Exclude<HostView, 'overview'>, readonly string[]> = {
+const HOST_VIEW_KEYWORDS: Record<Exclude<BuiltInHostView, 'overview'>, readonly string[]> = {
     workloads: ['containers', 'docker', 'kubernetes', 'pods', 'services'],
     events: ['timeline', 'history', 'alerts', 'incidents'],
     storage: ['disk', 'drive', 'smart', 'health', 'volumes'],
 }
 
-const HOST_VIEW_TITLES: Record<Exclude<HostView, 'overview'>, string> = {
+const HOST_VIEW_TITLES: Record<Exclude<BuiltInHostView, 'overview'>, string> = {
     workloads: 'Workloads',
     events: 'Events',
     storage: 'Storage',
@@ -58,7 +58,7 @@ export interface PaletteNodeSource extends PaletteNodeScope {
 /** Entry points into the existing flows of the workspace. */
 export interface PaletteNavigation {
     openNode(nodeId: string): void
-    openNodeView(nodeId: string, view: Exclude<HostView, 'overview'>): void
+    openNodeView(nodeId: string, view: Exclude<BuiltInHostView, 'overview'>): void
     openWorkload(nodeId: string, item: WorkloadTarget): void
     /** Selects the workload and lets the existing controls open their own confirmation dialog. */
     runWorkloadAction(nodeId: string, item: WorkloadTarget, operation: WorkloadOperation): void
@@ -151,7 +151,7 @@ function nodeEntry(source: PaletteNodeSource, navigation: PaletteNavigation): Pa
  */
 export function hostViewEntry(
     scope: PaletteNodeScope,
-    view: Exclude<HostView, 'overview'>,
+    view: Exclude<BuiltInHostView, 'overview'>,
     open: () => void,
 ): PaletteEntry {
     return {
