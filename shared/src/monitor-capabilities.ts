@@ -36,7 +36,22 @@ export const WRITE_CAPABILITIES = [
 export const ControlCapabilitySchema = z.enum(CONTROL_CAPABILITIES)
 export type ControlCapability = z.infer<typeof ControlCapabilitySchema>
 
+/**
+ * Read capabilities that switch an optional inventory section of the agent on. They are no command kinds, so they
+ * are not part of `CONTROL_CAPABILITIES`, and they are never cleared by read-only mode. A report of an older agent
+ * does not carry them: the policy flag is then absent, which is not the same as `false`.
+ */
+export const SECTION_CAPABILITIES = ['networkInventory', 'vpnInventory', 'auditEvents'] as const
+
+export const SectionCapabilitySchema = z.enum(SECTION_CAPABILITIES)
+export type SectionCapability = z.infer<typeof SectionCapabilitySchema>
+
+/** Everything the server can gate: the control capabilities followed by the section capabilities. */
+export const GATED_CAPABILITIES = [...CONTROL_CAPABILITIES, ...SECTION_CAPABILITIES] as const
+export type GatedCapability = ControlCapability | SectionCapability
+
 const flag = z.boolean().default(false)
+const optionalFlag = z.boolean().optional()
 const timestamp = z.iso.datetime({ offset: true })
 
 /** Reachability of an execution engine as observed by the agent. */
@@ -54,6 +69,9 @@ export const AgentPolicySchema = z.object({
     benchmark: flag,
     updater: flag,
     cleanup: flag,
+    networkInventory: optionalFlag,
+    vpnInventory: optionalFlag,
+    auditEvents: optionalFlag,
     remoteExec: z.literal(false).default(false),
 })
 
@@ -73,6 +91,9 @@ export const EffectiveCapabilitiesSchema = z.object({
     benchmark: flag,
     updater: flag,
     cleanup: flag,
+    networkInventory: optionalFlag,
+    vpnInventory: optionalFlag,
+    auditEvents: optionalFlag,
 })
 export type EffectiveCapabilities = z.infer<typeof EffectiveCapabilitiesSchema>
 
@@ -114,6 +135,9 @@ const denialReasons = z.object({
     benchmark: CapabilityDenialReasonSchema.optional(),
     updater: CapabilityDenialReasonSchema.optional(),
     cleanup: CapabilityDenialReasonSchema.optional(),
+    networkInventory: CapabilityDenialReasonSchema.optional(),
+    vpnInventory: CapabilityDenialReasonSchema.optional(),
+    auditEvents: CapabilityDenialReasonSchema.optional(),
 })
 
 /** Capability view of a node exposed to the UI. The UI enables a control only from `effective`. */
@@ -128,7 +152,7 @@ export const NodeCapabilityStatusSchema = z.object({
 })
 export type NodeCapabilityStatus = z.infer<typeof NodeCapabilityStatusSchema>
 
-const engineForCapability = (report: AgentCapabilities, capability: ControlCapability): EngineState => {
+const engineForCapability = (report: AgentCapabilities, capability: GatedCapability): EngineState => {
     switch (capability) {
         case 'processKill':
             return report.engines.processes
@@ -141,6 +165,9 @@ const engineForCapability = (report: AgentCapabilities, capability: ControlCapab
         case 'benchmark':
         case 'updater':
         case 'cleanup':
+        case 'networkInventory':
+        case 'vpnInventory':
+        case 'auditEvents':
             return 'available'
         default: {
             const unreachable: never = capability
@@ -156,19 +183,27 @@ const engineDenial: Record<Exclude<EngineState, 'available'>, CapabilityDenialRe
 }
 
 /** True when the capability changes host state and is switched off by the global read-only override. */
-export function isWriteCapability(capability: ControlCapability): boolean {
+export function isWriteCapability(capability: GatedCapability): boolean {
     return (WRITE_CAPABILITIES as readonly string[]).includes(capability)
+}
+
+/** True for the read capabilities that switch an inventory section on. */
+export function isSectionCapability(capability: GatedCapability): capability is SectionCapability {
+    return (SECTION_CAPABILITIES as readonly string[]).includes(capability)
 }
 
 /**
  * Explains why a reported capability is unusable, or returns `undefined` when it is usable.
  * Order: read-only override, local policy, engine reachability, then the agent's own `effective` flag.
+ * A section capability the report does not mention is `notSupported` (an older agent), a `false` one is
+ * `capabilityMissing` (the administrator switched it off), and the agent's `effective` only counts when it names it.
  */
 export function capabilityDenial(
     report: AgentCapabilities,
-    capability: ControlCapability,
+    capability: GatedCapability,
 ): CapabilityDenialReason | undefined {
     if (report.readOnly && isWriteCapability(capability)) return 'readOnly'
+    if (isSectionCapability(capability)) return sectionCapabilityDenial(report, capability)
     if (!report.policy[capability]) return 'capabilityMissing'
     const engine = engineForCapability(report, capability)
     if (engine !== 'available') return engineDenial[engine]
@@ -176,10 +211,20 @@ export function capabilityDenial(
     return undefined
 }
 
+function sectionCapabilityDenial(
+    report: AgentCapabilities,
+    capability: SectionCapability,
+): CapabilityDenialReason | undefined {
+    const allowed = report.policy[capability]
+    if (allowed === undefined) return 'notSupported'
+    if (!allowed) return 'capabilityMissing'
+    return report.effective?.[capability] === false ? 'capabilityMissing' : undefined
+}
+
 /** Recomputes the effective capabilities from policy, engines and read-only, never trusting the reported flags alone. */
 export function computeEffectiveCapabilities(report: AgentCapabilities): EffectiveCapabilities {
     return Object.fromEntries(
-        CONTROL_CAPABILITIES.map((capability) => [capability, capabilityDenial(report, capability) === undefined]),
+        GATED_CAPABILITIES.map((capability) => [capability, capabilityDenial(report, capability) === undefined]),
     ) as EffectiveCapabilities
 }
 
@@ -213,10 +258,7 @@ const DENIAL_MESSAGES: Record<CapabilityDenialReason, string> = {
  * Nodes without a current or stale report (`legacy`, `unknown`, or no view at all) keep the previous behavior.
  * Actions the host never offers are hidden, temporary or explainable denials leave the control disabled.
  */
-export function capabilityGate(
-    status: NodeCapabilityStatus | undefined,
-    capability: ControlCapability,
-): CapabilityGate {
+export function capabilityGate(status: NodeCapabilityStatus | undefined, capability: GatedCapability): CapabilityGate {
     if (!status || (status.state !== 'current' && status.state !== 'stale')) return { visible: true, enabled: true }
     if (status.effective[capability]) return { visible: true, enabled: true }
     const denial = status.reasons[capability] ?? 'unknown'

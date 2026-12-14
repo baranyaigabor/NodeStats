@@ -1,0 +1,30 @@
+server: ''
+name: ''
+image:
+    repository: nodestats-client
+    tag: local
+    pullPolicy: IfNotPresent
+enrollment:
+    existingSecret: ''
+    secretKey: token
+    token: ''
+persistence:
+    enabled: true
+    existingClaim: ''
+    size: 16Mi
+    storageClass: ''
+    accessModes:
+        - ReadWriteOnce
+readOnly: true
+resources:
+    requests:
+        memory: 16Mi
+        cpu: 10m
+    limits:
+        memory: 64Mi
+        cpu: 250m
+nodeSelector: {}
+tolerations: []
+affinity: {}
+podAnnotations: {}
+extraEnv: []

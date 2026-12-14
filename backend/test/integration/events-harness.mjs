@@ -4,7 +4,10 @@ import { randomUUID } from 'node:crypto'
 import { Logger } from '@nestjs/common'
 import { Pool } from 'pg'
 import { runMigrations } from '../../dist/database/migrations.js'
+import { SectionDrops } from '../../dist/monitor/sections/section-drops.js'
+import { sectionPolicyFromEnvironment } from '../../dist/monitor/sections/section-policy.js'
 import { SampleSectionRegistry } from '../../dist/monitor/sections/section-sink.js'
+import { SectionStore } from '../../dist/monitor/sections/section-store.js'
 
 export const SECOND = 1000
 export const MINUTE = 60 * SECOND
@@ -55,9 +58,16 @@ export async function createNode(pool, user, name) {
     return node.id
 }
 
-/** Builds a registry with the given sinks. */
+const INGEST_ONLY_DATABASE = {
+    get pool() {
+        throw new Error('The ingest path writes through the transaction client and must not use the pool')
+    },
+}
+
+/** Builds a registry with the given sinks. The section store only writes through the client of the ingest. */
 export function createRegistry(...sinks) {
-    const registry = new SampleSectionRegistry()
+    const store = new SectionStore(INGEST_ONLY_DATABASE, sectionPolicyFromEnvironment({}))
+    const registry = new SampleSectionRegistry(store, new SectionDrops())
     for (const sink of sinks) registry.register(sink)
     return registry
 }
@@ -70,9 +80,12 @@ export async function ingest(pool, registry, nodeId, sections, receivedAt = new 
     const client = await pool.connect()
     try {
         await client.query('BEGIN')
+        const {
+            rows: [{ user_id: userId }],
+        } = await client.query('SELECT user_id FROM monitor_node WHERE id=$1', [nodeId])
         await registry.ingest({
             client,
-            node: { id: nodeId },
+            node: { id: nodeId, user_id: userId },
             sample: { at: receivedAt.toISOString(), metrics: [], ...sections },
             receivedAt,
         })

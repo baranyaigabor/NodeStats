@@ -4,6 +4,7 @@ import { useState } from 'react'
 import type { MonitorHistoryRange } from '@fullstack-starter/shared'
 import { Combobox } from '@/components/ui/combobox'
 import { clock, fmt, type Reading, type Sample } from './data'
+import DiskQueueLatency from './io/DiskQueueLatency'
 import MetricIcon from './MetricIcon'
 import Timeline, { type Batch } from './Timeline'
 import { isLiveRange } from './timeRange'
@@ -213,6 +214,22 @@ export default function StorageView({
                     </div>
                 )}
             </section>
+            {!workload && prefix && (
+                <DiskQueueLatency
+                    active={active}
+                    nodeId={nodeId}
+                    local={local}
+                    prefix={prefix}
+                    metrics={metrics}
+                    current={current}
+                    liveSample={liveSample}
+                    refreshIntervalMs={refreshIntervalMs}
+                    range={range}
+                    onRangeChange={onRangeChange}
+                    onZoom={onZoom}
+                    onZoomOut={onZoomOut}
+                />
+            )}
             {Boolean(members?.length) && (
                 <section className='grid gap-2' aria-label='Workload members'>
                     <div className='overview-title !mb-0'>

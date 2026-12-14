@@ -11,6 +11,7 @@ import {
     UptimeRuleSchema,
 } from '@fullstack-starter/shared'
 import { AlertEngine } from '../../dist/monitor/alerts/alert-engine.js'
+import { AlertMutesService } from '../../dist/monitor/alerts/alert-mutes.service.js'
 import { UptimeReadService } from '../../dist/monitor/uptime/uptime-read.service.js'
 import { UptimeRuleWorker } from '../../dist/monitor/uptime/uptime-rule-worker.service.js'
 import { UptimeRulesService } from '../../dist/monitor/uptime/uptime-rules.service.js'
@@ -27,6 +28,7 @@ import {
     ingest,
     openDatabase,
 } from './events-harness.mjs'
+import { wireCheck } from '../support/uptime-wire.mjs'
 
 const { pool, warnings } = await openDatabase()
 const suffix = randomUUID().slice(0, 8)
@@ -41,18 +43,19 @@ const registry = createRegistry(new UptimeChecksSink(new UptimeStore()))
 
 const T0 = Date.now()
 const iso = (ms) => new Date(ms).toISOString()
-const result = (at, overrides = {}) => ({
-    name: 'api',
-    kind: 'http',
-    target: 'https://deploy:hunter2@api.example.com/health?token=abc',
-    up: true,
-    checkedAt: iso(at),
-    latencyMs: 40,
-    httpStatus: 200,
-    certNotAfter: iso(at + 90 * DAY),
-    intervalSeconds: 60,
-    ...overrides,
-})
+const result = (at, overrides = {}) =>
+    wireCheck({
+        name: 'api',
+        kind: 'http',
+        target: 'https://deploy:hunter2@api.example.com/health?token=abc',
+        up: true,
+        checkedAt: iso(at),
+        latencyMs: 40,
+        httpStatus: 200,
+        certNotAfter: iso(at + 90 * DAY),
+        intervalSeconds: 60,
+        ...overrides,
+    })
 const report = (node, at, ...checks) =>
     ingest(pool, registry, node, { uptimeChecks: { status: 'ok', checks } }, new Date(at))
 const checkRow = async (node, name = 'api') =>
@@ -321,24 +324,54 @@ try {
     assert.equal(snoozed.suppressed_reason, 'snoozed')
     console.log('PASS a snooze of the node suppresses the delivery of an uptime incident')
 
+    const ofRule = (id) => (rows) => rows.filter((row) => row.rule_key.startsWith(`uptime:${id}:`))
     await rules.update(owner, keeping.id, downRule({ nodeId: database2, enabled: false }), minute(63))
-    assert.equal(
-        (await alertState()).some((state) => state.rule_key.startsWith(`uptime:${keeping.id}:`)),
-        false,
-    )
-    assert.equal(
-        (await alertEvents()).filter((event) => event.rule_key.startsWith(`uptime:${keeping.id}:`)).at(-1).transition,
-        'resolved',
-    )
-    await pool.query('DELETE FROM monitor_uptime_check WHERE node_id=$1', [database2])
-    await worker.evaluateAccount(owner, minute(64))
     assert.deepEqual(
-        (await alertState()).filter((state) => state.rule_key.startsWith(`uptime:${resolving.id}:`)),
-        [],
+        ofRule(keeping.id)(await alertState()).map((state) => state.state),
+        ['resolved'],
     )
-    await rules.remove(owner, downRuleRow.id, minute(65))
+    assert.equal(ofRule(keeping.id)(await alertEvents()).at(-1).transition, 'resolved')
+    console.log('PASS disabling a rule closes its incidents with a recovery and keeps the episode counter')
+
+    await rules.update(owner, keeping.id, downRule({ nodeId: database2, downMinutes: 1 }), minute(63) + 1000)
+    for (const offset of [64, 65]) {
+        await report(
+            database2,
+            minute(offset),
+            result(minute(offset), {
+                name: 'db',
+                kind: 'tcp',
+                target: 'db.internal:5432',
+                up: false,
+                httpStatus: undefined,
+                certNotAfter: undefined,
+            }),
+        )
+        await worker.evaluateAccount(owner, minute(offset))
+    }
+    const reopened = ofRule(keeping.id)(await alertEvents())
+    assert.deepEqual(
+        reopened.map((event) => event.transition),
+        ['firing', 'resolved', 'firing'],
+    )
+    console.log('PASS a rule that is enabled again fires a new incident')
+
+    await pool.query('DELETE FROM monitor_uptime_check WHERE node_id=$1', [database2])
+    await worker.evaluateAccount(owner, minute(66))
+    assert.deepEqual(
+        ofRule(resolving.id)(await alertState()).map((state) => state.state),
+        ['resolved'],
+    )
+    assert.deepEqual(
+        ofRule(keeping.id)(await alertState()).map((state) => state.state),
+        ['resolved'],
+    )
+    await rules.remove(owner, downRuleRow.id, minute(67))
+    await rules.remove(owner, keeping.id, minute(67))
+    assert.deepEqual(ofRule(keeping.id)(await alertState()), [])
+    assert.deepEqual(ofRule(downRuleRow.id)(await alertState()), [])
     assert.deepEqual((await rules.list(owner)).rules.map((rule) => rule.id).includes(downRuleRow.id), false)
-    console.log('PASS disabling or deleting a rule and removing a check close the incidents with a recovery')
+    console.log('PASS a vanished check closes its incident and deleting a rule forgets its incidents')
 
     await pool.query(
         `INSERT INTO monitor_uptime_result(check_id,source_at,checked_at,state)
@@ -451,6 +484,28 @@ try {
     )
     assert.equal((await alertEvents(stranger)).length, 1)
     console.log('PASS the worker keeps the incidents of two accounts apart')
+
+    const sleeper = 'uptime_snooze_' + suffix
+    await createUser(pool, sleeper)
+    const sleeperNode = await createNode(pool, sleeper, 'edge-snooze')
+    const mutes = new AlertMutesService(database)
+    const sleeperRules = new UptimeRulesService(database, engine)
+    const muted = await sleeperRules.create(sleeper, downRule({ downMinutes: 1 }))
+    const unmuted = await sleeperRules.create(sleeper, tlsRule())
+    const snooze = await mutes.quick(sleeper, { scope: { kind: 'rule', rule: `uptime:${muted.id}` }, minutes: 1440 })
+    assert.deepEqual(snooze.scope, { kind: 'rule', rule: `uptime:${muted.id}` })
+    const sleeperResult = (at) =>
+        result(at, { up: false, httpStatus: 503, certNotAfter: iso(at + 2 * DAY), consecutiveFailures: 3 })
+    for (const offset of [90, 92]) {
+        await report(sleeperNode, minute(offset), sleeperResult(minute(offset)))
+        await worker.evaluateAccount(sleeper, minute(offset))
+    }
+    const firings = (await alertEvents(sleeper)).filter((event) => event.transition === 'firing')
+    const byRule = (id) => firings.find((event) => event.rule_key.startsWith(`uptime:${id}:`))
+    assert.equal(byRule(muted.id).suppressed_reason, 'snoozed')
+    assert.equal(byRule(unmuted.id).suppressed_reason, null)
+    assert.equal((await mutes.list(sleeper)).mutes.length, 1)
+    console.log('PASS a snooze of one uptime rule silences only the incidents of that rule')
 
     for (let index = (await rules.list(owner)).rules.length; index < UPTIME_MAX_RULES; index += 1)
         await rules.create(owner, tlsRule({ checkName: `bulk-${index}` }))

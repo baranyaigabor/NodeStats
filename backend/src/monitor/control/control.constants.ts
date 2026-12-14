@@ -22,6 +22,7 @@ export const COMMAND_EXECUTION_TIMEOUT_MS: Record<SupportedCommandKind, number> 
     processForceQuit: 30_000,
     workloadAction: 60_000,
     workloadLogs: 30_000,
+    selfUpdate: 900_000,
 }
 
 /** How long finished commands stay available before they are purged. */

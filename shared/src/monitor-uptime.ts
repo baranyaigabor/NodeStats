@@ -14,9 +14,6 @@ export const UPTIME_EVENT_KINDS = ['down', 'recovered', 'tls_error', 'tls_ok', '
 /** Kinds of alert rules that watch the checks. */
 export const UPTIME_RULE_KINDS = ['tls-expiry', 'check-down'] as const
 
-/** Prefix of the rule keys of the uptime alert rules. A key is `uptime:<rule id>:<check id>`. */
-export const UPTIME_ALERT_RULE_PREFIX = 'uptime:'
-
 /** Most checks one node may report. */
 export const UPTIME_MAX_CHECKS_PER_NODE = 64
 
@@ -78,17 +75,28 @@ export type UptimeRuleKind = z.infer<typeof UptimeRuleKindSchema>
 const lenient = <Schema extends z.ZodType>(schema: Schema) => schema.optional().catch(undefined)
 const timestamp = z.iso.datetime({ offset: true })
 
-/** The result of one check as the agent reports it. The check name is the identity inside a node. */
+/** The certificate facts of a result as the agent reports them in `tls`. */
+export const UptimeTlsResultSchema = z.object({
+    error: lenient(z.string().max(1024)),
+    notAfter: lenient(timestamp),
+})
+
+/**
+ * The result of one check as the agent reports it (`uptimeChecks.checks[]` of `docs/spec/sections/network.md`). The check
+ * name is the identity inside a node. `state` is the judgment of the agent after its failure threshold, `lastProbeOk` and
+ * the other probe settings are not needed to judge a check and stay unread. A missing `checkedAt` falls back to the
+ * collection time of the section.
+ */
 export const UptimeCheckResultSchema = z.object({
     name: z.string().trim().min(1).max(64),
     kind: lenient(UptimeCheckKindSchema),
-    target: lenient(z.string().trim().min(1).max(512)),
-    up: z.boolean(),
-    checkedAt: timestamp,
+    target: lenient(z.string().trim().min(1).max(2048)),
+    state: UptimeStateSchema,
+    checkedAt: lenient(timestamp),
     latencyMs: lenient(z.number().int().min(0).max(600_000)),
     httpStatus: lenient(z.number().int().min(100).max(599)),
-    tlsError: lenient(z.string().max(1024)),
-    certNotAfter: lenient(timestamp),
+    error: lenient(z.string().max(1024)),
+    tls: lenient(UptimeTlsResultSchema),
     intervalSeconds: lenient(z.number().int().min(1).max(UPTIME_STALE_MAX_SECONDS)),
     consecutiveFailures: lenient(z.number().int().min(0).max(1_000_000)),
 })

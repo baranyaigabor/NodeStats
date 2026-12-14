@@ -1,6 +1,6 @@
 import { createServer } from 'node:http'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { MonitorSampleSchema } from '@fullstack-starter/shared'
+import { LOG_STREAM_FEATURE, MonitorSampleSchema } from '@fullstack-starter/shared'
 import { MonitorService } from '../../dist/monitor/monitor.service.js'
 import { NodeQuota } from '../../dist/monitor/node-quota.js'
 import { ControlTestClient, capabilityReport } from '../support/control-client.mjs'
@@ -67,11 +67,11 @@ export async function until(condition, timeoutMs = 4000) {
 
 /** Everything the control channel checks need: paired nodes, agents on real sockets, ingest and the stack. */
 export class ControlHarness {
-    constructor({ pool, user, otherUser }) {
+    constructor({ pool, user, otherUser, logPolicy }) {
         this.pool = pool
         this.user = user
         this.otherUser = otherUser
-        this.stack = createControlStack(pool)
+        this.stack = createControlStack(pool, { logPolicy })
         this.monitor = new MonitorService({ pool }, new NodeQuota({ pool }), this.stack.commands, this.stack.sections)
         this.server = createServer()
         this.url = `ws://127.0.0.1:${CONTROL_TEST_PORT}/api/monitor/control`
@@ -81,11 +81,13 @@ export class ControlHarness {
     }
 
     async start() {
+        this.stack.logStreams.onModuleInit()
         this.stack.gateway.attach(this.server)
         await new Promise((resolve) => this.server.listen(CONTROL_TEST_PORT, '127.0.0.1', resolve))
     }
 
     async shutdown() {
+        this.stack.logStreams.onModuleDestroy()
         await this.stack.gateway.onModuleDestroy()
         for (const client of this.clients) client.socket.terminate()
         await new Promise((resolve) => this.server.close(resolve))
@@ -141,12 +143,13 @@ export class ControlHarness {
      * @param {object} [options] Hello options.
      * @param {object | null} [options.capabilities] The capability report, `null` for an agent without one.
      * @param {object} [options.resume] Commands the agent still holds.
+     * @param {string[] | null} [options.features] Protocol features the agent lists, `null` for an agent that sends none.
      * @returns {Promise<ControlTestClient>} The connected agent.
      */
-    async connect(node, { capabilities = capabilityReport(), resume } = {}) {
+    async connect(node, { capabilities = capabilityReport(), resume, features = [LOG_STREAM_FEATURE] } = {}) {
         const client = await ControlTestClient.connect({ url: this.url, token: node.token })
         this.clients.push(client)
-        client.welcome = await client.hello({ ...(capabilities ? { capabilities } : {}), resume })
+        client.welcome = await client.hello({ ...(capabilities ? { capabilities } : {}), resume, features })
         await until(() => this.stack.registry.get(node.nodeId)?.id === client.welcome.connectionId)
         return client
     }

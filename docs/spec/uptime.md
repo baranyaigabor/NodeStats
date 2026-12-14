@@ -7,10 +7,15 @@ deduplication, quiet hours, channels, snoozes and the no-data policy behave like
 
 ## Section
 
-The agent reports its checks in the `uptimeChecks` section (interim shape of `UptimeChecksSectionSchema`). Each check result
-carries `name` (unique per node), `kind` (`http` or `tcp`), `target`, `up`, `checkedAt`, and when known `latencyMs`,
-`httpStatus`, `tlsError`, `certNotAfter`, `intervalSeconds` and `consecutiveFailures`. Optional fields are tolerant: a value
-that does not fit is dropped, a result without `name`, `up` or `checkedAt` is skipped. A node keeps at most 64 checks.
+The agent reports its checks in the `uptimeChecks` section, whose wire contract is `docs/spec/sections/network.md`. Each check
+result carries `name` (unique per node), `kind` (`http` or `tcp`), `target`, `state` (`up`, `down` or `unknown`), `checkedAt`,
+and when known `latencyMs`, `httpStatus`, `error`, `intervalSeconds`, `consecutiveFailures` and the certificate in `tls`
+(`notAfter` and `error`). Optional fields are tolerant: a value that does not fit is dropped. A result without `name` or with a
+`state` that is not one of the three is skipped.
+
+The agent applies its own failure threshold, so `state` is its judgment and the server never recounts failures. A check whose
+state is `unknown` has not been judged yet and changes nothing. A result without `checkedAt` takes the collection time of the
+section, and without both it is skipped. `lastProbeOk`, the probe settings and `rejected[]` are not read.
 
 The target is sanitized before it is stored: user names, passwords, query strings and fragments are removed.
 
@@ -20,7 +25,8 @@ The target is sanitized before it is stored: user names, passwords, query string
   and a reordered delivery are harmless. The effective time never lies in the future of the receive time.
 - **Events** are recorded on transitions only: `down`, `recovered`, `tls_error`, `tls_ok` and `certificate_renewed`. A retry
   (`consecutiveFailures` counting up) is not an event, and a recovery inside the rule window never fires.
-- **Unreachable host.** A failed check without certificate data keeps the last known `certNotAfter`.
+- **Unreachable host.** A failed check without certificate data keeps the last known certificate expiry (`tls.notAfter`).
+  A certificate that fails validation still reports its expiry, so an expired certificate raises `tls_error` next to `down`.
 - **Stale.** A check is stale when no result arrived for three intervals (at least 300 seconds, at most one day). A stale check
   is never reported as `up`.
 - **Bounded.** 14 days and 2000 results per check, 90 days and 500 events per check, and 64 checks per node.
@@ -38,9 +44,16 @@ Both have the no-data policy `keep` or `resolve` and the `enabled` flag. An acco
 
 One incident exists per rule and check (key `uptime:<rule id>:<check id>`). The incident resolves when the certificate is
 renewed (`tls-expiry`) or the check recovers (`check-down`). A stale check is an unknown observation: with `keep` the incident
-stays as it is, with `resolve` it closes with the reason `no-data`. Disabling or deleting a rule, and deleting a check, close
-its incidents with a recovery. Node and account snoozes apply to the incidents. A snooze of a single rule is not available for
-these keys, because the alert engine builds rule scoped snoozes from its own rule list.
+stays as it is, with `resolve` it closes with the reason `no-data`. Disabling a rule, changing its kind and a check that no
+longer exists close the incidents with a recovery. The state of a closed incident stays, because it carries the episode counter of
+the alert engine: a rule that is enabled again opens a new episode and its firing event is delivered. Deleting a rule closes
+its incidents and drops their state, because the rule id never comes back.
+
+Node and account snoozes apply to the incidents. A snooze of a single rule uses the rule scope `uptime:<rule id>`
+(`PUT /api/monitor/alerts/mutes` with `{ "scope": { "kind": "rule", "rule": "uptime:<rule id>" } }`) and covers every check of
+that rule, while the other rules keep delivering. The family key is built by `alertRuleFamily` in `shared/src/alerts.ts`, which
+maps `uptime:<rule id>:<check id>` to `uptime:<rule id>`. The rule id must be a lowercase UUID, and keys of the other rules keep
+their meaning (`restarts`, `memory_growth`, host rule names and `prometheus:<id>`).
 
 The rule worker evaluates the rules of every account every 30 seconds. It is not gated on `server_evaluation`, because the
 checks are measured by the agent and the server only judges their results.
@@ -67,4 +80,4 @@ at most 1000 rows (default 200).
 
 `backend/test/uptime.test.mjs` (result reading, target sanitizing, rule targets), `backend/test/integration/uptime.mjs`
 (Postgres: expiring and broken certificate, unreachable host, retry then recovery, renewal resolves the rule, stale policies,
-snooze, rule changes, retention, isolation) and `backend/test/integration/events-http.mjs`.
+snooze of a node and of a single rule, rule changes and re-enabling, retention, isolation) and `backend/test/integration/events-http.mjs`.

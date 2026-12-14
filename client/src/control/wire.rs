@@ -29,6 +29,8 @@ pub(crate) const MAX_LOG_CHARS: usize = 12_000;
 pub(crate) const MAX_ERROR_CODE_CHARS: usize = 64;
 /// The longest error message in characters.
 pub(crate) const MAX_ERROR_MESSAGE_CHARS: usize = 512;
+/// The optional extension of version 1 that streams the logs of a workload.
+pub(crate) const FEATURE_LOG_STREAM: &str = "logStream.v1";
 
 /// Application close codes of the control channel and the standard ones the agent reacts to.
 pub(crate) mod close_code {
@@ -72,6 +74,8 @@ pub(crate) enum AgentMessage {
         #[serde(skip_serializing_if = "Option::is_none")]
         capabilities: Option<Value>,
         resume: Resume,
+        #[serde(skip_serializing_if = "<[_]>::is_empty")]
+        features: &'static [&'static str],
     },
     /// The capability report after a change, a resync request or an hour without one.
     Capabilities { capabilities: Value },
@@ -94,6 +98,68 @@ pub(crate) enum AgentMessage {
         #[serde(skip_serializing_if = "Option::is_none")]
         error: Option<Failure>,
     },
+    /// A batch of lines of an open log stream.
+    #[serde(rename_all = "camelCase")]
+    LogChunk {
+        stream_id: String,
+        records: Vec<LogRecord>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        dropped: Option<Dropped>,
+    },
+    /// The agent ends a log stream by itself.
+    #[serde(rename_all = "camelCase")]
+    LogEnd {
+        stream_id: String,
+        reason: StreamEnd,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+    },
+}
+
+/// Which pipe of the workload a log line came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum LogChannel {
+    /// The standard output.
+    Stdout,
+    /// The standard error.
+    Stderr,
+}
+
+/// One line of a log stream.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct LogRecord {
+    pub(crate) source: String,
+    pub(crate) timestamp: String,
+    pub(crate) text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) seq: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) stream: Option<LogChannel>,
+}
+
+/// The lines the agent skipped itself since the previous chunk.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Dropped {
+    pub(crate) count: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) source: Option<String>,
+}
+
+/// Why the agent ends a log stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum StreamEnd {
+    /// The source finished.
+    Finished,
+    /// The source vanished.
+    SourceGone,
+    /// The local policy denies reading it.
+    Denied,
+    /// The engine cannot stream it.
+    Unsupported,
+    /// Reading failed.
+    Error,
 }
 
 #[derive(Serialize)]
@@ -212,6 +278,38 @@ pub(crate) struct CommandRequest {
     pub(crate) request_id: Option<String>,
 }
 
+/// The limits the server sets for one log stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct StreamLimits {
+    pub(crate) max_lines_per_second: u32,
+    pub(crate) max_bytes_per_second: u32,
+    pub(crate) max_chunk_records: usize,
+    pub(crate) max_line_chars: usize,
+}
+
+/// The request to start a read-only stream of one workload.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LogSubscribe {
+    pub(crate) stream_id: String,
+    pub(crate) target: String,
+    #[serde(default)]
+    pub(crate) tail: u32,
+    #[serde(with = "time::serde::rfc3339")]
+    pub(crate) expires_at: OffsetDateTime,
+    pub(crate) limits: StreamLimits,
+}
+
+/// The order to stop one log stream.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ServerLogEnd {
+    pub(crate) stream_id: String,
+    #[serde(default)]
+    pub(crate) reason: String,
+}
+
 /// A message the server sends.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum ServerMessage {
@@ -220,6 +318,10 @@ pub(crate) enum ServerMessage {
     Stored(Stored),
     Error(ServerError),
     Command(CommandRequest),
+    /// The order to open a log stream.
+    LogSubscribe(LogSubscribe),
+    /// The order to close a log stream.
+    LogEnd(ServerLogEnd),
     /// A message type this agent does not know. It is ignored.
     Unknown(String),
 }
@@ -273,6 +375,8 @@ pub(crate) fn decode(text: &str) -> Result<ServerMessage, DecodeError> {
         "stored" => typed(&kind, value).map(ServerMessage::Stored),
         "error" => typed(&kind, value).map(ServerMessage::Error),
         "command" => typed(&kind, value).map(ServerMessage::Command),
+        "logSubscribe" => typed(&kind, value).map(ServerMessage::LogSubscribe),
+        "logEnd" => typed(&kind, value).map(ServerMessage::LogEnd),
         _ => Ok(ServerMessage::Unknown(kind)),
     }
 }
@@ -316,6 +420,7 @@ mod tests {
                 inflight: vec![COMMAND_ID.into()],
                 unconfirmed: vec![],
             },
+            features: &[],
         })
         .unwrap();
         assert_eq!(
@@ -327,6 +432,85 @@ mod tests {
                 "capabilities": {"version": 1},
                 "resume": {"inflight": [COMMAND_ID], "unconfirmed": []},
             })
+        );
+    }
+
+    #[test]
+    fn hello_lists_the_optional_features_the_agent_implements() {
+        let frame = encode(&AgentMessage::Hello {
+            agent_version: "0.2.5",
+            capabilities: None,
+            resume: Resume::default(),
+            features: &[FEATURE_LOG_STREAM],
+        })
+        .unwrap();
+        assert_eq!(parse(&frame)["features"], json!(["logStream.v1"]));
+    }
+
+    #[test]
+    fn log_messages_have_the_shape_of_the_protocol_document() {
+        let chunk = encode(&AgentMessage::LogChunk {
+            stream_id: COMMAND_ID.into(),
+            records: vec![LogRecord {
+                source: "web".into(),
+                timestamp: "2026-01-01T00:00:00.120Z".into(),
+                text: "GET /health 200".into(),
+                seq: Some(41),
+                stream: Some(LogChannel::Stderr),
+            }],
+            dropped: Some(Dropped {
+                count: 12,
+                source: Some("web".into()),
+            }),
+        })
+        .unwrap();
+        assert_eq!(
+            parse(&chunk),
+            json!({
+                "v": 1, "type": "logChunk", "streamId": COMMAND_ID,
+                "records": [{
+                    "source": "web", "timestamp": "2026-01-01T00:00:00.120Z",
+                    "text": "GET /health 200", "seq": 41, "stream": "stderr",
+                }],
+                "dropped": {"count": 12, "source": "web"},
+            })
+        );
+        let end = encode(&AgentMessage::LogEnd {
+            stream_id: COMMAND_ID.into(),
+            reason: StreamEnd::SourceGone,
+            message: None,
+        })
+        .unwrap();
+        assert_eq!(
+            parse(&end),
+            json!({"v": 1, "type": "logEnd", "streamId": COMMAND_ID, "reason": "sourceGone"})
+        );
+    }
+
+    #[test]
+    fn the_log_requests_of_the_server_are_decoded() {
+        let subscribe = decode(&format!(
+            r#"{{"v":1,"type":"logSubscribe","streamId":"{COMMAND_ID}",
+            "target":"workload.docker.012345abcdef","tail":50,"expiresAt":"2026-01-01T00:05:00.000Z",
+            "limits":{{"maxLinesPerSecond":300,"maxBytesPerSecond":131072,"maxChunkRecords":200,"maxLineChars":4096}}}}"#
+        ))
+        .unwrap();
+        let ServerMessage::LogSubscribe(subscribe) = subscribe else {
+            panic!("a logSubscribe was expected");
+        };
+        assert_eq!(subscribe.target, "workload.docker.012345abcdef");
+        assert_eq!(subscribe.tail, 50);
+        assert_eq!(subscribe.limits.max_lines_per_second, 300);
+        assert_eq!(subscribe.limits.max_line_chars, 4096);
+        assert_eq!(subscribe.expires_at.unix_timestamp(), 1_767_225_900);
+        assert_eq!(
+            decode(&format!(
+                r#"{{"v":1,"type":"logEnd","streamId":"{COMMAND_ID}","reason":"windowEnded"}}"#
+            )),
+            Ok(ServerMessage::LogEnd(ServerLogEnd {
+                stream_id: COMMAND_ID.into(),
+                reason: "windowEnded".into(),
+            }))
         );
     }
 
@@ -420,8 +604,8 @@ mod tests {
     #[test]
     fn unknown_types_are_tolerated_and_broken_frames_are_rejected() {
         assert_eq!(
-            decode(r#"{"v":1,"type":"logChunk"}"#),
-            Ok(ServerMessage::Unknown("logChunk".into()))
+            decode(r#"{"v":1,"type":"somethingNew"}"#),
+            Ok(ServerMessage::Unknown("somethingNew".into()))
         );
         assert_eq!(decode("[]"), Err(DecodeError::NotAnObject));
         assert_eq!(decode("nope"), Err(DecodeError::NotAnObject));

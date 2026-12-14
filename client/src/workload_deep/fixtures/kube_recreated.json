@@ -1,0 +1,49 @@
+{
+  "apiVersion": "v1",
+  "kind": "List",
+  "items": [
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "db-0",
+        "namespace": "shop",
+        "uid": "88888888-8888-8888-8888-888888888888"
+      },
+      "spec": {
+        "nodeName": "node-1",
+        "containers": [
+          {
+            "name": "postgres"
+          }
+        ],
+        "volumes": [
+          {
+            "name": "v0",
+            "persistentVolumeClaim": {
+              "claimName": "data-db-0"
+            }
+          }
+        ]
+      },
+      "status": {
+        "phase": "Running",
+        "containerStatuses": [
+          {
+            "name": "postgres",
+            "ready": true,
+            "restartCount": 0,
+            "image": "example/app:1.0",
+            "imageID": "docker.io/example/app@sha256:abababababababababababababababababababababababababababababababab",
+            "containerID": "containerd://cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+            "state": {
+              "running": {
+                "startedAt": "2026-12-14T08:00:00Z"
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

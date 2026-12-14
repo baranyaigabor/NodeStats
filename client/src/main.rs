@@ -1,12 +1,18 @@
 mod auth_events;
+mod benchmark;
 mod capabilities;
+mod cleanup;
 mod config;
 mod control;
 mod devices;
 mod disk_activity;
+mod engine_access;
 mod engines;
+mod enroll;
 mod hardware;
 mod host;
+mod image_freshness;
+mod image_reference;
 mod io_metrics;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -26,6 +32,7 @@ mod section_command;
 mod section_wire;
 mod sections;
 mod service;
+mod service_map;
 mod smart;
 mod status;
 mod system_inventory;
@@ -35,6 +42,9 @@ mod uptime_checks;
 #[cfg(target_os = "windows")]
 mod windows;
 mod workload_control;
+mod workload_deep;
+mod workload_inventory;
+mod workload_sections;
 mod workloads;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -92,6 +102,10 @@ enum Cmd {
         #[arg(long, requires = "json")]
         exit_zero: bool,
     },
+    /// Redeem a one-time enrollment token from the dashboard and store the credential.
+    Enroll(enroll::Options),
+    /// Apply a signed update through the background service, or show how the last one ended.
+    Update(update::cli::Options),
     /// Start the configured background agent.
     Start,
     /// Stop the background agent until the next start or reboot.
@@ -103,6 +117,8 @@ enum Cmd {
     Run(RunOptions),
     /// Collect and print one local sample without pairing or uploading.
     Snapshot,
+    /// Run the fixed processor, memory and disk benchmark, or compare stored results.
+    Benchmark(benchmark::cli::BenchmarkArgs),
     /// Stream local samples and respond to process requests over standard I/O.
     #[command(hide = true)]
     DesktopLocal {
@@ -127,6 +143,9 @@ struct RunOptions {
     server: Option<String>,
     #[arg(long, env = "NODESTATS_NAME")]
     name: Option<String>,
+    /// One-time dashboard enrollment token, redeemed on the first start instead of pairing by code.
+    #[arg(long, env = "NODESTATS_ENROLL_TOKEN", hide_env_values = true)]
+    enroll_token: Option<String>,
     /// Compose project/service or Kubernetes namespace/workload.
     #[arg(long, env = "NODESTATS_WORKLOAD")]
     workload: Option<String>,
@@ -454,8 +473,7 @@ fn enroll(
     access: Option<&AccessCredentials>,
     pending_path: Option<&Path>,
 ) -> Result<Identity> {
-    let metadata = json!({"name":name,"platform":platform_name(),"workload":workload,"hostname":System::host_name(),
-        "arch":env::consts::ARCH,"osVersion":System::long_os_version()});
+    let metadata = enroll::host_identity(&name, workload.as_deref());
     let pending = pending_path
         .and_then(|path| fs::File::open(path).ok())
         .and_then(|file| serde_json::from_reader::<_, PairStart>(file).ok())
@@ -556,6 +574,7 @@ fn agent_http() -> ureq::Agent {
 struct Enrollment<'a> {
     server: Option<String>,
     name: Option<String>,
+    token: Option<String>,
     workload: Option<String>,
     pending: Option<&'a Path>,
     allow_pairing: bool,
@@ -587,15 +606,28 @@ fn load_identity(
                 bail!("The background agent has no saved pairing. Run nodestats setup first.");
             }
             let server = supplied.unwrap_or_else(|| options.default_server.into());
-            let name = node_name(options.name)?;
-            let identity = enroll(
-                http,
-                &server,
-                name,
-                workload_name(options.workload),
-                access,
-                options.pending,
-            )?;
+            let identity = match options.token {
+                Some(token) => enroll::redeem_for_host(
+                    http,
+                    &server,
+                    &enroll::Request {
+                        token,
+                        server: server.clone(),
+                        name: options.name,
+                        workload: workload_name(options.workload),
+                        force: false,
+                    },
+                    access,
+                )?,
+                None => enroll(
+                    http,
+                    &server,
+                    node_name(options.name)?,
+                    workload_name(options.workload),
+                    access,
+                    options.pending,
+                )?,
+            };
             write_private(&identity_path, &identity)?
                 .persist_noclobber(&identity_path)
                 .context("Saving paired identity")?;
@@ -611,7 +643,11 @@ fn setup(server: Option<String>, name: Option<String>, state: Option<PathBuf>) -
     let dir = resolve_state_dir(state)?;
     anstream::println!("\x1b[1;36mNodeStats\x1b[0m  Background agent setup");
     {
-        let _lock = lock_state(&dir)?;
+        let _lock = if dir.join("identity.json").is_file() {
+            None
+        } else {
+            Some(lock_state(&dir)?)
+        };
         let access = AccessCredentials::load(&dir)?;
         let identity = load_identity(
             &dir,
@@ -620,6 +656,7 @@ fn setup(server: Option<String>, name: Option<String>, state: Option<PathBuf>) -
             Enrollment {
                 server,
                 name,
+                token: None,
                 workload: None,
                 pending: None,
                 allow_pairing: true,
@@ -749,6 +786,8 @@ fn control_settings(
     access: Option<&AccessCredentials>,
     host: bool,
     state_dir: &Path,
+    managed: bool,
+    desktop: bool,
 ) -> control::Settings {
     control::Settings {
         server: identity.server.clone(),
@@ -761,6 +800,8 @@ fn control_settings(
             }),
         host,
         state_dir: state_dir.to_path_buf(),
+        managed,
+        desktop,
     }
 }
 
@@ -782,6 +823,7 @@ fn run(options: RunOptions) -> Result<()> {
         name,
         workload,
         state_dir,
+        enroll_token,
         managed,
         skip_update,
         desktop_events,
@@ -846,6 +888,7 @@ fn run(options: RunOptions) -> Result<()> {
         Enrollment {
             server,
             name,
+            token: enroll_token,
             workload,
             pending: desktop_events.then_some(pending.as_path()),
             allow_pairing: !managed,
@@ -894,7 +937,14 @@ fn run(options: RunOptions) -> Result<()> {
         && workload_name(workload_for_tasks).is_none();
     let (mut registry, engines) = sections::standard_with_engines(&scheduler, &policy, host);
     let control = control::ControlChannel::start(
-        control_settings(&identity, access.as_ref(), host, &dir),
+        control_settings(
+            &identity,
+            access.as_ref(),
+            host,
+            &dir,
+            managed,
+            desktop_events || desktop_samples,
+        ),
         Arc::clone(&policy),
         engines,
     );
@@ -1325,6 +1375,8 @@ fn main() -> Result<()> {
         Cmd::Status { json: false, .. } => {
             service::Manager::detect()?.control(service::Action::Status)
         }
+        Cmd::Enroll(options) => enroll::run(options),
+        Cmd::Update(options) => update::cli::run(options),
         Cmd::Start => service::Manager::detect()?.control(service::Action::Start),
         Cmd::Stop => service::Manager::detect()?.control(service::Action::Stop),
         #[cfg(target_os = "windows")]
@@ -1336,6 +1388,7 @@ fn main() -> Result<()> {
             state_dir,
             read_only,
         } => desktop_local(server, interval_ms, state_dir, read_only),
+        Cmd::Benchmark(args) => benchmark::cli::execute(args),
         Cmd::Snapshot => {
             let interval = sample_interval(platform_name(), false, desktop_app_installed());
             let mut c = Collector::new(

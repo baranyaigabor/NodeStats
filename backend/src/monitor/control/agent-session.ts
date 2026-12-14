@@ -13,6 +13,7 @@ import { AgentReports } from './agent-reports.js'
 import type { ApplyOutcome } from './command-store.js'
 import { decodeAgentMessage, errorMessage, welcomeMessage } from './control-codec.js'
 import { MAX_PROTOCOL_VIOLATIONS } from './control.constants.js'
+import type { LogStreamHandler } from './log-stream-hub.js'
 
 /** Standard WebSocket close code for an unexpected server condition. */
 const INTERNAL_ERROR_CLOSE_CODE = 1011
@@ -20,6 +21,7 @@ const INTERNAL_ERROR_CLOSE_CODE = 1011
 /** What a session needs from the gateway once the agent said hello. */
 export type SessionHooks = {
     onReady: (connection: AgentConnection) => Promise<void>
+    logs?: LogStreamHandler
 }
 
 /**
@@ -109,6 +111,10 @@ export class AgentSession {
                 )
             case 'error':
                 return this.agentError(message)
+            case 'logChunk':
+                return this.hooks.logs?.chunk(this.connection, message)
+            case 'logEnd':
+                return this.hooks.logs?.end(this.connection, message)
             default: {
                 const unreachable: never = message
                 return unreachable
@@ -125,6 +131,7 @@ export class AgentSession {
             this.connection.send(errorMessage('duplicateHello', 'hello was already received'))
             return
         }
+        this.connection.features = new Set(message.features)
         if (message.capabilities) await this.reports.recordCapabilities(this.nodeId, message.capabilities)
         await this.reports.reconcile(this.nodeId, message.resume)
         this.connection.ready = true
