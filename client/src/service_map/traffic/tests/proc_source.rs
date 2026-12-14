@@ -198,13 +198,27 @@ fn the_connection_limit_stops_the_read_and_says_so() {
 #[test]
 fn a_table_captured_from_a_real_host_is_decoded() {
     let sockets = parsed(include_str!("../../fixtures/proc_net_tcp.txt"), false);
-    assert!(sockets.listening.contains(&80));
+    assert!(sockets.listening.contains(&0xAB07));
+    for port in ["46647", "39251", "38759"] {
+        assert!(sockets.established.contains(&connection(
+            &format!("172.23.0.3:{port}"),
+            "172.23.0.2:9000"
+        )));
+    }
+    assert_eq!(sockets.established.len(), 3);
+}
+
+#[cfg(target_endian = "little")]
+#[test]
+fn a_dual_stack_table_captured_from_a_real_host_maps_ipv4_peers() {
+    let sockets = parsed(include_str!("../../fixtures/proc_net_tcp6.txt"), true);
+    assert!(sockets.listening.contains(&9000));
     assert!(
         sockets
             .established
-            .contains(&connection("172.18.0.2:45872", "172.18.0.3:80"))
+            .contains(&connection("172.23.0.2:9000", "172.23.0.3:46647"))
     );
-    assert_eq!(sockets.established.len(), 2);
+    assert_eq!(sockets.established.len(), 3);
 }
 
 fn tree() -> TempDir {
