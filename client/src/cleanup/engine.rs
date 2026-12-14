@@ -178,6 +178,13 @@ impl Outcome {
     }
 
     /// The ids of the items a [`retry`] would run again.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "a retry is a new command with the failed items, the agent keeps no earlier outcome"
+        )
+    )]
     pub(crate) fn retryable_ids(&self) -> Vec<&str> {
         self.results
             .iter()
@@ -187,6 +194,13 @@ impl Outcome {
     }
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "a retry is a new command with the failed items, the agent keeps no earlier outcome"
+    )
+)]
 fn is_retryable(result: &ItemResult) -> bool {
     result.status == Status::Failed && result.retryable && result.attempts < MAX_ATTEMPTS
 }
@@ -331,6 +345,13 @@ pub(crate) fn run(
     Ok(Outcome::new(request.dry_run, results))
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "a retry is a new command with the failed items, the agent keeps no earlier outcome"
+    )
+)]
 fn retry_item(
     executor: &mut dyn CleanupExecutor,
     item: &Selection,
@@ -352,6 +373,13 @@ fn retry_item(
 
 /// Runs the failed, retryable items of `previous` again. Every other result is kept as it was, and
 /// so is a failed one when the job is cancelled before its turn.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "a retry is a new command with the failed items, the agent keeps no earlier outcome"
+    )
+)]
 pub(crate) fn retry(
     executor: &mut dyn CleanupExecutor,
     request: &Request,
