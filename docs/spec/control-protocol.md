@@ -80,11 +80,15 @@ stayed established for one heartbeat window. Honor `Retry-After` on 429 and 503.
     "type": "hello",
     "agentVersion": "0.2.5",
     "capabilities": { "...": "capability report, see docs/spec/contracts.md" },
-    "resume": { "inflight": ["<command id>"], "unconfirmed": ["<command id>"] }
+    "resume": { "inflight": ["<command id>"], "unconfirmed": ["<command id>"] },
+    "features": ["logStream.v1"]
 }
 ```
 
 - `capabilities` is optional. An agent without it keeps the legacy behavior.
+- `features` is optional (at most 16 names of at most 32 characters). It lists the optional extensions of version 1 the agent
+  implements. The server sends the messages of an extension only to agents that list it, so old agents never receive a
+  message they do not know, and an old server ignores the field. Defined: `logStream.v1` (see "Log streams").
 - `resume.inflight` (at most 16 ids): commands the agent still holds and works on or has queued locally.
 - `resume.unconfirmed` (at most 64 ids): commands the agent has a result for but never saw `stored` for.
 - Reconciliation of the server side, for commands delivered over the socket of this node that the agent did not list:
@@ -133,6 +137,36 @@ which replaces the timeout.
 `{ "v": 1, "type": "error", "code": "...", "message": "...", "commandId": "<uuid, optional>" }`. With a `commandId` it is treated
 as a failed result with that code. Without it the report is only logged.
 
+### `logChunk`
+
+```json
+{
+    "v": 1,
+    "type": "logChunk",
+    "streamId": "<uuid>",
+    "records": [
+        {
+            "source": "web",
+            "timestamp": "2026-01-01T00:00:00.120Z",
+            "text": "GET /health 200",
+            "seq": 41,
+            "stream": "stdout"
+        }
+    ],
+    "dropped": { "count": 12, "source": "web" }
+}
+```
+
+Lines of an open stream, see "Log streams". At most 200 records per message and one frame (65 536 bytes) at most, so a
+larger batch is split. `seq` and `stream` (`stdout` or `stderr`) are optional. `dropped` reports lines the agent had to skip
+itself since the previous chunk; the browser sees it as a marker.
+
+### `logEnd` (agent)
+
+`{ "v": 1, "type": "logEnd", "streamId": "<uuid>", "reason": "finished" | "sourceGone" | "denied" | "unsupported" | "error", "message": "optional, at most 512 characters" }`.
+The agent ends a stream by itself: the source finished or vanished, the local policy denies reading it, the engine cannot
+stream it, or reading failed. The server does not answer.
+
 ## Messages from the server
 
 ### `welcome`
@@ -174,9 +208,11 @@ as a failed result with that code. Without it the report is only logged.
 | `processForceQuit` | `{ pid, started }` as in the Task Manager snapshot      | `processKill`                                          | 30 000      |
 | `workloadAction`   | `{ target, operation: "start" \| "stop" \| "restart" }` | `dockerControl` or `kubernetesControl` (by the target) | 60 000      |
 | `workloadLogs`     | `{ target, maxChars? }` (at most 12 000 characters)     | `logRead`                                              | 30 000      |
+| `selfUpdate`       | `{ channel?, version? }`, never a URL                   | `updater`                                              | 900 000     |
 
-`runBenchmark`, `selfUpdate` and `cleanup` are reserved in the schema and rejected by the server until their own work
-packages enable them. There is **no exec, shell or arbitrary command kind**, and `policy.remoteExec` must stay `false`.
+`runBenchmark` and `cleanup` are reserved in the schema and rejected by the server until their own work packages enable
+them. `selfUpdate` needs a connected agent (it is never offered over the HTTP fallback) and is described in
+`docs/spec/enrollment.md`. There is **no exec, shell or arbitrary command kind**, and `policy.remoteExec` must stay `false`.
 
 The agent must:
 
@@ -213,6 +249,30 @@ The agent must:
 | `unknownCommand`     | `ack` or `result` for an id this node does not own.                                   |
 | `commandRejected`    | Reserved for a command the server cannot deliver.                                     |
 | `internal`           | The server failed while processing the message. The agent may retry after a pause.    |
+
+### `logSubscribe`
+
+```json
+{
+    "v": 1,
+    "type": "logSubscribe",
+    "streamId": "<uuid>",
+    "target": "workload.docker.012345abcdef",
+    "tail": 50,
+    "expiresAt": "2026-01-01T00:05:00.000Z",
+    "limits": { "maxLinesPerSecond": 300, "maxBytesPerSecond": 131072, "maxChunkRecords": 200, "maxLineChars": 4096 }
+}
+```
+
+Sent only to agents that listed `logStream.v1`. Starts a read-only stream of one workload of the inventory (`target` has the
+shape of the `workloadLogs` target). See "Log streams" for what the agent has to do.
+
+### `logEnd` (server)
+
+`{ "v": 1, "type": "logEnd", "streamId": "<uuid>", "reason": "windowEnded" | "permissionRevoked" | "cancelled" | "credentialRevoked" | "serverShutdown" | "idle", "message": "optional" }`.
+The agent must stop reading and sending for that stream at once. The same message answers a `logChunk` for a stream the
+server does not hold (`cancelled`), so an agent that lost track of a stream is told to stop. A node that is offline gets
+nothing, there is no connection to tell.
 
 ## Command lifecycle
 
@@ -271,15 +331,121 @@ The capability report is defined in `docs/spec/contracts.md` and arrives in `hel
 - The UI enables a control only from `effective`. `shared/src/monitor-capabilities.ts` exports `capabilityGate()`, which hides
   controls the host never offers (`capabilityMissing`, `notSupported`) and disables the rest with an explanation.
 
+## Log streams
+
+A log stream is a short lived, read-only view of the output of one workload. It is **not** a shell: there is no input
+direction, no command and no way to choose anything but an inventory `target`.
+
+### Flow
+
+1. The browser opens `GET /api/monitor/nodes/:id/logs/stream?target=<target>` (server-sent events, see below).
+2. The server checks the account owns the node, the capability `logRead` is effective (same gate as `workloadLogs`, so it
+   stays allowed in read-only mode), the agent is connected here and listed `logStream.v1`, the target is in the inventory,
+   and the limits have room. Then it sends `logSubscribe` to the agent and answers the browser with the first event.
+3. The agent reads `tail` history lines (at most 200), then follows the source, and sends `logChunk` messages.
+4. The server merges, limits and numbers the lines and forwards them as events.
+5. The stream ends at `expiresAt`, on revocation, when the node goes offline, when the agent ends it, or when the browser
+   cancels it. The agent is told with `logEnd` (except when it is gone).
+
+### What the agent must do
+
+- Read only `target`. The policy `logRead` and the engine are checked locally again; if the agent may not read it, it
+  answers `logEnd` / `denied`, if the target is gone `sourceGone`, if the engine cannot stream `unsupported`.
+- Send each source in timestamp order and flush at least every 250 ms, because the server merges sources over a window of
+  250 ms. A line that arrives after a later line of another source was already released is skipped and counted as `late`.
+- Stay below `limits`. When the agent skips lines locally, it reports the count in `dropped` of the next chunk.
+- Put one line into one record without a trailing newline. `source` names the container, pod or process (at most 64
+  characters). `timestamp` is the time the runtime logged the line, in UTC. `seq` is an optional counter per source that
+  breaks ties between equal timestamps. The server cuts lines longer than `limits.maxLineChars`.
+- Batch. Chunks count toward the inbound rate of the connection (burst of 60, then 20 messages per second): at the largest
+  line rate of 300 lines per second send a chunk every 100 to 250 ms, not a message per line.
+- Stop at `expiresAt` or at the first `logEnd` of the server even if no message arrived, and stop when the local policy
+  withdraws `logRead` (send a fresh `capabilities` message; the server closes the stream on its own as soon as it stores it).
+
+### Browser endpoint
+
+`GET /api/monitor/nodes/:id/logs/stream` needs the session like every other endpoint and answers `text/event-stream`.
+
+| Query           | Meaning                                                                                   |
+| --------------- | ----------------------------------------------------------------------------------------- |
+| `target`        | Workload to stream. Required unless `streamId` is given.                                  |
+| `streamId`      | Resume a held stream instead of opening a new one.                                        |
+| `windowSeconds` | How long the stream stays open, 1 to 900 (default 300). The server policy may allow less. |
+| `tail`          | History lines to start with, 0 to 200 (default 50).                                       |
+
+`Last-Event-ID` (a header the browser's `EventSource` sends by itself) carries the sequence of the last event the browser
+saw, together with `streamId`. `DELETE /api/monitor/nodes/:id/logs/streams/:streamId` ends a stream at once (`204`).
+
+Every event has an `id` that equals the `sequence` in its data, one gap free counter per stream shared by lines and
+markers. Events:
+
+| `event`     | `data`                                                                                                                                 |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `open`      | `{ streamId, nodeId, target, startedAt, windowEndsAt, sequence, resumed, retryMs, limits }`, always first. `retry:` carries `retryMs`. |
+| `log`       | `{ sequence, source, timestamp, text, stream?, truncated? }`                                                                           |
+| `dropped`   | `{ sequence, count, reason, source? }`, a marker for `count` lines that never reached the browser                                      |
+| `end`       | `{ sequence, reason, reconnect, message? }`, always last                                                                               |
+| `keepalive` | `{}` every 15 seconds without another event, so proxies keep the connection                                                            |
+
+Marker reasons: `rateLimit` (lines per second of the stream), `byteLimit` (bytes per second), `accountLimit` (budget shared
+by all streams of the account), `overflow` (the merge window was full), `late` (arrived too late to be placed in order),
+`agent` (the agent skipped them itself), `resumeGap` (the replay buffer no longer holds them after a reconnect). A flood
+therefore never disappears silently: `delivered lines + sum of marker counts` equals the lines the agent sent.
+
+End reasons: `windowEnded`, `permissionRevoked` (also when the node was moved to another account or its report went stale),
+`credentialRevoked` (node deleted), `nodeOffline`, `cancelled`, `idle` (no browser for 30 seconds, or no lines for the
+configured idle time), `serverShutdown`, `sourceGone`, `finished`, `denied`, `unsupported`, `error` (these five come from
+the agent) and `slowConsumer`. `reconnect` is `true` only for `slowConsumer`: this browser read too slowly (more than 1 MiB
+unwritten) and was cut off, the stream goes on and can be resumed. With `false` the stream is over: close the
+`EventSource`. A new stream may be opened later, for example after `nodeOffline`.
+
+### Resume and reconnect
+
+The server keeps the last 1 000 events (at most 512 KiB) of every stream. A reconnect with `streamId` and `Last-Event-ID`
+gets the missed events, preceded by one `dropped` marker with `reason: "resumeGap"` for those that are gone. A stream
+without browser stays resumable for 30 seconds; a closed stream stays for the same time so a late browser still learns why
+it ended. After that the answer is `410` / `LOG_STREAM_GONE`. At most three browsers can watch one stream.
+
+### Permission, revocation and isolation
+
+- The permission is re-checked every 2 seconds and immediately when the agent stores a new capability report. Withdrawing
+  `logRead`, deleting the node, moving it to another account or letting its report go stale closes the stream. Lines still
+  waiting in the merge window are discarded in that case, never delivered after the permission is gone.
+- A stream belongs to one account and one node. Another account gets `404` for the node and `410` for the stream, cannot
+  cancel it, and an agent cannot feed a stream of another connection (it is answered with `logEnd` / `cancelled`).
+- Streams live in memory of the process that holds the agent connection and are tied to that connection. Nothing is written
+  to the database and no line is kept longer than the replay buffer.
+
+### Limits
+
+| Limit                        | Default                                                              | Environment                               |
+| ---------------------------- | -------------------------------------------------------------------- | ----------------------------------------- |
+| Window                       | 300 s, at most 900 s                                                 | `NODESTATS_LOG_STREAM_MAX_WINDOW_SECONDS` |
+| Open streams per account     | 4                                                                    | `NODESTATS_LOG_STREAM_PER_ACCOUNT`        |
+| Open streams per node        | 2                                                                    |                                           |
+| Browsers per stream          | 3                                                                    |                                           |
+| Lines per second and stream  | 300, burst 600                                                       | `NODESTATS_LOG_STREAM_LINES_PER_SECOND`   |
+| Bytes per second and stream  | 131 072, burst 262 144                                               | `NODESTATS_LOG_STREAM_BYTES_PER_SECOND`   |
+| Lines per second and account | 4 streams worth: 1 200, burst 2 400 (follows the two settings above) |                                           |
+| Line length                  | 4 096 characters, longer lines are cut and flagged `truncated`       |                                           |
+| Merge window                 | 250 ms, 2 000 held lines                                             |                                           |
+| Streams per process          | 500                                                                  |                                           |
+
+Refusals: `409` `LOG_STREAM_UNSUPPORTED` (the agent does not implement `logStream.v1`, update it), `429`
+`LOG_STREAM_LIMIT` (account, node, stream or process limit), `410` `LOG_STREAM_GONE`, and the capability and target codes
+of the table below (`CAPABILITY_*`, `ENGINE_*`, `AGENT_OFFLINE`, `TARGET_UNAVAILABLE`).
+
 ## HTTP API for accounts
 
 All endpoints require a session and only see the nodes of that account; a foreign node or command is a plain `404`.
 
-| Method and path                            | Purpose                                                                      |
-| ------------------------------------------ | ---------------------------------------------------------------------------- |
-| `POST /api/monitor/nodes/:id/commands`     | Submit a command `{ kind, args, requestId? }`. Returns the command status.   |
-| `GET /api/monitor/nodes/:id/commands/:cid` | Read the status of one command (`state`, timestamps, `failureCode`).         |
-| `GET /api/monitor/nodes/:id/control`       | `{ connected, capabilities }`: presence and the capability view of the node. |
+| Method and path                                        | Purpose                                                                      |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| `POST /api/monitor/nodes/:id/commands`                 | Submit a command `{ kind, args, requestId? }`. Returns the command status.   |
+| `GET /api/monitor/nodes/:id/commands/:cid`             | Read the status of one command (`state`, timestamps, `failureCode`).         |
+| `GET /api/monitor/nodes/:id/control`                   | `{ connected, capabilities }`: presence and the capability view of the node. |
+| `GET /api/monitor/nodes/:id/logs/stream`               | Server-sent events of one workload log stream, see "Log streams".            |
+| `DELETE /api/monitor/nodes/:id/logs/streams/:streamId` | End a log stream at once.                                                    |
 
 The original endpoints (`POST /tasks/force-quit`, `GET /tasks`, `GET /workload-actions`, `POST /workload-actions`) keep their
 contract and now use the same command table.
@@ -291,8 +457,11 @@ Refusals carry a stable `code` next to the `message`:
 | 403    | `CAPABILITY_READ_ONLY`, `CAPABILITY_MISSING`, `ENGINE_DENIED`, `NOT_SUPPORTED`   | The host does not allow the action                           |
 | 409    | `CAPABILITY_UNKNOWN`, `CAPABILITY_STALE`, `ENGINE_UNAVAILABLE`, `ENGINE_UNKNOWN` | The state of the host is unknown or temporarily unusable     |
 | 409    | `AGENT_OFFLINE`, `TARGET_UNAVAILABLE`, `COMMAND_IN_PROGRESS`                     | Offline host, vanished target, another command of the family |
-| 422    | `COMMAND_KIND_RESERVED`                                                          | `runBenchmark`, `selfUpdate` or `cleanup`                    |
+| 422    | `COMMAND_KIND_RESERVED`                                                          | `runBenchmark` or `cleanup`                                  |
 | 429    | `RATE_LIMITED`                                                                   | More than 8 active commands on the node                      |
+| 409    | `LOG_STREAM_UNSUPPORTED`                                                         | The agent does not implement `logStream.v1`                  |
+| 429    | `LOG_STREAM_LIMIT`                                                               | Too many log streams or browsers (account, node or stream)   |
+| 410    | `LOG_STREAM_GONE`                                                                | The stream to resume ended long ago or never existed         |
 
 ## Limits and abuse protection
 
@@ -309,6 +478,7 @@ Refusals carry a stable `code` next to the `message`:
 | `resume` lists                          | 16 in-flight ids, 64 unconfirmed ids     |
 | Protocol violations per connection      | 3, then close 4400                       |
 | Log excerpt                             | 12 000 characters                        |
+| Log stream chunk                        | 200 records, one frame                   |
 
 A background maintenance pass every 20 seconds re-validates the credential of every live connection (rotation or deletion
 closes it with 4401) and refreshes the presence stamp that `GET .../control` reports as `connected`.
@@ -320,7 +490,11 @@ closes it with 4401) and refreshes the presence stamp that `GET .../control` rep
   forwards the upgrade for this path only and allows an hour of idle time. Intermediaries such as Cloudflare may close silent
   connections, which the 20 second heartbeat prevents.
 - **Multiple instances:** a connection lives on one instance. Commands submitted on another instance reach the agent within
-  one sweep (about one second) because the database, not memory, holds the queue.
+  one sweep (about one second) because the database, not memory, holds the queue. Log streams are held in memory next to the
+  connection, so `GET .../logs/stream` has to reach the instance that holds the agent connection: use a single instance or
+  route that path by node. Another instance answers `409` / `AGENT_OFFLINE`, never a wrong stream.
+- **Server-sent events:** the endpoint sets `X-Accel-Buffering: no` and sends a keep alive every 15 seconds. A proxy in front
+  must not buffer responses of `text/event-stream` and needs an idle timeout above 15 seconds.
 - **Socket.IO:** the gateway listens on the HTTP server `upgrade` event for exactly `/api/monitor/control`. If a Socket.IO
   or other WebSocket gateway is added later, it must not destroy upgrades for foreign paths (engine.io does so by default;
   set `destroyUpgrade: false`), otherwise this endpoint is cut off.
@@ -333,3 +507,6 @@ closes it with 4401) and refreshes the presence stamp that `GET .../control` rep
 4. Deduplicate by `id`, refuse after `expiresAt`, re-check local policy, `ack` early, answer with exactly one `result` and wait
    for `stored`.
 5. Reconnect with exponential backoff and jitter; honor 4401 and 4426; keep the HTTP ingest path working as a fallback.
+6. To support log streams, list `logStream.v1` in `hello.features`, answer `logSubscribe` with `logChunk` batches that stay below
+   `limits`, report locally skipped lines in `dropped`, end with `logEnd` when the source is gone or denied, and stop at
+   `expiresAt` or at the server `logEnd`. Never stream anything but the requested inventory `target`.

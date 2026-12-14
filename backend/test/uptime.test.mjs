@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { UptimeCheckResultSchema } from '@fullstack-starter/shared'
+import {
+    AUDIT_ALERT_RULE_PREFIX,
+    UPTIME_ALERT_RULE_PREFIX,
+    UptimeCheckResultSchema,
+    alertMuteApplies,
+    alertMuteRuleSchema,
+    alertRuleFamily,
+    ruleTemplateFamily,
+} from '@fullstack-starter/shared'
+import { wireCheck } from './support/uptime-wire.mjs'
 import {
     certificateDaysLeft,
     deriveTransitions,
@@ -23,8 +32,8 @@ const DAY = 86_400_000
 const NOW = Date.parse('2026-06-01T12:00:00Z')
 const RECEIVED = new Date(NOW)
 const parse = (value) =>
-    UptimeCheckResultSchema.parse({ name: 'api', up: true, checkedAt: new Date(NOW - 5_000).toISOString(), ...value })
-const normalized = (value, sectionIntervalMs) => normalizeResult(parse(value), RECEIVED, sectionIntervalMs)
+    UptimeCheckResultSchema.parse(wireCheck({ name: 'api', checkedAt: new Date(NOW - 5_000).toISOString(), ...value }))
+const normalized = (value, timing = {}) => normalizeResult(parse(value), RECEIVED, timing)
 const facts = (overrides = {}) => ({
     id: 'check-1',
     nodeId: 'node-1',
@@ -75,15 +84,52 @@ test('a result is cleaned and its shown time never lies in the future', () => {
     assert.equal(normalized({ up: true }).consecutiveFailures, 0)
 })
 
-test('a malformed result is rejected by the schema', () => {
-    for (const bad of [{ up: 'yes' }, { name: '' }, { checkedAt: 'noon' }])
-        assert.equal(
-            UptimeCheckResultSchema.safeParse({ name: 'api', up: true, checkedAt: new Date(NOW).toISOString(), ...bad })
-                .success,
-            false,
-        )
+test('a malformed result is rejected by the schema and a malformed optional field is dropped', () => {
+    const entry = (value) => wireCheck({ name: 'api', checkedAt: new Date(NOW).toISOString(), ...value })
+    for (const bad of [{ name: '' }, { name: 7 }])
+        assert.equal(UptimeCheckResultSchema.safeParse(entry(bad)).success, false)
+    assert.equal(UptimeCheckResultSchema.safeParse({ ...entry({}), state: 'maybe' }).success, false)
+    assert.equal(UptimeCheckResultSchema.safeParse({ ...entry({}), state: undefined }).success, false)
+    assert.equal(parse({ checkedAt: 'noon' }).checkedAt, undefined)
     assert.equal(parse({ latencyMs: -4 }).latencyMs, undefined)
     assert.equal(parse({ httpStatus: 99 }).httpStatus, undefined)
+    assert.equal(parse({ tlsError: 'x'.repeat(2000), certNotAfter: 'soon' }).tls.notAfter, undefined)
+})
+
+test('the agent judgment decides the state and a check that is not judged yet changes nothing', () => {
+    assert.equal(normalized({ up: true }).up, true)
+    assert.equal(normalized({ up: false }).up, false)
+    const unjudged = UptimeCheckResultSchema.parse({
+        name: 'api',
+        state: 'unknown',
+        checkedAt: new Date(NOW).toISOString(),
+    })
+    assert.equal(normalizeResult(unjudged, RECEIVED, {}), null)
+})
+
+test('a result without its own time falls back to the collection time of the section', () => {
+    const untimed = UptimeCheckResultSchema.parse({ name: 'api', state: 'up' })
+    const collectedAt = new Date(NOW - 20_000).toISOString()
+    assert.equal(normalizeResult(untimed, RECEIVED, { collectedAt }).sourceAt.getTime(), NOW - 20_000)
+    assert.equal(normalizeResult(untimed, RECEIVED, {}), null)
+})
+
+test('the certificate, the failure text and the target are read from the shape of the agent', () => {
+    const expired = normalized({
+        up: false,
+        failure: 'TLS validation failed: certificate has expired',
+        tlsError: 'certificate has expired',
+        certNotAfter: '2024-01-02T00:00:00Z',
+    })
+    assert.equal(expired.tlsError, 'certificate has expired')
+    assert.equal(expired.certNotAfter.toISOString(), '2024-01-02T00:00:00.000Z')
+    assert.equal(expired.failure, 'TLS validation failed: certificate has expired')
+    assert.equal(
+        deriveTransitions(null, expired).find((draft) => draft.kind === 'down').detail,
+        'TLS validation failed: certificate has expired',
+    )
+    assert.equal(normalized({ up: true }).tlsError, null)
+    assert.equal(normalized({ up: true }).certNotAfter, null)
 })
 
 test('state transitions are derived once per change', () => {
@@ -170,4 +216,46 @@ test('rule targets carry the stable key, the label and the pending window of the
     assert.equal(uptimeTarget(tls, check).params.forDurationMs, 0)
     assert.equal(uptimeTarget(tls, check).ruleName, 'TLS certificate · api')
     assert.equal(uptimeTargets([tls, down, other], [check, facts({ id: 'check-2', name: 'db' })]).length, 3)
+})
+
+const RULE_ID = '7b1f8a5e-3c4d-4e6f-8a9b-0c1d2e3f4a5b'
+const OTHER_RULE_ID = '8c2a9b6f-4d5e-4f70-9bac-1d2e3f4a5b6c'
+const CHECK_ID = '9d3bac70-5e6f-4081-8cbd-2e3f4a5b6c7d'
+const NODE_ID = 'ae4cbd81-6f70-4192-9dce-3f4a5b6c7d8e'
+
+test('a snooze of one template rule covers every target of that rule and nothing else', () => {
+    const family = `${UPTIME_ALERT_RULE_PREFIX}${RULE_ID}`
+    assert.equal(ruleTemplateFamily(`${family}:${CHECK_ID}`), family)
+    assert.equal(alertRuleFamily(`${family}:${CHECK_ID}`), family)
+    assert.equal(
+        alertRuleFamily(`${AUDIT_ALERT_RULE_PREFIX}${RULE_ID}:${NODE_ID}`),
+        `${AUDIT_ALERT_RULE_PREFIX}${RULE_ID}`,
+    )
+    assert.equal(alertMuteRuleSchema.safeParse(family).success, true)
+    assert.equal(alertMuteRuleSchema.safeParse(`${AUDIT_ALERT_RULE_PREFIX}${RULE_ID}`).success, true)
+    const until = NOW + DAY
+    const mute = { scope: { kind: 'rule', rule: family }, mutedUntil: until }
+    const target = (rule) => ({ nodeId: NODE_ID, rule })
+    assert.equal(alertMuteApplies(mute, target(`${family}:${CHECK_ID}`), NOW), true)
+    assert.equal(alertMuteApplies(mute, target(`${family}:${NODE_ID}`), NOW), true)
+    assert.equal(alertMuteApplies(mute, target(`${UPTIME_ALERT_RULE_PREFIX}${OTHER_RULE_ID}:${CHECK_ID}`), NOW), false)
+    assert.equal(alertMuteApplies(mute, target('cpu'), NOW), false)
+    assert.equal(alertMuteApplies({ ...mute, mutedUntil: NOW }, target(`${family}:${CHECK_ID}`), NOW), false)
+})
+
+test('only well formed template rule keys name a family', () => {
+    for (const bad of [
+        'uptime:',
+        'uptime:not-a-uuid',
+        `uptime:${RULE_ID.toUpperCase()}`,
+        `uptime:${RULE_ID}:${CHECK_ID}`,
+        `other:${RULE_ID}`,
+        `${UPTIME_ALERT_RULE_PREFIX}${RULE_ID} `,
+    ])
+        assert.equal(alertMuteRuleSchema.safeParse(bad).success, false, bad)
+    assert.equal(ruleTemplateFamily('uptime:broken'), null)
+    assert.equal(ruleTemplateFamily(`uptime:${RULE_ID}`), null)
+    assert.equal(alertRuleFamily('uptime:broken'), 'uptime:broken')
+    assert.equal(alertRuleFamily('cpu'), 'cpu')
+    assert.equal(alertRuleFamily('restart:workload.docker.abc'), 'restarts')
 })

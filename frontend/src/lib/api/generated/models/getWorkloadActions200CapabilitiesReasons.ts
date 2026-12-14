@@ -4,13 +4,16 @@
  * Fullstack application API
  * OpenAPI spec version: 1.0.0
  */
+import type { GetWorkloadActions200CapabilitiesReasonsAuditEvents } from './getWorkloadActions200CapabilitiesReasonsAuditEvents'
 import type { GetWorkloadActions200CapabilitiesReasonsBenchmark } from './getWorkloadActions200CapabilitiesReasonsBenchmark'
 import type { GetWorkloadActions200CapabilitiesReasonsCleanup } from './getWorkloadActions200CapabilitiesReasonsCleanup'
 import type { GetWorkloadActions200CapabilitiesReasonsDockerControl } from './getWorkloadActions200CapabilitiesReasonsDockerControl'
 import type { GetWorkloadActions200CapabilitiesReasonsKubernetesControl } from './getWorkloadActions200CapabilitiesReasonsKubernetesControl'
 import type { GetWorkloadActions200CapabilitiesReasonsLogRead } from './getWorkloadActions200CapabilitiesReasonsLogRead'
+import type { GetWorkloadActions200CapabilitiesReasonsNetworkInventory } from './getWorkloadActions200CapabilitiesReasonsNetworkInventory'
 import type { GetWorkloadActions200CapabilitiesReasonsProcessKill } from './getWorkloadActions200CapabilitiesReasonsProcessKill'
 import type { GetWorkloadActions200CapabilitiesReasonsUpdater } from './getWorkloadActions200CapabilitiesReasonsUpdater'
+import type { GetWorkloadActions200CapabilitiesReasonsVpnInventory } from './getWorkloadActions200CapabilitiesReasonsVpnInventory'
 
 export type GetWorkloadActions200CapabilitiesReasons = {
     processKill?: GetWorkloadActions200CapabilitiesReasonsProcessKill
@@ -20,4 +23,7 @@ export type GetWorkloadActions200CapabilitiesReasons = {
     benchmark?: GetWorkloadActions200CapabilitiesReasonsBenchmark
     updater?: GetWorkloadActions200CapabilitiesReasonsUpdater
     cleanup?: GetWorkloadActions200CapabilitiesReasonsCleanup
+    networkInventory?: GetWorkloadActions200CapabilitiesReasonsNetworkInventory
+    vpnInventory?: GetWorkloadActions200CapabilitiesReasonsVpnInventory
+    auditEvents?: GetWorkloadActions200CapabilitiesReasonsAuditEvents
 }

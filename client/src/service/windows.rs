@@ -74,7 +74,17 @@ fn start_script() -> &'static str {
     "$ErrorActionPreference = 'Stop'; Enable-ScheduledTask -TaskName NodeStats | Out-Null; Start-ScheduledTask -TaskName NodeStats"
 }
 
-/// Queries, starts or stops the startup task of the agent.
+/// The script that restarts the agent. It waits until the previous run has ended, because the task
+/// ignores a start request while an instance is still running.
+fn restart_script() -> String {
+    format!(
+        "{}\nfor ($attempt = 0; $attempt -lt 50 -and (Get-ScheduledTask -TaskName NodeStats).State -eq 'Running'; $attempt++) {{ Start-Sleep -Milliseconds 200 }}\n{}",
+        stop_script(),
+        start_script()
+    )
+}
+
+/// Queries, starts, stops or restarts the startup task of the agent.
 ///
 /// Stopping disables the task so its once-a-minute trigger does not start the agent again, and
 /// starting enables it again. A stop therefore also holds across a reboot until the next start.
@@ -86,10 +96,11 @@ pub fn control(action: Action) -> Result<()> {
                 "Checking the NodeStats startup task",
             );
         }
-        Action::Start => (start_script(), "Starting NodeStats"),
-        Action::Stop => (stop_script(), "Stopping NodeStats"),
+        Action::Start => (start_script().to_owned(), "Starting NodeStats"),
+        Action::Stop => (stop_script().to_owned(), "Stopping NodeStats"),
+        Action::Restart => (restart_script(), "Restarting NodeStats"),
     };
-    elevate(script, operation)
+    elevate(&script, operation)
 }
 
 /// Removes the startup task together with everything the setup installed: the copy of the agent,
@@ -119,6 +130,15 @@ mod tests {
         let enable = script.find("Enable-ScheduledTask").unwrap();
         let run = script.find("Start-ScheduledTask").unwrap();
         assert!(enable < run);
+    }
+
+    #[test]
+    fn restarting_waits_for_the_old_run_to_end_before_starting_again() {
+        let script = restart_script();
+        let stop = script.find("Stop-ScheduledTask").unwrap();
+        let wait = script.find("Start-Sleep").unwrap();
+        let start = script.find("Start-ScheduledTask").unwrap();
+        assert!(stop < wait && wait < start);
     }
 
     #[test]

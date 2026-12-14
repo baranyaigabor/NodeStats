@@ -1,3 +1,6 @@
+pub mod cli;
+pub mod job;
+
 use crate::AccessCredentials;
 use anyhow::{Context, Result, ensure};
 use fs2::FileExt;
@@ -14,7 +17,7 @@ use std::{
     process::Command,
     time::Duration,
 };
-use url::Url;
+use url::{Host, Url};
 
 const FEED: &str = "nodestats-updates-v1.json";
 const MAX_FEED: u64 = 32 * 1024;
@@ -89,28 +92,59 @@ struct Candidate {
     artifact: Artifact,
 }
 
-fn verify_feed(bytes: &[u8], key: &[u8; 32], os: &str, arch: &str) -> Result<Candidate> {
-    let envelope: SignedFeed = serde_json::from_slice(bytes)?;
-    let signature = hex::<64>(&envelope.signature).context("Invalid update signature")?;
+/// Why an update feed was refused: either its signature is wrong or its content is unusable.
+#[derive(Debug)]
+enum FeedFault {
+    Signature(&'static str),
+    Content(&'static str),
+}
+
+impl std::fmt::Display for FeedFault {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Signature(message) | Self::Content(message) => formatter.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for FeedFault {}
+
+fn verify_feed(
+    bytes: &[u8],
+    key: &[u8; 32],
+    os: &str,
+    arch: &str,
+) -> std::result::Result<Candidate, FeedFault> {
+    let content = FeedFault::Content;
+    let envelope: SignedFeed = serde_json::from_slice(bytes)
+        .map_err(|_| FeedFault::Signature("Update feed is not a signed envelope"))?;
+    let signature =
+        hex::<64>(&envelope.signature).ok_or(FeedFault::Signature("Invalid update signature"))?;
     UnparsedPublicKey::new(&ED25519, key)
         .verify(envelope.payload.as_bytes(), &signature)
-        .map_err(|_| anyhow::anyhow!("Update signature did not verify"))?;
-    let feed: Feed = serde_json::from_str(&envelope.payload)?;
-    ensure!(feed.schema == 1, "Unsupported update feed");
-    let version = version(&feed.cli.version).context("Invalid CLI update version")?;
+        .map_err(|_| FeedFault::Signature("Update signature did not verify"))?;
+    let feed: Feed = serde_json::from_str(&envelope.payload)
+        .map_err(|_| content("Update feed payload is malformed"))?;
+    if feed.schema != 1 {
+        return Err(content("Unsupported update feed"));
+    }
+    let version = version(&feed.cli.version).ok_or(content("Invalid CLI update version"))?;
     let mut artifacts = feed.cli.artifacts;
     let id = format!("{os}-{arch}");
     let artifact = artifacts
         .remove(&id)
-        .context("No update for this platform")?;
+        .ok_or(content("No update for this platform"))?;
     let ext = if os == "windows" { ".exe" } else { "" };
     let expected = format!("nodestats-agent-{}-{id}{ext}", feed.cli.version);
-    ensure!(artifact.file == expected, "Invalid update filename");
-    ensure!(
-        (1..=MAX_BINARY).contains(&artifact.size),
-        "Invalid update size"
-    );
-    ensure!(hex::<32>(&artifact.sha256).is_some(), "Invalid update hash");
+    if artifact.file != expected {
+        return Err(content("Invalid update filename"));
+    }
+    if !(1..=MAX_BINARY).contains(&artifact.size) {
+        return Err(content("Invalid update size"));
+    }
+    if hex::<32>(&artifact.sha256).is_none() {
+        return Err(content("Invalid update hash"));
+    }
     Ok(Candidate { version, artifact })
 }
 
@@ -139,27 +173,58 @@ fn download(
     Ok(response.into_reader())
 }
 
-fn check_binary(source: impl Read, mut output: impl Write, artifact: &Artifact) -> Result<()> {
+/// Why a downloaded binary was refused: the transfer broke off, the bytes differ or could not be stored.
+#[derive(Debug)]
+enum BinaryFault {
+    Interrupted,
+    Mismatch(&'static str),
+    Storage,
+}
+
+impl std::fmt::Display for BinaryFault {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Interrupted => "Update download was interrupted",
+            Self::Mismatch(message) => message,
+            Self::Storage => "Update could not be written to disk",
+        })
+    }
+}
+
+impl std::error::Error for BinaryFault {}
+
+fn check_binary(
+    source: impl Read,
+    mut output: impl Write,
+    artifact: &Artifact,
+) -> std::result::Result<(), BinaryFault> {
     let mut source = source.take(artifact.size + 1);
     let mut hasher = Digest::new(&SHA256);
     let mut count = 0;
     let mut buffer = [0; 16 * 1024];
     loop {
-        let n = source.read(&mut buffer)?;
+        let n = source
+            .read(&mut buffer)
+            .map_err(|_| BinaryFault::Interrupted)?;
         if n == 0 {
             break;
         }
         let bytes = &buffer[..n];
         count += n as u64;
         hasher.update(bytes);
-        output.write_all(bytes)?;
+        output.write_all(bytes).map_err(|_| BinaryFault::Storage)?;
     }
-    ensure!(count == artifact.size, "Update length did not match");
-    let expected = hex::<32>(&artifact.sha256).context("Invalid update hash")?;
-    ensure!(
-        hasher.finish().as_ref() == expected,
-        "Update hash did not match"
-    );
+    if count < artifact.size {
+        return Err(BinaryFault::Interrupted);
+    }
+    if count > artifact.size {
+        return Err(BinaryFault::Mismatch("Update length did not match"));
+    }
+    let expected =
+        hex::<32>(&artifact.sha256).ok_or(BinaryFault::Mismatch("Invalid update hash"))?;
+    if hasher.finish().as_ref() != expected {
+        return Err(BinaryFault::Mismatch("Update hash did not match"));
+    }
     Ok(())
 }
 
@@ -195,22 +260,27 @@ fn install_candidate(
     Ok(path)
 }
 
-fn candidate_path(
-    directory: &Path,
-    key: &[u8; 32],
-    origin: &str,
-    access: Option<&AccessCredentials>,
-) -> Result<Option<PathBuf>> {
-    let Some((os, arch)) = target() else {
-        return Ok(None);
-    };
+/// Resolves where signed feeds and binaries are downloaded from. Only an HTTPS origin is
+/// accepted, plus plain HTTP on a loopback address, which never leaves the machine.
+fn downloads_url(origin: &str) -> Result<Url> {
     let mut downloads = Url::parse(origin)?;
+    let loopback = match downloads.host() {
+        Some(Host::Domain(name)) => name == "localhost",
+        Some(Host::Ipv4(address)) => address.is_loopback(),
+        Some(Host::Ipv6(address)) => address.is_loopback(),
+        None => false,
+    };
     ensure!(
-        downloads.scheme() == "https" && downloads.origin().ascii_serialization() == origin,
+        (downloads.scheme() == "https" || (downloads.scheme() == "http" && loopback))
+            && downloads.origin().ascii_serialization() == origin,
         "Update origin must be an HTTPS origin"
     );
     downloads.set_path("/downloads/");
-    let current = version(env!("CARGO_PKG_VERSION")).context("Invalid installed CLI version")?;
+    Ok(downloads)
+}
+
+/// Makes sure the update store exists and belongs to the current user alone.
+fn private_directory(directory: &Path) -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::{DirBuilderExt, MetadataExt};
@@ -235,6 +305,21 @@ fn candidate_path(
     }
     #[cfg(not(unix))]
     fs::create_dir_all(directory)?;
+    Ok(())
+}
+
+fn candidate_path(
+    directory: &Path,
+    key: &[u8; 32],
+    origin: &str,
+    access: Option<&AccessCredentials>,
+) -> Result<Option<PathBuf>> {
+    let Some((os, arch)) = target() else {
+        return Ok(None);
+    };
+    let downloads = downloads_url(origin)?;
+    let current = version(env!("CARGO_PKG_VERSION")).context("Invalid installed CLI version")?;
+    private_directory(directory)?;
     let lock = OpenOptions::new()
         .read(true)
         .write(true)
@@ -321,10 +406,21 @@ pub fn confirm_startup(state: &Path) {
         && pending_matches(&directory, &executable)
     {
         let _ = fs::remove_file(directory.join(PENDING));
+        job::confirm(&directory, env!("CARGO_PKG_VERSION"), job::unix_seconds());
     }
 }
 
 pub fn start(state: &Path) -> Option<Result<()>> {
+    let started = stage_and_launch(state);
+    if started.is_none()
+        && let Some(directory) = update_directory(state)
+    {
+        job::fall_back(&directory, env!("CARGO_PKG_VERSION"), job::unix_seconds());
+    }
+    started
+}
+
+fn stage_and_launch(state: &Path) -> Option<Result<()>> {
     // Never use a user-writable update store from an elevated Unix process.
     #[cfg(unix)]
     if unsafe { libc::geteuid() == 0 || libc::geteuid() != libc::getuid() } {

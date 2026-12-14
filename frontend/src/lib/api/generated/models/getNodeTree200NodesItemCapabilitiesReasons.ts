@@ -4,13 +4,16 @@
  * Fullstack application API
  * OpenAPI spec version: 1.0.0
  */
+import type { GetNodeTree200NodesItemCapabilitiesReasonsAuditEvents } from './getNodeTree200NodesItemCapabilitiesReasonsAuditEvents'
 import type { GetNodeTree200NodesItemCapabilitiesReasonsBenchmark } from './getNodeTree200NodesItemCapabilitiesReasonsBenchmark'
 import type { GetNodeTree200NodesItemCapabilitiesReasonsCleanup } from './getNodeTree200NodesItemCapabilitiesReasonsCleanup'
 import type { GetNodeTree200NodesItemCapabilitiesReasonsDockerControl } from './getNodeTree200NodesItemCapabilitiesReasonsDockerControl'
 import type { GetNodeTree200NodesItemCapabilitiesReasonsKubernetesControl } from './getNodeTree200NodesItemCapabilitiesReasonsKubernetesControl'
 import type { GetNodeTree200NodesItemCapabilitiesReasonsLogRead } from './getNodeTree200NodesItemCapabilitiesReasonsLogRead'
+import type { GetNodeTree200NodesItemCapabilitiesReasonsNetworkInventory } from './getNodeTree200NodesItemCapabilitiesReasonsNetworkInventory'
 import type { GetNodeTree200NodesItemCapabilitiesReasonsProcessKill } from './getNodeTree200NodesItemCapabilitiesReasonsProcessKill'
 import type { GetNodeTree200NodesItemCapabilitiesReasonsUpdater } from './getNodeTree200NodesItemCapabilitiesReasonsUpdater'
+import type { GetNodeTree200NodesItemCapabilitiesReasonsVpnInventory } from './getNodeTree200NodesItemCapabilitiesReasonsVpnInventory'
 
 export type GetNodeTree200NodesItemCapabilitiesReasons = {
     processKill?: GetNodeTree200NodesItemCapabilitiesReasonsProcessKill
@@ -20,4 +23,7 @@ export type GetNodeTree200NodesItemCapabilitiesReasons = {
     benchmark?: GetNodeTree200NodesItemCapabilitiesReasonsBenchmark
     updater?: GetNodeTree200NodesItemCapabilitiesReasonsUpdater
     cleanup?: GetNodeTree200NodesItemCapabilitiesReasonsCleanup
+    networkInventory?: GetNodeTree200NodesItemCapabilitiesReasonsNetworkInventory
+    vpnInventory?: GetNodeTree200NodesItemCapabilitiesReasonsVpnInventory
+    auditEvents?: GetNodeTree200NodesItemCapabilitiesReasonsAuditEvents
 }

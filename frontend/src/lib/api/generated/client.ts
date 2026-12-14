@@ -14,17 +14,22 @@ import type {
     CompareServiceMapParams,
     ConsumeNativeWebHandoff201,
     ConsumeNativeWebHandoffBody,
+    CreateAuditRule200,
+    CreateAuditRuleBody,
     CreateCheckoutSession201,
     CreateCheckoutSessionBody,
     CreateEnergyTariff201,
     CreateEnergyTariffBody,
     CreateNativeWebHandoff201,
+    CreateNodeEnrollment201,
+    CreateNodeEnrollmentBody,
     CreateNodeFolder201,
     CreateNodeFolderBody,
     CreatePrometheusAlert201,
     CreatePrometheusAlertBody,
     CreateUptimeRule200,
     CreateUptimeRuleBody,
+    DeleteAuditRule200,
     DeleteEnergyTariff200,
     DeleteNode200,
     DeleteNodeFolder200,
@@ -63,12 +68,14 @@ import type {
     GetNodeEnergyParams,
     GetNodeHistory200,
     GetNodeHistoryParams,
+    GetNodeSection200,
     GetNodeSeries200,
     GetNodeSeriesParams,
     GetNodeServiceMap200,
     GetNodeTasks200,
     GetNodeTree200,
     GetNodeTreeParams,
+    GetNodeUpdate200,
     GetNodeUptime200,
     GetNodeUptimeEvents200,
     GetNodeUptimeEventsParams,
@@ -84,7 +91,10 @@ import type {
     IngestNodeSampleBody,
     IssueMetricsToken201,
     ListAlertMutes200,
+    ListAuditRules200,
     ListEnergyTariffs200,
+    ListNodeEnrollments200,
+    ListNodeSections200,
     ListNotificationChannels200,
     ListProcessWatches200,
     ListPrometheusAlerts200Item,
@@ -98,11 +108,14 @@ import type {
     QueryPrometheusSourceBody,
     QuickMuteAlerts200,
     QuickMuteAlertsBody,
+    RedeemNodeEnrollment201,
+    RedeemNodeEnrollmentBody,
     RequestWorkloadAction201,
     RequestWorkloadActionBody,
     ResetNativeAuth201,
     ResetNativeAuthBody,
     RevokeMetricsToken200,
+    RevokeNodeEnrollment200,
     SaveNotificationChannel200,
     SaveNotificationChannelBody,
     SetAlertMute200,
@@ -115,12 +128,15 @@ import type {
     StartNodePairingBody,
     StreamNodeSummaryFeed200,
     StreamNodeSummaryFeedParams,
+    StreamWorkloadLogsParams,
     SubmitNodeCommand201,
     SubmitNodeCommandBody,
     TestNotificationChannel200,
     UnwatchProcessMemory200,
     UpdateAlertSettings200,
     UpdateAlertSettingsBody,
+    UpdateAuditRule200,
+    UpdateAuditRuleBody,
     UpdateCurrentUserProfile200,
     UpdateCurrentUserProfileBody,
     UpdateEnergyTariff200,
@@ -966,6 +982,205 @@ export const getNodeControl = async (
     options?: Parameters<typeof generatedApiRequest>[1],
 ): Promise<GetNodeControl200> => {
     return generatedApiRequest<GetNodeControl200>(getGetNodeControlUrl(id), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getListNodeSectionsUrl = (id: string) => {
+    return `/api/monitor/nodes/${id}/sections`
+}
+
+/**
+ * @summary Read the latest sections a node reported, with their freshness
+ */
+export const listNodeSections = async (
+    id: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<ListNodeSections200> => {
+    return generatedApiRequest<ListNodeSections200>(getListNodeSectionsUrl(id), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getGetNodeSectionUrl = (id: string, name: string) => {
+    return `/api/monitor/nodes/${id}/sections/${name}`
+}
+
+/**
+ * @summary Read one section of a node. A section the node never reported is unknown
+ */
+export const getNodeSection = async (
+    id: string,
+    name: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetNodeSection200> => {
+    return generatedApiRequest<GetNodeSection200>(getGetNodeSectionUrl(id, name), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getStreamWorkloadLogsUrl = (id: string, params?: StreamWorkloadLogsParams) => {
+    const normalizedParams = new URLSearchParams()
+
+    Object.entries(params || {}).forEach(([key, value]) => {
+        if (value !== undefined) {
+            normalizedParams.append(key, value === null ? 'null' : String(value))
+        }
+    })
+
+    const stringifiedParams = normalizedParams.toString()
+
+    return stringifiedParams.length > 0
+        ? `/api/monitor/nodes/${id}/logs/stream?${stringifiedParams}`
+        : `/api/monitor/nodes/${id}/logs/stream`
+}
+
+/**
+ * @summary Follow the logs of one workload as server-sent events
+ */
+export const streamWorkloadLogs = async (
+    id: string,
+    params?: StreamWorkloadLogsParams,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<string> => {
+    return generatedApiRequest<string>(getStreamWorkloadLogsUrl(id, params), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getCancelWorkloadLogStreamUrl = (id: string, streamId: string) => {
+    return `/api/monitor/nodes/${id}/logs/streams/${streamId}`
+}
+
+/**
+ * @summary End one log stream before its window closes
+ */
+export const cancelWorkloadLogStream = async (
+    id: string,
+    streamId: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<void> => {
+    return generatedApiRequest<void>(getCancelWorkloadLogStreamUrl(id, streamId), {
+        ...options,
+        method: 'DELETE',
+    })
+}
+
+export const getCreateNodeEnrollmentUrl = () => {
+    return `/api/monitor/enrollments`
+}
+
+/**
+ * @summary Create a short lived, single use enrollment for installing an agent
+ */
+export const createNodeEnrollment = async (
+    createNodeEnrollmentBody: CreateNodeEnrollmentBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<CreateNodeEnrollment201> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<CreateNodeEnrollment201>(getCreateNodeEnrollmentUrl(), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(createNodeEnrollmentBody),
+    })
+}
+
+export const getListNodeEnrollmentsUrl = () => {
+    return `/api/monitor/enrollments`
+}
+
+/**
+ * @summary List the enrollments that can still be redeemed
+ */
+export const listNodeEnrollments = async (
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<ListNodeEnrollments200> => {
+    return generatedApiRequest<ListNodeEnrollments200>(getListNodeEnrollmentsUrl(), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getRevokeNodeEnrollmentUrl = (id: string) => {
+    return `/api/monitor/enrollments/${id}`
+}
+
+/**
+ * @summary Revoke a pending enrollment
+ */
+export const revokeNodeEnrollment = async (
+    id: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<RevokeNodeEnrollment200> => {
+    return generatedApiRequest<RevokeNodeEnrollment200>(getRevokeNodeEnrollmentUrl(id), {
+        ...options,
+        method: 'DELETE',
+    })
+}
+
+export const getRedeemNodeEnrollmentUrl = () => {
+    return `/api/monitor/enroll/redeem`
+}
+
+/**
+ * @summary Exchange an enrollment token for a node credential
+ */
+export const redeemNodeEnrollment = async (
+    redeemNodeEnrollmentBody: RedeemNodeEnrollmentBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<RedeemNodeEnrollment201> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<RedeemNodeEnrollment201>(getRedeemNodeEnrollmentUrl(), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(redeemNodeEnrollmentBody),
+    })
+}
+
+export const getGetNodeUpdateUrl = (id: string) => {
+    return `/api/monitor/nodes/${id}/update`
+}
+
+/**
+ * @summary Read the latest remote update of a node
+ */
+export const getNodeUpdate = async (
+    id: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetNodeUpdate200> => {
+    return generatedApiRequest<GetNodeUpdate200>(getGetNodeUpdateUrl(id), {
         ...options,
         method: 'GET',
     })
@@ -1958,6 +2173,106 @@ export const getNodeAuditSummary = async (
     return generatedApiRequest<GetNodeAuditSummary200>(getGetNodeAuditSummaryUrl(id, params), {
         ...options,
         method: 'GET',
+    })
+}
+
+export const getListAuditRulesUrl = () => {
+    return `/api/monitor/audit/rules`
+}
+
+/**
+ * @summary List the failed authentication burst alert rules of your account
+ */
+export const listAuditRules = async (
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<ListAuditRules200> => {
+    return generatedApiRequest<ListAuditRules200>(getListAuditRulesUrl(), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getCreateAuditRuleUrl = () => {
+    return `/api/monitor/audit/rules`
+}
+
+/**
+ * @summary Create a failed authentication burst alert rule
+ */
+export const createAuditRule = async (
+    createAuditRuleBody: CreateAuditRuleBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<CreateAuditRule200> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<CreateAuditRule200>(getCreateAuditRuleUrl(), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(createAuditRuleBody),
+    })
+}
+
+export const getUpdateAuditRuleUrl = (id: string) => {
+    return `/api/monitor/audit/rules/${id}`
+}
+
+/**
+ * @summary Replace a failed authentication burst alert rule
+ */
+export const updateAuditRule = async (
+    id: string,
+    updateAuditRuleBody: UpdateAuditRuleBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<UpdateAuditRule200> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<UpdateAuditRule200>(getUpdateAuditRuleUrl(id), {
+        ...options,
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(updateAuditRuleBody),
+    })
+}
+
+export const getDeleteAuditRuleUrl = (id: string) => {
+    return `/api/monitor/audit/rules/${id}`
+}
+
+/**
+ * @summary Delete a failed authentication burst alert rule and close its incidents
+ */
+export const deleteAuditRule = async (
+    id: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<DeleteAuditRule200> => {
+    return generatedApiRequest<DeleteAuditRule200>(getDeleteAuditRuleUrl(id), {
+        ...options,
+        method: 'DELETE',
     })
 }
 

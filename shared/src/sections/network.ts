@@ -113,9 +113,27 @@ export type MeshPeer = z.infer<typeof meshPeerSchema>
 export type MeshAdapter = z.infer<typeof meshAdapterSchema>
 export type MeshVpnSection = z.infer<typeof meshVpnSectionSchema>
 
-export const AUTH_EVENT_KINDS = ['loginSuccess', 'loginFailure', 'invalidUser', 'privilegeUse'] as const
-export const AUTH_EVENT_SERVICES = ['sshd', 'sudo', 'su', 'login'] as const
-export const AUTH_COVERAGES = ['journal', 'authlog', 'none'] as const
+export const AUTH_EVENT_KINDS = [
+    'loginSuccess',
+    'loginFailure',
+    'invalidUser',
+    'privilegeUse',
+    'logoff',
+    'logCleared',
+] as const
+export const AUTH_EVENT_SERVICES = [
+    'sshd',
+    'sudo',
+    'su',
+    'login',
+    'console',
+    'rdp',
+    'network',
+    'system',
+    'other',
+] as const
+export const AUTH_COVERAGES = ['journal', 'authlog', 'eventlog', 'unifiedlog', 'none'] as const
+export const AUTH_SESSION_SOURCES = ['loginctl', 'utmp', 'who', 'wts'] as const
 
 export const authNamedCountSchema = z.object({
     name: z.string().max(128),
@@ -142,11 +160,11 @@ export const authSessionSchema = z.object({
 })
 export const authSessionsSchema = z.object({
     status: statusSchema.optional(),
-    source: z.enum(['loginctl', 'utmp']).optional(),
+    source: z.enum(AUTH_SESSION_SOURCES).optional(),
     total: count.optional(),
     items: z.array(authSessionSchema).max(NETWORK_SECTION_LIMITS.authSessions).optional(),
 })
-/** The `authEvents` section: login sessions and aggregated authentication events, Linux, opt-in `auditEvents`. */
+/** The `authEvents` section: login sessions and aggregated authentication events, Linux, Windows and macOS, opt-in `auditEvents`. */
 export const authEventsSectionSchema = z.object({
     ...sectionMetadata,
     version: z.number().int().min(1).optional(),
@@ -156,6 +174,8 @@ export const authEventsSectionSchema = z.object({
         .object({
             journal: statusSchema.optional(),
             authlog: statusSchema.optional(),
+            eventlog: statusSchema.optional(),
+            unifiedlog: statusSchema.optional(),
         })
         .optional(),
     lastOkAt: timestamp.optional(),
@@ -167,9 +187,9 @@ export const authEventsSectionSchema = z.object({
     sessions: authSessionsSchema.optional(),
 })
 export type AuthEventBucket = z.infer<typeof authEventBucketSchema>
-export type AuthEventsSection = z.infer<typeof authEventsSectionSchema>
+export type AgentAuthEventsSection = z.infer<typeof authEventsSectionSchema>
 
-export const UPTIME_CHECK_KINDS = ['http', 'tcp'] as const
+export const AGENT_UPTIME_CHECK_KINDS = ['http', 'tcp'] as const
 export const UPTIME_HEALTHS = ['up', 'down', 'unknown'] as const
 
 export const uptimeTlsSchema = z.object({
@@ -179,7 +199,7 @@ export const uptimeTlsSchema = z.object({
 })
 export const uptimeCheckSchema = z.object({
     name: shortText,
-    kind: z.enum(UPTIME_CHECK_KINDS).optional(),
+    kind: z.enum(AGENT_UPTIME_CHECK_KINDS).optional(),
     target: z.string().max(2048).optional(),
     intervalSeconds: z.number().int().min(1).optional(),
     timeoutSeconds: z.number().int().min(1).optional(),
@@ -205,8 +225,8 @@ export const uptimeChecksSectionSchema = z.object({
     checks: z.array(uptimeCheckSchema).max(NETWORK_SECTION_LIMITS.uptimeChecks).optional(),
     rejected: z.array(uptimeRejectedSchema).max(NETWORK_SECTION_LIMITS.uptimeChecks).optional(),
 })
-export type UptimeCheck = z.infer<typeof uptimeCheckSchema>
-export type UptimeChecksSection = z.infer<typeof uptimeChecksSectionSchema>
+export type AgentUptimeCheck = z.infer<typeof uptimeCheckSchema>
+export type AgentUptimeChecksSection = z.infer<typeof uptimeChecksSectionSchema>
 
 export const INVENTORY_DISK_ID_SOURCES = ['serial', 'wwn'] as const
 export const INVENTORY_ENGINE_NAMES = ['docker', 'podman', 'containerd'] as const
@@ -255,7 +275,7 @@ export const inventorySectionSchema = z.object({
     containerEngines: z.array(inventoryEngineSchema).max(NETWORK_SECTION_LIMITS.containerEngines).optional(),
 })
 export type InventoryDisk = z.infer<typeof inventoryDiskSchema>
-export type InventorySection = z.infer<typeof inventorySectionSchema>
+export type AgentInventorySection = z.infer<typeof inventorySectionSchema>
 
 /** The top-level sample fields the network sections add. Each one is optional, and an absent one means no change. */
 export const networkSectionsSchema = z.object({

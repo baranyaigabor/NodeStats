@@ -159,8 +159,6 @@ export const monitorNode = pgTable(
         capabilities: jsonb('capabilities'),
         capabilitiesSeenAt: timestamp('capabilities_seen_at', { withTimezone: true }),
         controlSeenAt: timestamp('control_seen_at', { withTimezone: true }),
-        processSample: jsonb('process_sample'),
-        processSampleAt: timestamp('process_sample_at', { withTimezone: true }),
     },
     (table) => [index('monitor_node_owner_idx').on(table.userId)],
 )
@@ -213,6 +211,38 @@ export const monitorCommand = pgTable(
     ],
 )
 
+export const monitorNodeSection = pgTable(
+    'monitor_node_section',
+    {
+        nodeId: uuid('node_id')
+            .notNull()
+            .references(() => monitorNode.id, { onDelete: 'cascade' }),
+        name: text('name').notNull(),
+        userId: text('user_id')
+            .notNull()
+            .references(() => user.id, { onDelete: 'cascade' }),
+        payload: jsonb('payload'),
+        payloadKind: text('payload_kind').notNull(),
+        sizeBytes: integer('size_bytes').notNull().default(0),
+        status: text('status').notNull(),
+        tier: text('tier'),
+        collectedAt: timestamp('collected_at', { withTimezone: true }),
+        intervalMs: integer('interval_ms'),
+        partial: boolean('partial').notNull().default(false),
+        receivedAt: timestamp('received_at', { withTimezone: true }).notNull(),
+        sectionVersion: integer('section_version').notNull().default(1),
+    },
+    (table) => [
+        primaryKey({ columns: [table.nodeId, table.name] }),
+        index('monitor_node_section_received_idx').on(table.receivedAt),
+        check('monitor_node_section_kind_check', sql`${table.payloadKind} IN ('typed','unvalidated')`),
+        check(
+            'monitor_node_section_status_check',
+            sql`${table.status} IN ('ok','stale','unknown','denied','unsupported')`,
+        ),
+    ],
+)
+
 export const monitorPair = pgTable(
     'monitor_pair',
     {
@@ -224,6 +254,35 @@ export const monitorPair = pgTable(
         nodeId: uuid('node_id').references(() => monitorNode.id, { onDelete: 'cascade' }),
     },
     (table) => [index('monitor_pair_expiry_idx').on(table.expiresAt)],
+)
+
+export const monitorEnrollment = pgTable(
+    'monitor_enrollment',
+    {
+        id: uuid('id').primaryKey(),
+        userId: text('user_id')
+            .notNull()
+            .references(() => user.id, { onDelete: 'cascade' }),
+        tokenHash: text('token_hash').notNull().unique(),
+        label: text('label'),
+        platform: text('platform'),
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+        expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+        revokedAt: timestamp('revoked_at', { withTimezone: true }),
+        redeemedAt: timestamp('redeemed_at', { withTimezone: true }),
+        nodeId: uuid('node_id').references(() => monitorNode.id, { onDelete: 'set null' }),
+    },
+    (table) => [
+        index('monitor_enrollment_owner_idx').on(table.userId, table.expiresAt),
+        check(
+            'monitor_enrollment_platform_check',
+            sql`${table.platform} IS NULL OR ${table.platform} IN ('macos','linux','windows','container')`,
+        ),
+        check(
+            'monitor_enrollment_closed_once_check',
+            sql`NOT (${table.revokedAt} IS NOT NULL AND ${table.redeemedAt} IS NOT NULL)`,
+        ),
+    ],
 )
 
 export const monitorSample = pgTable(
@@ -648,6 +707,30 @@ export const monitorAuditState = pgTable('monitor_audit_state', {
     sessionsRemote: integer('sessions_remote'),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
 })
+
+export const monitorAuditRule = pgTable(
+    'monitor_audit_rule',
+    {
+        id: uuid('id').primaryKey().defaultRandom(),
+        userId: text('user_id')
+            .notNull()
+            .references(() => user.id, { onDelete: 'cascade' }),
+        kinds: text('kinds').array().notNull(),
+        threshold: integer('threshold').notNull(),
+        windowMinutes: integer('window_minutes').notNull(),
+        nodeId: uuid('node_id').references(() => monitorNode.id, { onDelete: 'cascade' }),
+        noData: text('no_data').notNull().default('keep'),
+        enabled: boolean('enabled').notNull().default(true),
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+        updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    },
+    (table) => [
+        index('monitor_audit_rule_owner_idx').on(table.userId),
+        check('monitor_audit_rule_threshold', sql`${table.threshold} > 0`),
+        check('monitor_audit_rule_window', sql`${table.windowMinutes} > 0`),
+        check('monitor_audit_rule_kinds', sql`cardinality(${table.kinds}) > 0`),
+    ],
+)
 
 export const monitorUptimeCheck = pgTable(
     'monitor_uptime_check',

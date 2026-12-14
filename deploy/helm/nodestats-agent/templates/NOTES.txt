@@ -1,0 +1,7 @@
+NodeStats agent {{ include "nodestats-agent.fullname" . }} reports to {{ .Values.server }}.
+{{- if include "nodestats-agent.tokenSecret" . }}
+The agent redeems the one-time token from Secret {{ include "nodestats-agent.tokenSecret" . }} on its first start and keeps the credential in the state volume.
+{{- else }}
+No enrollment token is configured. The agent prints a pairing code in its log instead:
+  kubectl logs deployment/{{ include "nodestats-agent.fullname" . }}
+{{- end }}

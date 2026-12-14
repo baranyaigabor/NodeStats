@@ -4,36 +4,72 @@
  * Fullstack application API
  * OpenAPI spec version: 1.0.0
  */
-import type { IngestNodeSampleBodyCapabilitiesEffective } from './ingestNodeSampleBodyCapabilitiesEffective'
-import type { IngestNodeSampleBodyCapabilitiesEngines } from './ingestNodeSampleBodyCapabilitiesEngines'
-import type { IngestNodeSampleBodyCapabilitiesPolicy } from './ingestNodeSampleBodyCapabilitiesPolicy'
-import type { IngestNodeSampleBodyCapabilitiesStatus } from './ingestNodeSampleBodyCapabilitiesStatus'
-import type { IngestNodeSampleBodyCapabilitiesTier } from './ingestNodeSampleBodyCapabilitiesTier'
-import type { IngestNodeSampleBodyCapabilitiesVersion } from './ingestNodeSampleBodyCapabilitiesVersion'
 
-export type IngestNodeSampleBodyCapabilities = {
-    version: IngestNodeSampleBodyCapabilitiesVersion
-    /**
-     * @minLength 1
-     * @maxLength 64
-     */
-    agentVersion: string
-    /** @pattern ^[a-f0-9]{64}$ */
-    policyRevision: string
-    readOnly: boolean
-    policy: IngestNodeSampleBodyCapabilitiesPolicy
-    engines?: IngestNodeSampleBodyCapabilitiesEngines
-    effective?: IngestNodeSampleBodyCapabilitiesEffective
-    /** @pattern ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|([+-](?:[01]\d|2[0-3]):[0-5]\d)))$ */
-    reportedAt: string
-    tier?: IngestNodeSampleBodyCapabilitiesTier
-    status?: IngestNodeSampleBodyCapabilitiesStatus
-    /** @pattern ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|([+-](?:[01]\d|2[0-3]):[0-5]\d)))$ */
-    collectedAt?: string
-    partial?: boolean
-    /**
-     * @maximum 86400000
-     * @exclusiveMinimum 0
-     */
-    intervalMs?: number
-}
+export type IngestNodeSampleBodyCapabilities =
+    | {
+          version: 1
+          /**
+           * @minLength 1
+           * @maxLength 64
+           */
+          agentVersion: string
+          /** @pattern ^[a-f0-9]{64}$ */
+          policyRevision: string
+          readOnly: boolean
+          policy: {
+              taskManagement?: boolean
+              workloadManagement?: boolean
+              dockerControl?: boolean
+              kubernetesControl?: boolean
+              processKill?: boolean
+              logRead?: boolean
+              benchmark?: boolean
+              updater?: boolean
+              cleanup?: boolean
+              networkInventory?: boolean
+              vpnInventory?: boolean
+              auditEvents?: boolean
+              remoteExec?: false
+          }
+          engines?: {
+              docker?: 'available' | 'unavailable' | 'denied' | 'unknown'
+              kubernetes?: 'available' | 'unavailable' | 'denied' | 'unknown'
+              processes?: 'available' | 'unavailable' | 'denied' | 'unknown'
+          }
+          effective?: {
+              processKill?: boolean
+              dockerControl?: boolean
+              kubernetesControl?: boolean
+              logRead?: boolean
+              benchmark?: boolean
+              updater?: boolean
+              cleanup?: boolean
+              networkInventory?: boolean
+              vpnInventory?: boolean
+              auditEvents?: boolean
+          }
+          /** @pattern ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|([+-](?:[01]\d|2[0-3]):[0-5]\d)))$ */
+          reportedAt: string
+          tier?: 'fast' | 'medium' | 'slow'
+          status?: 'ok' | 'stale' | 'unknown' | 'denied' | 'unsupported'
+          /** @pattern ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|([+-](?:[01]\d|2[0-3]):[0-5]\d)))$ */
+          collectedAt?: string
+          partial?: boolean
+          /**
+           * @maximum 86400000
+           * @exclusiveMinimum 0
+           */
+          intervalMs?: number
+      }
+    | {
+          tier?: 'fast' | 'medium' | 'slow'
+          status: 'stale' | 'unknown' | 'denied' | 'unsupported'
+          /** @pattern ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|([+-](?:[01]\d|2[0-3]):[0-5]\d)))$ */
+          collectedAt?: string
+          partial?: boolean
+          /**
+           * @maximum 86400000
+           * @exclusiveMinimum 0
+           */
+          intervalMs?: number
+      }

@@ -7,6 +7,8 @@ import { Pool } from 'pg'
 import {
     AccountDriftSchema,
     AccountUptimeSchema,
+    AuditRuleListSchema,
+    AuditRuleSchema,
     NodeAuditEventsSchema,
     NodeAuditSummarySchema,
     NodeDriftSchema,
@@ -19,13 +21,18 @@ import {
     UptimeRuleListSchema,
     UptimeRuleSchema,
 } from '@fullstack-starter/shared'
+import { DatabaseModule } from '../../dist/database/database.module.js'
 import { runMigrations } from '../../dist/database/migrations.js'
 import { AuditModule } from '../../dist/monitor/audit-events/audit.module.js'
 import { DriftModule } from '../../dist/monitor/drift/drift.module.js'
 import { MonitorModule } from '../../dist/monitor/monitor.module.js'
+import { SectionDrops } from '../../dist/monitor/sections/section-drops.js'
+import { SECTION_POLICY, sectionPolicyFromEnvironment } from '../../dist/monitor/sections/section-policy.js'
 import { SampleSectionDiscovery, SampleSectionRegistry } from '../../dist/monitor/sections/section-sink.js'
+import { SectionStore } from '../../dist/monitor/sections/section-store.js'
 import { ServiceMapModule } from '../../dist/monitor/service-map/service-map.module.js'
 import { UptimeModule } from '../../dist/monitor/uptime/uptime.module.js'
+import { wireCheck } from '../support/uptime-wire.mjs'
 import { HOUR, MINUTE, createNode, createUser, ingest } from './events-harness.mjs'
 
 const url = new URL(process.env.TEST_DATABASE_URL || 'invalid:')
@@ -49,9 +56,16 @@ const sessionGuard = {
 }
 
 class SectionRegistryModule {}
-Module({ imports: [DiscoveryModule], providers: [SampleSectionRegistry, SampleSectionDiscovery] })(
-    SectionRegistryModule,
-)
+Module({
+    imports: [DiscoveryModule, DatabaseModule],
+    providers: [
+        { provide: SECTION_POLICY, useValue: sectionPolicyFromEnvironment({}) },
+        SectionDrops,
+        SectionStore,
+        SampleSectionRegistry,
+        SampleSectionDiscovery,
+    ],
+})(SectionRegistryModule)
 
 class HttpTestModule {}
 Module({
@@ -84,12 +98,11 @@ const iso = (ms) => new Date(ms).toISOString()
 const inventory = (kernel) => ({
     status: 'ok',
     complete: true,
-    os: { name: 'Debian', version: '12' },
-    kernel: { version: kernel },
+    os: { name: 'Debian', version: '12', kernel, architecture: 'x86_64' },
     cpu: { model: 'AMD EPYC 7302', logicalCount: 32 },
-    memory: { physicalBytes: 68_719_476_736 },
+    memory: { totalBytes: 68_719_476_736 },
     disks: [{ id: 'S1', model: 'Samsung SSD 980', sizeBytes: 500_107_862_016 }],
-    engines: [{ name: 'docker', version: '26.1.0' }],
+    containerEngines: [{ name: 'docker', version: '26.1.0', source: 'server' }],
 })
 const authEvents = (now) => ({
     status: 'ok',
@@ -113,7 +126,7 @@ const authEvents = (now) => ({
 const uptimeChecks = (now, certDays) => ({
     status: 'ok',
     checks: [
-        {
+        wireCheck({
             name: 'api',
             kind: 'http',
             target: 'https://api.example.com/health',
@@ -123,7 +136,7 @@ const uptimeChecks = (now, certDays) => ({
             httpStatus: 200,
             certNotAfter: iso(now + certDays * 24 * HOUR),
             intervalSeconds: 60,
-        },
+        }),
     ],
 })
 const serviceMap = (names, now) => ({
@@ -233,6 +246,35 @@ try {
     assert.deepEqual([removed.status, removed.body], [200, { ok: true }])
     assert.deepEqual(UptimeRuleListSchema.parse(await read(owner, '/uptime/rules')).rules, [])
     console.log('PASS the uptime rules are created, changed and deleted over HTTP and stay private to the account')
+
+    const burst = await call(owner, 'POST', '/audit/rules', { threshold: 8, windowMinutes: 15, nodeId: node })
+    assert.equal(burst.status, 201)
+    const burstRule = AuditRuleSchema.parse(burst.body)
+    assert.deepEqual(
+        [burstRule.threshold, burstRule.windowMinutes, burstRule.kinds, burstRule.nodeId, burstRule.noData],
+        [8, 15, ['loginFailure'], node, 'keep'],
+    )
+    const burstChanged = await call(owner, 'PUT', `/audit/rules/${burstRule.id}`, {
+        kinds: ['loginFailure', 'invalidUser'],
+        noData: 'resolve',
+        enabled: false,
+    })
+    assert.equal(burstChanged.status, 200)
+    assert.deepEqual(
+        [AuditRuleSchema.parse(burstChanged.body).kinds, AuditRuleSchema.parse(burstChanged.body).enabled],
+        [['loginFailure', 'invalidUser'], false],
+    )
+    assert.equal(AuditRuleListSchema.parse(await read(owner, '/audit/rules')).rules.length, 1)
+    for (const bad of [{ threshold: 0 }, { windowMinutes: 1 }, { kinds: [] }, { kinds: ['loginSuccess'] }])
+        assert.equal((await call(owner, 'POST', '/audit/rules', bad)).status, 400, JSON.stringify(bad))
+    assert.equal((await call(stranger, 'POST', '/audit/rules', { nodeId: node })).status, 404)
+    assert.equal((await call(stranger, 'PUT', `/audit/rules/${burstRule.id}`, {})).status, 404)
+    assert.equal((await call(stranger, 'DELETE', `/audit/rules/${burstRule.id}`)).status, 404)
+    assert.deepEqual(AuditRuleListSchema.parse(await read(stranger, '/audit/rules')).rules, [])
+    const burstRemoved = await call(owner, 'DELETE', `/audit/rules/${burstRule.id}`)
+    assert.deepEqual([burstRemoved.status, burstRemoved.body], [200, { ok: true }])
+    assert.deepEqual(AuditRuleListSchema.parse(await read(owner, '/audit/rules')).rules, [])
+    console.log('PASS the authentication burst rules are created, changed and deleted over HTTP and stay private')
 
     const latest = NodeServiceMapSchema.parse(await read(owner, `/nodes/${node}/service-map`))
     assert.deepEqual([latest.state, latest.graph.nodes.length], ['ok', 2])
