@@ -35,7 +35,12 @@ const VIEW: ViewSize = { width: 960, height: 520 }
 const TITLE_LENGTH = 24
 const SUBTITLE_LENGTH = 30
 const RESET_VIEWPORT: Viewport = { x: 0, y: 0, scale: 1 }
-const UNIT_TEXT: Readonly<Record<TrafficPart['unit'], string>> = { requests: 'req', errors: 'err', bytes: '' }
+const UNIT_TEXT: Readonly<Record<TrafficPart['unit'], string>> = {
+    requests: 'req',
+    errors: 'err',
+    bytes: '',
+    connections: 'conn',
+}
 
 function trafficText(parts: readonly TrafficPart[]): string {
     return parts

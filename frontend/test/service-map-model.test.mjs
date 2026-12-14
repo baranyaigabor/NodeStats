@@ -345,26 +345,34 @@ test('an unreadable engine or a malformed entry marks the graph partial and keep
 
 const observed = (overrides = {}) => edge('a', 'b', { type: 'observed', protocol: 'tcp', port: 443, ...overrides })
 
-test('the traffic reading keeps the connections of observed edges by their identity and the access of the agent', () => {
-    const edges = [
-        observed({ connections: 7 }),
-        observed({ port: 80 }),
-        edge('a', 'b', { protocol: 'tcp', port: 443, connections: 99 }),
-        { from: 1 },
-    ]
-    const reading = traffic.readTraffic(live({ nodes: [node('a'), node('b')], edges, trafficAccess: 'available' }))
-    assert.equal(reading.access, 'available')
-    assert.equal(reading.stale, false)
-    assert.deepEqual([...reading.connections], [[layoutModule.edgeKey(observed()), 7]])
-    assert.equal(traffic.readTraffic(live({ edges: [] }, { freshness: 'stale' })).stale, true)
-    assert.equal(traffic.readTraffic(live(undefined, { freshness: 'denied' })), undefined)
-    assert.equal(traffic.readTraffic(undefined), undefined)
+test('the traffic of the live section arrives in the graph with the access of the agent and the connections of an edge', () => {
+    const edges = [observed({ connections: 7 }), observed({ port: 80 }), { from: 1 }]
+    const map = sections.readServiceMapSection(
+        live({ nodes: [node('a'), node('b')], edges, trafficAccess: 'available', traffic: summary() }),
+    )
+    assert.equal(map.graph.trafficAccess, 'available')
+    assert.deepEqual(map.graph.traffic, summary())
+    assert.equal(map.graph.edges[0].connections, 7)
+    assert.equal(map.graph.edges[1].connections, undefined)
+    const silent = sections.readServiceMapSection(live({ nodes: [node('a')] }))
+    assert.equal(silent.graph.trafficAccess, null)
+    assert.equal(silent.graph.traffic, null)
 })
 
 test('an access value the viewer does not know reads as unknown and a malformed summary is dropped', () => {
-    const reading = traffic.readTraffic(live({ nodes: [], trafficAccess: 'whatever', traffic: { method: 5 } }))
-    assert.equal(reading.access, 'unknown')
-    assert.equal(reading.summary, undefined)
+    const map = sections.readServiceMapSection(live({ nodes: [], trafficAccess: 'whatever', traffic: { method: 5 } }))
+    assert.equal(map.graph.trafficAccess, 'unknown')
+    assert.equal(map.graph.traffic, null)
+})
+
+test('the traffic reading follows the graph and is stale with it', () => {
+    const current = sections.readServiceMapSection(live({ nodes: [node('a')], trafficAccess: 'available' }))
+    assert.deepEqual(traffic.readTraffic(current), { access: 'available', summary: null, stale: false })
+    const stale = sections.readServiceMapSection(
+        live({ nodes: [node('a')], trafficAccess: 'available' }, { freshness: 'stale' }),
+    )
+    assert.equal(traffic.readTraffic(stale).stale, true)
+    assert.equal(traffic.readTraffic({ ...current, graph: null }), undefined)
 })
 
 const summary = (overrides = {}) => ({
@@ -413,33 +421,34 @@ test('every access state of the traffic has its own tone and an unreadable sourc
         note(reading({ summary: summary({ connections: 0 }) })).title,
         'No established connection at the time of the read',
     )
-    assert.equal(note(reading({ access: 'denied', summary: undefined })).tone, 'danger')
-    assert.equal(note(reading({ access: 'unavailable', summary: undefined })).tone, 'warn')
-    assert.equal(note(reading({ access: 'unknown', summary: undefined })).tone, 'warn')
-    assert.equal(note(reading({ summary: undefined })), undefined)
+    assert.equal(note(reading({ access: 'denied', summary: null })).tone, 'danger')
+    assert.equal(note(reading({ access: 'unavailable', summary: null })).tone, 'warn')
+    assert.equal(note(reading({ access: 'unknown', summary: null })).tone, 'warn')
+    assert.equal(note(reading({ summary: null })), undefined)
     assert.match(note(reading({ stale: true })).detail, /stale/)
 })
 
 test('a map without observed traffic names the switch only when the policy says it is off', () => {
-    const note = (flag, hasEdges = true, traffic_ = reading({ access: 'unsupported', summary: undefined })) =>
+    const note = (flag, hasEdges = true, traffic_ = reading({ access: 'unsupported', summary: null })) =>
         traffic.describeTraffic({ traffic: traffic_, flag, hasObserved: false, hasEdges })
     assert.match(note('off').detail, /allow_traffic_summary = true/)
     assert.equal(note('on').title, 'No connection source on this platform')
     assert.equal(note('unreported').title, 'Configured connections only')
     assert.equal(note('unreported', false), undefined)
     assert.equal(note('unreported', true, undefined).title, 'Configured connections only')
-    assert.equal(
-        note('on', true, reading({ access: undefined, summary: undefined })).title,
-        'Configured connections only',
-    )
-    assert.equal(
-        note('off', true, reading({ access: undefined, summary: undefined })).title,
-        'Observed edges are switched off',
-    )
+    assert.equal(note('on', true, reading({ access: null, summary: null })).title, 'Configured connections only')
+    assert.equal(note('off', true, reading({ access: null, summary: null })).title, 'Observed edges are switched off')
 })
 
 test('the count of an edge reads as one connection or many', () => {
     assert.equal(traffic.connectionsLabel(1), '1 connection sampled')
     assert.equal(traffic.connectionsLabel(0), '0 connections sampled')
     assert.equal(traffic.connectionsLabel(12), '12 connections sampled')
+})
+
+test('an external node reads as the class of the endpoints it stands for and never as an address', () => {
+    const external = node('external/_/_/endpoint/linkLocal', { kind: 'external' })
+    assert.equal(model.nodeTitle(external), 'External linkLocal')
+    assert.equal(model.nodeTitle({ ...external, name: 'public' }), 'External public')
+    assert.equal(model.nodeTitle(node('docker/local/_/container/web', { kind: 'container' })), 'web')
 })

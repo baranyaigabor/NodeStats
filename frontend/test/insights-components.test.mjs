@@ -167,6 +167,24 @@ test('the documented Windows, macOS and denied Windows reports name their source
     assert.match(denied, /Login events is not readable/)
 })
 
+test('an agent that cannot save its position says why and its counts are not trusted', () => {
+    const output = rendered(AuditEvents, {
+        authEvents: section('authEvents', {
+            ...example('authEvents'),
+            eventsStatus: 'unknown',
+            eventsReason: 'stateNotWritable',
+        }),
+        capabilities: policy({}),
+    })
+    assert.match(output, /The agent cannot save its reading position/)
+    assert.match(output, /not trusted/)
+    const strange = rendered(AuditEvents, {
+        authEvents: section('authEvents', { ...example('authEvents'), eventsStatus: 'unknown', eventsReason: 'novel' }),
+        capabilities: policy({}),
+    })
+    assert.match(strange, /Reason: novel/)
+})
+
 test('a denied journal is explained and an unsupported platform or a disabled policy has its own sentence', () => {
     const denied = rendered(AuditEvents, {
         authEvents: section('authEvents', {
@@ -412,14 +430,20 @@ test('a map without the grant explains the opt-in with its key and one that the 
 })
 
 test('the drawer shows the connections an observed edge was seen with and never invents bytes', () => {
-    const layout = graphLayout.layoutGraph(TRAFFIC_NODES, [OBSERVED])
-    const connections = new Map([[graphLayout.edgeKey(OBSERVED), 7]])
-    const props = { layout, nodeId: OBSERVED.from, overlay: mapModel.EMPTY_OVERLAY }
-    const counted = rendered(ServiceMapDrawer, {}, { ...props, connections })
+    const draw = (edge) =>
+        rendered(
+            ServiceMapDrawer,
+            {},
+            {
+                layout: graphLayout.layoutGraph(TRAFFIC_NODES, [edge]),
+                nodeId: OBSERVED.from,
+                overlay: mapModel.EMPTY_OVERLAY,
+            },
+        )
+    const counted = draw(OBSERVED)
     assert.match(counted, /observed.*tcp\/5432.*7 connections sampled/)
     assert.doesNotMatch(counted, /bytes| B\b/)
-    const unknown = rendered(ServiceMapDrawer, {}, { ...props, connections: new Map() })
-    assert.match(unknown, /no counts reported/)
+    assert.match(draw({ ...OBSERVED, connections: undefined }), /no counts reported/)
 })
 
 const deepSections = (overrides = {}) => ({

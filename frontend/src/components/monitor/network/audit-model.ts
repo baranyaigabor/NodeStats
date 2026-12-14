@@ -317,3 +317,28 @@ export function remoteSessionCount(reading: AuthEventsReading): number | undefin
     const items = reading.sessions?.items
     return items === undefined ? undefined : items.filter((session) => session.remote === true).length
 }
+
+/** Title and sentence that explain why the counts of a delivery cannot be trusted. */
+export interface EventsReasonView {
+    readonly title: string
+    readonly detail: string
+}
+
+/**
+ * Wording of the reason the agent gave for a status that is not `ok`.
+ * @param reason Reason the agent reported.
+ */
+export function eventsReasonView(reason: string): EventsReasonView {
+    switch (reason) {
+        case 'stateNotWritable':
+            return {
+                title: 'The agent cannot save its reading position',
+                detail: 'The state directory of the agent is not writable, so a replayed read cannot be told from a new one and the counts of this delivery are not trusted. Make the state directory writable for the account of the agent.',
+            }
+        default:
+            return {
+                title: 'The agent gave a reason this version does not know',
+                detail: `Reason: ${reason}. The counts of this delivery are not trusted.`,
+            }
+    }
+}

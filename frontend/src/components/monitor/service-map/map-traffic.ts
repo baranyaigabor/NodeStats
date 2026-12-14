@@ -1,54 +1,32 @@
 /**
- * The observed traffic of the `serviceMap` section: the summary of the established TCP connections the agent read,
+ * The observed traffic of a service map: the summary of the established TCP connections the agent read,
  * the access it had to them and the connection count of every observed edge. The sample is opt-in, so a map without it
  * says why: the policy is off, the platform has no source or the agent may not read the connections. An empty window
  * is a measurement, an unreadable source is not, and the two are never worded alike.
  * @module
  */
-import {
-    WorkloadServiceMapEdgeSchema,
-    WorkloadServiceMapSectionSchema,
-    type TrafficSummary,
-    type WorkloadAccess,
-} from '@fullstack-starter/shared'
-import { parseSectionPayload } from '@/lib/monitor/sections/section-payload'
-import type { NodeSection } from '@/lib/monitor/sections/section-model'
+import type { NodeServiceMap, ServiceMapAccess, TrafficSummary } from '@fullstack-starter/shared'
 import { OPT_IN_CONFIG_KEYS, type PolicyFlag } from '../insights/opt-in'
-import { parseEntries } from '../insights/tolerant'
-import { edgeKey } from './graph-layout'
+import { isCurrentMap } from './map-model'
 
-/** What the live `serviceMap` section says about observed traffic. */
+/** What the graph of a map says about observed traffic. */
 export interface TrafficReading {
-    /** Whether the agent could read the connections, `undefined` for an agent that does not say. */
-    readonly access: WorkloadAccess | undefined
-    readonly summary: TrafficSummary | undefined
-    /** Established connections per observed edge, keyed by the identity of the edge. */
-    readonly connections: ReadonlyMap<string, number>
-    /** Whether the report is older than the current one. A stale sample is not shown as the present one. */
+    /** Whether the agent could read the connections, `null` for a graph that does not say. */
+    readonly access: ServiceMapAccess | null
+    readonly summary: TrafficSummary | null
+    /** Whether the graph is not the current one. A stale sample is not shown as the present one. */
     readonly stale: boolean
 }
 
-/** A reading without any observed traffic, for a map that has none. */
-export const NO_CONNECTIONS: ReadonlyMap<string, number> = new Map()
-
 /**
- * Reads the traffic fields of the live `serviceMap` section.
- * @param section The section of the node, or `undefined` while it loads.
- * @returns The reading, or `undefined` when the section carries no data.
+ * Reads the traffic fields of the graph of a map. The server keeps them with the graph, so the canonical map and the
+ * live report of the agent say the same thing.
+ * @param map The map of the node.
+ * @returns The reading, or `undefined` for a map without a graph.
  */
-export function readTraffic(section: NodeSection | undefined): TrafficReading | undefined {
-    const wire = parseSectionPayload(section, WorkloadServiceMapSectionSchema)
-    if (section === undefined || wire === undefined) return undefined
-    const connections = new Map<string, number>()
-    for (const edge of parseEntries(WorkloadServiceMapEdgeSchema, wire.edges).entries) {
-        if (edge.type === 'observed' && edge.connections !== undefined) connections.set(edgeKey(edge), edge.connections)
-    }
-    return {
-        access: wire.trafficAccess,
-        summary: wire.traffic,
-        connections,
-        stale: section.freshness !== 'current',
-    }
+export function readTraffic(map: NodeServiceMap): TrafficReading | undefined {
+    if (map.graph === null) return undefined
+    return { access: map.graph.trafficAccess, summary: map.graph.traffic, stale: !isCurrentMap(map) }
 }
 
 /** A sentence about the observed traffic with the weight it deserves. */
@@ -132,7 +110,7 @@ function describeAvailable(summary: TrafficSummary, stale: boolean): TrafficNote
  * @returns The note, or `undefined` when there is nothing to add.
  */
 export function describeTraffic({ traffic, flag, hasObserved, hasEdges }: TrafficNoteInput): TrafficNote | undefined {
-    const access = traffic?.access
+    const access = traffic?.access ?? null
     switch (access) {
         case 'available':
             return traffic?.summary ? describeAvailable(traffic.summary, traffic.stale) : undefined
@@ -156,7 +134,7 @@ export function describeTraffic({ traffic, flag, hasObserved, hasEdges }: Traffi
             }
         case 'unsupported':
             return describeUnavailable(flag, hasEdges && !hasObserved)
-        case undefined:
+        case null:
             return describeUnavailable(flag === 'on' ? 'unreported' : flag, hasEdges && !hasObserved)
         default: {
             const unreachable: never = access

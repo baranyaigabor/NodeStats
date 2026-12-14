@@ -42,6 +42,12 @@ export function readServiceMapSection(section: NodeSection | undefined): NodeSer
         snapshotId: null,
         freshness: null,
         engines,
-        graph: { nodes: nodes.entries, edges: edges.entries, trafficWindow: wire.trafficWindow ?? null },
+        graph: {
+            nodes: nodes.entries,
+            edges: edges.entries,
+            trafficAccess: wire.trafficAccess ?? null,
+            trafficWindow: wire.trafficWindow ?? null,
+            traffic: wire.traffic ?? null,
+        },
     }
 }

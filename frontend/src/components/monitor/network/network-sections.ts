@@ -164,6 +164,7 @@ const AuthSessionsWireSchema = z.object({
 const AuthEventsWireSchema = z.object({
     coverage: lenient(z.string().max(32)),
     eventsStatus: lenient(SectionStatusSchema),
+    eventsReason: lenient(z.string().max(32)),
     sourceStatus: lenient(z.record(z.string().max(32), SectionStatusSchema.optional().catch(undefined))),
     lastOkAt: lenient(timestamp),
     bucketSeconds: lenient(z.number().int().min(1)),
@@ -194,6 +195,8 @@ export interface AuthEventsReading {
     /** Where the events come from, for example `journal`, `authlog`, `eventlog` or `unifiedlog`. Another source keeps its own name. */
     readonly coverage?: string
     readonly eventsStatus: SectionStatus
+    /** Why the status is not what a healthy source reports, for example `stateNotWritable`. */
+    readonly eventsReason?: string
     readonly sourceStatus: Readonly<Record<string, SectionStatus>>
     readonly lastOkAt?: string
     readonly bucketSeconds?: number
@@ -232,6 +235,7 @@ export function readAuthEvents(section: NodeSection | undefined): AuthEventsRead
     return {
         coverage: wire.coverage,
         eventsStatus: wire.eventsStatus ?? 'ok',
+        eventsReason: wire.eventsReason,
         sourceStatus: definedStatuses(wire.sourceStatus),
         lastOkAt: wire.lastOkAt,
         bucketSeconds: wire.bucketSeconds,

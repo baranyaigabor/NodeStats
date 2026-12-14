@@ -129,14 +129,17 @@ export function describeEmptyMap(map: NodeServiceMap): EmptyMapNote {
     }
 }
 
+const EXTERNAL_KIND = 'external'
+
 /**
- * Display name of a node: the name when the agent gave one, otherwise the last segment of the stable id.
+ * Display name of a node: the name when the agent gave one, otherwise the last segment of the stable id. An
+ * `external` node stands for the endpoints of one address class and never names an address, so it reads as such.
  * @param node The node.
  */
 export function nodeTitle(node: ServiceMapNode): string {
-    if (node.name) return node.name
     const segments = node.id.split('/').filter(Boolean)
-    return segments[segments.length - 1] ?? node.id
+    const base = node.name || (segments[segments.length - 1] ?? node.id)
+    return node.kind === EXTERNAL_KIND ? `External ${base}` : base
 }
 
 /**
@@ -280,7 +283,7 @@ export function describeEdge(edge: EdgeIdentity): string {
 
 /** One measured number of an edge. */
 export interface TrafficPart {
-    readonly unit: 'requests' | 'errors' | 'bytes'
+    readonly unit: 'requests' | 'errors' | 'bytes' | 'connections'
     readonly value: number
 }
 
@@ -293,6 +296,7 @@ export function trafficParts(edge: ServiceMapEdge): TrafficPart[] {
     if (edge.requests !== undefined) parts.push({ unit: 'requests', value: edge.requests })
     if (edge.errors !== undefined) parts.push({ unit: 'errors', value: edge.errors })
     if (edge.bytes !== undefined) parts.push({ unit: 'bytes', value: edge.bytes })
+    if (edge.connections !== undefined) parts.push({ unit: 'connections', value: edge.connections })
     return parts
 }
 

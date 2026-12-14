@@ -21,6 +21,7 @@ import {
     DEFAULT_AUDIT_RANGE,
     buildTimeline,
     coverageView,
+    eventsReasonView,
     kindView,
     remoteSessionCount,
     topSources,
@@ -298,6 +299,15 @@ function Events({
     )
 }
 
+function EventsReasonNotice({ reason }: { reason: string }) {
+    const view = eventsReasonView(reason)
+    return (
+        <InsightNotice tone='warn' title={view.title}>
+            {view.detail}
+        </InsightNotice>
+    )
+}
+
 function AuditContent({
     nodeId,
     reading,
@@ -321,6 +331,7 @@ function AuditContent({
         <div className='insight-stack'>
             <SourceBar reading={reading} nowMs={nowMs} />
             <SourceStatusNotice status={reading.eventsStatus} subject='Login events' />
+            {reading.eventsReason && <EventsReasonNotice reason={reading.eventsReason} />}
             <InsightFacts
                 facts={[
                     { label: 'Sessions', value: reading.sessions?.total ?? MISSING_VALUE },
@@ -365,7 +376,7 @@ export default function AuditEventsPanel({ sections, nodeId, nowMs, active }: Se
         flag: readPolicyFlag(sections.capabilities, 'auditEvents'),
         subject: 'Audit events',
         deniedHint:
-            'The agent is not allowed to read the login sources of this host. On Linux give it access to the journal, on Windows run it as the service or add its account to Event Log Readers, on macOS run it as an administrator.',
+            'The agent is not allowed to read the login sources of this host. On Linux give it access to the journal, on Windows run nodestats setup --audit-log-access or add its account to Event Log Readers, on macOS run it as an administrator.',
         unsupportedHint: 'The agent has no event source it can use on this host.',
     })
     if (gap) return <SectionGapNotice explanation={gap} />

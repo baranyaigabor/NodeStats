@@ -23,7 +23,7 @@ import {
     unreadableEngines,
 } from './map-model'
 import { readServiceMapSection } from './map-sections'
-import { NO_CONNECTIONS, describeTraffic, readTraffic, type TrafficReading } from './map-traffic'
+import { describeTraffic, readTraffic, type TrafficReading } from './map-traffic'
 import TrafficSummary from './TrafficSummary'
 import './service-map.css'
 
@@ -138,17 +138,7 @@ function Legend() {
     )
 }
 
-function MapBody({
-    map,
-    nodeId,
-    active,
-    connections,
-}: {
-    map: NodeServiceMap
-    nodeId: string
-    active: boolean
-    connections: ReadonlyMap<string, number>
-}) {
+function MapBody({ map, nodeId, active }: { map: NodeServiceMap; nodeId: string; active: boolean }) {
     const graph = map.graph
     const layout = useMemo(() => layoutGraph(graph?.nodes ?? [], graph?.edges ?? []), [graph])
     const [selectedId, setSelectedId] = useState<string | undefined>(undefined)
@@ -207,7 +197,6 @@ function MapBody({
                     layout={layout}
                     nodeId={selectedId}
                     overlay={overlay}
-                    connections={connections}
                     onSelect={setSelectedId}
                     onClose={() => setSelectedId(undefined)}
                 />
@@ -247,7 +236,7 @@ export default function ServiceMapPanel({ sections, nodeId, nowMs, active }: Sec
     })
     const live = useMemo(() => readServiceMapSection(sections.serviceMap), [sections.serviceMap])
     const map = stored.value ?? live
-    const traffic = useMemo(() => readTraffic(sections.serviceMap), [sections.serviceMap])
+    const traffic = useMemo(() => (map ? readTraffic(map) : undefined), [map])
     const flag = readPolicyFlag(sections.capabilities, 'trafficSummary')
     return (
         <div className='insight-stack'>
@@ -269,15 +258,7 @@ export default function ServiceMapPanel({ sections, nodeId, nowMs, active }: Sec
             {map && <Header map={map} nowMs={nowMs} />}
             {map && <MapNotices map={map} traffic={traffic} flag={flag} />}
             {map && map.graph === null && <NoGraph map={map} />}
-            {map && (
-                <MapBody
-                    key={nodeId}
-                    map={map}
-                    nodeId={nodeId}
-                    active={active}
-                    connections={traffic?.connections ?? NO_CONNECTIONS}
-                />
-            )}
+            {map && <MapBody key={nodeId} map={map} nodeId={nodeId} active={active} />}
         </div>
     )
 }

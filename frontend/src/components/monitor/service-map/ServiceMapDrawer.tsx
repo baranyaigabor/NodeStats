@@ -6,19 +6,31 @@ import { fmt } from '../data'
 import { InsightFacts, InsightPill } from '../insights/InsightParts'
 import { MISSING_VALUE } from '../sections/section-status-model'
 import type { GraphLayout, PlacedEdge } from './graph-layout'
-import { connectionsOf, nodeTitle, trafficParts, type CompareOverlay } from './map-model'
+import { connectionsOf, nodeTitle, trafficParts, type CompareOverlay, type TrafficPart } from './map-model'
 import { connectionsLabel } from './map-traffic'
 
 const LISTED_INSTANCES = 20
 
-function trafficSummary(placed: PlacedEdge, connections: ReadonlyMap<string, number>): string {
-    const counted = connections.get(placed.key)
-    const parts = trafficParts(placed.edge).map((part) =>
-        part.unit === 'bytes' ? fmt(part.value, 'B') : `${part.value} ${part.unit}`,
-    )
-    if (counted !== undefined) parts.push(connectionsLabel(counted))
+function partText(part: TrafficPart): string {
+    switch (part.unit) {
+        case 'bytes':
+            return fmt(part.value, 'B')
+        case 'connections':
+            return connectionsLabel(part.value)
+        case 'requests':
+        case 'errors':
+            return `${part.value} ${part.unit}`
+        default: {
+            const unreachable: never = part.unit
+            return unreachable
+        }
+    }
+}
+
+function trafficSummary(placed: PlacedEdge): string {
+    const parts = trafficParts(placed.edge)
     if (parts.length === 0) return placed.edge.type === 'observed' ? 'no counts reported' : 'configured, not measured'
-    return parts.join(' · ')
+    return parts.map(partText).join(' · ')
 }
 
 function ConnectionList({
@@ -26,14 +38,12 @@ function ConnectionList({
     edges,
     layout,
     peer,
-    connections,
     onSelect,
 }: {
     title: string
     edges: readonly PlacedEdge[]
     layout: GraphLayout
     peer: 'from' | 'to'
-    connections: ReadonlyMap<string, number>
     onSelect: (id: string) => void
 }) {
     return (
@@ -58,7 +68,7 @@ function ConnectionList({
                                 {placed.edge.type}
                             </InsightPill>
                             {where && <span className='insight-mono insight-muted'>{where}</span>}
-                            <span className='insight-count'>{trafficSummary(placed, connections)}</span>
+                            <span className='insight-count'>{trafficSummary(placed)}</span>
                         </li>
                     )
                 })}
@@ -131,7 +141,6 @@ function Addresses({ addresses }: { addresses: ServiceMapNode['addresses'] }) {
  * @param props.layout The layout of the graph.
  * @param props.nodeId The selected node.
  * @param props.overlay Marks of a comparison.
- * @param props.connections Established connections of the observed edges, keyed by edge identity.
  * @param props.onSelect Called with a neighbor to open.
  * @param props.onClose Called when the viewer closes the drawer.
  */
@@ -139,14 +148,12 @@ export default function ServiceMapDrawer({
     layout,
     nodeId,
     overlay,
-    connections,
     onSelect,
     onClose,
 }: {
     layout: GraphLayout
     nodeId: string
     overlay: CompareOverlay
-    connections: ReadonlyMap<string, number>
     onSelect: (id: string) => void
     onClose: () => void
 }) {
@@ -168,22 +175,8 @@ export default function ServiceMapDrawer({
             <NodeFacts node={node} overlay={overlay} />
             <Instances instances={node.instances} />
             <Addresses addresses={node.addresses} />
-            <ConnectionList
-                title='Outgoing'
-                edges={outgoing}
-                layout={layout}
-                peer='to'
-                connections={connections}
-                onSelect={onSelect}
-            />
-            <ConnectionList
-                title='Incoming'
-                edges={incoming}
-                layout={layout}
-                peer='from'
-                connections={connections}
-                onSelect={onSelect}
-            />
+            <ConnectionList title='Outgoing' edges={outgoing} layout={layout} peer='to' onSelect={onSelect} />
+            <ConnectionList title='Incoming' edges={incoming} layout={layout} peer='from' onSelect={onSelect} />
         </aside>
     )
 }
