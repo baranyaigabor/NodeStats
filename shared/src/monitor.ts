@@ -1,7 +1,8 @@
 import { z } from 'zod'
 import { MonitorTaskPlatformSchema, MonitorTaskReportSchema } from './monitor-tasks.js'
 import { WorkloadReportSchema } from './monitor-workload-actions.js'
-import { AgentCapabilitiesSchema, NodeCapabilityStatusSchema } from './monitor-capabilities.js'
+import { NodeCapabilityStatusSchema } from './monitor-capabilities.js'
+import { SectionMetaMapSchema, sampleSectionFields } from './monitor-sections.js'
 
 const name = z.string().trim().min(1).max(160)
 export const MonitorIdentitySchema = z.object({
@@ -28,13 +29,14 @@ export const MonitorMetricSchema = z.object({
     composeService: name.optional(),
 })
 export const MonitorSampleSchema = z
-    .object({
+    .looseObject({
         at: z.iso.datetime({ offset: true }),
         metrics: z.array(MonitorMetricSchema).min(1).max(4096),
         desktopApp: z.boolean().optional(),
         tasks: MonitorTaskReportSchema.optional(),
         workloadControl: WorkloadReportSchema.optional(),
-        capabilities: AgentCapabilitiesSchema.optional(),
+        ...sampleSectionFields,
+        sections: SectionMetaMapSchema,
     })
     .refine(({ metrics }) => new Set(metrics.map((metric) => metric.key)).size === metrics.length, {
         message: 'Metric keys must be unique in a sample',
