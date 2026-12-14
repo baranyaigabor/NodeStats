@@ -1,4 +1,8 @@
-import { PROMETHEUS_ALERT_RULE_PREFIX, type ServerHostAlertRule } from '@fullstack-starter/shared'
+import {
+    PROMETHEUS_ALERT_RULE_PREFIX,
+    UPTIME_ALERT_RULE_PREFIX,
+    type ServerHostAlertRule,
+} from '@fullstack-starter/shared'
 
 export type AlertMessageCause = 'condition' | 'no-data' | 'snooze-expired'
 export type AlertMessageTransition = 'firing' | 'resolved' | 'reminder'
@@ -54,6 +58,7 @@ export function sanitizeText(value: string, limit: number): string {
 
 const RESTART_RULE_LABEL = 'Workload stop/start rate'
 const PROMETHEUS_RULE_LABEL = 'Prometheus alert'
+const UPTIME_RULE_LABEL = 'Uptime check'
 
 /**
  * Returns the display label of a rule key. Unknown keys are sanitized and shown as they are.
@@ -63,6 +68,7 @@ const PROMETHEUS_RULE_LABEL = 'Prometheus alert'
 export function alertRuleLabel(rule: string, ruleName?: string | null): string {
     if (rule.startsWith(PROMETHEUS_ALERT_RULE_PREFIX))
         return sanitizeText(ruleName ?? PROMETHEUS_RULE_LABEL, NODE_NAME_LIMIT)
+    if (rule.startsWith(UPTIME_ALERT_RULE_PREFIX)) return sanitizeText(ruleName ?? UPTIME_RULE_LABEL, NODE_NAME_LIMIT)
     if (rule.startsWith('restart:')) return RESTART_RULE_LABEL
     return hostRuleLabels[rule as ServerHostAlertRule] ?? sanitizeText(rule, NODE_NAME_LIMIT)
 }

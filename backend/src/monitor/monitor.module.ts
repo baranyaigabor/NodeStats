@@ -24,6 +24,7 @@ import { EnergyModule } from './energy/energy.module.js'
 import { MonitorController } from './monitor.controller.js'
 import { MonitorService } from './monitor.service.js'
 import { RetentionService } from './retention.service.js'
+import { UptimeModule } from './uptime/uptime.module.js'
 
 @Module({
     imports: [
@@ -35,6 +36,8 @@ import { RetentionService } from './retention.service.js'
         SectionsModule,
         EnergyModule,
         DriftModule,
+        AuditModule,
+        UptimeModule,
     ],
     controllers: [
         MonitorController,
