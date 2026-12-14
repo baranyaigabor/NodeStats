@@ -19,6 +19,8 @@ import { NestFactory } from '@nestjs/core'
 import { DocumentBuilder, SwaggerModule, type OpenAPIObject } from '@nestjs/swagger'
 import {
     CheckoutSessionSchema,
+    ControlCommandStatusSchema,
+    ControlCommandSubmitSchema,
     MonitorIdentitySchema,
     MonitorSampleSchema,
     MonitorIngestResultSchema,
@@ -36,6 +38,7 @@ import {
     MonitorSeriesSchema,
     MonitorRangeSchema,
     NativeExchangeSchema,
+    NodeControlStatusSchema,
     NativeExchangeResponseSchema,
     NativeCallbackResponseSchema,
     NativeStartResponseSchema,
@@ -62,6 +65,8 @@ import { ProfileImageService } from './profile-image/profile-image.service.js'
 import { SearchService } from './search/search.service.js'
 import { StorageController } from './storage/storage.controller.js'
 import { StorageService } from './storage/storage.service.js'
+import { CommandService } from './monitor/control/command-service.js'
+import { ControlController } from './monitor/control/control.controller.js'
 import { MonitorController } from './monitor/monitor.controller.js'
 import { MonitorService } from './monitor/monitor.service.js'
 import { UserController } from './user/user.controller.js'
@@ -75,6 +80,7 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         NativeAuthController,
         UserController,
         MonitorController,
+        ControlController,
         MetricsExportController,
         PrometheusController,
         PrometheusAlertsController,
@@ -92,6 +98,7 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         NativeAuthService,
         UserService,
         MonitorService,
+        CommandService,
         RateLimitService,
         PrometheusAlertsService,
         NotificationChannelsService,
@@ -141,6 +148,11 @@ const monitorOperation = (
     ...(input ? { requestBody: { required: true, ...json(input, 'input') } } : {}),
     responses: { [status]: response(output), 400: problem, 401: problem, 404: problem, 409: problem, 410: problem },
 })
+const commandOperation = (...definition: Parameters<typeof monitorOperation>) => {
+    const operation = monitorOperation(...definition)
+    return { ...operation, responses: { ...operation.responses, 403: problem, 422: problem, 429: problem } }
+}
+const commandParam = { name: 'commandId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }
 const nodeParam = { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }
 const historyRangeParams = [
     {
@@ -379,7 +391,7 @@ const operations: Record<
         ok,
     ),
     'get /api/monitor/nodes/{id}/tasks': monitorOperation('getNodeTasks', 'Get node processes', MonitorTasksSchema),
-    'post /api/monitor/nodes/{id}/tasks/force-quit': monitorOperation(
+    'post /api/monitor/nodes/{id}/tasks/force-quit': commandOperation(
         'forceQuitNodeTask',
         'Request a force quit for one process',
         ok,
@@ -394,13 +406,30 @@ const operations: Record<
             { name: 'target', in: 'query', required: true, schema: schema(WorkloadTargetSchema, 'input') },
         ],
     },
-    'post /api/monitor/nodes/{id}/workload-actions': monitorOperation(
+    'post /api/monitor/nodes/{id}/workload-actions': commandOperation(
         'requestWorkloadAction',
         'Request one workload action',
         ok,
         WorkloadActionInputSchema,
         undefined,
         201,
+    ),
+    'post /api/monitor/nodes/{id}/commands': commandOperation(
+        'submitNodeCommand',
+        'Queue one command for the agent of a node',
+        ControlCommandStatusSchema,
+        ControlCommandSubmitSchema,
+        undefined,
+        201,
+    ),
+    'get /api/monitor/nodes/{id}/commands/{commandId}': {
+        ...monitorOperation('getNodeCommand', 'Read the status of one command', ControlCommandStatusSchema),
+        parameters: [nodeParam, commandParam],
+    },
+    'get /api/monitor/nodes/{id}/control': monitorOperation(
+        'getNodeControl',
+        'Read the control channel connection and the capabilities of a node',
+        NodeControlStatusSchema,
     ),
     'patch /api/monitor/nodes/{id}': monitorOperation(
         'updateNode',
