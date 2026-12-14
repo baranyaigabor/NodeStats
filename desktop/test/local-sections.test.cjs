@@ -93,7 +93,9 @@ test('a snapshot is a copy that the caller cannot use to change the store', () =
 
 test('names that exist on every object stay plain sections', () => {
     const sections = createLocalSections()
-    sections.accept(JSON.parse('{"constructor":{"status":"ok"},"__proto__":{"status":"bad"},"toString":{"status":"ok"}}'))
+    sections.accept(
+        JSON.parse('{"constructor":{"status":"ok"},"__proto__":{"status":"bad"},"toString":{"status":"ok"}}'),
+    )
     const kept = sections.snapshot()
     assert.deepEqual(Object.keys(kept).sort(), ['constructor', 'toString'])
     assert.equal(Object.getPrototypeOf(kept), Object.prototype)

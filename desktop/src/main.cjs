@@ -24,6 +24,7 @@ const {
 } = electron
 
 const { createCollector, collectorExecutable } = require('./collector.cjs')
+const { createAccountRequests } = require('./account-requests.cjs')
 const { createAccountSession, createSessionVerifier } = require('./account-session.cjs')
 const { createLocalCollector } = require('./local-collector.cjs')
 const { createOverlayController } = require('./overlay-controller.cjs')
@@ -380,6 +381,13 @@ function clearAccount() {
     tray?.update()
 }
 
+const accountRequests = createAccountRequests({
+    pairCollector: ({ user, enabled, taskManagement, workloadManagement }) =>
+        collector.sync(user, enabled, taskManagement, workloadManagement),
+    setLocalWorkloadManagement: (enabled) => localCollector.setWorkloadManagement(enabled),
+    onError: (error) => console.error('Could not restore the account requests', error),
+})
+
 const accountSession = createAccountSession({
     verify: createSessionVerifier({
         apiUrl: config.apiUrl,
@@ -390,7 +398,11 @@ const accountSession = createAccountSession({
         },
         fetch: (url, init) => net.fetch(url, init),
     }),
-    onSignedOut: clearAccount,
+    onSignedOut: (account) => {
+        accountRequests.signedOut(account)
+        clearAccount()
+    },
+    onVerified: (account) => void accountRequests.verified(account),
 })
 const requireAccount = accountSession.require
 
@@ -415,14 +427,20 @@ ipcMain.handle('native:storage:set', async (event, key, value) => {
     try {
         await writeFile(temporary, await safeStorage.encryptStringAsync(value), { mode: 0o600 })
         await rename(temporary, file)
-        if (key === sessionKey) accountSession.invalidate()
+        if (key === sessionKey) {
+            accountSession.invalidate()
+            accountRequests.forget()
+        }
     } finally {
         await unlink(temporary).catch(() => undefined)
     }
 })
 ipcMain.handle('native:storage:remove', async (event, key) => {
     authorize(event, { allowTaskWindow: true })
-    if (key === sessionKey) clearAccount()
+    if (key === sessionKey) {
+        clearAccount()
+        accountRequests.forget()
+    }
     await unlink(storagePath(key)).catch((error) => {
         if (error.code !== 'ENOENT') throw error
     })
@@ -695,6 +713,7 @@ ipcMain.handle('desktop:collector', async (event, user, enabled, taskManagement,
         typeof workloadManagement !== 'boolean'
     )
         throw new Error('Invalid collector settings')
+    accountRequests.rememberCollector(user === null ? null : { user, enabled, taskManagement, workloadManagement })
     return collector.sync(user, enabled, taskManagement, workloadManagement)
 })
 ipcMain.handle('desktop:collector-status', async (event) => {
@@ -754,9 +773,12 @@ ipcMain.handle('desktop:local-workload-management', async (event, enabled) => {
     if (typeof enabled !== 'boolean') throw new Error('Invalid local workload setting')
     const revision = ++localWorkloadSettingRevision
     localCollector.setWorkloadManagement(false)
+    accountRequests.rememberLocalWorkloadManagement(null)
     if (!enabled) return
-    await requireAccount()
-    if (revision === localWorkloadSettingRevision) localCollector.setWorkloadManagement(true)
+    const account = await requireAccount()
+    if (revision !== localWorkloadSettingRevision) return
+    localCollector.setWorkloadManagement(true)
+    accountRequests.rememberLocalWorkloadManagement(account)
 })
 ipcMain.handle('desktop:local-workload-actions', async (event, target, operation) => {
     authorize(event)
