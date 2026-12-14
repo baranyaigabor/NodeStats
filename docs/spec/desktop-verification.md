@@ -57,7 +57,7 @@ Notes on the partial results:
   Windows 11 arm64 in the interactive console session) against the same stub backend, with the same shell code as on
   the Mac. A backend that answered 503, hung, answered an empty session, answered 403, and was stopped and restarted
   gave the same timings on both systems: stale 60 seconds after the last successful check, the sign-out exactly 300
-  seconds after it, the refusal at the next check, and the recovery 2 to 11 seconds after the backend answered (the
+  seconds after it, the refusal at the next check, and the recovery 2 to 17 seconds after the backend answered (the
   longest after a hung request, which needs its ten second timeout first). The quick panel text was read through the
   DevTools protocol and said "Could not refresh nodes." while the state was stale and after the grace period; on
   Windows the docked panel was also seen on the desktop. The look of the stale tray icon was not inspected on either
