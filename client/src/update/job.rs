@@ -25,6 +25,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::Write,
     path::{Path, PathBuf},
+    thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -36,6 +37,8 @@ const MAX_CHANNEL_LENGTH: usize = 32;
 const DEFAULT_CHANNEL: &str = "stable";
 const STALE_AFTER_SECONDS: u64 = 15 * 60;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+const LOCK_ATTEMPTS: u32 = 10;
+const LOCK_RETRY_DELAY: Duration = Duration::from_millis(25);
 
 /// Exit code of a service process that leaves so its supervisor starts the staged update.
 #[expect(
@@ -532,6 +535,11 @@ pub fn exit_for_restart() -> ! {
     std::process::exit(RESTART_EXIT_CODE)
 }
 
+/// Takes the exclusive update lock.
+///
+/// A refusal is confirmed by a short retry, because a lock that was just released can stay held
+/// for a moment by a child process another thread of this process is starting between `fork` and
+/// `exec`. A genuinely running update check holds the lock far longer than the retries last.
 fn lock(directory: &Path) -> Result<File, Failure> {
     let file = OpenOptions::new()
         .read(true)
@@ -540,13 +548,18 @@ fn lock(directory: &Path) -> Result<File, Failure> {
         .truncate(false)
         .open(directory.join(LOCK_FILE))
         .map_err(Failure::swap)?;
-    file.try_lock_exclusive().map_err(|_| {
-        Failure::new(
-            Fault::InProgress,
-            "Another update check is running right now",
-        )
-    })?;
-    Ok(file)
+    for attempt in 0..LOCK_ATTEMPTS {
+        if file.try_lock_exclusive().is_ok() {
+            return Ok(file);
+        }
+        if attempt + 1 < LOCK_ATTEMPTS {
+            thread::sleep(LOCK_RETRY_DELAY);
+        }
+    }
+    Err(Failure::new(
+        Fault::InProgress,
+        "Another update check is running right now",
+    ))
 }
 
 fn refuse_second_job(directory: &Path, now: u64) -> Result<(), Failure> {

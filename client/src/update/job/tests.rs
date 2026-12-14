@@ -601,6 +601,52 @@ fn a_second_job_is_refused_while_one_waits_for_its_startup_check() {
     );
 }
 
+fn hold_lock(store: &Store) -> File {
+    private_directory(&store.directory).unwrap();
+    let held = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(store.directory.join(LOCK_FILE))
+        .unwrap();
+    held.try_lock_exclusive().unwrap();
+    held
+}
+
+#[test]
+fn a_lock_that_is_released_right_away_does_not_refuse_the_job() {
+    let pair = signer(1);
+    let server = Server::start(release_routes(&pair));
+    let store = Store::new();
+    let held = hold_lock(&store);
+    let releaser = thread::spawn(move || {
+        thread::sleep(LOCK_RETRY_DELAY * 2);
+        drop(held);
+    });
+    assert_eq!(
+        run(&store, &server.origin, public_key(&pair), &Args::default()),
+        Execution::RestartRequired
+    );
+    releaser.join().unwrap();
+}
+
+#[test]
+fn a_lock_that_stays_held_refuses_the_job_as_in_progress() {
+    let pair = signer(1);
+    let server = Server::start(release_routes(&pair));
+    let store = Store::new();
+    let _held = hold_lock(&store);
+    let result = finished(run(
+        &store,
+        &server.origin,
+        public_key(&pair),
+        &Args::default(),
+    ));
+    assert_eq!(result.fault, Some(Fault::InProgress));
+    assert!(server.paths().is_empty());
+}
+
 #[test]
 fn malformed_arguments_are_refused_before_any_request() {
     let server = Server::start(HashMap::new());
