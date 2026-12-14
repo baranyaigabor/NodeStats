@@ -607,6 +607,7 @@ test('EditorDialog deletes existing folders and omits delete for new folders or 
         'next/link': ({ href, children, ...props }) => jsx('a', { href, ...props, children }),
         'radix-ui': { Dialog: makeNamedModule('Dialog') },
         '@/components/ui/combobox': { Combobox: (props) => jsx('Combobox', props) },
+        './NodeUpdate': () => jsx('NodeUpdate', {}),
         react: {
             useRef: (current) => ({ current }),
             useState(initial) {
@@ -1048,6 +1049,7 @@ test('parseRefreshSecondsInput, online timeout scaling, NodeContextMenu, Sidebar
         'next/link': ({ href, children, ...props }) => jsx('a', { href, ...props, children }),
         'radix-ui': { Dialog: makeNamedModule('Dialog') },
         '@/components/ui/combobox': { Combobox: (props) => jsx('Combobox', props) },
+        './NodeUpdate': () => jsx('NodeUpdate', {}),
         react: {
             useRef: (current) => ({ current }),
             useState(initial) {

@@ -226,6 +226,35 @@ export const monitorPair = pgTable(
     (table) => [index('monitor_pair_expiry_idx').on(table.expiresAt)],
 )
 
+export const monitorEnrollment = pgTable(
+    'monitor_enrollment',
+    {
+        id: uuid('id').primaryKey(),
+        userId: text('user_id')
+            .notNull()
+            .references(() => user.id, { onDelete: 'cascade' }),
+        tokenHash: text('token_hash').notNull().unique(),
+        label: text('label'),
+        platform: text('platform'),
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+        expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+        revokedAt: timestamp('revoked_at', { withTimezone: true }),
+        redeemedAt: timestamp('redeemed_at', { withTimezone: true }),
+        nodeId: uuid('node_id').references(() => monitorNode.id, { onDelete: 'set null' }),
+    },
+    (table) => [
+        index('monitor_enrollment_owner_idx').on(table.userId, table.expiresAt),
+        check(
+            'monitor_enrollment_platform_check',
+            sql`${table.platform} IS NULL OR ${table.platform} IN ('macos','linux','windows','container')`,
+        ),
+        check(
+            'monitor_enrollment_closed_once_check',
+            sql`NOT (${table.revokedAt} IS NOT NULL AND ${table.redeemedAt} IS NOT NULL)`,
+        ),
+    ],
+)
+
 export const monitorSample = pgTable(
     'monitor_sample',
     {

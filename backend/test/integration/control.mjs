@@ -124,7 +124,7 @@ async function checkDeduplicationAndRefusals(h) {
         h.stack.commands.submit(h.user, node.nodeId, { ...start, args: { ...start.args, operation: 'stop' } }),
     )
     assert.deepEqual([busy.status, busy.code], [409, 'COMMAND_IN_PROGRESS'])
-    for (const kind of ['runBenchmark', 'selfUpdate', 'cleanup']) {
+    for (const kind of ['runBenchmark', 'cleanup']) {
         const reserved = await refusal(h.stack.commands.submit(h.user, node.nodeId, { kind, args: {} }))
         assert.deepEqual([reserved.status, reserved.code], [422, 'COMMAND_KIND_RESERVED'])
     }

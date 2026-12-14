@@ -84,6 +84,8 @@ function planFor(command: CommandRecord, input: ExchangeInput): DeliveryPlan {
         case 'workloadAction':
         case 'workloadLogs':
             return planWorkloadDelivery(command, input.workloadReport, input.metrics)
+        case 'selfUpdate':
+            return 'wait'
         default: {
             const unreachable: never = command
             return unreachable
@@ -105,6 +107,8 @@ function offered(command: CommandRecord): Pick<ExchangeOutput, 'task' | 'workloa
             }
         case 'workloadLogs':
             return { workloadCommand: { id: command.id, operation: 'logs', target: command.args.target } }
+        case 'selfUpdate':
+            return {}
         default: {
             const unreachable: never = command
             return unreachable

@@ -55,6 +55,11 @@ import {
     processWatchSchema,
     ControlCommandStatusSchema,
     ControlCommandSubmitSchema,
+    EnrollmentCreateSchema,
+    EnrollmentCreatedSchema,
+    EnrollmentListSchema,
+    EnrollmentRedeemResultSchema,
+    EnrollmentRedeemSchema,
     MonitorIdentitySchema,
     MonitorSampleSchema,
     MonitorIngestResultSchema,
@@ -82,6 +87,7 @@ import {
     NativeWebHandoffResponseSchema,
     ProfileImageUploadResultSchema,
     PublicConfigSchema,
+    UpdateJobViewSchema,
     summaryFeedEventSchema,
     summaryFeedMetrics,
     UpdateUserProfileBodySchema,
@@ -107,8 +113,12 @@ import { energyOperations } from './monitor/energy/energy-openapi.js'
 import { TariffService } from './monitor/energy/tariff.service.js'
 import { CommandService } from './monitor/control/command-service.js'
 import { ControlController } from './monitor/control/control.controller.js'
+import { EnrollmentController } from './monitor/enrollment/enrollment.controller.js'
+import { EnrollmentService } from './monitor/enrollment/enrollment.service.js'
 import { MonitorController } from './monitor/monitor.controller.js'
 import { MonitorService } from './monitor/monitor.service.js'
+import { UpdateJobController } from './monitor/update-job/update-job.controller.js'
+import { UpdateJobService } from './monitor/update-job/update-job.service.js'
 import { SummaryFeedController } from './monitor/summary-feed/summary-feed.controller.js'
 import { SummaryFeedService } from './monitor/summary-feed/summary-feed.service.js'
 import { UserController } from './user/user.controller.js'
@@ -123,6 +133,8 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         UserController,
         MonitorController,
         ControlController,
+        EnrollmentController,
+        UpdateJobController,
         MetricsExportController,
         PrometheusController,
         PrometheusAlertsController,
@@ -149,6 +161,8 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         UserService,
         MonitorService,
         CommandService,
+        EnrollmentService,
+        UpdateJobService,
         RateLimitService,
         PrometheusAlertsService,
         NotificationChannelsService,
@@ -524,6 +538,31 @@ const operations: Record<
         undefined,
         201,
     ),
+    'post /api/monitor/enrollments': monitorOperation(
+        'createNodeEnrollment',
+        'Create a short lived, single use enrollment for installing an agent',
+        EnrollmentCreatedSchema,
+        EnrollmentCreateSchema,
+        undefined,
+        201,
+    ),
+    'get /api/monitor/enrollments': monitorOperation(
+        'listNodeEnrollments',
+        'List the enrollments that can still be redeemed',
+        EnrollmentListSchema,
+    ),
+    'delete /api/monitor/enrollments/{id}': {
+        ...monitorOperation('revokeNodeEnrollment', 'Revoke a pending enrollment', ok),
+        parameters: [nodeParam],
+    },
+    'post /api/monitor/enroll/redeem': commandOperation(
+        'redeemNodeEnrollment',
+        'Exchange an enrollment token for a node credential',
+        EnrollmentRedeemResultSchema,
+        EnrollmentRedeemSchema,
+        [],
+        201,
+    ),
     'post /api/monitor/samples': monitorOperation(
         'ingestNodeSample',
         'Record a telemetry sample',
@@ -619,6 +658,11 @@ const operations: Record<
         'getNodeControl',
         'Read the control channel connection and the capabilities of a node',
         NodeControlStatusSchema,
+    ),
+    'get /api/monitor/nodes/{id}/update': monitorOperation(
+        'getNodeUpdate',
+        'Read the latest remote update of a node',
+        UpdateJobViewSchema,
     ),
     'patch /api/monitor/nodes/{id}': monitorOperation(
         'updateNode',
