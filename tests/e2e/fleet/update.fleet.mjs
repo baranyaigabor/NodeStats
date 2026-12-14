@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { writeAgentConfig } from '../../../infrastructure/e2e-fleet/agent-control.mjs'
+import { crateVersion } from '../../../infrastructure/e2e-fleet/agent-build.mjs'
 import {
     clearFeed,
     publishBrokenRelease,
@@ -22,9 +23,9 @@ import {
 } from './support/update.mjs'
 import { showFleet } from './support/workspace.mjs'
 
-const INSTALLED_VERSION = '0.2.5'
-const NEW_VERSION = '0.2.6'
-const BROKEN_VERSION = '0.2.7'
+const INSTALLED_VERSION = crateVersion()
+const NEW_VERSION = '0.3.1'
+const BROKEN_VERSION = '0.3.2'
 const UPDATE_TIMEOUT_MS = 240_000
 const SETTLE_WAIT_MS = 17 * 60_000
 const UPDATER_CONFIG = 'allow_updater = true'

@@ -9,6 +9,7 @@ import { LuArrowUpRight, LuDownload, LuGithub, LuPackage, LuShieldCheck, LuTermi
 import ComposeSnippet from './ComposeSnippet'
 import CopyButton from './CopyButton'
 import { composeTarget, kubernetesTarget } from './container-targets'
+import { KUBERNETES_MANIFEST_FILE } from './download-files'
 import EnrollmentPanel, { type EnrollmentTarget } from './EnrollmentPanel'
 import { enrollmentLines, type InstallShell } from './install-command'
 
@@ -427,8 +428,8 @@ export default function DownloadsHub({
                         </p>
                         <a
                             className='install-download'
-                            href='/downloads/nodestats-kubernetes.yaml'
-                            download='nodestats-kubernetes.yaml'
+                            href={'/downloads/' + KUBERNETES_MANIFEST_FILE}
+                            download={KUBERNETES_MANIFEST_FILE}
                         >
                             <LuDownload aria-hidden='true' />
                             Download manifest

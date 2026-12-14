@@ -80,7 +80,7 @@ defect is marked `test.fail` with the reason, so it turns red as soon as the def
 | `alerts`         | rule, firing and resolution under real CPU load, snooze, noData selector, channel tests           |
 | `memory`         | memory growth detection with a leaking container (waits up to 45 minutes for the history)         |
 | `control`        | process force quit, workload restart, refusal by agent policy                                     |
-| `update`         | opt-in remote update from a signed local feed (builds the `0.2.6` release on first use), rollback |
+| `update`         | opt-in remote update from a signed local feed (builds the `0.3.1` release on first use), rollback |
 | `summary-feed`   | summary feed snapshot, sequence numbers, live and offline frames, session and stream limit        |
 | `panels`         | host and hardware panels per platform                                                             |
 | `network`        | listening ports, audit events (failed ssh login on Debian), uptime with a short lived certificate |
