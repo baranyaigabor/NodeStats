@@ -203,3 +203,39 @@ test('local-only extra metrics join the kept sample and history but are never fo
         rmSync(dir, { recursive: true, force: true })
     }
 })
+
+test('the snapshot carries the latest local sections and forgets them when the collector stops', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'nodestats-local-sections-'))
+    const { spawnProcess, calls } = fakeSpawn()
+    const collector = createLocalCollector({
+        executable: '/collector',
+        stateDirectory: () => dir,
+        forward: () => undefined,
+        spawnProcess,
+    })
+    const line = (at, fields) =>
+        JSON.stringify({ sample: { at: new Date(at).toISOString(), metrics: [] }, ...fields }) + '\n'
+    try {
+        collector.setEnabled(true)
+        const { child } = calls[0]
+        const now = Date.now()
+        child.stdout.write(JSON.stringify({ node: { name: 'host' }, status: 'local' }) + '\n')
+        child.stdout.write(line(now, { cpuTopology: { status: 'ok', cpus: [] }, osLimits: { status: 'ok' } }))
+        child.stdout.write(line(now + 1000, { osLimits: { status: 'stale' } }))
+        child.stdout.write(JSON.stringify({ id: 'request', processes: [] }) + '\n')
+        await new Promise((resolve) => setTimeout(resolve, 25))
+
+        assert.deepEqual(collector.snapshot().sections, {
+            cpuTopology: { status: 'ok', cpus: [] },
+            osLimits: { status: 'stale' },
+        })
+
+        collector.setEnabled(false)
+        await new Promise((resolve) => setTimeout(resolve, 25))
+        assert.equal('sections' in collector.snapshot(), false)
+    } finally {
+        collector.close()
+        await new Promise((resolve) => setTimeout(resolve, 25))
+        rmSync(dir, { recursive: true, force: true })
+    }
+})
