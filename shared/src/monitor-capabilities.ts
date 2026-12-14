@@ -187,3 +187,38 @@ export function computeEffectiveCapabilities(report: AgentCapabilities): Effecti
 export function capabilitiesStale(seenAtMs: number, nowMs: number): boolean {
     return nowMs - seenAtMs > CAPABILITY_STALE_AFTER_MS
 }
+
+/** Decision of the UI for one control: whether to render it, whether it is usable and why it is not. */
+export type CapabilityGate = {
+    visible: boolean
+    enabled: boolean
+    reason?: string
+}
+
+const HIDDEN_DENIALS: readonly CapabilityDenialReason[] = ['capabilityMissing', 'notSupported']
+
+const DENIAL_MESSAGES: Record<CapabilityDenialReason, string> = {
+    unknown: 'The host has not reported what it allows yet.',
+    stale: 'The host has not reported its capabilities recently.',
+    readOnly: 'The host is in read-only mode.',
+    capabilityMissing: 'This host does not allow this action.',
+    engineUnavailable: 'The required engine is not available on the host.',
+    engineDenied: 'The host has no permission to use the required engine.',
+    engineUnknown: 'The state of the required engine is unknown.',
+    notSupported: 'This host does not support this action.',
+}
+
+/**
+ * Decides how the UI shows a control from the capability view of a node.
+ * Nodes without a current or stale report (`legacy`, `unknown`, or no view at all) keep the previous behavior.
+ * Actions the host never offers are hidden, temporary or explainable denials leave the control disabled.
+ */
+export function capabilityGate(
+    status: NodeCapabilityStatus | undefined,
+    capability: ControlCapability,
+): CapabilityGate {
+    if (!status || (status.state !== 'current' && status.state !== 'stale')) return { visible: true, enabled: true }
+    if (status.effective[capability]) return { visible: true, enabled: true }
+    const denial = status.reasons[capability] ?? 'unknown'
+    return { visible: !HIDDEN_DENIALS.includes(denial), enabled: false, reason: DENIAL_MESSAGES[denial] }
+}

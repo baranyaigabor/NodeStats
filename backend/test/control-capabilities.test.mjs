@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { capabilityGate } from '@fullstack-starter/shared'
 import { capabilityReport } from './support/control-client.mjs'
 import { admitCommand } from '../dist/monitor/control/command-gate.js'
 import { deliveryDenial } from '../dist/monitor/control/delivery-policy.js'
@@ -211,4 +212,26 @@ test('the node tree exposes capabilities only for nodes that reported them', () 
     assert.equal(exposed.capabilities.connected, true)
     assert.equal(exposed.capabilities.effective.processKill, false)
     assert.equal('capabilityReport' in exposed, false)
+})
+
+test('the UI gate hides what a host never offers and explains what is only unusable for now', () => {
+    const view = (report, seenMinutesAgo) => statusOf(reported(report, seenMinutesAgo))
+    assert.deepEqual(capabilityGate(undefined, 'processKill'), { visible: true, enabled: true })
+    assert.deepEqual(capabilityGate(statusOf({}), 'processKill'), { visible: true, enabled: true })
+    assert.deepEqual(capabilityGate(view(capabilityReport()), 'processKill'), { visible: true, enabled: true })
+    assert.deepEqual(capabilityGate(view(capabilityReport({ readOnly: true })), 'processKill'), {
+        visible: true,
+        enabled: false,
+        reason: 'The host is in read-only mode.',
+    })
+    assert.equal(capabilityGate(view(capabilityReport({ readOnly: true })), 'logRead').enabled, true)
+    assert.equal(
+        capabilityGate(view(capabilityReport({ policy: { processKill: false } })), 'processKill').visible,
+        false,
+    )
+    assert.equal(capabilityGate(view(capabilityReport()), 'benchmark').visible, false)
+    const unavailable = capabilityGate(view(capabilityReport({ engines: { docker: 'unavailable' } })), 'dockerControl')
+    assert.deepEqual([unavailable.visible, unavailable.enabled], [true, false])
+    const stale = capabilityGate(view(capabilityReport(), 300), 'processKill')
+    assert.deepEqual([stale.visible, stale.enabled], [true, false])
 })
