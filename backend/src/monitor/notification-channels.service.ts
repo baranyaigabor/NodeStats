@@ -1,48 +1,72 @@
 import { BadRequestException, HttpException, HttpStatus, Injectable, ServiceUnavailableException } from '@nestjs/common'
-import { nodeOnlineTimeoutMs } from '@fullstack-starter/shared'
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto'
+import {
+    NOTIFICATION_CHANNEL_IDS,
+    alertDeliverySource,
+    type NotificationChannelId,
+    type NotificationMessage,
+} from '@fullstack-starter/shared'
+import { createHash, randomUUID } from 'node:crypto'
 import { CacheService } from '../cache/cache.service.js'
 import { DatabaseService } from '../database/database.service.js'
 import { MailService } from '../mail/mail.service.js'
 import { RateLimitService } from '../rate-limit/rate-limit.service.js'
+import { decryptDestination, encryptDestination } from './alerts/destination-crypto.js'
+import {
+    ChannelDeliveryError,
+    DEFAULT_DELIVERY_TIMEOUT_MS,
+    SINGLE_ATTEMPT_POLICY,
+    sendThroughChannel,
+    testMessage,
+    type ChannelContext,
+    type DeliveryPolicy,
+    type PublicPost,
+} from './alerts/providers/contract.js'
+import { postPublicHttps } from './alerts/providers/public-transport.js'
+import { channelProvider } from './alerts/providers/registry.js'
+import {
+    buildReportedMessage,
+    supportedByTelemetry,
+    withinReportWindow,
+    type ObservedNode,
+    type ReportedAlert,
+} from './alerts/reported-alerts.js'
 
-const channelNames = ['discord', 'telegram', 'slack', 'email'] as const
-export type Channel = (typeof channelNames)[number]
-export type ChannelDestination =
-    | { channel: 'discord'; url: string }
-    | { channel: 'telegram'; token: string; chatId: string }
-    | { channel: 'slack'; url: string }
-    | { channel: 'email' }
+export type Channel = NotificationChannelId
 
-type ResolvedDestination = Exclude<ChannelDestination, { channel: 'email' }> | { channel: 'email'; email: string }
-type ChannelRow = {
+/** Stored channel row. `destination` is the encrypted provider configuration. */
+export type ChannelRow = {
     channel: Channel
     enabled: boolean
     destination: string
     excluded_node_ids: string[]
 }
+
 type ChannelUpdate = {
     enabled: boolean
-    destination?: ChannelDestination | null
+    destination?: object | null
     excludedNodeIds?: string[]
 }
-type HostAlert = { id: string; rule: string; status: 'firing' | 'resolved'; at: number }
-type Notification = { title: string; body: string }
-type ObservedNode = {
-    id: string
-    name: string
-    last_seen: Date | null
-    sample_at: Date | null
-    refresh_interval_ms: number | null
-}
+
+/** Result of one delivery attempt. A rate limited attempt is always worth retrying. */
+export type DeliveryOutcome = { status: 'delivered' } | { status: 'failed'; retryable: boolean; rateLimited: boolean }
 
 const columns = 'channel, enabled, destination, excluded_node_ids'
 const deliveryError = 'Delivery failed. Check this channel’s settings and try again.'
-const suppressDiscordEmbeds = 1 << 2
-const testMessage = { title: 'NodeStats test notification', body: 'This channel can receive NodeStats alerts.' }
+const rateLimitedError = 'This destination has received too many notifications. Try again shortly.'
+const DESTINATION_RATE_LIMIT = 12
+const PUBLISH_RATE_LIMIT = 12
+const TEST_RATE_LIMIT = 4
+const ERROR_RETENTION_SECONDS = 86_400
+const RATE_LIMIT_ERROR_SECONDS = 60
+const CLAIM_SECONDS = 30
+const DESCRIBED_CHANNELS: readonly Channel[] = ['ntfy', 'webhook']
 
+/** Stores the account's notification destinations and delivers messages to them through the provider contract. */
 @Injectable()
 export class NotificationChannelsService {
+    /** Outbound transport for user supplied HTTPS targets. Replaceable so tests never open a socket. */
+    readonly transport: { postPublic: PublicPost } = { postPublic: postPublicHttps }
+
     constructor(
         private readonly database: DatabaseService,
         private readonly cache: CacheService,
@@ -58,10 +82,19 @@ export class NotificationChannelsService {
         return rows
     }
 
+    /**
+     * Loads one stored channel of an account.
+     * @param userId Owner account.
+     * @param channel Channel id.
+     */
+    async find(userId: string, channel: Channel): Promise<ChannelRow | undefined> {
+        return (await this.rows(userId)).find((row) => row.channel === channel)
+    }
+
     async get(userId: string) {
         const rows = await this.rows(userId)
         const states = await Promise.all(
-            channelNames.map(async (channel) => [
+            NOTIFICATION_CHANNEL_IDS.map(async (channel) => [
                 channel,
                 await this.status(
                     userId,
@@ -74,11 +107,25 @@ export class NotificationChannelsService {
 
     private async status(userId: string, row?: ChannelRow) {
         const lastError = row?.enabled ? await this.cache.get(errorKey(userId, row)) : null
+        const destination = row && this.describe(userId, row)
         return {
             configured: Boolean(row),
             enabled: row?.enabled === true,
             excludedNodeIds: row?.excluded_node_ids ?? [],
+            ...(destination && { destination }),
             ...(lastError && { lastError }),
+        }
+    }
+
+    private describe(userId: string, row: ChannelRow) {
+        if (!DESCRIBED_CHANNELS.includes(row.channel)) return undefined
+        try {
+            const provider = channelProvider(row.channel)
+            return provider.describe(
+                provider.validateConfiguration(decryptDestination(userId, row.channel, row.destination)),
+            )
+        } catch {
+            return undefined
         }
     }
 
@@ -101,7 +148,7 @@ export class NotificationChannelsService {
             const destination =
                 update.destination === undefined
                     ? previous?.destination
-                    : update.destination && encryptDestination(userId, update.destination)
+                    : update.destination && encryptDestination(userId, channel, update.destination)
 
             if (update.enabled && !destination)
                 throw new BadRequestException('Save a destination before enabling this channel.')
@@ -143,31 +190,39 @@ export class NotificationChannelsService {
         return this.status(userId, row)
     }
 
+    /**
+     * Sends the test message through the same validated delivery path real alerts use.
+     * @param userId Owner account.
+     * @param channel Channel to test.
+     */
     async test(userId: string, channel: Channel) {
-        if (!(await this.rateLimit.consume('notifications:test:' + userId, 4)).allowed)
+        if (!(await this.rateLimit.consume('notifications:test:' + userId, TEST_RATE_LIMIT)).allowed)
             throw new HttpException('Wait before sending another test.', HttpStatus.TOO_MANY_REQUESTS)
-        const config = (await this.rows(userId)).find((row) => row.channel === channel)
+        const config = await this.find(userId, channel)
         if (!config) throw new BadRequestException('Save a destination before sending a test.')
-        await this.deliver(userId, config, testMessage)
+        await this.deliver(userId, config, testMessage(randomUUID(), Date.now()), SINGLE_ATTEMPT_POLICY)
     }
 
-    async publish(userId: string, alerts: HostAlert[]) {
+    /**
+     * Delivers transitions reported by a client evaluator. Rules the server evaluates itself are dropped when the
+     * account enabled server evaluation, so exactly one source delivers each incident.
+     * @param userId Owner account.
+     * @param alerts Transitions reported by the client.
+     */
+    async publish(userId: string, alerts: ReportedAlert[]) {
         const now = Date.now()
+        const serverEvaluation = await this.serverEvaluation(userId)
         const current = alerts
-            .filter(({ at }) => at >= now - 5 * 60_000 && at <= now + 15_000)
+            .filter((alert) => withinReportWindow(alert, now))
+            .filter((alert) => alertDeliverySource({ account: userId, serverEvaluation, rule: alert.rule }) === 'local')
             .map((alert) => ({ ...alert, id: alert.id.toLowerCase() }))
         if (!current.length) return
-        if (!(await this.rateLimit.consume('notifications:publish:' + userId, 12)).allowed)
+        if (!(await this.rateLimit.consume('notifications:publish:' + userId, PUBLISH_RATE_LIMIT)).allowed)
             throw new HttpException('Too many notifications. Try again shortly.', HttpStatus.TOO_MANY_REQUESTS)
         const rows = (await this.rows(userId)).filter(({ enabled }) => enabled)
         if (!rows.length) return
 
-        const nodeIds = [...new Set(current.map(({ id }) => id))]
-        const { rows: nodes } = await this.database.pool.query<ObservedNode>(
-            'SELECT id, name, last_seen, sample_at, refresh_interval_ms FROM monitor_node WHERE user_id=$1 AND id=ANY($2::uuid[])',
-            [userId, nodeIds],
-        )
-        const observed = new Map(nodes.map((node) => [node.id, node]))
+        const observed = await this.observedNodes(userId, current)
         const eligible = rows.map((row) => new Set(row.excluded_node_ids))
         const candidates = current.filter((alert) => {
             const node = observed.get(alert.id)
@@ -175,40 +230,56 @@ export class NotificationChannelsService {
                 node && supportedByTelemetry(alert, node, now) && eligible.some((excluded) => !excluded.has(alert.id))
             )
         })
-        const fresh = await Promise.all(
-            candidates.map(async (alert) => {
-                const id = createHash('sha256')
-                    .update(JSON.stringify([userId, alert.id, alert.rule, alert.status]))
-                    .digest('hex')
-                const claimed = await this.cache.client.set('notifications:transition:' + id, '1', 'EX', 30, 'NX')
-                return claimed === 'OK' ? alert : undefined
-            }),
-        )
-        if (!fresh.some(Boolean)) return
+        const fresh = await this.claimTransitions(userId, candidates)
+        if (!fresh.length) return
 
-        // Settings can change while the webhook batch is being prepared. Pending alerts must not reach a replacement destination.
         const latest = await this.rows(userId)
         await Promise.allSettled(
             rows.map(async (row) => {
                 const config = latest.find((entry) => entry.channel === row.channel)
                 if (!config?.enabled || config.destination !== row.destination) return
                 const excluded = new Set(config.excluded_node_ids)
-                const selected = fresh.filter((alert): alert is HostAlert => Boolean(alert && !excluded.has(alert.id)))
+                const selected = fresh.filter((alert) => !excluded.has(alert.id))
                 if (!selected.length) return
-                const details = selected.slice(0, 6).map((alert) => formatAlert(alert, observed.get(alert.id)!.name))
-                const message =
-                    details.length === 1
-                        ? details[0]
-                        : {
-                              title: selected.length + ' NodeStats alerts',
-                              body: [
-                                  ...details.map(({ title, body }) => title + ' · ' + body),
-                                  ...(selected.length > details.length ? ['Open NodeStats for the full list.'] : []),
-                              ].join('\n'),
-                          }
-                await this.deliver(userId, config, message)
+                await this.deliver(userId, config, buildReportedMessage(selected, observed), SINGLE_ATTEMPT_POLICY)
             }),
         )
+    }
+
+    private async serverEvaluation(userId: string): Promise<boolean> {
+        const { rows } = await this.database.pool.query<{ server_evaluation: boolean }>(
+            'SELECT server_evaluation FROM monitor_alert_settings WHERE user_id=$1',
+            [userId],
+        )
+        return rows[0]?.server_evaluation === true
+    }
+
+    private async observedNodes(userId: string, alerts: readonly ReportedAlert[]) {
+        const nodeIds = [...new Set(alerts.map(({ id }) => id))]
+        const { rows } = await this.database.pool.query<ObservedNode>(
+            'SELECT id, name, last_seen, sample_at, refresh_interval_ms FROM monitor_node WHERE user_id=$1 AND id=ANY($2::uuid[])',
+            [userId, nodeIds],
+        )
+        return new Map(rows.map((node) => [node.id, node]))
+    }
+
+    private async claimTransitions(userId: string, alerts: readonly ReportedAlert[]): Promise<ReportedAlert[]> {
+        const claimed = await Promise.all(
+            alerts.map(async (alert) => {
+                const id = createHash('sha256')
+                    .update(JSON.stringify([userId, alert.id, alert.rule, alert.status]))
+                    .digest('hex')
+                const result = await this.cache.client.set(
+                    'notifications:transition:' + id,
+                    '1',
+                    'EX',
+                    CLAIM_SECONDS,
+                    'NX',
+                )
+                return result === 'OK' ? alert : undefined
+            }),
+        )
+        return claimed.filter((alert): alert is ReportedAlert => alert !== undefined)
     }
 
     private async verifiedEmail(userId: string) {
@@ -222,69 +293,69 @@ export class NotificationChannelsService {
         return rows[0].email
     }
 
-    private async deliver(userId: string, row: ChannelRow, message: Notification) {
+    private channelContext(userId: string): ChannelContext {
+        let email: Promise<string> | undefined
+        return {
+            fetch: (input, init) => globalThis.fetch(input, init),
+            postPublic: this.transport.postPublic,
+            mail: this.mail,
+            accountEmail: () => (email ??= this.verifiedEmail(userId)),
+            timeoutMs: DEFAULT_DELIVERY_TIMEOUT_MS,
+        }
+    }
+
+    /**
+     * Makes one delivery attempt of a message to a stored channel and records the outcome for the settings screen.
+     * Used by the test action, immediate publication and the persistent dispatcher.
+     * @param userId Owner account.
+     * @param row Stored channel to deliver to.
+     * @param message Notification to deliver.
+     * @param policy Attempt limit of this call.
+     */
+    async attempt(
+        userId: string,
+        row: ChannelRow,
+        message: NotificationMessage,
+        policy: DeliveryPolicy = SINGLE_ATTEMPT_POLICY,
+    ): Promise<DeliveryOutcome> {
         const key = errorKey(userId, row)
-        let destination: ResolvedDestination
+        const provider = channelProvider(row.channel)
+        const context = this.channelContext(userId)
+        let stored: unknown
+        let target: string
         try {
-            const configured = decryptDestination(userId, row)
-            destination =
-                configured.channel === 'email' ? { ...configured, email: await this.verifiedEmail(userId) } : configured
+            stored = provider.validateConfiguration(decryptDestination(userId, row.channel, row.destination))
+            target = await provider.deliveryTarget(stored, context)
         } catch {
-            await this.cache.set(key, deliveryError, 86_400)
-            throw new ServiceUnavailableException(deliveryError)
+            await this.cache.set(key, deliveryError, ERROR_RETENTION_SECONDS)
+            return { status: 'failed', retryable: false, rateLimited: false }
         }
-        if (!(await this.rateLimit.consume(deliveryTarget(destination), 12)).allowed) {
-            const reason = 'This destination has received too many notifications. Try again shortly.'
-            await this.cache.set(key, reason, 60)
-            throw new HttpException(reason, HttpStatus.TOO_MANY_REQUESTS)
+        if (!(await this.rateLimit.consume(rateLimitKey(row.channel, target), DESTINATION_RATE_LIMIT)).allowed) {
+            await this.cache.set(key, rateLimitedError, RATE_LIMIT_ERROR_SECONDS)
+            return { status: 'failed', retryable: true, rateLimited: true }
         }
         try {
-            if (destination.channel === 'email') {
-                await this.mail.send({ to: destination.email, subject: message.title, text: message.body })
-            } else {
-                await sendWebhook(destination, message)
-            }
-        } catch {
-            await this.cache.set(key, deliveryError, 86_400)
-            throw new ServiceUnavailableException(deliveryError)
+            await sendThroughChannel(provider, stored, message, context, policy)
+        } catch (error) {
+            await this.cache.set(key, deliveryError, ERROR_RETENTION_SECONDS)
+            const retryable = error instanceof ChannelDeliveryError && error.retryable
+            return { status: 'failed', retryable, rateLimited: false }
         }
         await this.cache.del(key)
+        return { status: 'delivered' }
+    }
+
+    private async deliver(userId: string, row: ChannelRow, message: NotificationMessage, policy: DeliveryPolicy) {
+        const outcome = await this.attempt(userId, row, message, policy)
+        if (outcome.status === 'delivered') return
+        if (outcome.rateLimited) throw new HttpException(rateLimitedError, HttpStatus.TOO_MANY_REQUESTS)
+        throw new ServiceUnavailableException(deliveryError)
     }
 }
 
-function supportedByTelemetry(alert: HostAlert, node: ObservedNode, now: number) {
-    if (alert.rule !== 'offline') {
-        // Sample values can advance between the browser observation and this request, especially on fast collectors.
-        return node.sample_at !== null && alert.at <= node.sample_at.getTime()
-    }
-    if (!node.last_seen) return false
-    const lastSeen = node.last_seen.getTime()
-    const timeout = nodeOnlineTimeoutMs(node.refresh_interval_ms)
-    return alert.status === 'firing'
-        ? alert.at - lastSeen >= timeout
-        : now - lastSeen < timeout || Math.abs(alert.at - lastSeen) < timeout
-}
-
-function deliveryTarget(destination: ResolvedDestination) {
-    let target
-    switch (destination.channel) {
-        case 'email':
-            target = destination.email.toLowerCase()
-            break
-        case 'discord':
-            target = new URL(destination.url).pathname.split('/').at(-2)
-            break
-        case 'slack': {
-            const url = new URL(destination.url)
-            target = [url.host, ...url.pathname.split('/').slice(2, 4)]
-            break
-        }
-        case 'telegram':
-            target = [destination.token.split(':')[0], destination.chatId.toLowerCase()]
-            break
-    }
+function rateLimitKey(channel: Channel, target: string) {
     const hash = createHash('sha256')
-        .update(JSON.stringify([destination.channel, target]))
+        .update(JSON.stringify([channel, target]))
         .digest('hex')
     return 'notifications:target:' + hash
 }
@@ -294,84 +365,4 @@ function errorKey(userId: string, row: ChannelRow) {
         .update(JSON.stringify([userId, row.channel, row.destination]))
         .digest('hex')
     return 'notifications:error:' + id
-}
-
-function destinationKey() {
-    return createHmac('sha256', process.env.BETTER_AUTH_SECRET!).update('nodestats-web-notifications-v1').digest()
-}
-
-function encryptDestination(userId: string, destination: ChannelDestination) {
-    const nonce = randomBytes(12)
-    const cipher = createCipheriv('aes-256-gcm', destinationKey(), nonce).setAAD(
-        Buffer.from(JSON.stringify([userId, destination.channel])),
-    )
-    const message = Buffer.concat([cipher.update(JSON.stringify(destination)), cipher.final()])
-    return Buffer.concat([nonce, cipher.getAuthTag(), message]).toString('base64')
-}
-
-function decryptDestination(userId: string, row: ChannelRow): ChannelDestination {
-    const packet = Buffer.from(row.destination, 'base64')
-    const decipher = createDecipheriv('aes-256-gcm', destinationKey(), packet.subarray(0, 12))
-        .setAAD(Buffer.from(JSON.stringify([userId, row.channel])))
-        .setAuthTag(packet.subarray(12, 28))
-    return JSON.parse(Buffer.concat([decipher.update(packet.subarray(28)), decipher.final()]).toString('utf8'))
-}
-
-function formatAlert(alert: HostAlert, node: string): Notification {
-    const rule = alert.rule.startsWith('restart:')
-        ? 'Workload stop/start rate'
-        : {
-              cpu: 'CPU usage',
-              gpu: 'GPU usage',
-              memory: 'Memory usage',
-              disk: 'Disk usage',
-              upload: 'Upload rate',
-              download: 'Download rate',
-              offline: 'Node availability',
-          }[alert.rule]
-    return {
-        title: rule + (alert.status === 'firing' ? ' alert' : ' alert resolved'),
-        // eslint-disable-next-line no-control-regex -- Remove control characters from delivered node names.
-        body: node.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, ' ').slice(0, 100),
-    }
-}
-
-async function sendWebhook(destination: Exclude<ChannelDestination, { channel: 'email' }>, message: Notification) {
-    const text = message.title + '\n' + message.body
-    let url: string
-    let body: object
-    switch (destination.channel) {
-        case 'discord':
-            url = destination.url + '?wait=true'
-            body = { content: text, allowed_mentions: { parse: [] }, flags: suppressDiscordEmbeds }
-            break
-        case 'telegram':
-            url = `https://api.telegram.org/bot${destination.token}/sendMessage`
-            body = { chat_id: destination.chatId, text, link_preview_options: { is_disabled: true } }
-            break
-        case 'slack':
-            url = destination.url
-            body = {
-                text: text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'),
-                unfurl_links: false,
-                unfurl_media: false,
-            }
-            break
-    }
-    const response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-        redirect: 'error',
-        signal: AbortSignal.timeout(10_000),
-    })
-    const success = destination.channel === 'slack' ? response.status === 200 : response.ok
-    if (!success || destination.channel === 'discord') {
-        await response.body?.cancel()
-        if (!success) throw new Error('Notification provider returned an error.')
-        return
-    }
-    const accepted =
-        destination.channel === 'slack' ? (await response.text()).trim() === 'ok' : (await response.json()).ok === true
-    if (!accepted) throw new Error('Notification provider returned an error.')
 }

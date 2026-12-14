@@ -52,10 +52,19 @@ export function sanitizeText(value: string, limit: number): string {
         .slice(0, limit)
 }
 
-function ruleLabel(facts: AlertMessageFacts): string {
-    if (facts.rule.startsWith(PROMETHEUS_ALERT_RULE_PREFIX))
-        return sanitizeText(facts.ruleName ?? 'Prometheus alert', NODE_NAME_LIMIT)
-    return hostRuleLabels[facts.rule as ServerHostAlertRule] ?? sanitizeText(facts.rule, NODE_NAME_LIMIT)
+const RESTART_RULE_LABEL = 'Workload stop/start rate'
+const PROMETHEUS_RULE_LABEL = 'Prometheus alert'
+
+/**
+ * Returns the display label of a rule key. Unknown keys are sanitized and shown as they are.
+ * @param rule Rule key of an incident.
+ * @param ruleName Name of a Prometheus rule, used instead of the generic label.
+ */
+export function alertRuleLabel(rule: string, ruleName?: string | null): string {
+    if (rule.startsWith(PROMETHEUS_ALERT_RULE_PREFIX))
+        return sanitizeText(ruleName ?? PROMETHEUS_RULE_LABEL, NODE_NAME_LIMIT)
+    if (rule.startsWith('restart:')) return RESTART_RULE_LABEL
+    return hostRuleLabels[rule as ServerHostAlertRule] ?? sanitizeText(rule, NODE_NAME_LIMIT)
 }
 
 function defaultDetail(facts: AlertMessageFacts): string {
@@ -88,7 +97,24 @@ export function formatAlertEvent(facts: AlertMessageFacts): { title: string; bod
     const node = facts.nodeName ? sanitizeText(facts.nodeName, NODE_NAME_LIMIT) : null
     const detail = sanitizeText(facts.detail?.trim() || defaultDetail(facts), DETAIL_LIMIT)
     return {
-        title: ruleLabel(facts) + titleSuffix(facts.transition),
+        title: alertRuleLabel(facts.rule, facts.ruleName) + titleSuffix(facts.transition),
         body: node ? node + ' · ' + detail : detail,
+    }
+}
+
+/**
+ * Formats a transition reported by a client evaluator. Only the node name is shown because the client decides the rest.
+ * @param rule Rule key reported by the client.
+ * @param status Reported transition.
+ * @param nodeName Name of the node as stored on the server.
+ */
+export function formatReportedAlert(
+    rule: string,
+    status: 'firing' | 'resolved',
+    nodeName: string,
+): { title: string; body: string } {
+    return {
+        title: alertRuleLabel(rule) + titleSuffix(status === 'firing' ? 'firing' : 'resolved'),
+        body: sanitizeText(nodeName, NODE_NAME_LIMIT),
     }
 }

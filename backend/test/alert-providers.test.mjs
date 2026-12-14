@@ -5,8 +5,7 @@ import { ntfyDestinationSchema, webhookDestinationSchema } from '@fullstack-star
 import {
     ChannelConfigurationError,
     ChannelDeliveryError,
-    PUBLISH_DELIVERY_POLICY,
-    TEST_DELIVERY_POLICY,
+    SINGLE_ATTEMPT_POLICY,
     sendThroughChannel,
     testMessage,
 } from '../dist/monitor/alerts/providers/contract.js'
@@ -15,6 +14,7 @@ import { signWebhook, webhookPayload } from '../dist/monitor/alerts/providers/cu
 import { channelProvider, reservedPushChannel } from '../dist/monitor/alerts/providers/registry.js'
 import { assertPublicHttpsUrl, guardedLookup, isPublicAddress } from '../dist/monitor/alerts/providers/target-guard.js'
 
+const RETRYING_POLICY = { maxAttempts: 2, backoffMs: [1500] }
 const AT = Date.parse('2026-03-10T12:00:00Z')
 const message = {
     title: 'CPU usage alert',
@@ -23,7 +23,7 @@ const message = {
     id: 'a1b2c3d4-0000-4000-8000-000000000001',
     at: AT,
     rule: 'cpu',
-    node: 'Build server',
+    node: { id: '0b1c0d1e-0405-4607-8809-0a0b0c0d0e01', name: 'Build server' },
 }
 
 function createContext(overrides = {}) {
@@ -60,7 +60,7 @@ test('ntfy publishes JSON to the server root with a token and per kind priority'
         topic: 'nodestats_alerts',
         token: 'tk_abcdefghij0123456789',
     }
-    await sendThroughChannel(channelProvider('ntfy'), config, message, context, TEST_DELIVERY_POLICY)
+    await sendThroughChannel(channelProvider('ntfy'), config, message, context, SINGLE_ATTEMPT_POLICY)
     assert.equal(context.posts.length, 1)
     const [post] = context.posts
     assert.equal(post.url, 'https://ntfy.example.com/base/')
@@ -90,7 +90,7 @@ test('webhook posts the versioned payload with a verifiable signature and unique
         secret: 'shared-secret-0123456789',
         headers: [{ name: 'X-Team', value: 'ops' }],
     }
-    await sendThroughChannel(channelProvider('webhook'), config, message, context, TEST_DELIVERY_POLICY)
+    await sendThroughChannel(channelProvider('webhook'), config, message, context, SINGLE_ATTEMPT_POLICY)
     const [post] = context.posts
     assert.equal(post.url, 'https://hooks.example.com/alerts')
     assert.equal(post.headers['X-Team'], 'ops')
@@ -105,7 +105,7 @@ test('webhook posts the versioned payload with a verifiable signature and unique
         type: 'alert.firing',
         at: '2026-03-10T12:00:00.000Z',
         rule: 'cpu',
-        node: 'Build server',
+        node: { id: '0b1c0d1e-0405-4607-8809-0a0b0c0d0e01', name: 'Build server' },
         title: message.title,
         body: message.body,
     })
@@ -120,7 +120,7 @@ test('webhook without a secret sends no signature header', async () => {
         { url: 'https://hooks.example.com/a' },
         message,
         context,
-        TEST_DELIVERY_POLICY,
+        SINGLE_ATTEMPT_POLICY,
     )
     assert.equal('X-NodeStats-Signature' in context.posts[0].headers, false)
 })
@@ -212,7 +212,7 @@ test('a transient failure is retried within the policy and a permanent one is no
     })
     const { delays, sleep } = noSleep()
     const config = { url: 'https://hooks.example.com/a' }
-    await sendThroughChannel(channelProvider('webhook'), config, message, context, PUBLISH_DELIVERY_POLICY, sleep)
+    await sendThroughChannel(channelProvider('webhook'), config, message, context, RETRYING_POLICY, sleep)
     assert.deepEqual(delays, [1500])
 
     const permanent = createContext({ postPublic: async () => ({ status: 404, body: '' }) })
@@ -223,7 +223,7 @@ test('a transient failure is retried within the policy and a permanent one is no
             config,
             message,
             permanent,
-            PUBLISH_DELIVERY_POLICY,
+            RETRYING_POLICY,
             quiet.sleep,
         ),
         (error) => error instanceof ChannelDeliveryError && error.retryable === false,
@@ -232,7 +232,7 @@ test('a transient failure is retried within the policy and a permanent one is no
 
     const failing = createContext({ postPublic: async () => ({ status: 500, body: '' }) })
     await assert.rejects(
-        sendThroughChannel(channelProvider('webhook'), config, message, failing, TEST_DELIVERY_POLICY, quiet.sleep),
+        sendThroughChannel(channelProvider('webhook'), config, message, failing, SINGLE_ATTEMPT_POLICY, quiet.sleep),
         (error) => error instanceof ChannelDeliveryError && error.retryable === true,
     )
 })
@@ -243,7 +243,7 @@ test('errors never echo the destination or the response body', async () => {
     })
     const config = { url: 'https://hooks.example.com/a', secret: 'shared-secret-0123456789' }
     await assert.rejects(
-        sendThroughChannel(channelProvider('webhook'), config, message, context, TEST_DELIVERY_POLICY),
+        sendThroughChannel(channelProvider('webhook'), config, message, context, SINGLE_ATTEMPT_POLICY),
         (error) => !/secret|hooks\.example/.test(error.message),
     )
 })
@@ -256,7 +256,7 @@ test('a test message travels the same validated path as an alert and is stored c
         config,
         testMessage('test-1', AT),
         context,
-        TEST_DELIVERY_POLICY,
+        SINGLE_ATTEMPT_POLICY,
     )
     assert.equal(JSON.parse(context.posts[0].body).type, 'test')
     await assert.rejects(
@@ -265,7 +265,7 @@ test('a test message travels the same validated path as an alert and is stored c
             { url: 'https://127.0.0.1/a' },
             testMessage('test-2', AT),
             context,
-            TEST_DELIVERY_POLICY,
+            SINGLE_ATTEMPT_POLICY,
         ),
         ChannelConfigurationError,
     )
@@ -275,7 +275,7 @@ test('a test message travels the same validated path as an alert and is stored c
 test('discord, telegram, slack and email keep their wire behavior', async () => {
     const discord = createContext()
     const discordUrl = 'https://discord.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyz'
-    await sendThroughChannel(channelProvider('discord'), { url: discordUrl }, message, discord, TEST_DELIVERY_POLICY)
+    await sendThroughChannel(channelProvider('discord'), { url: discordUrl }, message, discord, SINGLE_ATTEMPT_POLICY)
     assert.equal(discord.fetches[0].url, discordUrl + '?wait=true')
     const discordBody = JSON.parse(discord.fetches[0].init.body)
     assert.equal(discordBody.content, message.title + '\n' + message.body)
@@ -289,7 +289,7 @@ test('discord, telegram, slack and email keep their wire behavior', async () => 
         },
     })
     const telegramConfig = { token: '123456:ABCDEFGHIJKLMNOPQRSTUVWXYZ', chatId: '-100123' }
-    await sendThroughChannel(channelProvider('telegram'), telegramConfig, message, telegram, TEST_DELIVERY_POLICY)
+    await sendThroughChannel(channelProvider('telegram'), telegramConfig, message, telegram, SINGLE_ATTEMPT_POLICY)
     assert.equal(telegram.fetches[0].url, 'https://api.telegram.org/bot123456:ABCDEFGHIJKLMNOPQRSTUVWXYZ/sendMessage')
     assert.equal(JSON.parse(telegram.fetches[0].init.body).chat_id, '-100123')
 
@@ -300,13 +300,13 @@ test('discord, telegram, slack and email keep their wire behavior', async () => 
         { url: slackUrl },
         { ...message, body: 'a <b> & c' },
         slack,
-        TEST_DELIVERY_POLICY,
+        SINGLE_ATTEMPT_POLICY,
     )
     assert.equal(JSON.parse(slack.fetches[0].init.body).text, 'CPU usage alert\na &lt;b&gt; &amp; c')
 
     const sent = []
     const mail = createContext({ mail: { send: async (mail) => void sent.push(mail) } })
-    await sendThroughChannel(channelProvider('email'), {}, message, mail, TEST_DELIVERY_POLICY)
+    await sendThroughChannel(channelProvider('email'), {}, message, mail, SINGLE_ATTEMPT_POLICY)
     assert.deepEqual(sent, [{ to: 'owner@example.com', subject: message.title, text: message.body }])
 })
 
@@ -325,6 +325,6 @@ test('a provider contract implementation can be exercised with a fake channel', 
         deliveryTarget: () => 'fake',
         send: async (config, notification) => void delivered.push([config, notification.id]),
     }
-    await sendThroughChannel(fake, { n: 1 }, message, createContext(), TEST_DELIVERY_POLICY)
+    await sendThroughChannel(fake, { n: 1 }, message, createContext(), SINGLE_ATTEMPT_POLICY)
     assert.deepEqual(delivered, [[{ n: 1 }, message.id]])
 })

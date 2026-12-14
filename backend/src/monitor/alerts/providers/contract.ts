@@ -37,7 +37,7 @@ export type ErasedChannel = {
     readonly id: NotificationChannel<unknown>['id']
     validateConfiguration(input: unknown): unknown
     describe(config: unknown): ReturnType<NotificationChannel<unknown>['describe']>
-    deliveryTarget(config: unknown): string
+    deliveryTarget(config: unknown, context: ChannelContext): string | Promise<string>
     send(config: unknown, message: NotificationMessage, context: ChannelContext): Promise<void>
 }
 
@@ -50,7 +50,7 @@ export function erase<TConfig>(channel: NotificationChannel<TConfig>): ErasedCha
         id: channel.id,
         validateConfiguration: (input) => channel.validateConfiguration(input),
         describe: (config) => channel.describe(config as TConfig),
-        deliveryTarget: (config) => channel.deliveryTarget(config as TConfig),
+        deliveryTarget: (config, context) => channel.deliveryTarget(config as TConfig, context),
         send: (config, message, context) => channel.send(config as TConfig, message, context),
     }
 }
@@ -76,12 +76,8 @@ export class ChannelDeliveryError extends Error {
 
 export type DeliveryPolicy = { maxAttempts: number; backoffMs: readonly number[] }
 
-/** A test message is sent once so the user sees the real outcome immediately. */
-export const TEST_DELIVERY_POLICY: DeliveryPolicy = { maxAttempts: 1, backoffMs: [] }
-/** Immediate publication retries once on a transient failure. Persistent retries are handled by the dispatcher. */
-export const PUBLISH_DELIVERY_POLICY: DeliveryPolicy = { maxAttempts: 2, backoffMs: [1500] }
-/** The dispatcher claims one attempt at a time and schedules the next attempt itself. */
-export const SINGLE_ATTEMPT_POLICY: DeliveryPolicy = TEST_DELIVERY_POLICY
+/** One attempt. A test message shows the real outcome immediately and the dispatcher schedules its own retries. */
+export const SINGLE_ATTEMPT_POLICY: DeliveryPolicy = { maxAttempts: 1, backoffMs: [] }
 
 export const TEST_NOTIFICATION = {
     title: 'NodeStats test notification',

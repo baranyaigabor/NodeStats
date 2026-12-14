@@ -4,7 +4,6 @@ import {
     ChannelDeliveryError,
     postFixedJson,
     statusFailure,
-    type ChannelContext,
     type NotificationChannel,
 } from './contract.js'
 import type { NotificationMessage } from '@fullstack-starter/shared'
@@ -31,7 +30,7 @@ export const telegramDestinationSchema = z.strictObject({
 export const slackDestinationSchema = z.strictObject({
     url: z.string().trim().regex(slackWebhook, 'Enter a valid Slack incoming webhook URL.'),
 })
-export const emailDestinationSchema = z.strictObject({ email: z.string().optional() })
+export const emailDestinationSchema = z.strictObject({})
 
 export type DiscordConfig = z.infer<typeof discordDestinationSchema>
 export type TelegramConfig = z.infer<typeof telegramDestinationSchema>
@@ -124,9 +123,9 @@ export const emailChannel: NotificationChannel<EmailConfig> = {
     id: 'email',
     validateConfiguration: (input) => parseDestination(emailDestinationSchema, input),
     describe: () => ({ label: 'Verified account email' }),
-    deliveryTarget: ({ email }) => (email ?? '').toLowerCase(),
-    async send(config, message, context: ChannelContext) {
-        const to = config.email ?? (await context.accountEmail())
+    deliveryTarget: async (_config, context) => (await context.accountEmail()).toLowerCase(),
+    async send(_config, message, context) {
+        const to = await context.accountEmail()
         try {
             await context.mail.send({ to, subject: message.title, text: message.body })
         } catch {

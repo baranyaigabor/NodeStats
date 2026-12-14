@@ -283,11 +283,12 @@ export type NotificationChannelSummary = { label: string }
 /**
  * Contract every notification provider implements. `TContext` carries the host services a provider may use.
  * Providers never return or log secrets and throw a safe error for every failure.
+ * `deliveryTarget` returns a stable, secret-free identity of the receiving endpoint that is used for rate limiting.
  */
 export interface NotificationChannelContract<TConfig, TContext> {
     readonly id: NotificationChannelId | ReservedNotificationChannelId
     validateConfiguration(input: unknown): TConfig
     describe(config: TConfig): NotificationChannelSummary
-    deliveryTarget(config: TConfig): string
+    deliveryTarget(config: TConfig, context: TContext): string | Promise<string>
     send(config: TConfig, message: NotificationMessage, context: TContext): Promise<void>
 }
