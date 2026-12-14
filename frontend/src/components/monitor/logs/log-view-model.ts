@@ -6,7 +6,15 @@
 import type { LogBufferSnapshot } from './log-buffer'
 import type { LogFilterSpec } from './log-filter'
 import { describeEnd, describeFailure, type ViewerNotice } from './log-messages'
-import type { StreamStatus } from './log-stream-types'
+import type { StreamStatus, ViewerEndReason } from './log-stream-types'
+
+const ANNOUNCED_END_REASONS: ReadonlySet<ViewerEndReason> = new Set(['permissionRevoked', 'credentialRevoked'])
+
+/** A message that outlives the log view, for ends the user must not miss. */
+export interface ViewerToast {
+    readonly title: string
+    readonly description: string
+}
 
 /** Colour family of the status badge. */
 export type BadgeTone = 'idle' | 'ok' | 'warn' | 'danger' | 'info'
@@ -99,4 +107,16 @@ export function emptyText(status: StreamStatus, buffer: LogBufferSnapshot, workl
             throw new Error(`Unknown status ${JSON.stringify(unreachable)}`)
         }
     }
+}
+
+/**
+ * The toast for a stream that was closed because access was taken away. The host detail hides the panel as soon as
+ * the host reports the lost capability, so the notice in the panel alone could vanish before it is read.
+ * @param status Status of the connection.
+ * @returns The toast, or `undefined` for every other state.
+ */
+export function toastFor(status: StreamStatus): ViewerToast | undefined {
+    if (status.phase !== 'ended' || !ANNOUNCED_END_REASONS.has(status.end.reason)) return undefined
+    const { title, detail } = describeEnd(status.end)
+    return { title, description: detail }
 }

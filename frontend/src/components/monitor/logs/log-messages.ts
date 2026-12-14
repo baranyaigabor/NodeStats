@@ -49,7 +49,7 @@ function endNotice(reason: ViewerEndReason): ViewerNotice {
             return {
                 tone: 'danger',
                 title: 'Log access was revoked',
-                detail: 'This host no longer allows reading logs, so the stream was closed. The lines above stay.',
+                detail: 'This host no longer allows reading logs, so the stream was closed.',
                 canStartAgain: true,
             }
         case 'credentialRevoked':

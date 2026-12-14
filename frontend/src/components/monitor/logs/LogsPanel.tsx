@@ -6,6 +6,7 @@ import type { SectionPanelProps } from '../sections/section-types'
 import { useSession } from '@/lib/use-session'
 import { resolveLogTarget, type LogTarget } from './log-target'
 import LogViewer from './LogViewer'
+import { useEndToast } from './use-end-toast'
 import { useLogViewer } from './use-log-viewer'
 import { useLogsPalette } from './use-logs-palette'
 
@@ -21,6 +22,7 @@ function Unavailable({ reason }: { reason: string }) {
 
 function TargetLogs({ nodeId, target }: { nodeId: string; target: LogTarget }) {
     const { controller, snapshot } = useLogViewer(nodeId, target.id)
+    useEndToast(`${nodeId}:${target.id}`, snapshot.status)
     const [startSignal, setStartSignal] = useState(0)
     const root = useRef<HTMLDivElement>(null)
     const open = useCallback(() => {

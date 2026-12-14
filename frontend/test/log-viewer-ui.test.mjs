@@ -128,6 +128,19 @@ test('only an ended or failed stream carries a notice', () => {
     assert.match(closed.title, /window ended/)
 })
 
+test('only a stream closed by lost access is announced in a toast that outlives the panel', () => {
+    const ended = (reason) => ({ phase: 'ended', end: { reason, sequence: 3, reconnect: false } })
+    const revoked = viewModel.toastFor(ended('permissionRevoked'))
+    assert.equal(revoked.title, 'Log access was revoked')
+    assert.match(revoked.description, /no longer allows reading logs/)
+    assert.match(viewModel.toastFor(ended('credentialRevoked')).title, /credentials were revoked/)
+    for (const reason of ['windowEnded', 'finished', 'nodeOffline', 'cancelled', 'stopped']) {
+        assert.equal(viewModel.toastFor(ended(reason)), undefined, reason)
+    }
+    assert.equal(viewModel.toastFor({ phase: 'idle' }), undefined)
+    assert.equal(viewModel.toastFor({ phase: 'failed', failure: { code: 'AGENT_OFFLINE', message: 'x' } }), undefined)
+})
+
 test('the counters keep zero, skipped and removed lines apart', () => {
     const buffer = new LogBuffer()
     assert.deepEqual(viewModel.summarize(settled(buffer).snapshot(), EMPTY_LOG_FILTER), ['0 lines'])
