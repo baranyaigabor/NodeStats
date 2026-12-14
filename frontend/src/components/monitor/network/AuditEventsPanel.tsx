@@ -143,6 +143,7 @@ function ServicePicker({
             Service
             <select
                 className='insight-select'
+                aria-label='Service'
                 value={service}
                 onChange={(event) => onChange(parseServiceFilter(event.target.value))}
             >
