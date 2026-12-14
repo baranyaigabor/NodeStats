@@ -16,7 +16,7 @@ import { listenersSectionSchema, meshVpnSectionSchema } from './sections/network
  * so a package adds a typed section with one line here. Sections the server only handles in the backend
  * need no entry: they pass through the sample untouched and are validated by their sink. This holds for
  * `inventory`, `authEvents` and `uptimeChecks` as long as their sink schemas differ from the ones in
- * `sections/network.ts`, because an entry here would strip the fields only the sink schema knows.
+ * `sections/network.ts`, because an entry here would validate the section twice against different bounds.
  *
  * The registry lives next to the section modules instead of inside `monitor-sections.ts`, because those modules
  * import the metadata fields from there and would otherwise form an import cycle.
