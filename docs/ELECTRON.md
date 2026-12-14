@@ -264,6 +264,14 @@ MTL_HUD_ENABLED=1 MTL_HUD_LOG_ENABLED=1 /path/to/App.app/Contents/MacOS/App
 NodeStats reports the most recent FPS sample from a logging Metal app. It
 uploads the FPS value with the node's metrics and discards the source log data.
 
+### Frame time statistics and throttling
+
+On Windows and on Linux X11, the HUD can show **Frame time**, **1% low FPS** and **0.1% low FPS**. They are computed
+from real presented frame intervals of the foreground app over the last minute and stay on this machine. The local
+performance view draws them as a frame time chart, and the local Timeline marks the periods when the system throttled
+the processor. macOS does not provide frame intervals, so the lines show `--` there. The formulas, thresholds and the
+measured, estimated or missing status of every platform are in `docs/spec/frametime.md`.
+
 ## Build and deploy
 
 Set these values in the production backend environment and restart that backend.
