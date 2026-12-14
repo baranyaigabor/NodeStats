@@ -26,6 +26,14 @@ type NoDataOverrides = Partial<Record<ServerHostAlertRule, AlertNoDataBehavior>>
 
 const noDataOverrides = z.partialRecord(serverHostAlertRuleSchema, alertNoDataBehaviorSchema)
 const SETTINGS_COLUMNS = 'server_evaluation, time_zone, preferences, no_data, revision'
+const DEVICE_ONLY_PREFERENCES = new Set(['mutes'])
+
+function serverPreferences(raw: SavedPreferences): AlertSettings['preferences'] {
+    const normalized = normalizeAlertPreferences(raw)
+    return Object.fromEntries(
+        Object.entries(normalized).filter(([key]) => !DEVICE_ONLY_PREFERENCES.has(key)),
+    ) as AlertSettings['preferences']
+}
 
 function effectiveNoData(overrides: NoDataOverrides): Record<ServerHostAlertRule, AlertNoDataBehavior> {
     return Object.fromEntries(
@@ -38,7 +46,7 @@ function toSettings(row: SettingsRow | undefined): AlertSettings {
     return {
         serverEvaluation: row?.server_evaluation ?? false,
         timeZone: row?.time_zone ?? DEFAULT_TIME_ZONE,
-        preferences: normalizeAlertPreferences(row?.preferences as SavedPreferences),
+        preferences: serverPreferences(row?.preferences as SavedPreferences),
         noData: effectiveNoData(overrides),
         revision: row?.revision ?? 0,
     }
@@ -82,7 +90,7 @@ export class AlertSettingsService {
             const next = {
                 serverEvaluation: input.serverEvaluation ?? previous.serverEvaluation,
                 timeZone: input.timeZone ?? previous.timeZone,
-                preferences: normalizeAlertPreferences({
+                preferences: serverPreferences({
                     ...previous.preferences,
                     ...input.preferences,
                 } as SavedPreferences),

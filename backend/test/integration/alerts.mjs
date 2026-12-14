@@ -426,7 +426,10 @@ try {
             1,
         )
 
-        await settings.update(user, { preferences: { cpu: false } })
+        const updated = await settings.update(user, { preferences: { cpu: false } })
+        assert.equal('mutes' in updated.preferences, false)
+        assert.equal('mutes' in (await settings.get(user)).preferences, false)
+        assert.equal(updated.preferences.cpu, false)
         await evaluator.evaluateDue(start + 15 * SECOND)
         const closed = await new AlertOverviewService({ pool }, new AlertMutesService({ pool })).overview(user)
         assert.equal(closed.incidents.length, 0)
