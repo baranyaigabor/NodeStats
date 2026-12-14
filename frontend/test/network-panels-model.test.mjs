@@ -396,3 +396,61 @@ test('top sources stay empty unless the agent shared users and addresses', () =>
     ])
     assert.deepEqual(top.addresses, [{ name: '203.0.113.5', count: 4 }])
 })
+
+test('counters are delivered by a current source and by an unknown one only when the agent names a reason', () => {
+    assert.equal(audit.deliversCounters({ status: 'ok' }), true)
+    assert.equal(audit.deliversCounters({ status: 'stale' }), true)
+    assert.equal(audit.deliversCounters({ status: 'unknown', reason: 'stateNotWritable' }), true)
+    assert.equal(audit.deliversCounters({ status: 'unknown', reason: null }), false)
+    assert.equal(audit.deliversCounters({ status: 'unknown' }), false)
+    assert.equal(audit.deliversCounters({ status: 'denied' }), false)
+    assert.equal(audit.deliversCounters({ status: 'unsupported', reason: 'novel' }), false)
+})
+
+test('counters are unconfirmed when the status is not ok or the agent gives a reason', () => {
+    assert.equal(audit.countersUnconfirmed({ status: 'ok' }), false)
+    assert.equal(audit.countersUnconfirmed({ status: 'ok', reason: null }), false)
+    assert.equal(audit.countersUnconfirmed({ status: 'ok', reason: '' }), false)
+    assert.equal(audit.countersUnconfirmed({ status: 'ok', reason: 'novel' }), true)
+    assert.equal(audit.countersUnconfirmed({ status: 'stale' }), true)
+    assert.equal(audit.countersUnconfirmed({ status: 'unknown', reason: 'stateNotWritable' }), true)
+    assert.equal(audit.countersUnconfirmed({ status: 'denied' }), true)
+})
+
+test('the history query asks for one service only when the viewer picks one', () => {
+    const week = audit.AUDIT_RANGES[1]
+    assert.equal(new URLSearchParams(audit.auditQuery(week, NOW)).has('service'), false)
+    assert.equal(new URLSearchParams(audit.auditQuery(week, NOW, audit.EVERY_SERVICE)).has('service'), false)
+    const rdp = new URLSearchParams(audit.auditQuery(week, NOW, 'rdp'))
+    assert.equal(rdp.get('service'), 'rdp')
+    assert.equal(rdp.get('granularity'), 'hour')
+})
+
+test('the service choices are every service followed by the services of the contract', () => {
+    const values = audit.AUDIT_SERVICE_OPTIONS.map(({ value }) => value)
+    assert.deepEqual(values, ['every', 'sshd', 'sudo', 'su', 'login', 'console', 'rdp', 'network', 'system', 'other'])
+    assert.equal(audit.AUDIT_SERVICE_OPTIONS[0].label, 'Every service')
+    assert.equal(audit.parseServiceFilter('rdp'), 'rdp')
+    assert.equal(audit.parseServiceFilter('every'), 'every')
+    assert.equal(audit.parseServiceFilter('novel'), 'every')
+})
+
+test('the live counters are filtered by service and an unknown service counts as other', () => {
+    const counters = [
+        { bucketStart: 'a', kind: 'loginFailure', service: 'rdp', count: 3 },
+        { bucketStart: 'a', kind: 'loginFailure', service: 'sshd', count: 5 },
+        { bucketStart: 'a', kind: 'loginFailure', service: 'novel', count: 2 },
+        { bucketStart: 'a', kind: 'loginFailure', service: null, count: 1 },
+        { bucketStart: 'a', kind: 'loginFailure', count: 4 },
+    ]
+    assert.equal(audit.filterByService(counters, 'every').length, 5)
+    assert.deepEqual(
+        audit.filterByService(counters, 'rdp').map(({ count }) => count),
+        [3],
+    )
+    assert.deepEqual(
+        audit.filterByService(counters, 'other').map(({ count }) => count),
+        [2],
+    )
+    assert.deepEqual(audit.filterByService(counters, 'console'), [])
+})

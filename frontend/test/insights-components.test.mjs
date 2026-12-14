@@ -24,6 +24,7 @@ const example = (name) =>
 const Listeners = panel('network/ListenersPanel.tsx')
 const MeshVpn = panel('network/MeshVpnPanel.tsx')
 const AuditEvents = panel('network/AuditEventsPanel.tsx')
+const AuditRuleForm = panel('network/AuditRuleForm.tsx')
 const Uptime = panel('uptime/UptimePanel.tsx')
 const Drift = panel('drift/DriftPanel.tsx')
 const ServiceMap = panel('service-map/ServiceMapPanel.tsx')
@@ -178,11 +179,139 @@ test('an agent that cannot save its position says why and its counts are not tru
     })
     assert.match(output, /The agent cannot save its reading position/)
     assert.match(output, /not trusted/)
+    assert.match(output, /Counted in .* \(unconfirmed\)/)
+    assert.match(output, /Unconfirmed counts/)
+    const unconfirmedTable = render(AuditEvents, {
+        authEvents: section('authEvents', {
+            ...example('authEvents'),
+            eventsStatus: 'unknown',
+            eventsReason: 'stateNotWritable',
+        }),
+        capabilities: policy({}),
+    })
+    assert.match(unconfirmedTable, /aria-label="Events by kind, unconfirmed counts"/)
     const strange = rendered(AuditEvents, {
         authEvents: section('authEvents', { ...example('authEvents'), eventsStatus: 'unknown', eventsReason: 'novel' }),
         capabilities: policy({}),
     })
     assert.match(strange, /Reason: novel/)
+})
+
+test('a confirmed report shows no unconfirmed mark and a denied one shows no zero count', () => {
+    const confirmed = rendered(AuditEvents, {
+        authEvents: section('authEvents', example('authEvents')),
+        capabilities: policy({}),
+    })
+    assert.doesNotMatch(confirmed, /nconfirmed/)
+    const denied = rendered(AuditEvents, {
+        authEvents: section('authEvents', {
+            eventsStatus: 'denied',
+            coverage: 'none',
+            sourceStatus: { journal: 'denied' },
+            events: [],
+        }),
+        capabilities: policy({}),
+    })
+    assert.match(denied, /Counted in the report —/)
+    assert.doesNotMatch(denied, /Unconfirmed counts/)
+    const stale = rendered(AuditEvents, {
+        authEvents: section('authEvents', { ...example('authEvents'), eventsStatus: 'stale' }),
+        capabilities: policy({}),
+    })
+    assert.match(stale, /Unconfirmed counts/)
+})
+
+test('the audit panel offers a service filter with every service of the contract', () => {
+    const html = render(AuditEvents, {
+        authEvents: section('authEvents', example('authEvents')),
+        capabilities: policy({}),
+    })
+    const output = text(html)
+    assert.match(output, /Service Every service sshd sudo su login console rdp network system other/)
+    assert.match(html, /<select class="insight-select"[^>]*>\s*<option value="every" selected="">Every service/)
+})
+
+test('the audit panel offers the failed login rules and says it is reading them', () => {
+    const output = rendered(AuditEvents, {
+        authEvents: section('authEvents', example('authEvents')),
+        capabilities: policy({}),
+    })
+    assert.match(output, /Failed login alert rules/)
+    assert.match(output, /Each node is its own incident/)
+    assert.match(output, /Loading the rules/)
+    assert.doesNotMatch(output, /Requires a connected server/)
+})
+
+test('on the local machine the rules block is disabled and explained while the agent report stays', () => {
+    const html = render(
+        AuditEvents,
+        {
+            authEvents: section('authEvents', example('authEvents')),
+            capabilities: policy({}),
+        },
+        { local: true },
+    )
+    const output = text(html)
+    assert.match(output, /Failed login alert rules/)
+    assert.match(output, /Requires a connected server and a paired agent\./)
+    assert.match(html, /<button[^>]*disabled=""[^>]*aria-describedby="[^"]+"[^>]*>\s*Add failed login rule/)
+    assert.doesNotMatch(output, /Loading the rules/)
+    assert.doesNotMatch(output, /could not be read/)
+    assert.match(output, /Source: systemd journal/)
+    assert.match(output, /Sessions 8/)
+    assert.match(output, /Login succeeded 24 sshd 24/)
+    assert.match(output, /The server keeps no history of this machine/)
+    assert.doesNotMatch(output, /Loading the stored history/)
+    assert.doesNotMatch(output, /24 hours 7 days 30 days/)
+    assert.match(output, /Service Every service sshd/)
+})
+
+test('on the local machine a zero count is a real zero and not a history that never arrives', () => {
+    const output = rendered(
+        AuditEvents,
+        {
+            authEvents: section('authEvents', { ...example('authEvents'), events: [] }),
+            capabilities: policy({}),
+        },
+        { local: true },
+    )
+    assert.match(output, /No authentication events in this window/)
+    assert.doesNotMatch(output, /Loading the stored history/)
+})
+
+test('the rule form starts from its draft, names every kind and service and labels its fields', () => {
+    const draft = {
+        threshold: '5',
+        windowMinutes: '15',
+        kinds: ['loginFailure', 'invalidUser'],
+        services: ['rdp'],
+        scope: 'all',
+        noData: 'resolve',
+        enabled: false,
+    }
+    const html = renderToStaticMarkup(
+        createElement(AuditRuleForm, {
+            initial: draft,
+            nodeId: 'node-1',
+            title: 'Edit failed login rule',
+            submitLabel: 'Save rule',
+            onSave: async () => undefined,
+            onCancel: () => undefined,
+        }),
+    )
+    const output = text(html)
+    assert.match(html, /aria-label="Edit failed login rule"/)
+    assert.match(html, /value="5"/)
+    assert.match(html, /value="15"/)
+    assert.match(output, /Failed events \(threshold\)/)
+    assert.match(output, /Window in minutes/)
+    assert.match(output, /Login failed Invalid user/)
+    assert.match(output, /sshd sudo su login console rdp network system other/)
+    assert.match(output, /Treat as healthy/)
+    assert.match(output, /Every node/)
+    assert.match(output, /Save rule Cancel/)
+    assert.equal((html.match(/type="checkbox"/g) ?? []).length, 2 + 9 + 1)
+    assert.equal((html.match(/checked=""/g) ?? []).length, 3)
 })
 
 test('a denied journal is explained and an unsupported platform or a disabled policy has its own sentence', () => {
@@ -242,6 +371,22 @@ test('a certificate rule action is offered only for a check with a certificate a
     assert.equal((output.match(/Checking alert rules/g) ?? []).length, 2)
 })
 
+test('on the local machine the checks of the agent stay and the rule actions are disabled and explained', () => {
+    const html = render(Uptime, uptimeSections(), { local: true })
+    const output = text(html)
+    assert.match(output, /Up 1 Down 2 Unknown 0 Stale 0/)
+    assert.match(output, /Alert rules need a server/)
+    assert.match(output, /Requires a connected server and a paired agent\./)
+    assert.doesNotMatch(output, /Checking alert rules|Alert rules unavailable/)
+    assert.equal((output.match(/Create 14 day certificate rule/g) ?? []).length, 2)
+    assert.equal((html.match(/<button[^>]*disabled=""[^>]*aria-describedby="[^"]+"/g) ?? []).length, 2)
+})
+
+test('a server node keeps its rule actions and has no server note', () => {
+    const output = rendered(Uptime, uptimeSections())
+    assert.doesNotMatch(output, /Alert rules need a server|Requires a connected server/)
+})
+
 test('an empty check list says how to add one and an unreadable list is not shown as checks', () => {
     assert.match(rendered(Uptime, { uptimeChecks: section('uptimeChecks', { checks: [] }) }), /No checks configured/)
     assert.match(rendered(Uptime, { uptimeChecks: section('uptimeChecks', { checks: 5 }) }), /Checks 0/)
@@ -283,6 +428,16 @@ test('a current service map draws its nodes as selectable elements and says that
     assert.equal((html.match(/tabindex="0"/g) ?? []).length, 1)
     assert.match(html, /aria-label="Zoom in"/)
     assert.match(html, /aria-label="Fit the whole graph"/)
+})
+
+test('on the local machine the service map is the report of the agent and no stored map is awaited', () => {
+    const output = rendered(ServiceMap, mapSections(GRAPH), { local: true })
+    assert.match(output, /The server keeps no map of this machine/)
+    assert.match(output, /Nodes 2 Configured edges 1 Observed edges 0/)
+    const absent = { serviceMap: missing('serviceMap', 'unknown'), capabilities: policy({}) }
+    assert.doesNotMatch(rendered(ServiceMap, absent, { local: true }), /Loading the service map/)
+    assert.match(rendered(ServiceMap, absent), /Loading the service map/)
+    assert.doesNotMatch(rendered(ServiceMap, mapSections(GRAPH)), /The server keeps no map of this machine/)
 })
 
 test('a stale map is the last known topology and a denied engine is a missing source, not an empty map', () => {
