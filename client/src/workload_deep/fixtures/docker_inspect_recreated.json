@@ -1,0 +1,194 @@
+[
+  {
+    "Id": "88f8dfcf17f04fc8ad604ae789d56b69f879a76f806185da28180b3be0788c53",
+    "Created": "2026-12-14T00:55:42.932497503Z",
+    "Path": "docker-entrypoint.sh",
+    "Args": [
+      "sleep",
+      "600"
+    ],
+    "State": {
+      "Status": "running",
+      "Running": true,
+      "Paused": false,
+      "Restarting": false,
+      "OOMKilled": false,
+      "Dead": false,
+      "Pid": 21493,
+      "ExitCode": 0,
+      "Error": "",
+      "StartedAt": "2026-12-14T00:55:42.996453211Z",
+      "FinishedAt": "0001-01-01T00:00:00Z"
+    },
+    "Image": "sha256:2fa2d5d6df08a4ae01fc3d50132cc34a0c36a30ea233271de60594454cecdd51",
+    "ResolvConfPath": "/var/lib/docker/containers/88f8dfcf17f04fc8ad604ae789d56b69f879a76f806185da28180b3be0788c53/resolv.conf",
+    "HostnamePath": "/var/lib/docker/containers/88f8dfcf17f04fc8ad604ae789d56b69f879a76f806185da28180b3be0788c53/hostname",
+    "HostsPath": "/var/lib/docker/containers/88f8dfcf17f04fc8ad604ae789d56b69f879a76f806185da28180b3be0788c53/hosts",
+    "LogPath": "",
+    "Name": "/ns-wp14-sleep",
+    "RestartCount": 0,
+    "Driver": "overlay2",
+    "Platform": "linux",
+    "MountLabel": "",
+    "ProcessLabel": "",
+    "AppArmorProfile": "",
+    "ExecIDs": null,
+    "HostConfig": {
+      "Binds": null,
+      "ContainerIDFile": "",
+      "LogConfig": {
+        "Type": "local",
+        "Config": {}
+      },
+      "NetworkMode": "bridge",
+      "PortBindings": {},
+      "RestartPolicy": {
+        "Name": "no",
+        "MaximumRetryCount": 0
+      },
+      "AutoRemove": false,
+      "VolumeDriver": "",
+      "VolumesFrom": null,
+      "ConsoleSize": [
+        0,
+        0
+      ],
+      "CapAdd": null,
+      "CapDrop": null,
+      "CgroupnsMode": "private",
+      "Dns": null,
+      "DnsOptions": [],
+      "DnsSearch": [],
+      "ExtraHosts": null,
+      "GroupAdd": null,
+      "IpcMode": "private",
+      "Cgroup": "",
+      "Links": null,
+      "OomScoreAdj": 0,
+      "PidMode": "",
+      "Privileged": false,
+      "PublishAllPorts": false,
+      "ReadonlyRootfs": false,
+      "SecurityOpt": null,
+      "UTSMode": "",
+      "UsernsMode": "",
+      "ShmSize": 67108864,
+      "Runtime": "runc",
+      "Isolation": "",
+      "CpuShares": 0,
+      "Memory": 0,
+      "NanoCpus": 0,
+      "CgroupParent": "",
+      "BlkioWeight": 0,
+      "BlkioWeightDevice": [],
+      "BlkioDeviceReadBps": [],
+      "BlkioDeviceWriteBps": [],
+      "BlkioDeviceReadIOps": [],
+      "BlkioDeviceWriteIOps": [],
+      "CpuPeriod": 0,
+      "CpuQuota": 0,
+      "CpuRealtimePeriod": 0,
+      "CpuRealtimeRuntime": 0,
+      "CpusetCpus": "",
+      "CpusetMems": "",
+      "Devices": [],
+      "DeviceCgroupRules": null,
+      "DeviceRequests": null,
+      "MemoryReservation": 0,
+      "MemorySwap": 0,
+      "MemorySwappiness": null,
+      "OomKillDisable": null,
+      "PidsLimit": null,
+      "Ulimits": null,
+      "CpuCount": 0,
+      "CpuPercent": 0,
+      "IOMaximumIOps": 0,
+      "IOMaximumBandwidth": 0,
+      "MaskedPaths": [
+        "/proc/acpi",
+        "/proc/asound",
+        "/proc/interrupts",
+        "/proc/kcore",
+        "/proc/keys",
+        "/proc/latency_stats",
+        "/proc/sched_debug",
+        "/proc/scsi",
+        "/proc/timer_list",
+        "/proc/timer_stats",
+        "/sys/devices/virtual/powercap",
+        "/sys/firmware"
+      ],
+      "ReadonlyPaths": [
+        "/proc/bus",
+        "/proc/fs",
+        "/proc/irq",
+        "/proc/sys",
+        "/proc/sysrq-trigger"
+      ]
+    },
+    "GraphDriver": {
+      "Data": {
+        "ID": "88f8dfcf17f04fc8ad604ae789d56b69f879a76f806185da28180b3be0788c53",
+        "LowerDir": "/var/lib/docker/overlay2/9b579aa4d3c25dcf3055030c48724c2c004d884e0cd7200e6b9a87e80c50c2b3-init/diff:/var/lib/docker/overlay2/eb26dd0380ba89796b3baf3e594a3a32e87d45b211a264c57ccc5a1fd6d4ace4/diff:/var/lib/docker/overlay2/6a9ffc7d04e21b9033b7ae7b8350719ab6fa58986fffeeff2524fbbdd0e89a7c/diff:/var/lib/docker/overlay2/04b1cf57644208e374ac9b12727dfa84ac39c746f921f57a708901b6b78c767e/diff:/var/lib/docker/overlay2/df5093682593740af9d74a8263d7e93f7d3c8e45398eeb2af16a54293e608f20/diff",
+        "MergedDir": "/var/lib/docker/overlay2/9b579aa4d3c25dcf3055030c48724c2c004d884e0cd7200e6b9a87e80c50c2b3/merged",
+        "UpperDir": "/var/lib/docker/overlay2/9b579aa4d3c25dcf3055030c48724c2c004d884e0cd7200e6b9a87e80c50c2b3/diff",
+        "WorkDir": "/var/lib/docker/overlay2/9b579aa4d3c25dcf3055030c48724c2c004d884e0cd7200e6b9a87e80c50c2b3/work"
+      },
+      "Name": "overlay2"
+    },
+    "Mounts": [],
+    "Config": {
+      "Hostname": "88f8dfcf17f0",
+      "Domainname": "",
+      "User": "",
+      "AttachStdin": false,
+      "AttachStdout": false,
+      "AttachStderr": false,
+      "Tty": false,
+      "OpenStdin": false,
+      "StdinOnce": false,
+      "Env": [
+        "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        "NODE_VERSION=22.23.2",
+        "YARN_VERSION=1.22.22"
+      ],
+      "Cmd": [
+        "sleep",
+        "600"
+      ],
+      "Image": "node:22.23.2-alpine",
+      "Volumes": null,
+      "WorkingDir": "/",
+      "Entrypoint": [
+        "docker-entrypoint.sh"
+      ],
+      "Labels": {
+        "nodestats.wp14": "fixtures"
+      }
+    },
+    "NetworkSettings": {
+      "SandboxID": "c3bd7300589ffe8cce81339579a8740695b51bb5b66107250c8edeac6d849f15",
+      "SandboxKey": "/var/run/docker/netns/c3bd7300589f",
+      "Ports": {},
+      "Networks": {
+        "bridge": {
+          "IPAMConfig": null,
+          "Links": null,
+          "Aliases": null,
+          "DriverOpts": null,
+          "GwPriority": 0,
+          "NetworkID": "03df627bdabcea3411366aa2d6ea4c24b9e37112950fcfb190e25a4f8f8c664f",
+          "EndpointID": "b08492e236f1f0aa09ec4b997d2dfee748d916fc1a3574a909e91f3c7434e1b7",
+          "Gateway": "172.17.0.1",
+          "IPAddress": "172.17.0.2",
+          "MacAddress": "86:54:0f:80:59:63",
+          "IPPrefixLen": 16,
+          "IPv6Gateway": "",
+          "GlobalIPv6Address": "",
+          "GlobalIPv6PrefixLen": 0,
+          "DNSNames": null
+        }
+      }
+    }
+  }
+]
