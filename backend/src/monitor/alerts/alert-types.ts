@@ -54,4 +54,5 @@ export type AlertEventRecord = {
     title: string
     body: string
     suppressedReason: string | null
+    data?: Record<string, unknown>
 }

@@ -113,7 +113,8 @@ test('MonitorService persists per-node refresh intervals, returns them on ingest
         capabilityView: () => undefined,
         taskJob: async () => null,
     }
-    const service = new MonitorService({ pool }, quota, control)
+    const sections = { ingest: async () => {} }
+    const service = new MonitorService({ pool }, quota, control, sections)
     const authHeader = 'Bearer ns_' + 'a'.repeat(64)
     const now = Date.now()
     const makeSample = (offsetMs) =>

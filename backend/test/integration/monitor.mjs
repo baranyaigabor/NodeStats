@@ -7,7 +7,8 @@ import { RetentionService } from '../../dist/monitor/retention.service.js'
 import { createControlStack } from '../support/control-stack.mjs'
 
 export async function checkMonitoring(pool, user, otherUser) {
-    const monitor = new MonitorService({ pool }, new NodeQuota({ pool }), createControlStack(pool).commands)
+    const stack = createControlStack(pool)
+    const monitor = new MonitorService({ pool }, new NodeQuota({ pool }), stack.commands, stack.sections)
     const pairing = await monitor.start({ name: 'test node', platform: 'linux' })
     assert.equal((await monitor.poll(pairing.secret)).status, 'pending')
     const approvals = await Promise.allSettled([

@@ -122,6 +122,7 @@ export function webhookPayload(message: NotificationMessage): AlertWebhookPayloa
         node: message.node,
         title: message.title,
         body: message.body,
+        ...(message.data ? { data: message.data } : {}),
     }
 }
 

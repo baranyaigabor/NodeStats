@@ -25,6 +25,7 @@ type EventRow = {
     title: string
     body: string
     suppressed_reason: AlertEvent['suppressedReason']
+    data: Record<string, unknown> | null
 }
 
 export const DEFAULT_EVENT_LIMIT = 50
@@ -92,7 +93,7 @@ export class AlertOverviewService {
 
     private async events(userId: string, limit: number): Promise<AlertEvent[]> {
         const { rows } = await this.database.pool.query<EventRow>(
-            `SELECT id, node_id, node_name, rule_key, episode, transition, reason, occurred_at, title, body, suppressed_reason
+            `SELECT id, node_id, node_name, rule_key, episode, transition, reason, occurred_at, title, body, suppressed_reason, data
              FROM monitor_alert_event WHERE user_id=$1 ORDER BY occurred_at DESC, id DESC LIMIT $2`,
             [userId, limit],
         )
@@ -108,6 +109,7 @@ export class AlertOverviewService {
             title: row.title,
             body: row.body,
             suppressedReason: row.suppressed_reason,
+            ...(row.data ? { data: row.data } : {}),
         }))
     }
 }

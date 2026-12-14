@@ -345,6 +345,18 @@ export function buildAppViewEntries(source: PaletteAppViewSource): PaletteEntry[
             ),
         )
     }
+    if (signedIn) {
+        entries.push(
+            viewEntry(
+                'view:compare',
+                'Compare',
+                'Nodes and workloads side by side',
+                'compare',
+                ['side by side', 'overlay', 'incident', 'snapshot', 'export'],
+                () => navigate('/compare'),
+            ),
+        )
+    }
     if (!desktop) {
         entries.push(
             viewEntry(

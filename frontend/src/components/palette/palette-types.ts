@@ -15,6 +15,8 @@ export type PaletteIconKey =
     | 'workspace'
     | 'fleet'
     | 'prometheus'
+    | 'compare'
+    | 'link'
     | 'download'
     | 'settings'
     | 'profile'
