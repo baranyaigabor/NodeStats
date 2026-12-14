@@ -63,7 +63,7 @@ function Summary({ view, collectedAt }: { view: MemoryView; collectedAt?: string
 }
 
 function Notes({ view }: { view: MemoryView }) {
-    const notes = [...view.incompleteReasons, ...view.drillUnavailable]
+    const notes = [...view.incompleteReasons, ...(view.partialNote ? [view.partialNote] : []), ...view.drillUnavailable]
     if (notes.length === 0) return null
     return (
         <div className='section-notes' data-testid='memory-notes'>

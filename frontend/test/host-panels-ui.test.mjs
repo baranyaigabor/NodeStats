@@ -167,7 +167,7 @@ test('the panel frame carries the element id the palette scrolls to and can take
     assert.match(html, /tabindex="-1"/)
 })
 
-test('revealing a panel scrolls to it and focuses it, softly unless motion is reduced', () => {
+test('revealing a panel scrolls to it and focuses it, softly unless motion is reduced', async () => {
     const calls = []
     const element = {
         scrollIntoView: (options) => calls.push(['scroll', options]),
@@ -175,12 +175,15 @@ test('revealing a panel scrolls to it and focuses it, softly unless motion is re
     }
     const original = { document: globalThis.document, window: globalThis.window }
     globalThis.document = { getElementById: (id) => (id === 'section-panel-node-1-os-limits' ? element : null) }
-    globalThis.window = { matchMedia: () => ({ matches: false }) }
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
+    globalThis.window = { matchMedia: () => ({ matches: false }), setTimeout }
     try {
         revealModule.revealPanel('node-1', 'os-limits')
-        globalThis.window = { matchMedia: () => ({ matches: true }) }
+        await settle()
+        globalThis.window = { matchMedia: () => ({ matches: true }), setTimeout }
         revealModule.revealPanel('node-1', 'os-limits')
         revealModule.revealPanel('node-1', 'missing')
+        await settle()
     } finally {
         globalThis.document = original.document
         globalThis.window = original.window

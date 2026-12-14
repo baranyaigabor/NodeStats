@@ -190,11 +190,12 @@ test('a part the platform cannot state is listed as missing and never as zero', 
     assert.match(view.incompleteReasons.join(' '), /does not report: cache, free, kernel/)
 })
 
-test('a section the host marks as partial is incomplete even when the parts add up', () => {
-    assert.deepEqual(model.buildMemoryView(linuxMemoryBreakdown, false).incompleteReasons, [])
-    assert.deepEqual(model.buildMemoryView(linuxMemoryBreakdown, true).incompleteReasons, [
-        'The host marked this breakdown as partial.',
-    ])
+test('a partial section keeps its complete top level and says only that the drill-down lists are bounded', () => {
+    const complete = model.buildMemoryView(linuxMemoryBreakdown, false)
+    const partial = model.buildMemoryView(linuxMemoryBreakdown, true)
+    assert.equal(complete.partialNote, undefined)
+    assert.match(partial.partialNote, /largest entries only/)
+    assert.deepEqual(partial.incompleteReasons, [])
 })
 
 test('every platform words its parts with its own semantics', () => {
@@ -337,14 +338,15 @@ test('an incomplete breakdown carries a visible badge with the reason and a note
     assert.match(html, /Unaccounted/)
 })
 
-test('a partial section is shown as incomplete too', () => {
+test('a partial section gets a note and no incomplete badge because its top level is complete', () => {
     const html = render(
         createElement(panel, {
             sections: { memoryBreakdown: section('memoryBreakdown', linuxMemoryBreakdown, { partial: true }) },
         }),
     )
-    assert.match(html, /data-testid="breakdown-incomplete"/)
-    assert.match(html, /marked this breakdown as partial/)
+    assert.doesNotMatch(html, /breakdown-incomplete/)
+    assert.match(html, /data-testid="memory-notes"/)
+    assert.match(html, /largest entries only/)
 })
 
 test('a payload the panel cannot read gives a notice and no chart', () => {

@@ -73,6 +73,8 @@ const PART_NOTES: Record<MemoryBasis, Partial<Record<MemoryTileKey, string>>> = 
 
 const CONTAINERS_UNAVAILABLE =
     'Containers: not reported. The list needs the workload management capability of the policy.'
+const PARTIAL_NOTE =
+    'The host marked this section as partial: the drill-down lists hold the largest entries only, the top level is not affected.'
 const PROCESSES_UNAVAILABLE = 'Processes: not reported. The list needs the task management capability of the policy.'
 
 /** Whether the parts add up to the physical memory. */
@@ -126,8 +128,10 @@ export interface MemoryView {
     /** Physical memory minus the sum of the parts. Negative when the parts exceed the physical memory. */
     readonly differenceBytes: number
     readonly missing: readonly { key: MemoryPartKey; label: string }[]
-    /** Why the breakdown is incomplete. Empty when it is complete. */
+    /** Why the top level does not account for all of the physical memory. Empty when it does. */
     readonly incompleteReasons: readonly string[]
+    /** Set when the host marked the section as partial: the drill-down lists hold the largest entries only. */
+    readonly partialNote?: string
     readonly drillGroups: readonly DrillGroupView[]
     /** Lists the host did not send, with what it takes to get them. */
     readonly drillUnavailable: readonly string[]
@@ -178,9 +182,8 @@ function partViews(payload: MemoryBreakdownPayload, difference: number): MemoryP
     return difference > 0 ? [...views, toPartView(UNACCOUNTED_KEY, difference, payload)] : views
 }
 
-function incompleteReasons(payload: MemoryBreakdownPayload, balance: PartitionBalance, partial: boolean): string[] {
+function incompleteReasons(payload: MemoryBreakdownPayload, balance: PartitionBalance): string[] {
     const reasons: string[] = []
-    if (partial) reasons.push('The host marked this breakdown as partial.')
     const missing = payload.missing ?? []
     if (missing.length > 0) {
         reasons.push(
@@ -254,7 +257,7 @@ function drillUnavailable(payload: MemoryBreakdownPayload): string[] {
 export function buildMemoryView(payload: MemoryBreakdownPayload, partial = false): MemoryView {
     const difference = partitionDifference(payload)
     const balance = partitionBalance(payload)
-    const reasons = incompleteReasons(payload, balance, partial)
+    const reasons = incompleteReasons(payload, balance)
     return {
         basis: payload.basis,
         basisLabel: BASIS_LABELS[payload.basis],
@@ -265,6 +268,7 @@ export function buildMemoryView(payload: MemoryBreakdownPayload, partial = false
         differenceBytes: difference,
         missing: (payload.missing ?? []).map((key) => ({ key, label: PART_LABELS[key] })),
         incompleteReasons: reasons,
+        partialNote: partial ? PARTIAL_NOTE : undefined,
         drillGroups: drillGroups(payload),
         drillUnavailable: drillUnavailable(payload),
     }
