@@ -32,7 +32,16 @@ import { MonitorService } from './monitor.service.js'
 import { RetentionService } from './retention.service.js'
 
 @Module({
-    imports: [DatabaseModule, RateLimitModule, CacheModule, MailModule, ControlModule, SectionsModule, LogsModule, EnergyModule],
+    imports: [
+        DatabaseModule,
+        RateLimitModule,
+        CacheModule,
+        MailModule,
+        ControlModule,
+        SectionsModule,
+        LogsModule,
+        EnergyModule,
+    ],
     controllers: [
         MonitorController,
         MetricsExportController,
