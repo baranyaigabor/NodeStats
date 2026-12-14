@@ -1,3 +1,4 @@
+import type { OverlayStatus } from '@/lib/native/desktop'
 import { throttleMarkers } from '../monitor/chart-markers'
 
 export type FrameAxis = 'time' | 'fps'
@@ -94,4 +95,37 @@ export function frameChartRows(
 export function formatFrameValue(axis: FrameAxis, value: number | undefined): string {
     if (value == null || !Number.isFinite(value)) return '—'
     return axis === 'time' ? `${value.toFixed(1)} ms` : `${Math.round(value)} FPS`
+}
+
+const captureMetrics: readonly string[] = ['fps', 'frametime', 'low1', 'low01']
+const unmeasurablePlatform = 'darwin'
+
+/** What the frame capture of the Performance Monitor needs to know to explain an empty frame time chart. */
+export type FrameCaptureContext = {
+    /** Operating system of the desktop app. */
+    platform: string | undefined
+    /** State of the HUD process, or nothing while it is not known yet. */
+    overlay: OverlayStatus | undefined
+    /** Metrics selected for the HUD. */
+    metrics: readonly string[]
+}
+
+/**
+ * Explains why no frame times are recorded, so an empty chart is a clear state instead of a missing feature.
+ *
+ * Frames are captured only while the HUD runs and shows FPS or one of the frame time lines. macOS delivers no frame
+ * intervals at all, so nothing is said there because nothing can be changed.
+ *
+ * @param context The platform, HUD state and HUD metrics.
+ * @returns The sentence to show, or `null` when nothing should be shown.
+ */
+export function frameCaptureHint({ platform, overlay, metrics }: FrameCaptureContext): string | null {
+    if (!platform || platform === unmeasurablePlatform || !overlay) return null
+    if (!overlay.supported)
+        return 'The Performance Monitor is not available in this build, so frame times are not recorded.'
+    if (!overlay.running) return 'Enable the HUD to record frame times.'
+    if (!metrics.some((metric) => captureMetrics.includes(metric))) {
+        return 'Add FPS or Frame time to the HUD to record frame times.'
+    }
+    return 'Waiting for frames from the foreground application.'
 }

@@ -110,6 +110,7 @@ function createTray({
     let contentHeight = 1
     let fingerprint
     let shownIcon
+    let shownTooltip
     let readings = ''
     let panelAnchor = null
     let openCard = null
@@ -279,7 +280,11 @@ function createTray({
         if (sizeChanged && panel?.isVisible()) layoutPanel()
         const stats = buildStats(state)
         readings = stats.map(({ label, value }) => `${label} ${value}`).join('  ')
-        tray.setToolTip(tooltipText(state, stats))
+        const tooltip = tooltipText(state, stats)
+        if (tooltip !== shownTooltip) {
+            shownTooltip = tooltip
+            tray.setToolTip(tooltip)
+        }
         if (updateMenuBar) updateMenuBar(stats)
         else refreshMenu()
         if (openCard && !state.nodes.some(({ id }) => id === openCard)) {
