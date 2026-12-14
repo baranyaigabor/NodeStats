@@ -81,6 +81,14 @@ export function updateCommandBody(
     return { kind: 'selfUpdate', args, requestId }
 }
 
+/**
+ * The job shown from the moment the server accepted an update request until the next status read replaces it,
+ * so the outcome of an earlier update is never shown as the outcome of the one that was just asked for.
+ */
+export function startedUpdateJob(commandId: string, args: SelfUpdateArgs, requestedAt: Date): UpdateJobStatus {
+    return { commandId, outcome: 'pending', requestedAt: requestedAt.toISOString(), ...args }
+}
+
 /** Whether the update is still running, so its status keeps being read. */
 export function updatePending(job: UpdateJobStatus | null | undefined): boolean {
     return job?.outcome === 'pending'

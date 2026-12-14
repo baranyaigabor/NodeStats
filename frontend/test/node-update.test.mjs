@@ -157,6 +157,23 @@ test('the requested release is described and only a running update keeps being p
     assert.equal(logic.updatePending(undefined), false)
 })
 
+test('a started update is pending and carries what was asked for', () => {
+    const started = plain(
+        logic.startedUpdateJob(
+            '3f6c1d2e-0a4b-4c1e-8f60-2f7f6a1b9c01',
+            { channel: 'beta' },
+            new Date('2026-03-01T12:00:00Z'),
+        ),
+    )
+    assert.deepEqual(started, {
+        commandId: '3f6c1d2e-0a4b-4c1e-8f60-2f7f6a1b9c01',
+        outcome: 'pending',
+        requestedAt: '2026-03-01T12:00:00.000Z',
+        channel: 'beta',
+    })
+    assert.equal(logic.updatePending(started), true)
+})
+
 test('the update state is read from the control and update endpoints of the node', async () => {
     const calls = []
     const responses = {

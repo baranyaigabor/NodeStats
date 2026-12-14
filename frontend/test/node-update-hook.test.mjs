@@ -20,13 +20,15 @@ const job = (overrides = {}) => ({
     requestedAt: '2026-03-01T12:00:00.000Z',
     ...overrides,
 })
+const REQUEST_ID = '9b1e5c7a-2d3f-4a6b-8c9d-0e1f2a3b4c5d'
 const settle = () => new Promise((resolve) => setImmediate(resolve))
 
 /**
  * Runs the hook against a minimal React stand-in: state slots that persist between renders, effects that run
  * only when their dependencies changed, and timers that fire when the test says so.
  */
-function createHarness({ node, reads = [], requests = [] }) {
+function createHarness({ node: initialNode, reads = [], requests = [] }) {
+    let node = initialNode
     const slots = []
     const effects = []
     const cleanups = []
@@ -64,6 +66,7 @@ function createHarness({ node, reads = [], requests = [] }) {
             calls.requests.push([nodeId, plain(args)])
             const outcome = requests.shift()
             if (outcome instanceof Error) throw outcome
+            return REQUEST_ID
         },
     }
     const hook = loadTs(
@@ -83,6 +86,9 @@ function createHarness({ node, reads = [], requests = [] }) {
     return {
         calls,
         timers,
+        setNode(next) {
+            node = next
+        },
         get model() {
             return latest
         },
@@ -142,6 +148,23 @@ test('the status is read when the action is shown and an idle node is not polled
     assert.equal(harness.model.agentVersion, '0.2.6')
     assert.equal(harness.model.job.outcome, 'succeeded')
     assert.equal(harness.timers.size, 0)
+})
+
+test('a capability view that arrives while the action is open reveals it and starts the read', async () => {
+    const harness = createHarness({
+        node: remoteNode({ capabilities: undefined }),
+        reads: [{ status: capabilities, job: null }],
+    })
+    harness.render()
+    await harness.flush()
+    assert.equal(harness.model.gate.visible, false)
+    assert.equal(harness.calls.reads, 0)
+    harness.setNode(remoteNode())
+    harness.render()
+    harness.render()
+    assert.equal(harness.model.gate.visible, true)
+    await harness.flush()
+    assert.equal(harness.calls.reads, 1)
 })
 
 test('a running update is polled until it reaches its final status', async () => {
@@ -247,4 +270,28 @@ test('a refused request shows the server message and leaves the confirmation', a
     assert.equal(harness.model.confirming, false)
     assert.equal(harness.model.sending, false)
     assert.equal(harness.calls.reads, 1)
+})
+
+test('the outcome of an earlier update is replaced at once by the update that was just confirmed', async () => {
+    const harness = createHarness({
+        node: remoteNode(),
+        reads: [
+            { status: capabilities, job: job({ outcome: 'rolledBack', version: '0.2.7' }) },
+            { status: capabilities, job: job({ outcome: 'succeeded', version: '0.2.6' }) },
+        ],
+    })
+    harness.render()
+    await harness.flush()
+    assert.equal(harness.model.job.outcome, 'rolledBack')
+    harness.model.setVersion('0.2.6')
+    harness.render()
+    harness.model.ask()
+    harness.render()
+    await harness.model.confirm()
+    harness.render()
+    assert.equal(harness.model.job.outcome, 'pending')
+    assert.equal(harness.model.job.commandId, REQUEST_ID)
+    assert.equal(harness.model.job.version, '0.2.6')
+    await harness.flush()
+    assert.equal(harness.model.job.outcome, 'succeeded')
 })
