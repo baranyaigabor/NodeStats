@@ -155,6 +155,8 @@ export const monitorNode = pgTable(
         capabilities: jsonb('capabilities'),
         capabilitiesSeenAt: timestamp('capabilities_seen_at', { withTimezone: true }),
         controlSeenAt: timestamp('control_seen_at', { withTimezone: true }),
+        processSample: jsonb('process_sample'),
+        processSampleAt: timestamp('process_sample_at', { withTimezone: true }),
     },
     (table) => [index('monitor_node_owner_idx').on(table.userId)],
 )
