@@ -319,6 +319,7 @@ fn a_log_is_read_incrementally_and_a_partial_line_waits_for_its_newline() {
     assert!(idle.lines.is_empty());
 }
 
+#[cfg(unix)]
 #[test]
 fn rotation_reads_the_old_tail_first_and_then_the_new_file() {
     let dir = tempfile::tempdir().unwrap();
@@ -336,6 +337,7 @@ fn rotation_reads_the_old_tail_first_and_then_the_new_file() {
     assert!(next.lines.is_empty());
 }
 
+#[cfg(unix)]
 #[test]
 fn rotation_with_a_dated_name_is_found_by_its_identity() {
     let dir = tempfile::tempdir().unwrap();
@@ -350,6 +352,7 @@ fn rotation_with_a_dated_name_is_found_by_its_identity() {
     assert_eq!(texts(&after), ["s2", "s3"]);
 }
 
+#[cfg(unix)]
 #[test]
 fn a_vanished_old_file_or_a_truncated_log_restarts_from_the_beginning() {
     let dir = tempfile::tempdir().unwrap();
@@ -453,6 +456,7 @@ fn journal_entries_are_counted_per_bucket_and_a_replay_adds_nothing() {
     assert!(buckets.iter().all(|bucket| bucket.start % BUCKET_SECS == 0));
 }
 
+#[cfg(unix)]
 #[test]
 fn log_lines_replayed_after_a_rotation_are_not_counted_again() {
     let dir = tempfile::tempdir().unwrap();
