@@ -3,6 +3,7 @@
 //! One schema serves three sources: the file, `NODESTATS_*` environment variables and the legacy
 //! command-line switches. Unknown keys are rejected so a typo can never silently relax a safeguard.
 
+use crate::image_freshness::RegistryCheck;
 use serde::Deserialize;
 use std::{
     fs,
@@ -46,6 +47,7 @@ pub(crate) struct FileConfig {
     pub medium_interval_secs: Option<u64>,
     pub slow_interval_secs: Option<u64>,
     pub enable_smart: Option<bool>,
+    pub registry_check: Option<RegistryCheck>,
 }
 
 /// The outcome of looking for `config.toml`.
@@ -82,6 +84,7 @@ impl FileConfig {
             medium_interval_secs: seconds("medium_interval_secs")?,
             slow_interval_secs: seconds("slow_interval_secs")?,
             enable_smart: flag("enable_smart")?,
+            registry_check: None,
         })
     }
 }
@@ -166,6 +169,7 @@ pub(crate) struct Sampling {
     pub medium: Duration,
     pub slow: Duration,
     pub smart: bool,
+    pub registry_check: RegistryCheck,
 }
 
 impl Default for Sampling {
@@ -174,6 +178,7 @@ impl Default for Sampling {
             medium: MEDIUM_INTERVAL_DEFAULT,
             slow: SLOW_INTERVAL_DEFAULT,
             smart: false,
+            registry_check: RegistryCheck::default(),
         }
     }
 }
@@ -190,6 +195,9 @@ impl Sampling {
         }
         if let Some(enabled) = layer.enable_smart {
             self.smart = enabled;
+        }
+        if let Some(check) = layer.registry_check {
+            self.registry_check = check;
         }
     }
 

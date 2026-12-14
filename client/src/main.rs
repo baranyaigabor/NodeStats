@@ -4,6 +4,7 @@ mod devices;
 mod disk_activity;
 mod engine_access;
 mod engines;
+mod image_freshness;
 mod image_reference;
 mod io_metrics;
 #[cfg(target_os = "linux")]
