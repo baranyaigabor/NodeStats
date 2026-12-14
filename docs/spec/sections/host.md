@@ -3,7 +3,7 @@
 The agent adds five optional sections to a sample and four metric series to the I/O metrics. The wire contract of the sections lives in
 `shared/src/sections/host.ts`, the code in `client/src/host/` and `client/src/io_metrics.rs`. Every section follows the rules of
 `docs/spec/contracts.md`: it is optional, the registry writes the `tier`, `status`, `collectedAt`, `partial` and `intervalMs`
-metadata, a section that is absent means "no change" and never a deletion, and a real zero is a number.
+metadata (`intervalMs` is the cadence at which the section reaches the server: `3600000` for the sections that are refreshed hourly), a section that is absent means "no change" and never a deletion, and a real zero is a number.
 
 | Section           | Tier   | Delivery                    | Source of truth                                              |
 | ----------------- | ------ | --------------------------- | ------------------------------------------------------------ |

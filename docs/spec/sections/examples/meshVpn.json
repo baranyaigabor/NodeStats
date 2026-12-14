@@ -30,7 +30,7 @@
         }
     ],
     "collectedAt": "2026-12-14T01:30:20.058253Z",
-    "intervalMs": 10000,
+    "intervalMs": 300000,
     "status": "ok",
     "tier": "medium",
     "version": 1

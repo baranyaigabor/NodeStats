@@ -9,7 +9,7 @@ payloads follow the schemas the server reads them with, `shared/src/monitor-serv
 `client/src/workload_sections.rs` registers every provider in `sections::standard`.
 
 Every section follows the rules of "Adding a sample section" in `docs/spec/contracts.md`: a flat JSON object of at most
-262 144 bytes, the registry metadata (`tier`, `status`, `collectedAt`, `partial`, `intervalMs`) next to the payload,
+262 144 bytes, the registry metadata (`tier`, `status`, `collectedAt`, `partial`, `intervalMs`, the cadence at which the section reaches the server) next to the payload,
 **absent means no change** and a section is never read as a deletion.
 
 ## Shared conventions

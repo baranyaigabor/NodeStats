@@ -67,7 +67,7 @@ The state is computed on every read, never stored.
 | `denied`      | The agent has no permission to read the source. No payload. A permission problem is never shown as a zero.                               |
 | `unsupported` | The machine does not have the source. No payload.                                                                                        |
 
-The cadence is `intervalMs`, or the default of the tier (`fast` 2 s, `medium` 10 s, `slow` 300 s) when only a tier is known. A value without any cadence information is not called stale by age, because it cannot be judged. `payload` is only returned for `current` and `stale`. A missing section is never turned into a zero or an empty list.
+The cadence is `intervalMs`, the longest time between two deliveries of the section that the agent promises (see "Sample tier metadata" in `contracts.md`: a section delivered on change advertises its refresh period, not the sampling interval of its tier), or the default of the tier (`fast` 2 s, `medium` 10 s, `slow` 300 s) when only a tier is known. A value without any cadence information is not called stale by age, because it cannot be judged. `payload` is only returned for `current` and `stale`. A missing section is never turned into a zero or an empty list.
 
 ## Limits and retention
 
