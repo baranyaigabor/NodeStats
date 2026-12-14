@@ -33,16 +33,84 @@ Every provider collects on its own thread into a timestamped slot, so a slow too
 | Tier | Cadence | Providers |
 | --- | --- | --- |
 | Fast | The refresh interval the server sets, or the desktop local interval. The default is one to two seconds. | CPU and per-core load, RAM, network throughput, volumes and temperatures (`devices`), hardware sensors and power (`sensors`), NVIDIA boards (`gpu`) |
-| Medium | 10 seconds by default, 2 to 120 seconds | Workload discovery for Docker, Kubernetes, Multipass and libvirt (`workloads`), engine reachability (`engines`), the background process sample (`processes`) |
+| Medium | 10 seconds by default, 2 to 120 seconds | Workload discovery for Docker, Kubernetes, Multipass and libvirt (`workloads`), engine reachability for the capability report, the background process sample (`processSample` section) |
 | Slow | 5 minutes by default, 1 to 60 minutes | S.M.A.R.T. (`smart`) |
 
 - Ticks sit on a fixed grid. A provider that overruns skips the ticks it missed and never runs a burst of catch-up collections.
 - A value that is older than its freshness window keeps its original `collectedAt` and is reported with `status: "stale"`. It is dropped after ten times its cadence, and the section then reports `stale` without values. A provider that never finished reports `unknown`. A real zero is a number and never one of these.
-- `Sample.sections` is optional and lists `tier`, `status`, `collectedAt`, `partial` (only when true) and `intervalMs` for each provider. Old servers ignore it.
+- `Sample.sections` is optional and lists `tier`, `status`, `collectedAt`, `partial` (only when true) and `intervalMs` for each provider that contributes rows to `metrics`. Old servers ignore it. The pluggable top-level sections below carry the same fields inside their own object.
 - The background process sample (`processSample`) carries the 25 busiest processes, is always `partial: true`, and exists only while task sharing is allowed. A server must never infer from a missing entry that a process exited. It is a complete snapshot of itself and never a diff, so nothing has to be replayed after a reconnect. The complete Task Manager list stays a separate path.
 - S.M.A.R.T. runs in the desktop app as before. On a service or foreground host it is off until you opt in with `enable_smart = true`, and the values are then uploaded. A change takes effect after the next start.
 
 Set the medium and slow cadences in `config.toml` (`medium_interval_secs`, `slow_interval_secs`) or with `NODESTATS_MEDIUM_INTERVAL_SECS` and `NODESTATS_SLOW_INTERVAL_SECS`. Values outside the range are clamped, and cadence changes apply to the running agent within a couple of seconds.
+
+## Adding a section provider
+
+A section is a named, optional, top-level JSON object of a sample, such as `capabilities` or `processSample`. Section providers plug into a registry, so a new package adds a section without touching the run loops. The registry lives in `src/sections.rs`.
+
+```rust
+use crate::{
+    scheduler::{Context, Tier},
+    sections::{Delivery, SectionProvider},
+};
+use serde_json::{Value, json};
+use std::time::Duration;
+
+pub(crate) struct Uptime;
+
+impl SectionProvider for Uptime {
+    fn name(&self) -> &'static str {
+        "uptime"
+    }
+
+    fn tier(&self) -> Tier {
+        Tier::Slow
+    }
+
+    fn delivery(&self) -> Delivery {
+        Delivery::OnChange {
+            ignore: &["sampledAt"],
+            refresh: Duration::from_secs(3600),
+        }
+    }
+
+    fn collect(&mut self, _context: &Context) -> Option<Value> {
+        Some(json!({"bootedAt": "2026-01-01T00:00:00Z", "sampledAt": "2026-01-01T00:05:00Z"}))
+    }
+}
+```
+
+Then register it with one line in `sections::standard`, next to the existing providers:
+
+```rust
+log_registration(sections.register(scheduler, Uptime));
+```
+
+The API in `src/sections.rs`:
+
+| Item | Meaning |
+| --- | --- |
+| `trait SectionProvider: Send + 'static` | One section. Implementors are moved to the worker thread of their tier. |
+| `fn name(&self) -> &'static str` | The top-level field name. A camelCase ASCII identifier of at most 32 characters that starts with a lower-case letter. It must be unique and must not be one of `RESERVED_NAMES` (`at`, `metrics`, `sections`, `tasks`, `workloadControl`, `sample`, `metalFps`). |
+| `fn tier(&self) -> Tier` | `Tier::Fast`, `Tier::Medium` or `Tier::Slow`. The scheduler runs `collect` on its own thread at the cadence of the tier, so a slow provider only delays its own section. |
+| `fn partial(&self) -> bool` | Defaults to `false`. Return `true` for a bounded sample, so the server never infers that something is gone because it is missing. |
+| `fn delivery(&self) -> Delivery` | Defaults to `Delivery::PerCollection`. See below. |
+| `fn collect(&mut self, context: &Context) -> Option<Value>` | Returns the section payload. `Context::interval` is the current cadence of the tier. `None` means there is nothing to report, and the section is left out. It may block. |
+| `Sections::register(&mut self, &Scheduler, provider) -> Result<(), RegisterError>` | Validates the name (`InvalidName`, `Reserved`, `Duplicate`), starts the worker and adds the provider. |
+| `Sections::pending(&self, Instant) -> Batch` | The sections that are due for the next sample. The run loops call it, never a provider. |
+| `Sections::confirm(&mut self, &Batch, Instant)` | Called after the server accepted the sample. Until then a section stays due and is retried with the next sample. |
+
+The payload must be a JSON object of at most 256 KiB serialized. Anything else is dropped and logged once. The registry adds the fields `tier`, `status` (`ok`, `stale` or `unknown`), `collectedAt`, `partial` (only when true) and `intervalMs` to the object and replaces any payload field of the same name. A section is therefore always flat: payload fields and metadata side by side. A value that is older than the freshness window of its tier keeps its original `collectedAt` and reports `stale`. A time field that changes with every collection counts as a change for `OnChange` unless it is listed in `ignore`.
+
+`Delivery` decides when a collected section goes into a sample:
+
+| Delivery | The section is sent |
+| --- | --- |
+| `PerCollection` | Once for every collection, and again until an upload with it succeeded. Nothing is sent while the section is stale or empty. Use it for results and snapshots. |
+| `OnChange { ignore, refresh }` | When its payload differs from the last confirmed one, not counting the top-level fields in `ignore`, and at the latest after `refresh`. The first report always goes out. Use it for state that rarely changes, such as the capability report (`ignore: ["reportedAt"]`, `refresh` one hour). |
+| `Always` | With every sample. While nothing usable exists it still appears with only its metadata, so `unknown` and `stale` stay distinguishable from a real value. Use it only for small sections. |
+
+`capabilities` (`src/capabilities.rs`) and `processSample` (`src/process_sample.rs`) are built on this API. A desktop-local agent writes the sections as top-level fields of its envelope beside `sample`, so `capabilities` keeps its place there.
 
 ## Capability policy
 
@@ -88,7 +156,7 @@ Within one source a specific key refines a legacy switch of the same source. `al
 
 ### What is reported and enforced
 
-- The agent reports `capabilities` (contract version 1) in the sample at startup, whenever the policy or an engine's reachability changes, and at least once an hour. `effective` is the intersection of the policy, the reachable engines and read-only mode. `engines` shows `available`, `unavailable`, `denied` or `unknown` for Docker, Kubernetes and processes. The desktop app receives the same object in the `capabilities` field of a local sample line.
+- The agent reports `capabilities` (contract version 1) in the sample at startup, whenever the policy or an engine's reachability changes, and at least once an hour. `effective` is the intersection of the policy, the reachable engines and read-only mode. `engines` shows `available`, `unavailable`, `denied` or `unknown` for Docker, Kubernetes and processes. The section carries the metadata fields `tier`, `status`, `collectedAt` and `intervalMs` next to the report. The desktop app receives the same object in the `capabilities` field of a local sample line.
 - The policy is read again for every command, so a revoked capability applies to the next command. The agent refuses a command whose capability is not granted, whose engine cannot be reached, whose `expiresAt` has passed or whose targeted state is older than the allowed window. A refused command is reported as `unavailable` and the reason is written to the log.
 
 ## Sensors

@@ -19,6 +19,8 @@ mod tier;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+pub(crate) use clock::ManualClock;
 pub(crate) use clock::{Clock, SystemClock};
 pub(crate) use slot::{Reading, SectionReport, Status};
 pub(crate) use tier::Tier;
@@ -140,6 +142,13 @@ impl Scheduler {
         let intervals = [fast, sampling.medium, sampling.slow];
         let control = Control::new(intervals, Control::default_bounds());
         Self::with_parts(Arc::new(SystemClock), control)
+    }
+
+    /// A scheduler on the given clock, so tests decide how old a collection is.
+    #[cfg(test)]
+    pub(crate) fn with_clock(clock: Arc<dyn Clock>, fast: Duration, sampling: &Sampling) -> Self {
+        let intervals = [fast, sampling.medium, sampling.slow];
+        Self::with_parts(clock, Control::new(intervals, Control::default_bounds()))
     }
 
     fn with_parts(clock: Arc<dyn Clock>, control: Control) -> Self {
