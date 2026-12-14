@@ -197,6 +197,14 @@ export function canCompare(run: BenchmarkRun): boolean {
     return run.status === 'succeeded' && run.report !== null
 }
 
+/** Why a run cannot enter a comparison, or `undefined` when it can. */
+export function compareBlockedReason(run: BenchmarkRun): string | undefined {
+    if (canCompare(run)) return undefined
+    return run.status === 'succeeded'
+        ? 'The numbers of this run have not arrived yet'
+        : 'Only successful runs can be compared'
+}
+
 /**
  * The ids of the two newest successful runs that share a test version, newest first, to start a comparison with.
  * A newer run whose version has no partner is skipped, so the default is always a comparable pair.

@@ -132,6 +132,12 @@ test('a finished run without numbers says that the agent delivers them with its 
     const finished = run(ID(5), { status: 'succeeded', report: null })
     assert.match(model.outcomeText(finished), /^Finished, the numbers follow/)
     assert.equal(model.canCompare(finished), false)
+    assert.equal(model.compareBlockedReason(finished), 'The numbers of this run have not arrived yet')
+    assert.equal(
+        model.compareBlockedReason(run(ID(6), { status: 'failed', report: null })),
+        'Only successful runs can be compared',
+    )
+    assert.equal(model.compareBlockedReason(run(ID(7))), undefined)
 })
 
 test('the headline figures take the first metric of each completed test', () => {

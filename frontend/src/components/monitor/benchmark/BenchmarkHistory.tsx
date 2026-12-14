@@ -2,7 +2,15 @@
 
 import { useState } from 'react'
 import { type BenchmarkRun, type BenchmarkRunState } from '@fullstack-starter/shared'
-import { canCompare, headlineMetrics, ioModeLabel, outcomeText, settingsSummary, statusLabel } from './benchmark-model'
+import {
+    canCompare,
+    compareBlockedReason,
+    headlineMetrics,
+    ioModeLabel,
+    outcomeText,
+    settingsSummary,
+    statusLabel,
+} from './benchmark-model'
 import { formatDuration } from '../operation-format'
 
 const VISIBLE_ROWS = 8
@@ -86,7 +94,7 @@ export default function BenchmarkHistory({
                                             aria-label={`Compare the run of ${new Date(run.createdAt).toLocaleString()}`}
                                             checked={selected.includes(run.id)}
                                             disabled={!canCompare(run)}
-                                            title={canCompare(run) ? undefined : 'Only successful runs can be compared'}
+                                            title={compareBlockedReason(run)}
                                             onChange={() => onToggle(run.id)}
                                             className='size-3.5 accent-primary'
                                         />
