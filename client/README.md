@@ -33,8 +33,8 @@ Every provider collects on its own thread into a timestamped slot, so a slow too
 | Tier | Cadence | Providers |
 | --- | --- | --- |
 | Fast | The refresh interval the server sets, or the desktop local interval. The default is one to two seconds. | CPU and per-core load, RAM, network throughput, volumes and temperatures (`devices`), hardware sensors and power (`sensors`), NVIDIA boards (`gpu`) |
-| Medium | 10 seconds by default, 2 to 120 seconds | Workload discovery for Docker, Kubernetes, Multipass and libvirt (`workloads`), engine reachability for the capability report, the background process sample (`processSample` section) |
-| Slow | 5 minutes by default, 1 to 60 minutes | S.M.A.R.T. (`smart`) |
+| Medium | 10 seconds by default, 2 to 120 seconds | Workload discovery for Docker, Kubernetes, Multipass and libvirt (`workloads`), engine reachability for the capability report, the background process sample (`processSample` section), mesh VPN peers (`meshVpn`), login and audit events (`authEvents`, Linux), uptime checks (`uptimeChecks`) |
+| Slow | 5 minutes by default, 1 to 60 minutes | S.M.A.R.T. (`smart`), listening sockets (`listeners`), machine inventory (`inventory`) |
 
 - Ticks sit on a fixed grid. A provider that overruns skips the ticks it missed and never runs a burst of catch-up collections.
 - A value that is older than its freshness window keeps its original `collectedAt` and is reported with `status: "stale"`. It is dropped after ten times its cadence, and the section then reports `stale` without values. A provider that never finished reports `unknown`. A source the agent may not read reports `denied`, and a source the machine does not have reports `unsupported`. A real zero is a number and never one of these.
@@ -189,6 +189,9 @@ allow_cleanup = false
 medium_interval_secs = 10
 slow_interval_secs = 300
 enable_smart = false
+allow_network_inventory = false
+allow_vpn_inventory = false
+allow_audit_events = false
 ```
 
 `allow_remote_exec` is reserved. It can never be enabled, and setting it to `true` fails closed like any other invalid configuration.
@@ -209,6 +212,72 @@ Within one source a specific key refines a legacy switch of the same source. `al
 
 - The agent reports `capabilities` (contract version 1) in the sample at startup, whenever the policy or an engine's reachability changes, and at least once an hour. `effective` is the intersection of the policy, the reachable engines and read-only mode. `engines` shows `available`, `unavailable`, `denied` or `unknown` for Docker, Kubernetes and processes. The section carries the metadata fields `tier`, `status`, `collectedAt` and `intervalMs` next to the report. The desktop app receives the same object in the `capabilities` field of a local sample line.
 - The policy is read again for every command, so a revoked capability applies to the next command. The agent refuses a command whose capability is not granted, whose engine cannot be reached, whose `expiresAt` has passed or whose targeted state is older than the allowed window. A refused command is reported as `unavailable` and the reason is written to the log.
+
+## Control channel
+
+`nodestats run` opens one persistent, agent-initiated WebSocket to `ws(s)://<server>/api/monitor/control` (protocol version 1, subprotocol `nodestats.control.v1`, specification in `docs/spec/control-protocol.md`). Nothing listens on the machine. The node credential travels in the `Authorization` header of the upgrade request, so a revoked credential never gets a socket. `https://` servers use `wss://` with the bundled web PKI roots. Plain `ws://` is only used for the loopback origins the pairing step already allows. The Cloudflare Access headers of the paired credentials are sent on the upgrade request as well.
+
+The channel delivers three commands: `processForceQuit`, `workloadAction` and `workloadLogs`. Each one is checked against the same policy that gates the HTTP path (`Authority::authorize`): the grant, read-only mode, `expiresAt`, the age of the targeted state and the engine probe. A refusal is sent back as the exact result the server stores, for example `denied` with `capabilityMissing` or `readOnly`, `unavailable` with `engineUnavailable`, `expired`, and the human readable reason from the policy. The policy is read again for every command, so toggling a grant in `config.toml` applies to the next command. The capability report is sent in `hello`, whenever the policy or an engine changes (checked every two seconds), after a `pong` that asks for a `resync` and at least once an hour.
+
+- **Single execution.** A bounded in-memory ledger (256 commands, newest kept) records every command id. A repeated delivery replays the stored `ack` and `result` and never runs the command a second time. The same ledger keeps the HTTP path from running a command the socket already took, because the server hands a command to exactly one channel. The ledger is not persisted: after an agent restart the server's `resume` handling and its own state machine decide, an in-flight command of a dead process ends as a timeout on the server.
+- **Reconnect.** The agent follows the `reconnect` guidance of the `welcome` message (exponential backoff with jitter), honours `Retry-After` on `429`, pauses 60 seconds after a rejected credential (`401`, `403`, close `4401`), 5 minutes after an unsupported version (`426`, `404`, close `4426`) and waits for the maximum delay after being replaced by another connection (close `4409`). Each state change is logged once. Results that were not confirmed with `stored` are sent again after a reconnect, paced by a token bucket below the server's inbound limit.
+- **Fallback.** While the socket is down, commands keep arriving in the ingest response. Without the socket the agent behaves like an agent that has no control channel.
+- **Switch.** `control_enabled = false` in `config.toml` or `NODESTATS_CONTROL_ENABLED=false` turns the channel off. The environment variable wins over the file. The file is checked while the agent runs: switching it off closes the socket with a normal close, switching it on connects again.
+- **Limits.** Frames are text only and at most 64 KiB. Oversized and binary frames from the server end the session with close `1002` and the agent reconnects. A malformed message is logged and ignored. Command results shrink their log excerpt until they fit. At most four commands run at once. Unknown message types and command kinds are tolerated.
+- **Not covered.** There is no proxy support (the same limit as the HTTP ingest) and no log streaming, the protocol does not define one. `runBenchmark`, `selfUpdate` and `cleanup` are reserved kinds without an executor, the server refuses them and the agent answers `unavailable` with `notSupported` if one ever arrives.
+
+On Windows a process can only be force quit by an agent that runs unelevated. An elevated agent reports the process engine as `denied` and refuses `processForceQuit` with `engineDenied`.
+
+Adding an executor means implementing `CommandExecutor` (`src/control/executor.rs`) for a kind, registering it in `standard_registry` (`src/control/mod.rs`) and deciding its capability through the shared `Gate`. The dispatcher, the ledger, the expiry check and the result encoding are generic.
+
+## Network, VPN, audit, uptime and inventory sections
+
+Five sections describe the network side of a machine. They are plain section providers, so an old server ignores them, a missing section means "no change" and never "gone", and each one carries `tier`, `status`, `collectedAt` and `intervalMs` like every other section. The field reference, units and privacy rules are in `docs/spec/sections/network.md`.
+
+| Section | Tier | Platforms | Enabled by |
+| --- | --- | --- | --- |
+| `listeners` | Slow | Linux, macOS, Windows | `allow_network_inventory = true` |
+| `meshVpn` | Medium | Linux, macOS, Windows | `allow_vpn_inventory = true` |
+| `authEvents` | Medium | Linux | `allow_audit_events = true` |
+| `uptimeChecks` | Medium | Linux, macOS, Windows | at least one `[[uptime.check]]` |
+| `inventory` | Slow | Linux, macOS, Windows | always on, metadata only |
+
+The three opt-in switches are capabilities (`networkInventory`, `vpnInventory`, `auditEvents`). They are off in a host agent until allowed, they are read capabilities that read-only mode does not revoke, and the sections stay silent and read nothing while they are off. `listeners` also needs no extra privilege: sockets of processes of other accounts are listed without owners and the section is marked `partial` with the reason.
+
+```toml
+allow_network_inventory = true
+allow_vpn_inventory = true
+allow_audit_events = true
+
+[vpn]
+wireguard = true
+tailscale = true
+tailscale_ping = false
+tailscale_ping_interval_secs = 300
+
+[audit]
+include_sources = false
+
+[[uptime.check]]
+name = "public site"
+kind = "http"
+target = "https://example.com/health"
+interval_s = 60
+timeout_s = 10
+expect_status = 200
+failure_threshold = 2
+
+[[uptime.check]]
+name = "database port"
+kind = "tcp"
+target = "10.0.0.5:5432"
+allow_private = true
+```
+
+- `[vpn]` switches each adapter. `tailscale_ping` runs `tailscale ping` against online peers on its own cadence (`tailscale_ping_interval_secs`, 60 to 3600 seconds) and is off by default. WireGuard keys, pre-shared keys, endpoints, Tailscale login names, addresses and authentication URLs are never read into the report; a peer is identified by a hash.
+- `authEvents` reads the journal with a cursor, or `auth.log` and `secure` by inode and offset when the journal is not readable, and persists the position in the state directory, so a restart or a log rotation neither loses nor repeats events. It reports counts per kind, service and five minute bucket. User names and source addresses are sent only with `audit.include_sources = true`. A journal the account may not read is reported as `denied`, never as "no events". On a systemd host add the account to `systemd-journal` or `adm`.
+- `[[uptime.check]]` entries are probed by at most four worker threads. `interval_s` is clamped to 10 seconds to 24 hours, `timeout_s` to 1 to 30 seconds, `failure_threshold` (default 2) to 1 to 10, and at most 32 checks run. A check turns `down` only after the threshold, so one lost probe does not flap it. Redirects are limited to three, and a redirect never leads to a private, loopback or link-local network unless the check's own target is private and `allow_private = true`. HTTPS checks validate the certificate chain against the public web roots and report `notAfter` and the days remaining even when validation fails. Credentials in a target are refused, and the query string is never reported. A check that cannot run is listed under `rejected` with the reason.
+- `inventory` is versioned (`inventoryVersion`), delivered at start and whenever it changes, and states `complete` and the list of `uncollected` fields. A partial inventory never means that something was removed. Disks are identified by a hash of the serial or WWN, never by a device node. Where the kernel gives no CPU brand string (ARM Linux, many virtual machines), the model comes from `lscpu`, then from the ARM core part numbers in `/proc/cpuinfo`, then from the firmware model and the device tree board name, and `cpu.model` is listed in `uncollected` only when all of them fail.
 
 ## Sensors
 

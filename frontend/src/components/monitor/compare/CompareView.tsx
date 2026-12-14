@@ -7,7 +7,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { LuArrowLeft } from 'react-icons/lu'
 import { workspaceHref } from '@/lib/auth-redirect'
 import { useSession } from '@/lib/use-session'
-import { COMPARE_PATH, compareHref, decodeCompareQuery, type CompareState } from './compare-link'
+import { COMPARE_PATH, compareHref, compareLoginHref, decodeCompareQuery, type CompareState } from './compare-link'
 import CompareWorkspace from './CompareWorkspace'
 
 type Editable = Pick<CompareState, 'targets' | 'window' | 'channel'>
@@ -56,7 +56,7 @@ export default function CompareView() {
         body = (
             <Notice title='Log in to compare nodes'>
                 <p>Comparisons only show the nodes of your own account.</p>
-                <Link href='/login' className='outline-btn'>
+                <Link href={compareLoginHref(search)} className='outline-btn'>
                     Log in
                 </Link>
             </Notice>

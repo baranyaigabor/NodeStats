@@ -619,6 +619,14 @@ fn the_standard_sections_depend_on_the_entry_point() {
     assert!(!without.contains(&"processSample"));
     let with = standard(&scheduler, &handle, true).names();
     assert_eq!(with[..2], ["capabilities", "processSample"]);
+    for network in ["listeners", "meshVpn", "uptimeChecks", "inventory"] {
+        assert!(without.contains(&network), "{network}");
+    }
+    assert_eq!(
+        without.contains(&"authEvents"),
+        cfg!(target_os = "linux"),
+        "authEvents is Linux only"
+    );
     for name in hardware::section_names() {
         assert!(with.contains(&name), "{name}");
         assert!(without.contains(&name), "{name}");

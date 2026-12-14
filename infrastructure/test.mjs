@@ -284,6 +284,13 @@ try {
                     'http',
                     'alerts',
                     'anomaly',
+                    'enrollment',
+                    'update-job',
+                    'drift',
+                    'audit',
+                    'uptime',
+                    'service-map',
+                    'events-http',
                     'summary-feed',
                     ...(native ? ['native'] : []),
                 ])

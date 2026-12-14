@@ -6,6 +6,9 @@ import MetricsExport from './MetricsExport'
 import { readViewRange, viewQuery, writeViewRange } from './saved-view'
 import { compareEntryHref } from './compare/compare-link'
 import CpuCoreHeatmap from './heatmap/CpuCoreHeatmap'
+import { SectionPanels, SectionViewPanel } from './sections/SectionPanels'
+import SectionViewTabs from './sections/SectionViewTabs'
+import { resolveHostView } from './sections/section-view'
 import TimeRangePicker from './TimeRangePicker'
 import { hostViews, workspaceTreePath, type HostView } from './monitor-queries'
 import { supportsDriveHealth } from './storage-data'
@@ -55,6 +58,7 @@ const EnergyCost = dynamic(() => import('./EnergyCost'))
 import { useAlertInbox } from '@/components/desktop/alert-inbox'
 import { useStorageViewPalette, useWorkspacePalette } from '@/components/palette/palette-hooks'
 import { useMemoryGrowthPalette } from './anomaly/useMemoryGrowthPalette'
+import { parseDriftHostEvents } from './drift-events'
 import { operationEvent, sampleEvents, workspaceHostEventHistory, type HostEventHistory } from './host-events'
 import { timeRangeBounds } from './timeRange'
 import { useWorkspaceVisibility } from './useWorkspaceVisibility'
@@ -401,6 +405,13 @@ function NodeView({
     const effectiveRefreshMs = isLocal
         ? localSnapshotIntervalMs(node.refreshIntervalMs)
         : (configuredRefreshMs ?? MONITOR_REFRESH_DEFAULT_MS)
+    const sectionScope = {
+        nodeId: node.id,
+        local: isLocal,
+        capabilities: node.capabilities,
+        active,
+        refreshIntervalMs: effectiveRefreshMs,
+    }
     useEffect(() => {
         if (isLocal || !active) return
         const controller = new AbortController()
@@ -480,6 +491,14 @@ function NodeView({
         },
         [eventHistory, node.id],
     )
+    useEffect(() => {
+        if (!active || isLocal) return
+        const controller = new AbortController()
+        monitor<unknown>('/nodes/' + node.id + '/drift', 'GET', undefined, controller.signal)
+            .then((body) => eventHistory.record(node.id, ...parseDriftHostEvents(body)))
+            .catch(() => undefined)
+        return () => controller.abort()
+    }, [active, isLocal, eventHistory, node.id])
     function zoomToEvent(start: number, end: number, from: number, to: number) {
         const duration = to - from
         const context = Math.max(15_000, Math.min(120_000, duration / 2))
@@ -546,6 +565,7 @@ function NodeView({
                         </button>
                     )
                 })}
+                <SectionViewTabs {...sectionScope} view={view} onSelect={(next) => setView(next)} />
             </nav>
             {!workload && !isLocal && <MetricsExport nodeId={node.id} local={false} sample={sample} range={range} />}
             {!workload && view === 'events' && (!metric || !Timeline) && (
@@ -581,6 +601,7 @@ function NodeView({
                     onZoom={onZoom}
                     onZoomOut={onZoomOut}
                 />
+                <SectionPanels placement='workload' {...sectionScope} workload={workload} />
             </div>
         )
     }
@@ -647,6 +668,7 @@ function NodeView({
                     {error} Retrying…
                 </p>
             )}
+            <SectionViewPanel view={view} {...sectionScope} />
             {view === 'storage' && (
                 <StorageView
                     active={active}
@@ -799,6 +821,7 @@ function NodeView({
                             />
                         </section>
                     )}
+                    <SectionPanels placement='node' {...sectionScope} />
                     {metrics.length > 0 && (
                         <section className='sensors'>
                             <div className='overview-title'>
@@ -1139,7 +1162,7 @@ export default function Dashboard() {
             setRanges([readViewRange(search)])
             const requested = search.get('view')
             setFleetOpen(requested === 'fleet')
-            setHostView(hostViews.find((view) => view === requested) ?? 'overview')
+            setHostView(resolveHostView(requested))
             setSelected(next)
             localStorage.setItem(storageKey, next)
         } else if (!isPending && search.get('connect') === '1') {

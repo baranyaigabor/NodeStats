@@ -17,6 +17,19 @@ import { AlertMutesService } from './monitor/alerts/alert-mutes.service.js'
 import { AlertOverviewService } from './monitor/alerts/alert-overview.service.js'
 import { AlertSettingsService } from './monitor/alerts/alert-settings.service.js'
 import { AlertsController } from './monitor/alerts/alerts.controller.js'
+import { AuditController } from './monitor/audit-events/audit.controller.js'
+import { AuditReadService } from './monitor/audit-events/audit-read.service.js'
+import { auditOperations } from './monitor/audit-events/audit-openapi.js'
+import { DriftController } from './monitor/drift/drift.controller.js'
+import { DriftReadService } from './monitor/drift/drift-read.service.js'
+import { driftOperations } from './monitor/drift/drift-openapi.js'
+import { ServiceMapController } from './monitor/service-map/service-map.controller.js'
+import { ServiceMapReadService } from './monitor/service-map/service-map-read.service.js'
+import { serviceMapOperations } from './monitor/service-map/service-map-openapi.js'
+import { UptimeController } from './monitor/uptime/uptime.controller.js'
+import { UptimeReadService } from './monitor/uptime/uptime-read.service.js'
+import { UptimeRulesService } from './monitor/uptime/uptime-rules.service.js'
+import { uptimeOperations } from './monitor/uptime/uptime-openapi.js'
 import { AnomalyController } from './monitor/anomaly/anomaly.controller.js'
 import { AnomalyRulesService } from './monitor/anomaly/anomaly-rules.service.js'
 import { AnomalyService } from './monitor/anomaly/anomaly.service.js'
@@ -42,6 +55,11 @@ import {
     processWatchSchema,
     ControlCommandStatusSchema,
     ControlCommandSubmitSchema,
+    EnrollmentCreateSchema,
+    EnrollmentCreatedSchema,
+    EnrollmentListSchema,
+    EnrollmentRedeemResultSchema,
+    EnrollmentRedeemSchema,
     MonitorIdentitySchema,
     MonitorSampleSchema,
     MonitorIngestResultSchema,
@@ -69,6 +87,7 @@ import {
     NativeWebHandoffResponseSchema,
     ProfileImageUploadResultSchema,
     PublicConfigSchema,
+    UpdateJobViewSchema,
     summaryFeedEventSchema,
     summaryFeedMetrics,
     UpdateUserProfileBodySchema,
@@ -94,8 +113,12 @@ import { energyOperations } from './monitor/energy/energy-openapi.js'
 import { TariffService } from './monitor/energy/tariff.service.js'
 import { CommandService } from './monitor/control/command-service.js'
 import { ControlController } from './monitor/control/control.controller.js'
+import { EnrollmentController } from './monitor/enrollment/enrollment.controller.js'
+import { EnrollmentService } from './monitor/enrollment/enrollment.service.js'
 import { MonitorController } from './monitor/monitor.controller.js'
 import { MonitorService } from './monitor/monitor.service.js'
+import { UpdateJobController } from './monitor/update-job/update-job.controller.js'
+import { UpdateJobService } from './monitor/update-job/update-job.service.js'
 import { SummaryFeedController } from './monitor/summary-feed/summary-feed.controller.js'
 import { SummaryFeedService } from './monitor/summary-feed/summary-feed.service.js'
 import { UserController } from './user/user.controller.js'
@@ -110,6 +133,8 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         UserController,
         MonitorController,
         ControlController,
+        EnrollmentController,
+        UpdateJobController,
         MetricsExportController,
         PrometheusController,
         PrometheusAlertsController,
@@ -118,6 +143,10 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         SummaryFeedController,
         AnomalyController,
         EnergyController,
+        DriftController,
+        AuditController,
+        UptimeController,
+        ServiceMapController,
         ProfileImageController,
         PaymentController,
         StorageController,
@@ -132,6 +161,8 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         UserService,
         MonitorService,
         CommandService,
+        EnrollmentService,
+        UpdateJobService,
         RateLimitService,
         PrometheusAlertsService,
         NotificationChannelsService,
@@ -143,6 +174,11 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         AnomalyService,
         EnergyService,
         TariffService,
+        DriftReadService,
+        AuditReadService,
+        UptimeReadService,
+        UptimeRulesService,
+        ServiceMapReadService,
         ProfileImageService,
         PaymentService,
         StorageService,
@@ -502,6 +538,31 @@ const operations: Record<
         undefined,
         201,
     ),
+    'post /api/monitor/enrollments': monitorOperation(
+        'createNodeEnrollment',
+        'Create a short lived, single use enrollment for installing an agent',
+        EnrollmentCreatedSchema,
+        EnrollmentCreateSchema,
+        undefined,
+        201,
+    ),
+    'get /api/monitor/enrollments': monitorOperation(
+        'listNodeEnrollments',
+        'List the enrollments that can still be redeemed',
+        EnrollmentListSchema,
+    ),
+    'delete /api/monitor/enrollments/{id}': {
+        ...monitorOperation('revokeNodeEnrollment', 'Revoke a pending enrollment', ok),
+        parameters: [nodeParam],
+    },
+    'post /api/monitor/enroll/redeem': commandOperation(
+        'redeemNodeEnrollment',
+        'Exchange an enrollment token for a node credential',
+        EnrollmentRedeemResultSchema,
+        EnrollmentRedeemSchema,
+        [],
+        201,
+    ),
     'post /api/monitor/samples': monitorOperation(
         'ingestNodeSample',
         'Record a telemetry sample',
@@ -598,6 +659,11 @@ const operations: Record<
         'Read the control channel connection and the capabilities of a node',
         NodeControlStatusSchema,
     ),
+    'get /api/monitor/nodes/{id}/update': monitorOperation(
+        'getNodeUpdate',
+        'Read the latest remote update of a node',
+        UpdateJobViewSchema,
+    ),
     'patch /api/monitor/nodes/{id}': monitorOperation(
         'updateNode',
         'Rename, move, reorder, or change the refresh rate of a node',
@@ -637,6 +703,10 @@ const operations: Record<
         ],
     },
     ...energyOperations(monitorOperation, nodeParam, schema),
+    ...driftOperations(monitorOperation, nodeParam, schema),
+    ...auditOperations(monitorOperation, nodeParam, schema),
+    ...uptimeOperations(monitorOperation, nodeParam, schema),
+    ...serviceMapOperations(monitorOperation, nodeParam, schema),
     'get /api/health': {
         operationId: 'getHealth',
         tags: ['health'],

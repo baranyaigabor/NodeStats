@@ -10,6 +10,8 @@ import type {
     AuthorizeNativeAuth201,
     AuthorizeNativeAuthBody,
     ClearAlertMute200,
+    CompareServiceMap200,
+    CompareServiceMapParams,
     ConsumeNativeWebHandoff201,
     ConsumeNativeWebHandoffBody,
     CreateCheckoutSession201,
@@ -17,22 +19,30 @@ import type {
     CreateEnergyTariff201,
     CreateEnergyTariffBody,
     CreateNativeWebHandoff201,
+    CreateNodeEnrollment201,
+    CreateNodeEnrollmentBody,
     CreateNodeFolder201,
     CreateNodeFolderBody,
     CreatePrometheusAlert201,
     CreatePrometheusAlertBody,
+    CreateUptimeRule200,
+    CreateUptimeRuleBody,
     DeleteEnergyTariff200,
     DeleteNode200,
     DeleteNodeFolder200,
     DeletePrometheusAlert200,
+    DeleteUptimeRule200,
     DiscoverPrometheusMetadata200,
     DiscoverPrometheusMetadataBody,
     ExchangeNativeAuth201,
     ExchangeNativeAuthBody,
     ForceQuitNodeTask201,
     ForceQuitNodeTaskBody,
+    GetAccountDrift200,
+    GetAccountDriftParams,
     GetAccountEnergy200,
     GetAccountEnergyParams,
+    GetAccountUptime200,
     GetAlertOverview200,
     GetAlertOverviewParams,
     GetAlertSettings200,
@@ -43,19 +53,32 @@ import type {
     GetMemoryGrowthConfig200,
     GetMemoryGrowthSuspects200,
     GetMemoryGrowthSuspectsParams,
+    GetNodeAuditEvents200,
+    GetNodeAuditEventsParams,
+    GetNodeAuditSummary200,
+    GetNodeAuditSummaryParams,
     GetNodeCommand200,
     GetNodeControl200,
+    GetNodeDrift200,
+    GetNodeDriftParams,
     GetNodeEnergy200,
     GetNodeEnergyParams,
     GetNodeHistory200,
     GetNodeHistoryParams,
     GetNodeSeries200,
     GetNodeSeriesParams,
+    GetNodeServiceMap200,
     GetNodeTasks200,
     GetNodeTree200,
     GetNodeTreeParams,
+    GetNodeUpdate200,
+    GetNodeUptime200,
+    GetNodeUptimeEvents200,
+    GetNodeUptimeEventsParams,
     GetPrometheusSource200,
     GetPublicConfig200,
+    GetUptimeCheckHistory200,
+    GetUptimeCheckHistoryParams,
     GetWorkloadActions200,
     GetWorkloadActionsParams,
     HandleStripeWebhook201,
@@ -65,9 +88,12 @@ import type {
     IssueMetricsToken201,
     ListAlertMutes200,
     ListEnergyTariffs200,
+    ListNodeEnrollments200,
     ListNotificationChannels200,
     ListProcessWatches200,
     ListPrometheusAlerts200Item,
+    ListServiceMapSnapshots200,
+    ListUptimeRules200,
     PollNodePairing201,
     PollNodePairingBody,
     PublishNotificationAlerts200,
@@ -76,11 +102,14 @@ import type {
     QueryPrometheusSourceBody,
     QuickMuteAlerts200,
     QuickMuteAlertsBody,
+    RedeemNodeEnrollment201,
+    RedeemNodeEnrollmentBody,
     RequestWorkloadAction201,
     RequestWorkloadActionBody,
     ResetNativeAuth201,
     ResetNativeAuthBody,
     RevokeMetricsToken200,
+    RevokeNodeEnrollment200,
     SaveNotificationChannel200,
     SaveNotificationChannelBody,
     SetAlertMute200,
@@ -111,6 +140,8 @@ import type {
     UpdateNodeFolderBody,
     UpdatePrometheusAlert200,
     UpdatePrometheusAlertBody,
+    UpdateUptimeRule200,
+    UpdateUptimeRuleBody,
     UploadProfileImage201,
     UploadProfileImageBody,
     WatchProcessMemory201,
@@ -942,6 +973,122 @@ export const getNodeControl = async (
     options?: Parameters<typeof generatedApiRequest>[1],
 ): Promise<GetNodeControl200> => {
     return generatedApiRequest<GetNodeControl200>(getGetNodeControlUrl(id), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getCreateNodeEnrollmentUrl = () => {
+    return `/api/monitor/enrollments`
+}
+
+/**
+ * @summary Create a short lived, single use enrollment for installing an agent
+ */
+export const createNodeEnrollment = async (
+    createNodeEnrollmentBody: CreateNodeEnrollmentBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<CreateNodeEnrollment201> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<CreateNodeEnrollment201>(getCreateNodeEnrollmentUrl(), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(createNodeEnrollmentBody),
+    })
+}
+
+export const getListNodeEnrollmentsUrl = () => {
+    return `/api/monitor/enrollments`
+}
+
+/**
+ * @summary List the enrollments that can still be redeemed
+ */
+export const listNodeEnrollments = async (
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<ListNodeEnrollments200> => {
+    return generatedApiRequest<ListNodeEnrollments200>(getListNodeEnrollmentsUrl(), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getRevokeNodeEnrollmentUrl = (id: string) => {
+    return `/api/monitor/enrollments/${id}`
+}
+
+/**
+ * @summary Revoke a pending enrollment
+ */
+export const revokeNodeEnrollment = async (
+    id: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<RevokeNodeEnrollment200> => {
+    return generatedApiRequest<RevokeNodeEnrollment200>(getRevokeNodeEnrollmentUrl(id), {
+        ...options,
+        method: 'DELETE',
+    })
+}
+
+export const getRedeemNodeEnrollmentUrl = () => {
+    return `/api/monitor/enroll/redeem`
+}
+
+/**
+ * @summary Exchange an enrollment token for a node credential
+ */
+export const redeemNodeEnrollment = async (
+    redeemNodeEnrollmentBody: RedeemNodeEnrollmentBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<RedeemNodeEnrollment201> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<RedeemNodeEnrollment201>(getRedeemNodeEnrollmentUrl(), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(redeemNodeEnrollmentBody),
+    })
+}
+
+export const getGetNodeUpdateUrl = (id: string) => {
+    return `/api/monitor/nodes/${id}/update`
+}
+
+/**
+ * @summary Read the latest remote update of a node
+ */
+export const getNodeUpdate = async (
+    id: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetNodeUpdate200> => {
+    return generatedApiRequest<GetNodeUpdate200>(getGetNodeUpdateUrl(id), {
         ...options,
         method: 'GET',
     })
@@ -1817,6 +1964,381 @@ export const setNodeEnergySource = async (
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
         body: JSON.stringify(setNodeEnergySourceBody),
+    })
+}
+
+export const getGetAccountDriftUrl = (params?: GetAccountDriftParams) => {
+    const normalizedParams = new URLSearchParams()
+
+    Object.entries(params || {}).forEach(([key, value]) => {
+        if (value !== undefined) {
+            normalizedParams.append(key, value === null ? 'null' : String(value))
+        }
+    })
+
+    const stringifiedParams = normalizedParams.toString()
+
+    return stringifiedParams.length > 0 ? `/api/monitor/drift?${stringifiedParams}` : `/api/monitor/drift`
+}
+
+/**
+ * @summary List the configuration changes of all your nodes, newest first
+ */
+export const getAccountDrift = async (
+    params?: GetAccountDriftParams,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetAccountDrift200> => {
+    return generatedApiRequest<GetAccountDrift200>(getGetAccountDriftUrl(params), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getGetNodeDriftUrl = (id: string, params?: GetNodeDriftParams) => {
+    const normalizedParams = new URLSearchParams()
+
+    Object.entries(params || {}).forEach(([key, value]) => {
+        if (value !== undefined) {
+            normalizedParams.append(key, value === null ? 'null' : String(value))
+        }
+    })
+
+    const stringifiedParams = normalizedParams.toString()
+
+    return stringifiedParams.length > 0
+        ? `/api/monitor/nodes/${id}/drift?${stringifiedParams}`
+        : `/api/monitor/nodes/${id}/drift`
+}
+
+/**
+ * @summary List the configuration changes of one node, newest first
+ */
+export const getNodeDrift = async (
+    id: string,
+    params?: GetNodeDriftParams,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetNodeDrift200> => {
+    return generatedApiRequest<GetNodeDrift200>(getGetNodeDriftUrl(id, params), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getGetNodeAuditEventsUrl = (id: string, params?: GetNodeAuditEventsParams) => {
+    const normalizedParams = new URLSearchParams()
+
+    Object.entries(params || {}).forEach(([key, value]) => {
+        if (value !== undefined) {
+            normalizedParams.append(key, value === null ? 'null' : String(value))
+        }
+    })
+
+    const stringifiedParams = normalizedParams.toString()
+
+    return stringifiedParams.length > 0
+        ? `/api/monitor/nodes/${id}/audit-events?${stringifiedParams}`
+        : `/api/monitor/nodes/${id}/audit-events`
+}
+
+/**
+ * @summary List the aggregated authentication events of a node with the state of their sources
+ */
+export const getNodeAuditEvents = async (
+    id: string,
+    params?: GetNodeAuditEventsParams,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetNodeAuditEvents200> => {
+    return generatedApiRequest<GetNodeAuditEvents200>(getGetNodeAuditEventsUrl(id, params), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getGetNodeAuditSummaryUrl = (id: string, params?: GetNodeAuditSummaryParams) => {
+    const normalizedParams = new URLSearchParams()
+
+    Object.entries(params || {}).forEach(([key, value]) => {
+        if (value !== undefined) {
+            normalizedParams.append(key, value === null ? 'null' : String(value))
+        }
+    })
+
+    const stringifiedParams = normalizedParams.toString()
+
+    return stringifiedParams.length > 0
+        ? `/api/monitor/nodes/${id}/audit-events/summary?${stringifiedParams}`
+        : `/api/monitor/nodes/${id}/audit-events/summary`
+}
+
+/**
+ * @summary Summarize the authentication events of a node by kind and service
+ */
+export const getNodeAuditSummary = async (
+    id: string,
+    params?: GetNodeAuditSummaryParams,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetNodeAuditSummary200> => {
+    return generatedApiRequest<GetNodeAuditSummary200>(getGetNodeAuditSummaryUrl(id, params), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getGetAccountUptimeUrl = () => {
+    return `/api/monitor/uptime`
+}
+
+/**
+ * @summary Read the latest state of the uptime and TLS checks of all your nodes
+ */
+export const getAccountUptime = async (
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetAccountUptime200> => {
+    return generatedApiRequest<GetAccountUptime200>(getGetAccountUptimeUrl(), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getListUptimeRulesUrl = () => {
+    return `/api/monitor/uptime/rules`
+}
+
+/**
+ * @summary List the TLS expiry and check down alert rules of your account
+ */
+export const listUptimeRules = async (
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<ListUptimeRules200> => {
+    return generatedApiRequest<ListUptimeRules200>(getListUptimeRulesUrl(), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getCreateUptimeRuleUrl = () => {
+    return `/api/monitor/uptime/rules`
+}
+
+/**
+ * @summary Create a TLS expiry or check down alert rule
+ */
+export const createUptimeRule = async (
+    createUptimeRuleBody: CreateUptimeRuleBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<CreateUptimeRule200> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<CreateUptimeRule200>(getCreateUptimeRuleUrl(), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(createUptimeRuleBody),
+    })
+}
+
+export const getUpdateUptimeRuleUrl = (id: string) => {
+    return `/api/monitor/uptime/rules/${id}`
+}
+
+/**
+ * @summary Replace a TLS expiry or check down alert rule
+ */
+export const updateUptimeRule = async (
+    id: string,
+    updateUptimeRuleBody: UpdateUptimeRuleBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<UpdateUptimeRule200> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<UpdateUptimeRule200>(getUpdateUptimeRuleUrl(id), {
+        ...options,
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(updateUptimeRuleBody),
+    })
+}
+
+export const getDeleteUptimeRuleUrl = (id: string) => {
+    return `/api/monitor/uptime/rules/${id}`
+}
+
+/**
+ * @summary Delete an uptime alert rule and close its incidents
+ */
+export const deleteUptimeRule = async (
+    id: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<DeleteUptimeRule200> => {
+    return generatedApiRequest<DeleteUptimeRule200>(getDeleteUptimeRuleUrl(id), {
+        ...options,
+        method: 'DELETE',
+    })
+}
+
+export const getGetNodeUptimeUrl = (id: string) => {
+    return `/api/monitor/nodes/${id}/uptime`
+}
+
+/**
+ * @summary Read the latest state of the uptime and TLS checks of a node
+ */
+export const getNodeUptime = async (
+    id: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetNodeUptime200> => {
+    return generatedApiRequest<GetNodeUptime200>(getGetNodeUptimeUrl(id), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getGetNodeUptimeEventsUrl = (id: string, params?: GetNodeUptimeEventsParams) => {
+    const normalizedParams = new URLSearchParams()
+
+    Object.entries(params || {}).forEach(([key, value]) => {
+        if (value !== undefined) {
+            normalizedParams.append(key, value === null ? 'null' : String(value))
+        }
+    })
+
+    const stringifiedParams = normalizedParams.toString()
+
+    return stringifiedParams.length > 0
+        ? `/api/monitor/nodes/${id}/uptime/events?${stringifiedParams}`
+        : `/api/monitor/nodes/${id}/uptime/events`
+}
+
+/**
+ * @summary List the state changes and certificate events of the checks of a node
+ */
+export const getNodeUptimeEvents = async (
+    id: string,
+    params?: GetNodeUptimeEventsParams,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetNodeUptimeEvents200> => {
+    return generatedApiRequest<GetNodeUptimeEvents200>(getGetNodeUptimeEventsUrl(id, params), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getGetUptimeCheckHistoryUrl = (id: string, checkId: string, params?: GetUptimeCheckHistoryParams) => {
+    const normalizedParams = new URLSearchParams()
+
+    Object.entries(params || {}).forEach(([key, value]) => {
+        if (value !== undefined) {
+            normalizedParams.append(key, value === null ? 'null' : String(value))
+        }
+    })
+
+    const stringifiedParams = normalizedParams.toString()
+
+    return stringifiedParams.length > 0
+        ? `/api/monitor/nodes/${id}/uptime/${checkId}/history?${stringifiedParams}`
+        : `/api/monitor/nodes/${id}/uptime/${checkId}/history`
+}
+
+/**
+ * @summary List the recent results of one check
+ */
+export const getUptimeCheckHistory = async (
+    id: string,
+    checkId: string,
+    params?: GetUptimeCheckHistoryParams,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetUptimeCheckHistory200> => {
+    return generatedApiRequest<GetUptimeCheckHistory200>(getGetUptimeCheckHistoryUrl(id, checkId, params), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getGetNodeServiceMapUrl = (id: string) => {
+    return `/api/monitor/nodes/${id}/service-map`
+}
+
+/**
+ * @summary Read the latest service map of a node with its freshness and access state
+ */
+export const getNodeServiceMap = async (
+    id: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetNodeServiceMap200> => {
+    return generatedApiRequest<GetNodeServiceMap200>(getGetNodeServiceMapUrl(id), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getListServiceMapSnapshotsUrl = (id: string) => {
+    return `/api/monitor/nodes/${id}/service-map/snapshots`
+}
+
+/**
+ * @summary List the stored earlier topologies of a node, newest first
+ */
+export const listServiceMapSnapshots = async (
+    id: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<ListServiceMapSnapshots200> => {
+    return generatedApiRequest<ListServiceMapSnapshots200>(getListServiceMapSnapshotsUrl(id), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getCompareServiceMapUrl = (id: string, params?: CompareServiceMapParams) => {
+    const normalizedParams = new URLSearchParams()
+
+    Object.entries(params || {}).forEach(([key, value]) => {
+        if (value !== undefined) {
+            normalizedParams.append(key, value === null ? 'null' : String(value))
+        }
+    })
+
+    const stringifiedParams = normalizedParams.toString()
+
+    return stringifiedParams.length > 0
+        ? `/api/monitor/nodes/${id}/service-map/compare?${stringifiedParams}`
+        : `/api/monitor/nodes/${id}/service-map/compare`
+}
+
+/**
+ * @summary Compare an earlier topology with the latest service map of a node
+ */
+export const compareServiceMap = async (
+    id: string,
+    params?: CompareServiceMapParams,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<CompareServiceMap200> => {
+    return generatedApiRequest<CompareServiceMap200>(getCompareServiceMapUrl(id, params), {
+        ...options,
+        method: 'GET',
     })
 }
 

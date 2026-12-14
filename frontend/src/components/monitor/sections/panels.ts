@@ -1,0 +1,9 @@
+/**
+ * The list of panel modules of the host detail. A package adds exactly one line here, for example
+ * `export * as memory from '../memory/memory-panel'`, where the module exports its panel declarations made
+ * with `definePanel`. The registry collects every declaration the modules export. The order of the lines does
+ * not matter, because panels sort by navigation group, `order` and `id`. See `registry.ts` and
+ * `docs/spec/frontend-panels.md`.
+ * @module
+ */
+export {}
