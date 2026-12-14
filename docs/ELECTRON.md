@@ -301,6 +301,23 @@ one section is at most 256 KiB, at most 64 sections are kept and the whole set s
 bound is ignored and the previous value of that section is kept. Stopping the collector forgets the sections. The
 snapshot has no `sections` field until the first section arrives.
 
+### Backend outages and the signed in account
+
+The desktop shell verifies the stored session against `GET /auth/get-session` before it acts for an account and then
+at most once a minute. A session the server refuses (401, 403, any other client error, an empty answer or an expired
+session) ends the account at once. When the server only cannot answer (network failure, timeout, 408, 425, 429, 5xx,
+or an answer that is not JSON) the shell keeps the last verified account for a grace period of five minutes, counted
+from the last successful check and never beyond the expiry the server reported. During the grace period the shell
+retries every ten seconds, the tray and the quick panel keep every node and show the state as stale (the tray menu
+reads "Could not refresh nodes", the Windows and Linux icon turns to its stale look and the panel says "Could not
+refresh nodes."), and the first successful check clears it. After the grace period, or when no account was verified in
+this run, the shell signs the account out: it unpairs the account collector, switches the local workload management
+off, and publishes only this machine with the failure marker. The stored session is kept, so the shell verifies it
+again at most ten seconds after the backend answers. The renderer keeps its own session through an outage because its
+client only drops the session on a 401.
+
+An unpaired account collector is paired again when the app signs in again or restarts, not when the backend returns.
+
 ## Build and deploy
 
 Set these values in the production backend environment and restart that backend.

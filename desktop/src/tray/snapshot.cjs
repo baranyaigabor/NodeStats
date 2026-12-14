@@ -79,19 +79,51 @@ function normalizeNode(node) {
 }
 
 /**
+ * Reads the load phase the renderer published.
+ *
+ * @param {any} [raw] Untrusted state object from the renderer.
+ * @returns {'loading' | 'error' | 'ready'} The published phase, `ready` for anything unknown.
+ */
+function publishedPhase(raw) {
+    return ['loading', 'error'].includes(raw?.phase) ? raw.phase : 'ready'
+}
+
+/**
+ * Decides how far the shell can vouch for the state the renderer published.
+ *
+ * @param {{ signedIn?: boolean } | undefined} raw Untrusted state object from the renderer.
+ * @param {string | null} verifiedAccount The account the shell verified, or `null` when it could not verify one.
+ * @param {'verified' | 'stale' | 'signed-out'} status The status of the account session of the shell.
+ * @returns {'current' | 'stale' | 'unverified'} `current` when nothing needs vouching or the account is verified,
+ * `stale` while the account only stands on its grace period and `unverified` when the shell vouches for no account.
+ */
+function trayConnection(raw, verifiedAccount, status) {
+    if (raw?.signedIn !== true) return 'current'
+    if (verifiedAccount === null) return 'unverified'
+    return status === 'stale' ? 'stale' : 'current'
+}
+
+/**
  * Validates and bounds the tray state published by the workspace renderer.
  *
  * @param {any} [raw] Untrusted state object from the renderer.
+ * @param {'current' | 'stale' | 'unverified'} [connection] How far the shell vouches for the account of the state. A
+ * `stale` connection keeps every node and marks the state as failed to refresh; an `unverified` one also drops the
+ * remote nodes and the account, like a signed out state.
  * @returns {object} A sanitized snapshot. Signed-out snapshots only keep the local machine.
  */
-function normalizeSnapshot(raw) {
+function normalizeSnapshot(raw, connection = 'current') {
+    const signedIn = raw?.signedIn === true && connection !== 'unverified'
     const nodes = Array.isArray(raw?.nodes) ? raw.nodes.flatMap(normalizeNode) : []
     return {
         hudSize:
             typeof raw?.hudSize === 'string' && Object.hasOwn(hudDimensions, raw.hudSize) ? raw.hudSize : 'Standard',
         hudFontSize: hudFontSizes.includes(raw?.hudFontSize) ? raw.hudFontSize : defaultHudFontSize,
-        signedIn: raw?.signedIn === true,
-        account: typeof raw?.account === 'string' ? raw.account.slice(0, maxAccountLength) : null,
+        signedIn,
+        account:
+            connection !== 'unverified' && typeof raw?.account === 'string'
+                ? raw.account.slice(0, maxAccountLength)
+                : null,
         alerts: raw?.alerts && {
             offline: raw.alerts.offline === true,
             overload: raw.alerts.overload === true,
@@ -99,13 +131,13 @@ function normalizeSnapshot(raw) {
                 ? Math.max(minAlertThreshold, Math.min(maxAlertThreshold, raw.alerts.threshold))
                 : defaultAlertThreshold,
         },
-        phase: ['loading', 'error'].includes(raw?.phase) ? raw.phase : 'ready',
+        phase: connection === 'current' ? publishedPhase(raw) : 'error',
         metrics: Array.isArray(raw?.metrics) ? [...new Set(raw.metrics.filter((group) => groups.includes(group)))] : [],
-        nodes: raw?.signedIn === true ? nodes : nodes.filter(({ id }) => id === localNodeId),
+        nodes: signedIn ? nodes : nodes.filter(({ id }) => id === localNodeId),
         pins: normalizePins(raw?.pins),
-        activeAlerts: raw?.signedIn === true ? normalizeActiveAlerts(raw?.activeAlerts) : [],
+        activeAlerts: signedIn ? normalizeActiveAlerts(raw?.activeAlerts) : [],
         snooze: { available: raw?.snooze?.available === true, notice: normalizeNotice(raw?.snooze?.notice) },
     }
 }
 
-module.exports = { normalizeSnapshot, localNodeId }
+module.exports = { normalizeSnapshot, trayConnection, localNodeId }

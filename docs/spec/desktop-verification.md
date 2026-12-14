@@ -42,12 +42,17 @@ and the docked panel were checked again at 100 percent.
 | HUD click-through onto the window below                      | n/v    | Yes    | Yes     |
 | HUD move (position change) and disable                       | n/v    | Yes    | Yes     |
 | Missing tray host, quick panel from the main window          | n/a    | Yes    | n/a     |
-| Stale state, backend stopped and restarted                   | n/v    | No     | No      |
+| Stale state, backend stopped and restarted                   | Partly | No     | No      |
 | Logout clears the panel                                      | n/v    | Yes    | Yes     |
 | Compare export, native save and saved ZIP                    | Partly | Yes    | Yes     |
 
 Notes on the partial results:
 
+- macOS: the stale state was checked on the real Electron app against a stub backend that only answers
+  `GET /auth/get-session`. The tray state the shell published was traced through a backend that answered 503, hung,
+  was stopped, answered 403 and came back: it stayed stale for the five minute grace period, signed out after it and
+  recovered within ten seconds. The quick panel text itself was not read, because the panel hides as soon as the app is
+  not the frontmost application and cannot be held open from a script.
 - Debian: the tray icon, the tooltip and the panel were checked at the native scale and, for the 200 percent case, with
   a scale factor of 2 forced on the Electron app only (`--force-device-scale-factor=2`), because the Cinnamon settings
   daemon that publishes the desktop scale does not run in this VM session. That checks the app, not the desktop. The
@@ -74,14 +79,16 @@ Notes on the partial results:
 
 ## Findings
 
-1. **A backend outage signs the desktop app out.** `requireAccount()` in `desktop/src/main.cjs` re-verifies the session
-   against the backend at most every 60 seconds. Any failure, including a network error or a timeout, calls
-   `clearAccount()`, which unpairs the local collector and publishes the signed out state. About 15 to 35 seconds after
-   the backend stops, the panel shows "No monitored nodes." and the tray falls back to the idle icon, instead of the
-   stale state the spec expects. It recovers about five seconds after the backend is back. A transient failure (network
-   error, timeout, 5xx) should keep the last verified account for a bounded grace period and mark the remote nodes stale,
-   while a 401 or 403 must still clear the account at once. This changes an authorization boundary, so it was reported
-   and not changed here.
+1. **A backend outage signed the desktop app out (fixed).** `requireAccount()` re-verified the session against the
+   backend at most every 60 seconds and any failure, including a network error or a timeout, called `clearAccount()`.
+   About 15 to 35 seconds after the backend stopped, the panel showed "No monitored nodes." and the tray fell back to
+   the idle icon instead of the stale state the spec expects. The session logic now lives in
+   `desktop/src/account-session.cjs`: a transient failure (network error, timeout, 408, 425, 429, 5xx, an answer that
+   is not JSON) keeps the last verified account for a grace period of five minutes from the last successful check,
+   never beyond the session expiry, and the tray and the quick panel show the nodes as stale ("Could not refresh
+   nodes"). A 401, 403 or any other refusal still ends the account at once. After the grace period the account is
+   signed out and only this machine is published, and the shell recovers within ten seconds of the backend. See
+   "Backend outages and the signed in account" in `docs/ELECTRON.md`.
 2. `GET /monitor/tree?summary=1` took 9 to 12 seconds while the Mac's local node reported about 2000 metrics, and 28
    milliseconds without that node. The panel loads slowly in that case.
 3. On Linux the secure storage needs an unlocked keyring. With an autologin session and a locked login keyring the app

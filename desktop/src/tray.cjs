@@ -19,7 +19,7 @@ const {
 } = require('./tray/presentation.cjs')
 const { normalizeDetails } = require('./tray/details.cjs')
 const { normalizeIntent } = require('./tray/intents.cjs')
-const { localNodeId, normalizeSnapshot } = require('./tray/snapshot.cjs')
+const { localNodeId, normalizeSnapshot, trayConnection } = require('./tray/snapshot.cjs')
 const { createToggleGuard } = require('./tray/toggle-guard.cjs')
 
 const paths = { workspace: '/', connect: '/?connect=1', settings: '/desktop/', profile: '/profile/', login: '/login/' }
@@ -438,4 +438,4 @@ function createTray({
     }
 }
 
-module.exports = { createTray, normalizeSnapshot, displayReading }
+module.exports = { createTray, normalizeSnapshot, trayConnection, displayReading }
