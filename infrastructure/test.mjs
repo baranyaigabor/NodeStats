@@ -283,6 +283,7 @@ try {
                     'queue',
                     'http',
                     'alerts',
+                    'anomaly',
                     'enrollment',
                     'update-job',
                     ...(native ? ['native'] : []),

@@ -1,4 +1,8 @@
-import { PROMETHEUS_ALERT_RULE_PREFIX, type ServerHostAlertRule } from '@fullstack-starter/shared'
+import {
+    MEMORY_GROWTH_ALERT_RULE_PREFIX,
+    PROMETHEUS_ALERT_RULE_PREFIX,
+    type ServerHostAlertRule,
+} from '@fullstack-starter/shared'
 
 export type AlertMessageCause = 'condition' | 'no-data' | 'snooze-expired'
 export type AlertMessageTransition = 'firing' | 'resolved' | 'reminder'
@@ -54,6 +58,7 @@ export function sanitizeText(value: string, limit: number): string {
 
 const RESTART_RULE_LABEL = 'Workload stop/start rate'
 const PROMETHEUS_RULE_LABEL = 'Prometheus alert'
+const MEMORY_GROWTH_RULE_LABEL = 'Sustained memory growth'
 
 /**
  * Returns the display label of a rule key. Unknown keys are sanitized and shown as they are.
@@ -64,6 +69,7 @@ export function alertRuleLabel(rule: string, ruleName?: string | null): string {
     if (rule.startsWith(PROMETHEUS_ALERT_RULE_PREFIX))
         return sanitizeText(ruleName ?? PROMETHEUS_RULE_LABEL, NODE_NAME_LIMIT)
     if (rule.startsWith('restart:')) return RESTART_RULE_LABEL
+    if (rule.startsWith(MEMORY_GROWTH_ALERT_RULE_PREFIX)) return MEMORY_GROWTH_RULE_LABEL
     return hostRuleLabels[rule as ServerHostAlertRule] ?? sanitizeText(rule, NODE_NAME_LIMIT)
 }
 

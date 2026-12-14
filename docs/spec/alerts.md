@@ -7,7 +7,8 @@ state machine in `backend/src/monitor/alerts/state-machine.ts` and the migration
 
 Every incident is one `(account, rule, node)` triple. Host rules are `offline`, `cpu`, `gpu`, `memory`, `disk`, `upload` and
 `download`. A Prometheus alert is the rule `prometheus:<alert id>` with no node. Workload restart incidents (`restart:*`) are
-never evaluated on the server.
+never evaluated on the server. Memory growth incidents (`memory_growth:<subject id>`, see `docs/spec/anomaly.md`) are evaluated
+**only** on the server.
 
 | Table                    | Purpose                                                                                            |
 | ------------------------ | -------------------------------------------------------------------------------------------------- |
@@ -67,11 +68,11 @@ The incident state and the event are always recorded. Delivery is decided afterw
 
 A snooze has a scope and a UTC end `mutedUntil`.
 
-| Scope             | Matches                                                   |
-| ----------------- | --------------------------------------------------------- |
-| `account`         | Every incident of the account.                            |
-| `node` (`nodeId`) | Every rule of one node.                                   |
-| `rule` (`rule`)   | A rule key. `restarts` covers every `restart:*` incident. |
+| Scope             | Matches                                                                                                     |
+| ----------------- | ----------------------------------------------------------------------------------------------------------- |
+| `account`         | Every incident of the account.                                                                              |
+| `node` (`nodeId`) | Every rule of one node.                                                                                     |
+| `rule` (`rule`)   | A rule key. `restarts` covers every `restart:*` incident, `memory_growth` every `memory_growth:*` incident. |
 
 - `PUT /monitor/alerts/mutes` sets the exact end and may shorten it. An end in the past clears the snooze.
 - `POST /monitor/alerts/mutes/quick` snoozes for 60 minutes (or `minutes`) and never shortens a snooze that lasts longer.
@@ -113,9 +114,13 @@ safe error that never contains a destination, a token or a response body. Channe
     "rule": "cpu | null",
     "node": { "id": "uuid", "name": "web-1" },
     "title": "CPU usage alert",
-    "body": "web-1 · CPU 97%."
+    "body": "web-1 · CPU 97%.",
+    "data": { "kind": "memory_growth" }
 }
 ```
+
+`data` is optional and present only when the rule has structured facts. Memory growth events carry the subject, the growth in bytes per
+hour, the window in seconds, the fit quality, the sample count and the coverage (`docs/spec/anomaly.md`). Receivers ignore unknown keys.
 
 With a secret the request carries `X-NodeStats-Signature: t=<unix seconds>,v1=<hex>`, where `v1` is the HMAC-SHA256 of
 `<t>.<raw body>` with the secret. Receivers reject timestamps older than a few minutes and deduplicate on `id`.
@@ -139,6 +144,9 @@ rules to its own ntfy and webhook deliveries.
 | none (account-less desktop) | n/a                 | device evaluator and device channels                      | device            |
 | signed in                   | off                 | device (or open browser workspace) evaluator and channels | device            |
 | signed in                   | on                  | **server** evaluator and account channels                 | device            |
+
+Memory growth rules (`memory_growth:*`) are the exception: they exist only on the server, so for every signed-in account the source is
+`server` whatever `server_evaluation` says, and an account without a sign-in never has them.
 
 `alertDeliverySource` in `shared/src/alerts.ts` is the single decision function. When it is `server`:
 
