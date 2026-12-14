@@ -10,6 +10,8 @@
 //! (`denied`), never read (`unknown`) or older than its freshness window (`stale`). A real zero is
 //! always a number and never one of these states.
 
+#[cfg(any(target_os = "macos", test))]
+pub(crate) mod apple_silicon;
 #[cfg(any(target_os = "linux", test))]
 pub(crate) mod attributes;
 pub(crate) mod gpu_details;
@@ -96,6 +98,7 @@ pub(crate) fn round(value: f64, digits: i32) -> f64 {
 ///
 /// A registration problem is logged and never stops the agent.
 pub(crate) fn register(sections: &mut Sections, scheduler: &Scheduler, policy: &Arc<PolicyHandle>) {
+    register_platform_sections(sections, scheduler);
     log_registration(sections.register(scheduler, gpu_details::GpuDetailsSection::new()));
     log_registration(sections.register(
         scheduler,
@@ -103,8 +106,28 @@ pub(crate) fn register(sections: &mut Sections, scheduler: &Scheduler, policy: &
     ));
 }
 
+#[cfg(target_os = "macos")]
+fn register_platform_sections(sections: &mut Sections, scheduler: &Scheduler) {
+    log_registration(sections.register(scheduler, apple_silicon::AppleSiliconSection::new()));
+}
+
+#[cfg(not(target_os = "macos"))]
+fn register_platform_sections(_sections: &mut Sections, _scheduler: &Scheduler) {}
+
 /// The names of the sections [`register`] adds on this platform, in registration order.
 #[cfg(test)]
 pub(crate) fn section_names() -> Vec<&'static str> {
-    vec![gpu_details::SECTION, power_devices::SECTION]
+    let mut names = platform_section_names();
+    names.extend([gpu_details::SECTION, power_devices::SECTION]);
+    names
+}
+
+#[cfg(all(test, target_os = "macos"))]
+fn platform_section_names() -> Vec<&'static str> {
+    vec![apple_silicon::SECTION]
+}
+
+#[cfg(all(test, not(target_os = "macos")))]
+fn platform_section_names() -> Vec<&'static str> {
+    Vec::new()
 }
