@@ -24,6 +24,18 @@ export type IngestNodeSampleBodyFailedServices =
            */
           total?: number
           truncated?: boolean
+          excluded?: {
+              /**
+               * @minimum 0
+               * @maximum 9007199254740991
+               */
+              triggerStart?: number
+              /**
+               * @minimum 0
+               * @maximum 9007199254740991
+               */
+              benignExitCode?: number
+          }
           units?: {
               name: string
               displayName?: string

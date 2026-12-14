@@ -2200,6 +2200,21 @@
                                                         "maximum": 9007199254740991
                                                     },
                                                     "truncated": { "type": "boolean" },
+                                                    "excluded": {
+                                                        "type": "object",
+                                                        "properties": {
+                                                            "triggerStart": {
+                                                                "type": "integer",
+                                                                "minimum": 0,
+                                                                "maximum": 9007199254740991
+                                                            },
+                                                            "benignExitCode": {
+                                                                "type": "integer",
+                                                                "minimum": 0,
+                                                                "maximum": 9007199254740991
+                                                            }
+                                                        }
+                                                    },
                                                     "units": {
                                                         "type": "array",
                                                         "items": {
