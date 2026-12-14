@@ -292,6 +292,7 @@ try {
                     'uptime',
                     'service-map',
                     'events-http',
+                    'section-examples',
                     'summary-feed',
                     ...(native ? ['native'] : []),
                 ])
