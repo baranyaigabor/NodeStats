@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { MonitorTaskPlatformSchema, MonitorTaskReportSchema } from './monitor-tasks.js'
+import { processSampleSectionSchema } from './anomaly.js'
 import { WorkloadReportSchema } from './monitor-workload-actions.js'
 
 const name = z.string().trim().min(1).max(160)
@@ -33,6 +34,7 @@ export const MonitorSampleSchema = z
         desktopApp: z.boolean().optional(),
         tasks: MonitorTaskReportSchema.optional(),
         workloadControl: WorkloadReportSchema.optional(),
+        processSample: processSampleSectionSchema.optional().catch(undefined),
     })
     .refine(({ metrics }) => new Set(metrics.map((metric) => metric.key)).size === metrics.length, {
         message: 'Metric keys must be unique in a sample',
