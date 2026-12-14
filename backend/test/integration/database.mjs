@@ -37,6 +37,8 @@ try {
         'monitor_notification_channel',
         'monitor_pair',
         'monitor_prometheus_alert',
+        'monitor_rollup_hour',
+        'monitor_rollup_minute',
         'monitor_sample',
         'payment',
         'payment_event',

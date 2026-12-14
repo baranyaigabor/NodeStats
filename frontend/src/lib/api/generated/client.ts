@@ -31,6 +31,8 @@ import type {
     GetHealth200,
     GetLiveNode200,
     GetLiveness200,
+    GetNodeCommand200,
+    GetNodeControl200,
     GetNodeHistory200,
     GetNodeHistoryParams,
     GetNodeSeries200,
@@ -66,6 +68,8 @@ import type {
     StartNativeAuthBody,
     StartNodePairing201,
     StartNodePairingBody,
+    SubmitNodeCommand201,
+    SubmitNodeCommandBody,
     TestNotificationChannel200,
     UpdateCurrentUserProfile200,
     UpdateCurrentUserProfileBody,
@@ -835,6 +839,75 @@ export const getNodeSeries = async (
     options?: Parameters<typeof generatedApiRequest>[1],
 ): Promise<GetNodeSeries200> => {
     return generatedApiRequest<GetNodeSeries200>(getGetNodeSeriesUrl(id, params), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getSubmitNodeCommandUrl = (id: string) => {
+    return `/api/monitor/nodes/${id}/commands`
+}
+
+/**
+ * @summary Queue one command for the agent of a node
+ */
+export const submitNodeCommand = async (
+    id: string,
+    submitNodeCommandBody: SubmitNodeCommandBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<SubmitNodeCommand201> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<SubmitNodeCommand201>(getSubmitNodeCommandUrl(id), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(submitNodeCommandBody),
+    })
+}
+
+export const getGetNodeCommandUrl = (id: string, commandId: string) => {
+    return `/api/monitor/nodes/${id}/commands/${commandId}`
+}
+
+/**
+ * @summary Read the status of one command
+ */
+export const getNodeCommand = async (
+    id: string,
+    commandId: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetNodeCommand200> => {
+    return generatedApiRequest<GetNodeCommand200>(getGetNodeCommandUrl(id, commandId), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getGetNodeControlUrl = (id: string) => {
+    return `/api/monitor/nodes/${id}/control`
+}
+
+/**
+ * @summary Read the control channel connection and the capabilities of a node
+ */
+export const getNodeControl = async (
+    id: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetNodeControl200> => {
+    return generatedApiRequest<GetNodeControl200>(getGetNodeControlUrl(id), {
         ...options,
         method: 'GET',
     })

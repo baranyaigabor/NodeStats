@@ -55,6 +55,7 @@ enum Position {
     TopRight,
     BottomLeft,
     BottomRight,
+    AboveTaskbar,
 }
 
 impl Position {
@@ -64,9 +65,45 @@ impl Position {
             "top-right" => Some(Self::TopRight),
             "bottom-left" => Some(Self::BottomLeft),
             "bottom-right" => Some(Self::BottomRight),
+            "above-taskbar" => Some(Self::AboveTaskbar),
             _ => None,
         }
     }
+}
+
+/// A screen rectangle in physical pixels: origin followed by size.
+type Rect = ((i32, i32), (u32, u32));
+
+/// Builds a rectangle from its edges, rejecting empty or inverted ones.
+#[cfg(any(windows, test))]
+fn rect_from_edges(left: i32, top: i32, right: i32, bottom: i32) -> Option<Rect> {
+    let width = u32::try_from(i64::from(right) - i64::from(left))
+        .ok()
+        .filter(|width| *width > 0)?;
+    let height = u32::try_from(i64::from(bottom) - i64::from(top))
+        .ok()
+        .filter(|height| *height > 0)?;
+    Some(((left, top), (width, height)))
+}
+
+/// Chooses the rectangle a corner preset is measured against. Only the
+/// above-taskbar preset uses the work area, and only when the platform reports one.
+fn placement_area(position: Position, monitor: Rect, work_area: Option<Rect>) -> Rect {
+    match (position, work_area) {
+        (Position::AboveTaskbar, Some(work_area)) => work_area,
+        _ => monitor,
+    }
+}
+
+/// The part of a monitor that the taskbar does not cover, when the platform exposes it.
+#[cfg(windows)]
+fn work_area(origin: (i32, i32), size: (u32, u32)) -> Option<Rect> {
+    platform::work_area(origin, size)
+}
+
+#[cfg(not(windows))]
+fn work_area(_origin: (i32, i32), _size: (u32, u32)) -> Option<Rect> {
+    None
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -361,13 +398,13 @@ fn compute_corner_position(
 
     let x = match position {
         Position::TopLeft | Position::BottomLeft => mon_origin.0 + margin_x,
-        Position::TopRight | Position::BottomRight => {
+        Position::TopRight | Position::BottomRight | Position::AboveTaskbar => {
             (mon_origin.0 + mon_w - win_w - margin_x).max(mon_origin.0)
         }
     };
     let y = match position {
         Position::TopLeft | Position::TopRight => mon_origin.1 + margin_top,
-        Position::BottomLeft | Position::BottomRight => {
+        Position::BottomLeft | Position::BottomRight | Position::AboveTaskbar => {
             (mon_origin.1 + mon_h - win_h - margin_bottom).max(mon_origin.1)
         }
     };
@@ -520,7 +557,10 @@ mod platform {
 mod platform {
     use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
     use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
-    use windows_sys::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, SetWindowRgn};
+    use windows_sys::Win32::Graphics::Gdi::{
+        CreateRoundRectRgn, DeleteObject, GetMonitorInfoW, MonitorFromPoint, SetWindowRgn,
+        MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GetCursorPos, GetWindowLongW, GetWindowRect, SetLayeredWindowAttributes, SetWindowLongW,
         SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST, LWA_ALPHA, SWP_FRAMECHANGED, SWP_NOACTIVATE,
@@ -611,6 +651,26 @@ mod platform {
                     DeleteObject(rgn);
                 }
             }
+        }
+    }
+
+    pub(super) fn work_area(origin: (i32, i32), size: (u32, u32)) -> Option<super::Rect> {
+        let center = POINT {
+            x: origin.0.saturating_add(i32::try_from(size.0 / 2).ok()?),
+            y: origin.1.saturating_add(i32::try_from(size.1 / 2).ok()?),
+        };
+        unsafe {
+            let monitor = MonitorFromPoint(center, MONITOR_DEFAULTTONEAREST);
+            if monitor.is_null() {
+                return None;
+            }
+            let mut info: MONITORINFO = std::mem::zeroed();
+            info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+            if GetMonitorInfoW(monitor, &raw mut info) == 0 {
+                return None;
+            }
+            let work = info.rcWork;
+            super::rect_from_edges(work.left, work.top, work.right, work.bottom)
         }
     }
 
@@ -1004,6 +1064,10 @@ struct OverlayApp {
     position_dirty: bool,
     #[cfg(windows)]
     last_raise_at: Instant,
+    #[cfg(windows)]
+    last_work_area: Option<Rect>,
+    #[cfg(windows)]
+    last_work_area_check: Instant,
 }
 
 impl OverlayApp {
@@ -1046,6 +1110,10 @@ impl OverlayApp {
             position_dirty: true,
             #[cfg(windows)]
             last_raise_at: Instant::now(),
+            #[cfg(windows)]
+            last_work_area: None,
+            #[cfg(windows)]
+            last_work_area_check: Instant::now(),
         }
     }
 
@@ -1080,27 +1148,40 @@ impl OverlayApp {
             .or_else(|| event_loop.available_monitors().next())
     }
 
+    fn monitor_area(&self, event_loop: &ActiveEventLoop) -> Rect {
+        match self.monitor(event_loop) {
+            Some(monitor) => {
+                let position = monitor.position();
+                let size = monitor.size();
+                ((position.x, position.y), (size.width, size.height))
+            }
+            None => ((0, 0), (1920, 1080)),
+        }
+    }
+
+    fn current_work_area(&self, event_loop: &ActiveEventLoop) -> Option<Rect> {
+        let (origin, size) = self.monitor_area(event_loop);
+        work_area(origin, size)
+    }
+
     fn update_position(&mut self, event_loop: &ActiveEventLoop, win_size: (u32, u32), force: bool) {
-        let monitor = self.monitor(event_loop);
+        let monitor_area = self.monitor_area(event_loop);
+        let work_area = self.current_work_area(event_loop);
+        #[cfg(windows)]
+        {
+            self.last_work_area = work_area;
+        }
         let Some(ws) = self.state.as_mut() else {
             return;
         };
-        let (mon_origin, mon_size, dpi) = if let Some(mon) = monitor {
-            let pos = mon.position();
-            let sz = mon.size();
-            (
-                (pos.x, pos.y),
-                (sz.width, sz.height),
-                ws.window.scale_factor(),
-            )
-        } else {
-            ((0, 0), (1920, 1080), ws.window.scale_factor())
-        };
+        let dpi = ws.window.scale_factor();
+        let (area_origin, area_size) =
+            placement_area(self.config.position, monitor_area, work_area);
 
         let target = compute_corner_position(
             self.config.position,
-            mon_origin,
-            mon_size,
+            area_origin,
+            area_size,
             win_size,
             dpi,
             cfg!(target_os = "macos"),
@@ -1323,6 +1404,20 @@ impl OverlayApp {
                 self.hovered = false;
                 self.surface_dirty = true;
             }
+        }
+    }
+
+    #[cfg(windows)]
+    fn follow_work_area(&mut self, event_loop: &ActiveEventLoop, now: Instant) {
+        if self.config.position != Position::AboveTaskbar
+            || now.duration_since(self.last_work_area_check) < Duration::from_secs(1)
+        {
+            return;
+        }
+        self.last_work_area_check = now;
+        if self.current_work_area(event_loop) != self.last_work_area {
+            self.position_dirty = true;
+            self.present_pending = true;
         }
     }
 
@@ -1556,6 +1651,8 @@ impl ApplicationHandler<UserEvent> for OverlayApp {
         if self.state.as_ref().is_some_and(|ws| ws.visible) {
             if maintenance_due || self.next_maintenance.is_none() {
                 self.refresh_visible_window(now);
+                #[cfg(windows)]
+                self.follow_work_area(event_loop, now);
             }
         } else {
             self.next_maintenance = None;
@@ -2025,6 +2122,108 @@ mod tests {
             false,
         );
         assert_eq!(br, (100 + 1920 - 200 - 16, 50 + 1080 - 120 - 16));
+    }
+
+    #[test]
+    fn parses_the_above_taskbar_preset() {
+        assert_eq!(
+            Position::parse(" Above-Taskbar "),
+            Some(Position::AboveTaskbar)
+        );
+        let parsed = parse_message(r#"{"type":"config","position":"above-taskbar"}"#).unwrap();
+        assert_eq!(
+            parsed,
+            IncomingMessage::Config(Config {
+                position: Position::AboveTaskbar,
+                ..Config::default()
+            })
+        );
+    }
+
+    #[test]
+    fn above_taskbar_uses_the_work_area_only_when_one_is_known() {
+        let monitor: Rect = ((0, 0), (1920, 1080));
+        let work: Rect = ((0, 0), (1920, 1040));
+        assert_eq!(
+            placement_area(Position::AboveTaskbar, monitor, Some(work)),
+            work
+        );
+        assert_eq!(
+            placement_area(Position::AboveTaskbar, monitor, None),
+            monitor
+        );
+        for position in [
+            Position::TopLeft,
+            Position::TopRight,
+            Position::BottomLeft,
+            Position::BottomRight,
+        ] {
+            assert_eq!(placement_area(position, monitor, Some(work)), monitor);
+        }
+    }
+
+    #[test]
+    fn above_taskbar_sits_above_a_bottom_taskbar_and_beside_a_side_taskbar() {
+        let size = (300, 200);
+        let (origin, area) = ((0, 0), (1920, 1040));
+        let above = compute_corner_position(Position::AboveTaskbar, origin, area, size, 1.0, false);
+        assert_eq!(above, (1920 - 300 - 16, 1040 - 200 - 16));
+
+        let beside = compute_corner_position(
+            Position::AboveTaskbar,
+            (60, 0),
+            (1860, 1080),
+            size,
+            1.0,
+            false,
+        );
+        assert_eq!(beside, (60 + 1860 - 300 - 16, 1080 - 200 - 16));
+    }
+
+    #[test]
+    fn above_taskbar_follows_a_secondary_monitor_with_negative_origin_and_high_dpi() {
+        let size = (600, 400);
+        let target = compute_corner_position(
+            Position::AboveTaskbar,
+            (-3840, -200),
+            (3840, 2080),
+            size,
+            2.0,
+            false,
+        );
+        assert_eq!(target, (-3840 + 3840 - 600 - 32, -200 + 2080 - 400 - 32));
+        assert!(target.0 >= -3840 && target.1 >= -200);
+    }
+
+    #[test]
+    fn above_taskbar_never_leaves_a_work_area_smaller_than_the_window() {
+        let target = compute_corner_position(
+            Position::AboveTaskbar,
+            (100, 100),
+            (200, 100),
+            (300, 200),
+            1.0,
+            false,
+        );
+        assert_eq!(target, (100, 100));
+    }
+
+    #[test]
+    fn rectangles_need_a_positive_extent() {
+        assert_eq!(
+            rect_from_edges(0, 0, 1920, 1040),
+            Some(((0, 0), (1920, 1040)))
+        );
+        assert_eq!(
+            rect_from_edges(-1920, 24, 0, 1080),
+            Some(((-1920, 24), (1920, 1056)))
+        );
+        assert_eq!(rect_from_edges(10, 10, 10, 50), None);
+        assert_eq!(rect_from_edges(10, 50, 30, 20), None);
+        assert_eq!(
+            rect_from_edges(i32::MIN, 0, i32::MAX, 1),
+            Some(((i32::MIN, 0), (u32::MAX, 1)))
+        );
     }
 
     #[test]

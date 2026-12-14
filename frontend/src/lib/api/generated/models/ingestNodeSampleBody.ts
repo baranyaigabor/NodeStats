@@ -4,6 +4,7 @@
  * Fullstack application API
  * OpenAPI spec version: 1.0.0
  */
+import type { IngestNodeSampleBodyCapabilities } from './ingestNodeSampleBodyCapabilities'
 import type { IngestNodeSampleBodyMetricsItem } from './ingestNodeSampleBodyMetricsItem'
 import type { IngestNodeSampleBodyTasks } from './ingestNodeSampleBodyTasks'
 import type { IngestNodeSampleBodyWorkloadControl } from './ingestNodeSampleBodyWorkloadControl'
@@ -16,6 +17,8 @@ export type IngestNodeSampleBody = {
      * @maxItems 4096
      */
     metrics: IngestNodeSampleBodyMetricsItem[]
+    desktopApp?: boolean
     tasks?: IngestNodeSampleBodyTasks
     workloadControl?: IngestNodeSampleBodyWorkloadControl
+    capabilities?: IngestNodeSampleBodyCapabilities
 }

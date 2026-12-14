@@ -164,7 +164,7 @@ test('MonitorService.approve reuses existing host node, rotates token, merges du
 
 test('Fleet tree opts into scoped sensor summaries and ordinary navigation omits them', async () => {
     const { MonitorController } = await import('../dist/monitor/monitor.controller.js')
-    const { workspaceTreePath } = await import('../../frontend/src/components/monitor/investigation-data.ts')
+    const { workspaceTreePath } = await import('../../frontend/src/components/monitor/monitor-queries.ts')
     const queries = []
     const database = {
         pool: {

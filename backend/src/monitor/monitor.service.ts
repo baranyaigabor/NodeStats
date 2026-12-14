@@ -12,7 +12,6 @@ import {
     MonitorWorkloadLevelSchema,
     deduplicateMonitorNodes,
     monitorRangeSeconds,
-    monitorRangeLimit,
     monitorWorkloadMarker,
     monitorWorkloadControl,
     monitorWorkloadStorage,
@@ -37,9 +36,8 @@ import {
     type TreeControlColumns,
 } from './control/node-control-state.js'
 import { DatabaseService } from '../database/database.service.js'
-
-const presetResolution: Record<number, number> = { 900: 2, 3600: 10, 86400: 120, 604800: 600, 2592000: 1800 }
-const historyResolutions = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600]
+import { readSeries } from './history/series-reader.js'
+import { retentionPolicyFromEnvironment } from './rollup/retention-policy.js'
 
 const tokenFor = (secret: string) => 'ns_' + hashSecret('node credential:' + secret)
 const treeColumns =
@@ -50,6 +48,7 @@ const controlColumns = 'capabilities,capabilities_seen_at,control_seen_at,last_s
 @Injectable()
 export class MonitorService {
     private readonly lastHistoryWrite = new Map<string, number>()
+    private readonly retentionPolicy = retentionPolicyFromEnvironment(process.env)
     constructor(
         private readonly database: DatabaseService,
         private readonly nodeQuota: NodeQuota,
@@ -149,6 +148,14 @@ export class MonitorService {
                              ON CONFLICT DO NOTHING`,
                             [keeper.id, dup.id],
                         )
+                        for (const table of ['monitor_rollup_minute', 'monitor_rollup_hour']) {
+                            await client.query(
+                                `INSERT INTO ${table}(node_id,key,bucket_start,total,samples,low,high,sketch)
+                                 SELECT $1,key,bucket_start,total,samples,low,high,sketch FROM ${table} WHERE node_id=$2
+                                 ON CONFLICT DO NOTHING`,
+                                [keeper.id, dup.id],
+                            )
+                        }
                         await client.query('DELETE FROM monitor_node WHERE id=$1 AND user_id=$2', [dup.id, user])
                         this.nodeQuota.forget(dup.tokenHash)
                     }
@@ -547,12 +554,12 @@ export class MonitorService {
         }
     }
 
-    async history(user: string, id: string, range: MonitorHistoryRange, key: string) {
-        const { series, ...window } = await this.series(user, id, range, [key])
-        return { ...window, points: series[key] }
+    async history(user: string, id: string, range: MonitorHistoryRange, key: string, percentiles = false) {
+        const { series, gaps, ...window } = await this.series(user, id, range, [key], percentiles)
+        return { ...window, gaps: gaps[key] ?? [], points: series[key] }
     }
 
-    async series(user: string, id: string, range: MonitorHistoryRange, keys: string[]) {
+    async series(user: string, id: string, range: MonitorHistoryRange, keys: string[], percentiles = false) {
         const {
             rows: [node],
         } = await this.database.pool.query(
@@ -565,38 +572,16 @@ export class MonitorService {
         const end = relative ? now : Date.parse(range.to)
         const start = relative ? now - monitorRangeSeconds(range) * 1000 : Date.parse(range.from)
         if (end > now + 60_000) throw new BadRequestException('The end time must be in the past')
-        const seconds = (end - start) / 1000
-        const fastCadence = node.refresh_interval_ms != null && node.refresh_interval_ms <= 1000
-        const minResolution = start < now - 86_400_000 ? 60 : fastCadence ? 1 : 2
-        const automatic = historyResolutions.find((step) => step >= Math.max(minResolution, seconds / 1500)) ?? 3600
-        const cadence = keys.every((key) => key.startsWith('workload.')) ? 10 : fastCadence ? 1 : 2
-        const preset = relative ? presetResolution[seconds] : undefined
-        const effectivePreset = preset === 2 && fastCadence ? 1 : preset
-        const resolution = Math.max(cadence, effectivePreset ?? automatic)
-        const from = new Date(start)
-        const to = new Date(end)
-        type Point = { at: Date; value: number; min: number; max: number }
-        const series: Record<string, Point[]> = Object.fromEntries(keys.map((key) => [key, []]))
-        const result = { from, to, resolutionSeconds: resolution, series }
-        if (end < now - monitorRangeLimit * 1000) return result
-        const { rows } = await this.database.pool.query(
-            `WITH readings AS (
-                SELECT at, key, v AS total, 1 AS samples, v AS low, v AS high FROM monitor_sample
-                CROSS JOIN unnest($2::text[]) AS keys(key)
-                CROSS JOIN LATERAL (SELECT (readings->>key)::float8 AS v OFFSET 0) r
-                WHERE node_id=$1 AND at >= $3 AND at <= $4 AND r.v IS NOT NULL
-                UNION ALL
-                SELECT at, key,(s->>0)::float8,(s->>1)::int,(s->>2)::float8,(s->>3)::float8 FROM monitor_minute
-                CROSS JOIN unnest($2::text[]) AS keys(key)
-                CROSS JOIN LATERAL (SELECT statistics->key AS s OFFSET 0) r
-                WHERE node_id=$1 AND at >= $3 AND at <= $4::timestamptz - interval '1 minute' AND r.s IS NOT NULL
-             )
-             SELECT GREATEST(date_bin(make_interval(secs=>$5),at,timestamptz '2000-01-01'), $3::timestamptz) AS at, key,
-                SUM(total)/SUM(samples) AS value, MIN(low) AS min, MAX(high) AS max
-             FROM readings GROUP BY 1,2 ORDER BY 1`,
-            [id, keys, from, to, resolution],
-        )
-        for (const { key, at, value, min, max } of rows) series[key].push({ at, value, min, max })
-        return result
+        return readSeries(this.database.pool, {
+            nodeId: id,
+            keys,
+            startMs: start,
+            endMs: end,
+            nowMs: now,
+            relativeSeconds: relative ? monitorRangeSeconds(range) : null,
+            refreshIntervalMs: node.refresh_interval_ms ?? null,
+            percentiles,
+            policy: this.retentionPolicy,
+        })
     }
 }

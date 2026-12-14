@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, type ReactNode } from 'react'
 import { firingRules, observeForPreview, recordAlerts } from './alert-inbox'
 import { createAlertMonitor, type AlertPreferences } from '@fullstack-starter/shared/workspace-panel'
 import { usePathname, useRouter } from 'next/navigation'
@@ -13,7 +13,10 @@ import {
     localPanelRefreshMs,
     PANEL_IDLE_REFRESH_MS,
     readPanelNodes,
+    reconcileOverlayPosition,
     remotePanelRefreshMs,
+    shouldPushOverlay,
+    shouldRefreshOnPanelOpen,
     utilization,
 } from './panel-data'
 import {
@@ -25,7 +28,9 @@ import {
     useLocalCollectionPaused,
     useCollectorStatus,
     useDesktopPreferences,
+    useOverlayStatus,
     trayMetrics,
+    type OverlayPosition,
     type TrayNode,
     type TrayState,
 } from '@/lib/native/desktop'
@@ -70,6 +75,7 @@ function DesktopRuntimeActive() {
     const collectorPaused = useLocalCollectionPaused(user)
     const metricKey = metrics.join(',')
     const favoriteKey = JSON.stringify(favorites)
+    const overlayKey = JSON.stringify(preferences.overlay)
     const alertKey = JSON.stringify(alerts)
     const evaluators = useMemo(
         () => ({
@@ -80,6 +86,10 @@ function DesktopRuntimeActive() {
     )
     const router = useRouter()
     const collector = useCollectorStatus(user)
+    const overlayStatus = useOverlayStatus()
+    const hudStored = overlayStatus?.configured
+    const hudPosition = overlayStatus?.position
+    const adoptedHudPosition = useRef<OverlayPosition | undefined>(undefined)
     const pairedLocalId = collector?.nodeId
     const code = collector?.status === 'pairing' ? collector.code : undefined
 
@@ -145,6 +155,27 @@ function DesktopRuntimeActive() {
             saveDesktopPreferences(user, { ...preferences, localRefreshIntervalMs: normalized })
         })
     }, [user, preferences, localRefreshIntervalMs])
+
+    useEffect(() => {
+        const platform = desktopPlatform()
+        if (!shouldPushOverlay(isPending, hudStored) || !platform?.configureOverlay) return
+        void platform.configureOverlay(JSON.parse(overlayKey)).catch(() => undefined)
+    }, [isPending, hudStored, overlayKey])
+
+    useEffect(() => {
+        const plan = reconcileOverlayPosition({
+            pending: isPending,
+            configured: hudStored,
+            stored: hudPosition,
+            seen: adoptedHudPosition.current,
+            preferred: preferences.overlay.position,
+        })
+        if (!plan) return
+        adoptedHudPosition.current = plan.seen
+        if (plan.save) {
+            saveDesktopPreferences(user, { ...preferences, overlay: { ...preferences.overlay, position: plan.seen } })
+        }
+    }, [isPending, hudStored, hudPosition, user, preferences])
 
     useEffect(() => {
         if (!user || !code || isPending || collectorPaused) return
@@ -230,9 +261,13 @@ function DesktopRuntimeActive() {
         publish({ phase: 'loading' })
 
         const localIntervalMs = localPanelRefreshMs(localRefreshIntervalMs)
+        let localInFlight = false
+        let lastLocalAt = 0
+        let lastRemoteAt = 0
 
         async function refreshLocal() {
             const started = Date.now()
+            localInFlight = true
             try {
                 const local = await platform.localSnapshot()
                 if (signal.aborted) return
@@ -257,10 +292,12 @@ function DesktopRuntimeActive() {
                     readings: live ? extraReadings(local.sample.metrics) : undefined,
                 }
                 observe('local', [latestLocal])
+                lastLocalAt = Date.now()
                 publishCombined('ready')
             } catch {
                 observe('local', latestLocal ? [latestLocal] : [], true)
             } finally {
+                localInFlight = false
                 if (!signal.aborted) {
                     localTimer = setTimeout(refreshLocal, Math.max(0, localIntervalMs - (Date.now() - started)))
                 }
@@ -288,6 +325,7 @@ function DesktopRuntimeActive() {
                       latestRemote = snapshot.filter((entry) => entry.id !== localNodeId)
                       observe('remote', latestRemote)
                       hasRemote = true
+                      lastRemoteAt = Date.now()
                       remoteIntervalMs = remotePanelRefreshMs(latestRemote)
                       publishCombined('ready')
                   },
@@ -313,9 +351,20 @@ function DesktopRuntimeActive() {
         void refreshLocal()
         remote?.updateVisibility()
 
+        const stopPanelRefresh = platform.onTrayPanelVisible?.((visible) => {
+            if (!visible || signal.aborted) return
+            const now = Date.now()
+            if (!localInFlight && shouldRefreshOnPanelOpen(lastLocalAt, now)) {
+                clearTimeout(localTimer)
+                void refreshLocal()
+            }
+            if (shouldRefreshOnPanelOpen(lastRemoteAt, now)) remote?.refresh()
+        })
+
         return () => {
             controller.abort()
             clearTimeout(localTimer)
+            stopPanelRefresh?.()
             remote?.stop()
             channel?.close()
         }

@@ -1,0 +1,1625 @@
+{
+    "id": "ca955333-c867-48d9-b817-33e702b12b7f",
+    "prevId": "f594ee66-0560-41e1-b7e6-b20902fe0e29",
+    "version": "7",
+    "dialect": "postgresql",
+    "tables": {
+        "public.account": {
+            "name": "account",
+            "schema": "",
+            "columns": {
+                "id": {
+                    "name": "id",
+                    "type": "text",
+                    "primaryKey": true,
+                    "notNull": true
+                },
+                "user_id": {
+                    "name": "user_id",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "account_id": {
+                    "name": "account_id",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "provider_id": {
+                    "name": "provider_id",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "access_token": {
+                    "name": "access_token",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": false
+                },
+                "refresh_token": {
+                    "name": "refresh_token",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": false
+                },
+                "id_token": {
+                    "name": "id_token",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": false
+                },
+                "access_token_expires_at": {
+                    "name": "access_token_expires_at",
+                    "type": "timestamp with time zone",
+                    "primaryKey": false,
+                    "notNull": false
+                },
+                "refresh_token_expires_at": {
+                    "name": "refresh_token_expires_at",
+                    "type": "timestamp with time zone",
+                    "primaryKey": false,
+                    "notNull": false
+                },
+                "scope": {
+                    "name": "scope",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": false
+                },
+                "password": {
+                    "name": "password",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": false
+                },
+                "created_at": {
+                    "name": "created_at",
+                    "type": "timestamp with time zone",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "updated_at": {
+                    "name": "updated_at",
+                    "type": "timestamp with time zone",
+                    "primaryKey": false,
+                    "notNull": true
+                }
+            },
+            "indexes": {},
+            "foreignKeys": {
+                "account_user_id_user_id_fk": {
+                    "name": "account_user_id_user_id_fk",
+                    "tableFrom": "account",
+                    "tableTo": "user",
+                    "columnsFrom": ["user_id"],
+                    "columnsTo": ["id"],
+                    "onDelete": "cascade",
+                    "onUpdate": "no action"
+                }
+            },
+            "compositePrimaryKeys": {},
+            "uniqueConstraints": {},
+            "policies": {},
+            "checkConstraints": {},
+            "isRLSEnabled": false
+        },
+        "public.billing_customer": {
+            "name": "billing_customer",
+            "schema": "",
+            "columns": {
+                "user_id": {
+                    "name": "user_id",
+                    "type": "text",
+                    "primaryKey": true,
+                    "notNull": true
+                },
+                "stripe_customer_id": {
+                    "name": "stripe_customer_id",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": true
+                }
+            },
+            "indexes": {},
+            "foreignKeys": {
+                "billing_customer_user_id_user_id_fk": {
+                    "name": "billing_customer_user_id_user_id_fk",
+                    "tableFrom": "billing_customer",
+                    "tableTo": "user",
+                    "columnsFrom": ["user_id"],
+                    "columnsTo": ["id"],
+                    "onDelete": "cascade",
+                    "onUpdate": "no action"
+                }
+            },
+            "compositePrimaryKeys": {},
+            "uniqueConstraints": {
+                "billing_customer_stripe_customer_id_unique": {
+                    "name": "billing_customer_stripe_customer_id_unique",
+                    "nullsNotDistinct": false,
+                    "columns": ["stripe_customer_id"]
+                }
+            },
+            "policies": {},
+            "checkConstraints": {},
+            "isRLSEnabled": false
+        },
+        "public.monitor_command": {
+            "name": "monitor_command",
+            "schema": "",
+            "columns": {
+                "id": {
+                    "name": "id",
+                    "type": "uuid",
+                    "primaryKey": true,
+                    "notNull": true
+                },
+                "user_id": {
+                    "name": "user_id",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "node_id": {
+                    "name": "node_id",
+                    "type": "uuid",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "kind": {
+                    "name": "kind",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "args": {
+                    "name": "args",
+                    "type": "jsonb",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "state": {
+                    "name": "state",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "label": {
+                    "name": "label",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": true,
+                    "default": "''"
+                },
+                "request_key": {
+                    "name": "request_key",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": false
+                },
+                "requested_by": {
+                    "name": "requested_by",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "channel": {
+                    "name": "channel",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": false
+                },
+                "attempts": {
+                    "name": "attempts",
+                    "type": "integer",
+                    "primaryKey": false,
+                    "notNull": true,
+                    "default": 0
+                },
+                "created_at": {
+                    "name": "created_at",
+                    "type": "timestamp with time zone",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "expires_at": {
+                    "name": "expires_at",
+                    "type": "timestamp with time zone",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "sent_at": {
+                    "name": "sent_at",
+                    "type": "timestamp with time zone",
+                    "primaryKey": false,
+                    "notNull": false
+                },
+                "acked_at": {
+                    "name": "acked_at",
+                    "type": "timestamp with time zone",
+                    "primaryKey": false,
+                    "notNull": false
+                },
+                "started_at": {
+                    "name": "started_at",
+                    "type": "timestamp with time zone",
+                    "primaryKey": false,
+                    "notNull": false
+                },
+                "timeout_at": {
+                    "name": "timeout_at",
+                    "type": "timestamp with time zone",
+                    "primaryKey": false,
+                    "notNull": false
+                },
+                "finished_at": {
+                    "name": "finished_at",
+                    "type": "timestamp with time zone",
+                    "primaryKey": false,
+                    "notNull": false
+                },
+                "result": {
+                    "name": "result",
+                    "type": "jsonb",
+                    "primaryKey": false,
+                    "notNull": false
+                },
+                "failure_code": {
+                    "name": "failure_code",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": false
+                }
+            },
+            "indexes": {
+                "monitor_command_node_state_idx": {
+                    "name": "monitor_command_node_state_idx",
+                    "columns": [
+                        {
+                            "expression": "node_id",
+                            "isExpression": false,
+                            "asc": true,
+                            "nulls": "last"
+                        },
+                        {
+                            "expression": "state",
+                            "isExpression": false,
+                            "asc": true,
+                            "nulls": "last"
+                        }
+                    ],
+                    "isUnique": false,
+                    "concurrently": false,
+                    "method": "btree",
+                    "with": {}
+                },
+                "monitor_command_node_created_idx": {
+                    "name": "monitor_command_node_created_idx",
+                    "columns": [
+                        {
+                            "expression": "node_id",
+                            "isExpression": false,
+                            "asc": true,
+                            "nulls": "last"
+                        },
+                        {
+                            "expression": "created_at",
+                            "isExpression": false,
+                            "asc": true,
+                            "nulls": "last"
+                        }
+                    ],
+                    "isUnique": false,
+                    "concurrently": false,
+                    "method": "btree",
+                    "with": {}
+                },
+                "monitor_command_finished_idx": {
+                    "name": "monitor_command_finished_idx",
+                    "columns": [
+                        {
+                            "expression": "finished_at",
+                            "isExpression": false,
+                            "asc": true,
+                            "nulls": "last"
+                        }
+                    ],
+                    "isUnique": false,
+                    "concurrently": false,
+                    "method": "btree",
+                    "with": {}
+                },
+                "monitor_command_queued_expiry_idx": {
+                    "name": "monitor_command_queued_expiry_idx",
+                    "columns": [
+                        {
+                            "expression": "expires_at",
+                            "isExpression": false,
+                            "asc": true,
+                            "nulls": "last"
+                        }
+                    ],
+                    "isUnique": false,
+                    "where": "\"monitor_command\".\"state\" = 'queued'",
+                    "concurrently": false,
+                    "method": "btree",
+                    "with": {}
+                },
+                "monitor_command_inflight_timeout_idx": {
+                    "name": "monitor_command_inflight_timeout_idx",
+                    "columns": [
+                        {
+                            "expression": "timeout_at",
+                            "isExpression": false,
+                            "asc": true,
+                            "nulls": "last"
+                        }
+                    ],
+                    "isUnique": false,
+                    "where": "\"monitor_command\".\"state\" IN ('sent','acked','running')",
+                    "concurrently": false,
+                    "method": "btree",
+                    "with": {}
+                },
+                "monitor_command_request_key_idx": {
+                    "name": "monitor_command_request_key_idx",
+                    "columns": [
+                        {
+                            "expression": "node_id",
+                            "isExpression": false,
+                            "asc": true,
+                            "nulls": "last"
+                        },
+                        {
+                            "expression": "request_key",
+                            "isExpression": false,
+                            "asc": true,
+                            "nulls": "last"
+                        }
+                    ],
+                    "isUnique": true,
+                    "where": "\"monitor_command\".\"request_key\" IS NOT NULL",
+                    "concurrently": false,
+                    "method": "btree",
+                    "with": {}
+                }
+            },
+            "foreignKeys": {
+                "monitor_command_user_id_user_id_fk": {
+                    "name": "monitor_command_user_id_user_id_fk",
+                    "tableFrom": "monitor_command",
+                    "tableTo": "user",
+                    "columnsFrom": ["user_id"],
+                    "columnsTo": ["id"],
+                    "onDelete": "cascade",
+                    "onUpdate": "no action"
+                },
+                "monitor_command_node_id_monitor_node_id_fk": {
+                    "name": "monitor_command_node_id_monitor_node_id_fk",
+                    "tableFrom": "monitor_command",
+                    "tableTo": "monitor_node",
+                    "columnsFrom": ["node_id"],
+                    "columnsTo": ["id"],
+                    "onDelete": "cascade",
+                    "onUpdate": "no action"
+                }
+            },
+            "compositePrimaryKeys": {},
+            "uniqueConstraints": {},
+            "policies": {},
+            "checkConstraints": {
+                "monitor_command_state_check": {
+                    "name": "monitor_command_state_check",
+                    "value": "\"monitor_command\".\"state\" IN ('queued','sent','acked','running','succeeded','failed','expired','cancelled')"
+                }
+            },
+            "isRLSEnabled": false
+        },
+        "public.monitor_folder": {
+            "name": "monitor_folder",
+            "schema": "",
+            "columns": {
+                "id": {
+                    "name": "id",
+                    "type": "uuid",
+                    "primaryKey": true,
+                    "notNull": true,
+                    "default": "gen_random_uuid()"
+                },
+                "user_id": {
+                    "name": "user_id",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "name": {
+                    "name": "name",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "position": {
+                    "name": "position",
+                    "type": "integer",
+                    "primaryKey": false,
+                    "notNull": true,
+                    "default": 0
+                }
+            },
+            "indexes": {
+                "monitor_folder_owner_idx": {
+                    "name": "monitor_folder_owner_idx",
+                    "columns": [
+                        {
+                            "expression": "user_id",
+                            "isExpression": false,
+                            "asc": true,
+                            "nulls": "last"
+                        }
+                    ],
+                    "isUnique": false,
+                    "concurrently": false,
+                    "method": "btree",
+                    "with": {}
+                }
+            },
+            "foreignKeys": {
+                "monitor_folder_user_id_user_id_fk": {
+                    "name": "monitor_folder_user_id_user_id_fk",
+                    "tableFrom": "monitor_folder",
+                    "tableTo": "user",
+                    "columnsFrom": ["user_id"],
+                    "columnsTo": ["id"],
+                    "onDelete": "cascade",
+                    "onUpdate": "no action"
+                }
+            },
+            "compositePrimaryKeys": {},
+            "uniqueConstraints": {},
+            "policies": {},
+            "checkConstraints": {},
+            "isRLSEnabled": false
+        },
+        "public.monitor_minute": {
+            "name": "monitor_minute",
+            "schema": "",
+            "columns": {
+                "node_id": {
+                    "name": "node_id",
+                    "type": "uuid",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "at": {
+                    "name": "at",
+                    "type": "timestamp with time zone",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "statistics": {
+                    "name": "statistics",
+                    "type": "jsonb",
+                    "primaryKey": false,
+                    "notNull": true
+                }
+            },
+            "indexes": {
+                "monitor_minute_time_idx": {
+                    "name": "monitor_minute_time_idx",
+                    "columns": [
+                        {
+                            "expression": "at",
+                            "isExpression": false,
+                            "asc": true,
+                            "nulls": "last"
+                        }
+                    ],
+                    "isUnique": false,
+                    "concurrently": false,
+                    "method": "btree",
+                    "with": {}
+                }
+            },
+            "foreignKeys": {
+                "monitor_minute_node_id_monitor_node_id_fk": {
+                    "name": "monitor_minute_node_id_monitor_node_id_fk",
+                    "tableFrom": "monitor_minute",
+                    "tableTo": "monitor_node",
+                    "columnsFrom": ["node_id"],
+                    "columnsTo": ["id"],
+                    "onDelete": "cascade",
+                    "onUpdate": "no action"
+                }
+            },
+            "compositePrimaryKeys": {
+                "monitor_minute_node_id_at_pk": {
+                    "name": "monitor_minute_node_id_at_pk",
+                    "columns": ["node_id", "at"]
+                }
+            },
+            "uniqueConstraints": {},
+            "policies": {},
+            "checkConstraints": {},
+            "isRLSEnabled": false
+        },
+        "public.monitor_node": {
+            "name": "monitor_node",
+            "schema": "",
+            "columns": {
+                "id": {
+                    "name": "id",
+                    "type": "uuid",
+                    "primaryKey": true,
+                    "notNull": true,
+                    "default": "gen_random_uuid()"
+                },
+                "user_id": {
+                    "name": "user_id",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "name": {
+                    "name": "name",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "platform": {
+                    "name": "platform",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "workload": {
+                    "name": "workload",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": false
+                },
+                "hostname": {
+                    "name": "hostname",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": false
+                },
+                "arch": {
+                    "name": "arch",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": false
+                },
+                "os_version": {
+                    "name": "os_version",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": false
+                },
+                "folder_id": {
+                    "name": "folder_id",
+                    "type": "uuid",
+                    "primaryKey": false,
+                    "notNull": false
+                },
+                "position": {
+                    "name": "position",
+                    "type": "integer",
+                    "primaryKey": false,
+                    "notNull": true,
+                    "default": 0
+                },
+                "refresh_interval_ms": {
+                    "name": "refresh_interval_ms",
+                    "type": "integer",
+                    "primaryKey": false,
+                    "notNull": false
+                },
+                "token_hash": {
+                    "name": "token_hash",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "last_seen": {
+                    "name": "last_seen",
+                    "type": "timestamp with time zone",
+                    "primaryKey": false,
+                    "notNull": false
+                },
+                "sample_at": {
+                    "name": "sample_at",
+                    "type": "timestamp with time zone",
+                    "primaryKey": false,
+                    "notNull": false
+                },
+                "metrics_read_hash": {
+                    "name": "metrics_read_hash",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": false
+                },
+                "metrics": {
+                    "name": "metrics",
+                    "type": "jsonb",
+                    "primaryKey": false,
+                    "notNull": true,
+                    "default": "'[]'::jsonb"
+                },
+                "task_state": {
+                    "name": "task_state",
+                    "type": "jsonb",
+                    "primaryKey": false,
+                    "notNull": false
+                },
+                "capabilities": {
+                    "name": "capabilities",
+                    "type": "jsonb",
+                    "primaryKey": false,
+                    "notNull": false
+                },
+                "capabilities_seen_at": {
+                    "name": "capabilities_seen_at",
+                    "type": "timestamp with time zone",
+                    "primaryKey": false,
+                    "notNull": false
+                },
+                "control_seen_at": {
+                    "name": "control_seen_at",
+                    "type": "timestamp with time zone",
+                    "primaryKey": false,
+                    "notNull": false
+                }
+            },
+            "indexes": {
+                "monitor_node_owner_idx": {
+                    "name": "monitor_node_owner_idx",
+                    "columns": [
+                        {
+                            "expression": "user_id",
+                            "isExpression": false,
+                            "asc": true,
+                            "nulls": "last"
+                        }
+                    ],
+                    "isUnique": false,
+                    "concurrently": false,
+                    "method": "btree",
+                    "with": {}
+                }
+            },
+            "foreignKeys": {
+                "monitor_node_user_id_user_id_fk": {
+                    "name": "monitor_node_user_id_user_id_fk",
+                    "tableFrom": "monitor_node",
+                    "tableTo": "user",
+                    "columnsFrom": ["user_id"],
+                    "columnsTo": ["id"],
+                    "onDelete": "cascade",
+                    "onUpdate": "no action"
+                },
+                "monitor_node_folder_id_monitor_folder_id_fk": {
+                    "name": "monitor_node_folder_id_monitor_folder_id_fk",
+                    "tableFrom": "monitor_node",
+                    "tableTo": "monitor_folder",
+                    "columnsFrom": ["folder_id"],
+                    "columnsTo": ["id"],
+                    "onDelete": "set null",
+                    "onUpdate": "no action"
+                }
+            },
+            "compositePrimaryKeys": {},
+            "uniqueConstraints": {
+                "monitor_node_token_hash_unique": {
+                    "name": "monitor_node_token_hash_unique",
+                    "nullsNotDistinct": false,
+                    "columns": ["token_hash"]
+                },
+                "monitor_node_metrics_read_hash_unique": {
+                    "name": "monitor_node_metrics_read_hash_unique",
+                    "nullsNotDistinct": false,
+                    "columns": ["metrics_read_hash"]
+                }
+            },
+            "policies": {},
+            "checkConstraints": {},
+            "isRLSEnabled": false
+        },
+        "public.monitor_notification_channel": {
+            "name": "monitor_notification_channel",
+            "schema": "",
+            "columns": {
+                "user_id": {
+                    "name": "user_id",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "channel": {
+                    "name": "channel",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "enabled": {
+                    "name": "enabled",
+                    "type": "boolean",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "destination": {
+                    "name": "destination",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "excluded_node_ids": {
+                    "name": "excluded_node_ids",
+                    "type": "uuid[]",
+                    "primaryKey": false,
+                    "notNull": true
+                }
+            },
+            "indexes": {},
+            "foreignKeys": {
+                "monitor_notification_channel_user_id_user_id_fk": {
+                    "name": "monitor_notification_channel_user_id_user_id_fk",
+                    "tableFrom": "monitor_notification_channel",
+                    "tableTo": "user",
+                    "columnsFrom": ["user_id"],
+                    "columnsTo": ["id"],
+                    "onDelete": "cascade",
+                    "onUpdate": "no action"
+                }
+            },
+            "compositePrimaryKeys": {
+                "monitor_notification_channel_user_id_channel_pk": {
+                    "name": "monitor_notification_channel_user_id_channel_pk",
+                    "columns": ["user_id", "channel"]
+                }
+            },
+            "uniqueConstraints": {},
+            "policies": {},
+            "checkConstraints": {},
+            "isRLSEnabled": false
+        },
+        "public.monitor_pair": {
+            "name": "monitor_pair",
+            "schema": "",
+            "columns": {
+                "code": {
+                    "name": "code",
+                    "type": "text",
+                    "primaryKey": true,
+                    "notNull": true
+                },
+                "secret_hash": {
+                    "name": "secret_hash",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "token_hash": {
+                    "name": "token_hash",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "identity": {
+                    "name": "identity",
+                    "type": "jsonb",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "expires_at": {
+                    "name": "expires_at",
+                    "type": "timestamp with time zone",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "node_id": {
+                    "name": "node_id",
+                    "type": "uuid",
+                    "primaryKey": false,
+                    "notNull": false
+                }
+            },
+            "indexes": {
+                "monitor_pair_expiry_idx": {
+                    "name": "monitor_pair_expiry_idx",
+                    "columns": [
+                        {
+                            "expression": "expires_at",
+                            "isExpression": false,
+                            "asc": true,
+                            "nulls": "last"
+                        }
+                    ],
+                    "isUnique": false,
+                    "concurrently": false,
+                    "method": "btree",
+                    "with": {}
+                }
+            },
+            "foreignKeys": {
+                "monitor_pair_node_id_monitor_node_id_fk": {
+                    "name": "monitor_pair_node_id_monitor_node_id_fk",
+                    "tableFrom": "monitor_pair",
+                    "tableTo": "monitor_node",
+                    "columnsFrom": ["node_id"],
+                    "columnsTo": ["id"],
+                    "onDelete": "cascade",
+                    "onUpdate": "no action"
+                }
+            },
+            "compositePrimaryKeys": {},
+            "uniqueConstraints": {
+                "monitor_pair_secret_hash_unique": {
+                    "name": "monitor_pair_secret_hash_unique",
+                    "nullsNotDistinct": false,
+                    "columns": ["secret_hash"]
+                }
+            },
+            "policies": {},
+            "checkConstraints": {},
+            "isRLSEnabled": false
+        },
+        "public.monitor_prometheus_alert": {
+            "name": "monitor_prometheus_alert",
+            "schema": "",
+            "columns": {
+                "id": {
+                    "name": "id",
+                    "type": "uuid",
+                    "primaryKey": true,
+                    "notNull": true
+                },
+                "user_id": {
+                    "name": "user_id",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "rule": {
+                    "name": "rule",
+                    "type": "jsonb",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "status": {
+                    "name": "status",
+                    "type": "jsonb",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "next_at": {
+                    "name": "next_at",
+                    "type": "timestamp with time zone",
+                    "primaryKey": false,
+                    "notNull": true,
+                    "default": "now()"
+                },
+                "attempt_id": {
+                    "name": "attempt_id",
+                    "type": "uuid",
+                    "primaryKey": false,
+                    "notNull": false
+                }
+            },
+            "indexes": {
+                "monitor_prometheus_alert_schedule_idx": {
+                    "name": "monitor_prometheus_alert_schedule_idx",
+                    "columns": [
+                        {
+                            "expression": "user_id",
+                            "isExpression": false,
+                            "asc": true,
+                            "nulls": "last"
+                        },
+                        {
+                            "expression": "next_at",
+                            "isExpression": false,
+                            "asc": true,
+                            "nulls": "last"
+                        }
+                    ],
+                    "isUnique": false,
+                    "concurrently": false,
+                    "method": "btree",
+                    "with": {}
+                }
+            },
+            "foreignKeys": {
+                "monitor_prometheus_alert_user_id_user_id_fk": {
+                    "name": "monitor_prometheus_alert_user_id_user_id_fk",
+                    "tableFrom": "monitor_prometheus_alert",
+                    "tableTo": "user",
+                    "columnsFrom": ["user_id"],
+                    "columnsTo": ["id"],
+                    "onDelete": "cascade",
+                    "onUpdate": "no action"
+                }
+            },
+            "compositePrimaryKeys": {},
+            "uniqueConstraints": {},
+            "policies": {},
+            "checkConstraints": {},
+            "isRLSEnabled": false
+        },
+        "public.monitor_rollup_hour": {
+            "name": "monitor_rollup_hour",
+            "schema": "",
+            "columns": {
+                "node_id": {
+                    "name": "node_id",
+                    "type": "uuid",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "key": {
+                    "name": "key",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "bucket_start": {
+                    "name": "bucket_start",
+                    "type": "timestamp with time zone",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "total": {
+                    "name": "total",
+                    "type": "double precision",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "samples": {
+                    "name": "samples",
+                    "type": "integer",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "low": {
+                    "name": "low",
+                    "type": "double precision",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "high": {
+                    "name": "high",
+                    "type": "double precision",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "sketch": {
+                    "name": "sketch",
+                    "type": "bytea",
+                    "primaryKey": false,
+                    "notNull": false
+                }
+            },
+            "indexes": {
+                "monitor_rollup_hour_time_idx": {
+                    "name": "monitor_rollup_hour_time_idx",
+                    "columns": [
+                        {
+                            "expression": "bucket_start",
+                            "isExpression": false,
+                            "asc": true,
+                            "nulls": "last"
+                        },
+                        {
+                            "expression": "node_id",
+                            "isExpression": false,
+                            "asc": true,
+                            "nulls": "last"
+                        }
+                    ],
+                    "isUnique": false,
+                    "concurrently": false,
+                    "method": "btree",
+                    "with": {}
+                }
+            },
+            "foreignKeys": {
+                "monitor_rollup_hour_node_id_monitor_node_id_fk": {
+                    "name": "monitor_rollup_hour_node_id_monitor_node_id_fk",
+                    "tableFrom": "monitor_rollup_hour",
+                    "tableTo": "monitor_node",
+                    "columnsFrom": ["node_id"],
+                    "columnsTo": ["id"],
+                    "onDelete": "cascade",
+                    "onUpdate": "no action"
+                }
+            },
+            "compositePrimaryKeys": {
+                "monitor_rollup_hour_node_id_key_bucket_start_pk": {
+                    "name": "monitor_rollup_hour_node_id_key_bucket_start_pk",
+                    "columns": ["node_id", "key", "bucket_start"]
+                }
+            },
+            "uniqueConstraints": {},
+            "policies": {},
+            "checkConstraints": {
+                "monitor_rollup_hour_valid": {
+                    "name": "monitor_rollup_hour_valid",
+                    "value": "\"monitor_rollup_hour\".\"samples\" > 0 AND \"monitor_rollup_hour\".\"low\" <= \"monitor_rollup_hour\".\"high\" AND date_trunc('hour', \"monitor_rollup_hour\".\"bucket_start\" AT TIME ZONE 'UTC') = \"monitor_rollup_hour\".\"bucket_start\" AT TIME ZONE 'UTC'"
+                }
+            },
+            "isRLSEnabled": false
+        },
+        "public.monitor_rollup_minute": {
+            "name": "monitor_rollup_minute",
+            "schema": "",
+            "columns": {
+                "node_id": {
+                    "name": "node_id",
+                    "type": "uuid",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "key": {
+                    "name": "key",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "bucket_start": {
+                    "name": "bucket_start",
+                    "type": "timestamp with time zone",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "total": {
+                    "name": "total",
+                    "type": "double precision",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "samples": {
+                    "name": "samples",
+                    "type": "integer",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "low": {
+                    "name": "low",
+                    "type": "double precision",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "high": {
+                    "name": "high",
+                    "type": "double precision",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "sketch": {
+                    "name": "sketch",
+                    "type": "bytea",
+                    "primaryKey": false,
+                    "notNull": false
+                }
+            },
+            "indexes": {
+                "monitor_rollup_minute_time_idx": {
+                    "name": "monitor_rollup_minute_time_idx",
+                    "columns": [
+                        {
+                            "expression": "bucket_start",
+                            "isExpression": false,
+                            "asc": true,
+                            "nulls": "last"
+                        },
+                        {
+                            "expression": "node_id",
+                            "isExpression": false,
+                            "asc": true,
+                            "nulls": "last"
+                        }
+                    ],
+                    "isUnique": false,
+                    "concurrently": false,
+                    "method": "btree",
+                    "with": {}
+                }
+            },
+            "foreignKeys": {
+                "monitor_rollup_minute_node_id_monitor_node_id_fk": {
+                    "name": "monitor_rollup_minute_node_id_monitor_node_id_fk",
+                    "tableFrom": "monitor_rollup_minute",
+                    "tableTo": "monitor_node",
+                    "columnsFrom": ["node_id"],
+                    "columnsTo": ["id"],
+                    "onDelete": "cascade",
+                    "onUpdate": "no action"
+                }
+            },
+            "compositePrimaryKeys": {
+                "monitor_rollup_minute_node_id_key_bucket_start_pk": {
+                    "name": "monitor_rollup_minute_node_id_key_bucket_start_pk",
+                    "columns": ["node_id", "key", "bucket_start"]
+                }
+            },
+            "uniqueConstraints": {},
+            "policies": {},
+            "checkConstraints": {
+                "monitor_rollup_minute_valid": {
+                    "name": "monitor_rollup_minute_valid",
+                    "value": "\"monitor_rollup_minute\".\"samples\" > 0 AND \"monitor_rollup_minute\".\"low\" <= \"monitor_rollup_minute\".\"high\" AND date_trunc('minute', \"monitor_rollup_minute\".\"bucket_start\" AT TIME ZONE 'UTC') = \"monitor_rollup_minute\".\"bucket_start\" AT TIME ZONE 'UTC'"
+                }
+            },
+            "isRLSEnabled": false
+        },
+        "public.monitor_sample": {
+            "name": "monitor_sample",
+            "schema": "",
+            "columns": {
+                "node_id": {
+                    "name": "node_id",
+                    "type": "uuid",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "at": {
+                    "name": "at",
+                    "type": "timestamp with time zone",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "readings": {
+                    "name": "readings",
+                    "type": "jsonb",
+                    "primaryKey": false,
+                    "notNull": true
+                }
+            },
+            "indexes": {
+                "monitor_sample_time_idx": {
+                    "name": "monitor_sample_time_idx",
+                    "columns": [
+                        {
+                            "expression": "at",
+                            "isExpression": false,
+                            "asc": true,
+                            "nulls": "last"
+                        }
+                    ],
+                    "isUnique": false,
+                    "concurrently": false,
+                    "method": "btree",
+                    "with": {}
+                }
+            },
+            "foreignKeys": {
+                "monitor_sample_node_id_monitor_node_id_fk": {
+                    "name": "monitor_sample_node_id_monitor_node_id_fk",
+                    "tableFrom": "monitor_sample",
+                    "tableTo": "monitor_node",
+                    "columnsFrom": ["node_id"],
+                    "columnsTo": ["id"],
+                    "onDelete": "cascade",
+                    "onUpdate": "no action"
+                }
+            },
+            "compositePrimaryKeys": {
+                "monitor_sample_node_id_at_pk": {
+                    "name": "monitor_sample_node_id_at_pk",
+                    "columns": ["node_id", "at"]
+                }
+            },
+            "uniqueConstraints": {},
+            "policies": {},
+            "checkConstraints": {},
+            "isRLSEnabled": false
+        },
+        "public.payment": {
+            "name": "payment",
+            "schema": "",
+            "columns": {
+                "checkout_session_id": {
+                    "name": "checkout_session_id",
+                    "type": "text",
+                    "primaryKey": true,
+                    "notNull": true
+                },
+                "user_id": {
+                    "name": "user_id",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "stripe_customer_id": {
+                    "name": "stripe_customer_id",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": false
+                },
+                "status": {
+                    "name": "status",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "currency": {
+                    "name": "currency",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": false
+                },
+                "amount_total": {
+                    "name": "amount_total",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": false
+                },
+                "updated_at": {
+                    "name": "updated_at",
+                    "type": "timestamp with time zone",
+                    "primaryKey": false,
+                    "notNull": true,
+                    "default": "now()"
+                }
+            },
+            "indexes": {},
+            "foreignKeys": {
+                "payment_user_id_user_id_fk": {
+                    "name": "payment_user_id_user_id_fk",
+                    "tableFrom": "payment",
+                    "tableTo": "user",
+                    "columnsFrom": ["user_id"],
+                    "columnsTo": ["id"],
+                    "onDelete": "cascade",
+                    "onUpdate": "no action"
+                }
+            },
+            "compositePrimaryKeys": {},
+            "uniqueConstraints": {},
+            "policies": {},
+            "checkConstraints": {},
+            "isRLSEnabled": false
+        },
+        "public.payment_event": {
+            "name": "payment_event",
+            "schema": "",
+            "columns": {
+                "id": {
+                    "name": "id",
+                    "type": "text",
+                    "primaryKey": true,
+                    "notNull": true
+                },
+                "type": {
+                    "name": "type",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "payload": {
+                    "name": "payload",
+                    "type": "jsonb",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "received_at": {
+                    "name": "received_at",
+                    "type": "timestamp with time zone",
+                    "primaryKey": false,
+                    "notNull": true,
+                    "default": "now()"
+                },
+                "processed_at": {
+                    "name": "processed_at",
+                    "type": "timestamp with time zone",
+                    "primaryKey": false,
+                    "notNull": false
+                }
+            },
+            "indexes": {},
+            "foreignKeys": {},
+            "compositePrimaryKeys": {},
+            "uniqueConstraints": {},
+            "policies": {},
+            "checkConstraints": {},
+            "isRLSEnabled": false
+        },
+        "public.session": {
+            "name": "session",
+            "schema": "",
+            "columns": {
+                "id": {
+                    "name": "id",
+                    "type": "text",
+                    "primaryKey": true,
+                    "notNull": true
+                },
+                "user_id": {
+                    "name": "user_id",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "token": {
+                    "name": "token",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "expires_at": {
+                    "name": "expires_at",
+                    "type": "timestamp with time zone",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "ip_address": {
+                    "name": "ip_address",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": false
+                },
+                "user_agent": {
+                    "name": "user_agent",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": false
+                },
+                "created_at": {
+                    "name": "created_at",
+                    "type": "timestamp with time zone",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "updated_at": {
+                    "name": "updated_at",
+                    "type": "timestamp with time zone",
+                    "primaryKey": false,
+                    "notNull": true
+                }
+            },
+            "indexes": {},
+            "foreignKeys": {
+                "session_user_id_user_id_fk": {
+                    "name": "session_user_id_user_id_fk",
+                    "tableFrom": "session",
+                    "tableTo": "user",
+                    "columnsFrom": ["user_id"],
+                    "columnsTo": ["id"],
+                    "onDelete": "cascade",
+                    "onUpdate": "no action"
+                }
+            },
+            "compositePrimaryKeys": {},
+            "uniqueConstraints": {
+                "session_token_unique": {
+                    "name": "session_token_unique",
+                    "nullsNotDistinct": false,
+                    "columns": ["token"]
+                }
+            },
+            "policies": {},
+            "checkConstraints": {},
+            "isRLSEnabled": false
+        },
+        "public.two_factor": {
+            "name": "two_factor",
+            "schema": "",
+            "columns": {
+                "id": {
+                    "name": "id",
+                    "type": "text",
+                    "primaryKey": true,
+                    "notNull": true
+                },
+                "user_id": {
+                    "name": "user_id",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "secret": {
+                    "name": "secret",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "backup_codes": {
+                    "name": "backup_codes",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "verified": {
+                    "name": "verified",
+                    "type": "boolean",
+                    "primaryKey": false,
+                    "notNull": false,
+                    "default": true
+                },
+                "failed_verification_count": {
+                    "name": "failed_verification_count",
+                    "type": "integer",
+                    "primaryKey": false,
+                    "notNull": false,
+                    "default": 0
+                },
+                "locked_until": {
+                    "name": "locked_until",
+                    "type": "timestamp with time zone",
+                    "primaryKey": false,
+                    "notNull": false
+                }
+            },
+            "indexes": {
+                "two_factor_user_idx": {
+                    "name": "two_factor_user_idx",
+                    "columns": [
+                        {
+                            "expression": "user_id",
+                            "isExpression": false,
+                            "asc": true,
+                            "nulls": "last"
+                        }
+                    ],
+                    "isUnique": false,
+                    "concurrently": false,
+                    "method": "btree",
+                    "with": {}
+                }
+            },
+            "foreignKeys": {
+                "two_factor_user_id_user_id_fk": {
+                    "name": "two_factor_user_id_user_id_fk",
+                    "tableFrom": "two_factor",
+                    "tableTo": "user",
+                    "columnsFrom": ["user_id"],
+                    "columnsTo": ["id"],
+                    "onDelete": "cascade",
+                    "onUpdate": "no action"
+                }
+            },
+            "compositePrimaryKeys": {},
+            "uniqueConstraints": {},
+            "policies": {},
+            "checkConstraints": {},
+            "isRLSEnabled": false
+        },
+        "public.user": {
+            "name": "user",
+            "schema": "",
+            "columns": {
+                "id": {
+                    "name": "id",
+                    "type": "text",
+                    "primaryKey": true,
+                    "notNull": true
+                },
+                "name": {
+                    "name": "name",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "email": {
+                    "name": "email",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "email_verified": {
+                    "name": "email_verified",
+                    "type": "boolean",
+                    "primaryKey": false,
+                    "notNull": true,
+                    "default": false
+                },
+                "two_factor_enabled": {
+                    "name": "two_factor_enabled",
+                    "type": "boolean",
+                    "primaryKey": false,
+                    "notNull": true,
+                    "default": true
+                },
+                "role": {
+                    "name": "role",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": true,
+                    "default": "'user'"
+                },
+                "profile_image": {
+                    "name": "profile_image",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": false
+                },
+                "created_at": {
+                    "name": "created_at",
+                    "type": "timestamp with time zone",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "updated_at": {
+                    "name": "updated_at",
+                    "type": "timestamp with time zone",
+                    "primaryKey": false,
+                    "notNull": true
+                }
+            },
+            "indexes": {},
+            "foreignKeys": {},
+            "compositePrimaryKeys": {},
+            "uniqueConstraints": {
+                "user_email_unique": {
+                    "name": "user_email_unique",
+                    "nullsNotDistinct": false,
+                    "columns": ["email"]
+                }
+            },
+            "policies": {},
+            "checkConstraints": {},
+            "isRLSEnabled": false
+        },
+        "public.verification": {
+            "name": "verification",
+            "schema": "",
+            "columns": {
+                "id": {
+                    "name": "id",
+                    "type": "text",
+                    "primaryKey": true,
+                    "notNull": true
+                },
+                "identifier": {
+                    "name": "identifier",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "value": {
+                    "name": "value",
+                    "type": "text",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "expires_at": {
+                    "name": "expires_at",
+                    "type": "timestamp with time zone",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "created_at": {
+                    "name": "created_at",
+                    "type": "timestamp with time zone",
+                    "primaryKey": false,
+                    "notNull": true
+                },
+                "updated_at": {
+                    "name": "updated_at",
+                    "type": "timestamp with time zone",
+                    "primaryKey": false,
+                    "notNull": true
+                }
+            },
+            "indexes": {},
+            "foreignKeys": {},
+            "compositePrimaryKeys": {},
+            "uniqueConstraints": {},
+            "policies": {},
+            "checkConstraints": {},
+            "isRLSEnabled": false
+        }
+    },
+    "enums": {},
+    "schemas": {},
+    "sequences": {},
+    "roles": {},
+    "policies": {},
+    "views": {},
+    "_meta": {
+        "columns": {},
+        "schemas": {},
+        "tables": {}
+    }
+}

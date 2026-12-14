@@ -24,7 +24,7 @@ Approve the displayed pairing code while signed in. Leave the client running to 
 
 ## Explore readings
 
-Select a node in the sidebar, then a metric and time range. The client samples every two seconds. The server retains detailed samples for 24 hours and minute summaries, including peaks, for 30 days. Move and rename nodes in the sidebar. Use Profile to edit your name or change your password.
+Select a node in the sidebar, then a metric and time range. The client samples every two seconds. The server keeps raw samples for 60 minutes, minute summaries for 7 days and hourly summaries, including peaks and the 95th percentile, for 90 days. Move and rename nodes in the sidebar. Use Profile to edit your name or change your password.
 
 Open **Fleet** to search hosts or workloads, check the last sample, and filter for offline hosts or high CPU. In a host, **Events** shows observed changes and links to the affected workload. **Investigate** compares sensors, hosts, workloads, and time windows. Drag across a chart to zoom the comparison. Gaps indicate missing observations. Sensor families appear according to what each collector reports.
 

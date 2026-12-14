@@ -385,7 +385,7 @@ test('Sidebar omits PerformanceMonitor, overlay-launcher, and side-actions when 
         '@fullstack-starter/shared': {
             MONITOR_REFRESH_DEFAULT_MS: 2000,
             MONITOR_REFRESH_LOCAL_DEFAULT_MS: 1000,
-            MonitorTaskPlatformSchema: { safeParse: () => ({ success: false }) },
+            supportsTaskManager: () => false,
         },
         './NodeContextMenu': {
             __esModule: true,
@@ -514,7 +514,7 @@ test('Sidebar wraps editable folders in FolderContextMenu and omits it on Ungrou
         '@fullstack-starter/shared': {
             MONITOR_REFRESH_DEFAULT_MS: 2000,
             MONITOR_REFRESH_LOCAL_DEFAULT_MS: 1000,
-            MonitorTaskPlatformSchema: { safeParse: () => ({ success: false }) },
+            supportsTaskManager: () => false,
         },
         './NodeContextMenu': {
             __esModule: true,
@@ -868,7 +868,7 @@ test('parseRefreshSecondsInput, online timeout scaling, NodeContextMenu, Sidebar
         MONITOR_REFRESH_LOCAL_DEFAULT_MS: 1_000,
         formatRefreshInterval: (ms) => `${Number((ms / 1000).toFixed(2))}s`,
         nodeOnlineTimeoutMs: (ms) => Math.max(16_000, (ms ?? 2_000) * 3 + 6_000),
-        MonitorTaskPlatformSchema: { safeParse: () => ({ success: false }) },
+        supportsTaskManager: () => false,
     }
     const dataModule = compileModule('../src/components/monitor/data.ts', {
         '@/lib/api/errors': {},
@@ -1098,4 +1098,67 @@ test('parseRefreshSecondsInput, online timeout scaling, NodeContextMenu, Sidebar
     assert.equal(prevented, 1)
     assert.deepEqual(savedRefresh, [{ id: 'this-machine', ms: 50, isLocal: true }])
     assert.equal(closed, 1)
+})
+
+test('PerformanceMonitor offers the above-taskbar position on Windows only and stores every change in the desktop shell', () => {
+    const positions = ['top-left', 'top-right', 'bottom-left', 'bottom-right', 'above-taskbar']
+    for (const platformName of ['darwin', 'win32', 'linux']) {
+        const configured = []
+        let savedPreferences
+        const PerformanceMonitor = compileComponent('../src/components/desktop/PerformanceMonitor.tsx', {
+            'radix-ui': { Dialog: makeNamedModule('Dialog') },
+            react: { useState: (initial) => [initial, () => {}], useEffect() {} },
+            'react-icons/lu': makeNamedModule('Lu'),
+            sonner: { toast: { error() {} } },
+            '@/components/monitor/MetricIcon': ({ group }) => jsx('MetricIcon', { group }),
+            '@/components/ui/button': { Button: (props) => jsx('button', props) },
+            '@/components/ui/combobox': {
+                Combobox: ({ label, options, onChange }) => jsx('Combobox', { label, options, onChange }),
+            },
+            '@/lib/native/desktop': {
+                desktopPlatform: () => ({
+                    platform: platformName,
+                    launchOverlay: async () => ({ running: true, supported: true }),
+                    stopOverlay: async () => ({ running: false, supported: true }),
+                    configureOverlay: async (settings) => configured.push(settings),
+                }),
+                overlayColors: ['green'],
+                overlayLayouts: ['vertical'],
+                overlayMetrics,
+                overlayOpacities: [80],
+                overlayPositions: positions,
+                overlaySizes: ['Standard'],
+                publishOverlayStatus() {},
+                saveDesktopPreferences(_, next) {
+                    savedPreferences = next
+                },
+                setLocalCollectionPaused() {},
+                useDesktopPreferences: () => ({
+                    overlay: {
+                        metrics: ['cpu'],
+                        position: 'top-left',
+                        size: 'Standard',
+                        color: 'green',
+                        layout: 'vertical',
+                        opacity: 80,
+                    },
+                }),
+                useLocalCollectionPaused: () => false,
+                useOverlayStatus: () => ({ running: false, supported: true, collecting: true }),
+            },
+            '@/lib/use-session': { useSession: () => ({ data: { user: { id: 'user-1' } } }) },
+        })
+
+        const tree = renderTree(PerformanceMonitor({ open: true, onOpenChange() {} }))
+        const [position] = findElements(tree, (el) => el.type === 'Combobox' && el.props.label === 'Position')
+        const values = Array.from(position.props.options, (option) => option.value)
+        assert.deepEqual(values, platformName === 'win32' ? positions : positions.slice(0, 4), platformName)
+        const labels = Array.from(position.props.options, (option) => option.label)
+        if (platformName === 'win32') assert.equal(labels.at(-1), 'Above taskbar')
+
+        position.props.onChange(values.at(-1))
+        assert.equal(savedPreferences.overlay.position, values.at(-1))
+        assert.equal(configured.length, 1, `${platformName} should send the change to the shell while stopped`)
+        assert.equal(configured[0].position, values.at(-1))
+    }
 })

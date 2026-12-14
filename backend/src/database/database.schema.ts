@@ -2,6 +2,8 @@ import { sql } from 'drizzle-orm'
 import {
     boolean,
     check,
+    customType,
+    doublePrecision,
     index,
     integer,
     jsonb,
@@ -12,6 +14,8 @@ import {
     uniqueIndex,
     uuid,
 } from 'drizzle-orm/pg-core'
+
+const bytea = customType<{ data: Buffer }>({ dataType: () => 'bytea' })
 
 export const session = pgTable('session', {
     id: text('id').primaryKey(),
@@ -238,6 +242,37 @@ export const monitorMinute = pgTable(
     },
     (table) => [primaryKey({ columns: [table.nodeId, table.at] }), index('monitor_minute_time_idx').on(table.at)],
 )
+
+const rollupColumns = {
+    nodeId: uuid('node_id')
+        .notNull()
+        .references(() => monitorNode.id, { onDelete: 'cascade' }),
+    key: text('key').notNull(),
+    bucketStart: timestamp('bucket_start', { withTimezone: true }).notNull(),
+    total: doublePrecision('total').notNull(),
+    samples: integer('samples').notNull(),
+    low: doublePrecision('low').notNull(),
+    high: doublePrecision('high').notNull(),
+    sketch: bytea('sketch'),
+}
+
+export const monitorRollupMinute = pgTable('monitor_rollup_minute', rollupColumns, (table) => [
+    primaryKey({ columns: [table.nodeId, table.key, table.bucketStart] }),
+    index('monitor_rollup_minute_time_idx').on(table.bucketStart, table.nodeId),
+    check(
+        'monitor_rollup_minute_valid',
+        sql`${table.samples} > 0 AND ${table.low} <= ${table.high} AND date_trunc('minute', ${table.bucketStart} AT TIME ZONE 'UTC') = ${table.bucketStart} AT TIME ZONE 'UTC'`,
+    ),
+])
+
+export const monitorRollupHour = pgTable('monitor_rollup_hour', rollupColumns, (table) => [
+    primaryKey({ columns: [table.nodeId, table.key, table.bucketStart] }),
+    index('monitor_rollup_hour_time_idx').on(table.bucketStart, table.nodeId),
+    check(
+        'monitor_rollup_hour_valid',
+        sql`${table.samples} > 0 AND ${table.low} <= ${table.high} AND date_trunc('hour', ${table.bucketStart} AT TIME ZONE 'UTC') = ${table.bucketStart} AT TIME ZONE 'UTC'`,
+    ),
+])
 
 export const monitorPrometheusAlert = pgTable(
     'monitor_prometheus_alert',

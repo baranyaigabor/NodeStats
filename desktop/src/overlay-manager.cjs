@@ -3,7 +3,15 @@ const { spawn, execFile } = require('node:child_process')
 const { existsSync } = require('node:fs')
 
 const overlayMetrics = ['fps', 'cpu', 'gpu', 'memory', 'memoryUsed', 'network', 'temperature', 'power', 'displayHz']
-const overlayPositions = ['top-left', 'top-right', 'bottom-left', 'bottom-right']
+const cornerPositions = ['top-left', 'top-right', 'bottom-left', 'bottom-right']
+const taskbarPosition = 'above-taskbar'
+const overlayPositionLabels = Object.freeze({
+    'top-left': 'Top left',
+    'top-right': 'Top right',
+    'bottom-left': 'Bottom left',
+    'bottom-right': 'Bottom right',
+    [taskbarPosition]: 'Above taskbar',
+})
 const overlaySizes = ['Compact', 'Standard', 'Large']
 const overlayColors = ['green', 'white', 'yellow', 'cyan', 'orange']
 const overlayLayouts = ['vertical', 'horizontal']
@@ -21,7 +29,24 @@ const missing = '--'
 
 const pick = (value, allowed, fallback) => (allowed.includes(value) ? value : fallback)
 
-function normalizeOverlaySettings(input) {
+/**
+ * Lists the HUD positions a platform can honor. The above-taskbar preset needs the Windows work area.
+ *
+ * @param {string} [platform] Operating system identifier.
+ * @returns {string[]} Position identifiers in menu order.
+ */
+function overlayPositionsFor(platform = process.platform) {
+    return platform === 'win32' ? [...cornerPositions, taskbarPosition] : [...cornerPositions]
+}
+
+/**
+ * Validates untrusted Performance Monitor settings and fills in defaults.
+ *
+ * @param {unknown} input Candidate settings.
+ * @param {string} [platform] Operating system whose position presets are accepted.
+ * @returns {object} Normalized settings.
+ */
+function normalizeOverlaySettings(input, platform = process.platform) {
     const source = input && typeof input === 'object' ? input : {}
     const metrics = Array.isArray(source.metrics)
         ? [...new Set(source.metrics.filter((metric) => overlayMetrics.includes(metric)))]
@@ -34,7 +59,7 @@ function normalizeOverlaySettings(input) {
             ? { application: source.application }
             : {}),
         metrics,
-        position: pick(source.position, overlayPositions, defaultOverlaySettings.position),
+        position: pick(source.position, overlayPositionsFor(platform), defaultOverlaySettings.position),
         size: pick(source.size, overlaySizes, defaultOverlaySettings.size),
         color: pick(source.color, overlayColors, defaultOverlaySettings.color),
         layout: pick(source.layout, overlayLayouts, defaultOverlaySettings.layout),
@@ -402,6 +427,7 @@ function createOverlayManager({
         stop,
         configure,
         status,
+        settings: () => ({ ...settings, metrics: [...settings.metrics] }),
         push(sample, metalFps) {
             latest = sample
             latestMetalFps = metalFps
@@ -423,4 +449,6 @@ module.exports = {
     overlayFrame,
     overlayConfig,
     overlayMetrics,
+    overlayPositionLabels,
+    overlayPositionsFor,
 }
