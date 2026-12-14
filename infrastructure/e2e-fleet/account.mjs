@@ -1,27 +1,11 @@
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname } from 'node:path'
 import { PORTS, TEST_ACCOUNT, localOrigin, statePath } from './config.mjs'
-import { mustRun } from './process-tools.mjs'
+import { sql } from './database.mjs'
 
-const POSTGRES_BIN = process.env.PG_BIN ?? '/opt/homebrew/opt/postgresql@16/bin'
 const ACCOUNT_FILE = statePath('account.json')
 const PASSWORD_BYTES = 18
-
-function sql(statement) {
-    return mustRun(join(POSTGRES_BIN, 'psql'), [
-        '-h',
-        '127.0.0.1',
-        '-p',
-        String(PORTS.postgres),
-        '-U',
-        'starter',
-        '-d',
-        'nodestats_e2e',
-        '-tAc',
-        statement,
-    ]).trim()
-}
 
 /**
  * Reads the credentials of the throw-away account created by `createAccount`.

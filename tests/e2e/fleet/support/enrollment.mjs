@@ -10,6 +10,23 @@ export const INSTALL_TABS = {
     windows: { label: 'Windows', slot: 'windows' },
 }
 
+function enrollmentPanel(page, tab) {
+    return page.locator('section.dl-enroll', { has: page.locator(`#enroll-label-${INSTALL_TABS[tab].slot}`) })
+}
+
+/**
+ * Revokes the install command that the panel of an install tab currently shows.
+ *
+ * @param {import('@playwright/test').Page} page Browser page on the downloads page.
+ * @param {keyof typeof INSTALL_TABS} tab Install tab whose command is revoked.
+ * @returns {Promise<void>} Resolves once the command is gone from the panel.
+ */
+export async function revokeInstallCommand(page, tab) {
+    const panel = enrollmentPanel(page, tab)
+    await panel.getByRole('button', { name: 'Revoke' }).click()
+    await expect(panel.locator('.dl-terminal-body code')).toHaveCount(0)
+}
+
 /**
  * Generates a one-time install command through the downloads page and returns what the page rendered.
  *
@@ -20,9 +37,9 @@ export const INSTALL_TABS = {
  */
 export async function generateInstallCommand(page, origin, { tab, label }) {
     await page.goto(`${origin}/downloads`)
-    const { label: tabLabel, slot } = INSTALL_TABS[tab]
+    const { label: tabLabel } = INSTALL_TABS[tab]
     await page.getByRole('tab', { name: new RegExp(`^${tabLabel}`) }).click()
-    const panel = page.locator('section.dl-enroll', { has: page.locator(`#enroll-label-${slot}`) })
+    const panel = enrollmentPanel(page, tab)
     await panel.getByLabel('Label').fill(label)
     await panel.getByRole('button', { name: 'Generate install command' }).click()
     const codes = panel.locator('.dl-terminal-body code')

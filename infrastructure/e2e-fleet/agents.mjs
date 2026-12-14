@@ -206,6 +206,39 @@ export function startAgent(member) {
     else startLinuxAgent(member, enrollment)
 }
 
+function forgetIdentity(member) {
+    const state = agentStateDirectory(member)
+    if (member === 'mac') {
+        rmSync(join(state, 'identity.json'), { force: true })
+        return
+    }
+    if (member === 'windows') {
+        run('ssh', [
+            '-o',
+            'BatchMode=yes',
+            HOSTS.windows.ssh,
+            `Remove-Item -Force -ErrorAction SilentlyContinue ${windowsPath('state', 'identity.json')}`,
+        ])
+        return
+    }
+    ssh(HOSTS[member].ssh, `rm -f ${state}/identity.json`)
+}
+
+/**
+ * Replaces the credential of the agent of a member with the one a fresh install command yields: the agent stops,
+ * forgets its identity, enrolls with the new command and starts again.
+ *
+ * @param {string} member Fleet member name.
+ * @param {{ token: string, server: string, name: string, lines: string[] }} enrollment The new install command.
+ * @returns {Promise<void>} Resolves once the agent runs again.
+ */
+export async function reenrollAgent(member, enrollment) {
+    await stopAgent(member)
+    forgetIdentity(member)
+    saveEnrollment(member, enrollment)
+    startAgent(member)
+}
+
 /**
  * Stops the agent process of a member. Only the process recorded by the bed is touched.
  *

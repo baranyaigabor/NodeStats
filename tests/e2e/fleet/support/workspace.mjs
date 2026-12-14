@@ -25,6 +25,19 @@ export async function showFleet(page) {
 }
 
 /**
+ * Returns to the workspace of an already signed-in session from the landing page and waits for the fleet.
+ *
+ * @param {import('@playwright/test').Page} page Signed-in browser page.
+ * @param {string} origin Dashboard origin of the session.
+ * @returns {Promise<void>} Resolves once the fleet nodes are listed.
+ */
+export async function returnToWorkspace(page, origin) {
+    await page.goto(origin)
+    await page.getByRole('link', { name: 'Workspace' }).first().click()
+    await showFleet(page)
+}
+
+/**
  * Opens a fleet node in the workspace by its name.
  *
  * @param {import('@playwright/test').Page} page Browser page on the workspace.
