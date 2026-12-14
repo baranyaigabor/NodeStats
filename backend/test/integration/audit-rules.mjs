@@ -217,6 +217,23 @@ try {
     assert.deepEqual(listed.services, ['sudo'])
     console.log('PASS the macOS unified log is a readable source of a rule')
 
+    const service = await createNode(pool, owner, 'edge-windows-service')
+    const unconfirmed = { coverage: 'eventlog', sourceStatus: { eventlog: 'ok' } }
+    await report(service, 83, [bucket(at(83), 'loginFailure', 50, 'rdp')], {
+        ...unconfirmed,
+        eventsStatus: 'unknown',
+        eventsReason: 'stateNotWritable',
+    })
+    const serviceRule = await rules.create(owner, input({ threshold: 5, nodeId: service }))
+    await worker.evaluateAccount(owner, at(84))
+    assert.deepEqual(await transitions(owner, serviceRule.id), [])
+    await report(service, 85, [bucket(at(85), 'loginFailure', 50, 'rdp')], unconfirmed)
+    await worker.evaluateAccount(owner, at(86))
+    assert.deepEqual(await transitions(owner, serviceRule.id), ['firing'])
+    console.log(
+        'PASS a node whose agent cannot save its state is unknown to a rule until the agent confirms its counts',
+    )
+
     const strangerNode = await createNode(pool, stranger, 'foreign')
     await report(strangerNode, 74, [bucket(at(74), 'loginFailure', 99)])
     const foreign = await rules.create(stranger, input({ threshold: 1 }))

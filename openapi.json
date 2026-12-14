@@ -23612,6 +23612,7 @@
                                                     "type": "string",
                                                     "enum": ["ok", "stale", "unknown", "denied", "unsupported"]
                                                 },
+                                                "eventsReason": { "nullable": true, "type": "string" },
                                                 "journalStatus": {
                                                     "nullable": true,
                                                     "type": "string",
@@ -23684,6 +23685,7 @@
                                             "required": [
                                                 "coverage",
                                                 "eventsStatus",
+                                                "eventsReason",
                                                 "journalStatus",
                                                 "authlogStatus",
                                                 "eventlogStatus",
@@ -23923,6 +23925,7 @@
                                                     "type": "string",
                                                     "enum": ["ok", "stale", "unknown", "denied", "unsupported"]
                                                 },
+                                                "eventsReason": { "nullable": true, "type": "string" },
                                                 "journalStatus": {
                                                     "nullable": true,
                                                     "type": "string",
@@ -23995,6 +23998,7 @@
                                             "required": [
                                                 "coverage",
                                                 "eventsStatus",
+                                                "eventsReason",
                                                 "journalStatus",
                                                 "authlogStatus",
                                                 "eventlogStatus",

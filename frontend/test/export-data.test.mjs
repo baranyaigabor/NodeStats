@@ -4,6 +4,7 @@ import {
     chartPrometheusSnapshot,
     inspectedCsv,
     markGaps,
+    saveBinary,
     timelineCsvTraces,
     tracesInWindow,
 } from '../src/components/monitor/export-data.ts'
@@ -102,4 +103,59 @@ test('chart Prometheus snapshot uses latest finite values and escapes labels', (
         '# TYPE nodestats_chart_value gauge\nnodestats_chart_value{series="cpu\\"channel",unit="%"} 0 3\n',
     )
     assert.equal(chartPrometheusSnapshot([]), '')
+})
+
+test('the desktop app saves a snapshot archive through its native dialog and reports a cancelled dialog', async () => {
+    const saved = []
+    const downloads = []
+    let answer = true
+    globalThis.window = {
+        nodeStatsDesktop: {
+            saveSnapshotArchive: async (name, data) => {
+                saved.push({ name, data })
+                return answer
+            },
+        },
+    }
+    globalThis.document = { createElement: () => ({ click: () => downloads.push('click') }) }
+    try {
+        const data = new Uint8Array([0x50, 0x4b, 0x03, 0x04])
+        assert.equal(await saveBinary('nodestats-snapshot-20261214T123045Z.zip', 'application/zip', data), true)
+        answer = false
+        assert.equal(await saveBinary('nodestats-snapshot-20261214T123045Z.zip', 'application/zip', data), false)
+        assert.deepEqual(
+            saved.map(({ name }) => name),
+            ['nodestats-snapshot-20261214T123045Z.zip', 'nodestats-snapshot-20261214T123045Z.zip'],
+        )
+        assert.equal(saved[0].data, data)
+        assert.deepEqual(downloads, [])
+    } finally {
+        delete globalThis.window
+        delete globalThis.document
+    }
+})
+
+test('the web app still downloads the archive in the browser', async () => {
+    const clicks = []
+    const revoked = []
+    globalThis.window = { setTimeout: (callback) => callback() }
+    globalThis.document = {
+        createElement: () => {
+            const link = { click: () => clicks.push({ href: link.href, download: link.download }) }
+            return link
+        },
+    }
+    const original = { create: URL.createObjectURL, revoke: URL.revokeObjectURL }
+    URL.createObjectURL = () => 'blob:fixture'
+    URL.revokeObjectURL = (url) => revoked.push(url)
+    try {
+        assert.equal(await saveBinary('nodestats-snapshot-x.zip', 'application/zip', new Uint8Array([1])), true)
+        assert.deepEqual(clicks, [{ href: 'blob:fixture', download: 'nodestats-snapshot-x.zip' }])
+        assert.deepEqual(revoked, ['blob:fixture'])
+    } finally {
+        URL.createObjectURL = original.create
+        URL.revokeObjectURL = original.revoke
+        delete globalThis.window
+        delete globalThis.document
+    }
 })

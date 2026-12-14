@@ -1,0 +1,1 @@
+ALTER TABLE "monitor_audit_state" ADD COLUMN "events_reason" text;
