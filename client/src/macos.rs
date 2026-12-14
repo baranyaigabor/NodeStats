@@ -73,7 +73,7 @@ impl Drop for IoObject {
     }
 }
 
-fn native_registry(class: &CStr, keys: &[(&str, &CStr)]) -> Option<Vec<Dictionary>> {
+pub(crate) fn native_registry(class: &CStr, keys: &[(&str, &CStr)]) -> Option<Vec<Dictionary>> {
     let null = std::ptr::null();
     // Matching consumes the dictionary, including on failure. All other references
     // stay alive until their values have been copied into owned Rust data.
@@ -178,7 +178,7 @@ const BATTERY_KEYS: &[(&str, &CStr)] = &[
     ("Voltage", c"Voltage"),
 ];
 
-fn registry(class: &str) -> Vec<Dictionary> {
+pub(crate) fn registry(class: &str) -> Vec<Dictionary> {
     probe("/usr/sbin/ioreg", &["-rc", class, "-d", "1", "-a"])
         .and_then(|b| Value::from_reader_xml(b.as_slice()).ok())
         .and_then(Value::into_array)
