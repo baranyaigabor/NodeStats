@@ -302,7 +302,7 @@ function createTray({
     const displayEvents = ['display-metrics-changed', 'display-added', 'display-removed']
     if (icons) for (const name of displayEvents) screen.on(name, refreshIcon)
     update()
-    if (platform === 'linux') void probeHost().catch(() => undefined)
+    const hostProbe = platform === 'linux' ? probeHost().catch(() => undefined) : Promise.resolve()
     return {
         update,
         openPanel: () => openPanel({ nearCursor: false }),
@@ -320,6 +320,7 @@ function createTray({
         closePanel,
         iconVisible: () => iconCreated && hostState !== 'missing',
         hostState: () => hostState,
+        ready: () => hostProbe,
         probeHost,
         dispose() {
             clearInterval(staleTimer)
