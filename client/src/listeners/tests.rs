@@ -210,12 +210,14 @@ fn the_capability_enables_the_section_and_revoking_it_stops_it() {
     fs::write(&config, "allow_network_inventory = true\n").unwrap();
     policy.fresh();
     let mut provider = Listeners::new(policy.clone());
+    assert_eq!(provider.grant(), Grant::Given);
     let section = provider.collect(&context());
     if cfg!(any(target_os = "linux", target_os = "macos", windows)) {
         assert!(section.is_some());
     }
     fs::write(&config, "allow_network_inventory = false\n").unwrap();
     policy.fresh();
+    assert_eq!(provider.grant(), Grant::Withheld);
     assert!(provider.collect(&context()).is_none());
 }
 

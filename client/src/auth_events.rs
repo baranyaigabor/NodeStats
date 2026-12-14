@@ -33,7 +33,7 @@ mod tests;
 
 use crate::{
     policy::{Capability, PolicyHandle},
-    scheduler::{Context, Tier},
+    scheduler::{Context, Grant, Tier},
     section_wire::{SourceStatus, fit_entries},
     sections::{Delivery, SectionProvider},
 };
@@ -371,6 +371,10 @@ impl SectionProvider for AuthEvents {
             ignore: &[],
             refresh: REFRESH,
         }
+    }
+
+    fn grant(&self) -> Grant {
+        Grant::of(self.policy.allows(Capability::AuditEvents))
     }
 
     /// Returns `None` while `auditEvents` is not granted.

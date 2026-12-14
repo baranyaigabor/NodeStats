@@ -18,7 +18,7 @@ mod tests;
 use crate::{
     network_config::VpnSettings,
     policy::{Capability, PolicyHandle},
-    scheduler::{Context, Tier},
+    scheduler::{Context, Grant, Tier},
     section_wire::{SourceStatus, bounded_text, short_hash},
     sections::{Delivery, SectionProvider},
 };
@@ -398,6 +398,11 @@ impl SectionProvider for MeshVpn {
             ignore: &[],
             refresh: REFRESH,
         }
+    }
+
+    fn grant(&self) -> Grant {
+        let vpn = self.policy.network().vpn;
+        Grant::of(self.policy.allows(Capability::VpnInventory) && (vpn.wireguard || vpn.tailscale))
     }
 
     /// Returns `None` while `vpnInventory` is not granted or no adapter is enabled.

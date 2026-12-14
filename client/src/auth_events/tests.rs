@@ -685,10 +685,19 @@ const ENABLED: &str = "allow_audit_events = true\n";
 #[test]
 fn nothing_is_read_without_the_audit_events_capability() {
     let rig = Rig::new("");
+    assert_eq!(
+        rig.provider("journalctl", "auth.log").grant(),
+        Grant::Withheld
+    );
     assert!(
         rig.provider("journalctl", "auth.log")
             .collect_at(now())
             .is_none()
+    );
+    let granted = Rig::new(ENABLED);
+    assert_eq!(
+        granted.provider("journalctl", "auth.log").grant(),
+        Grant::Given
     );
 }
 
@@ -1049,6 +1058,8 @@ fn marks_carry_the_inode_and_the_offset() {
 }
 
 mod eventlog;
+#[cfg(unix)]
+mod paging;
 mod sessions;
 #[cfg(unix)]
 mod unifiedlog;

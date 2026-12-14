@@ -29,6 +29,20 @@ const sectionMetadata = SECTION_META_SHAPE
 const shortText = z.string().max(64)
 const longText = z.string().max(160)
 
+/** Why an opt-in section that was reported before is no longer reported: the policy withdrew its grant. */
+export const SECTION_REVOKED_REASONS = ['policy'] as const
+
+/**
+ * What the agent sends once, with the section status `denied`, when an opt-in capability that was
+ * granted is switched off (`listeners`, `meshVpn`, `authEvents`). It carries no data, only the reason, so a
+ * consumer stops showing the last value as current. An agent that never reported the section sends nothing.
+ */
+export const revokedSectionSchema = z.object({
+    ...sectionMetadata,
+    reason: z.enum(SECTION_REVOKED_REASONS),
+})
+export type RevokedSection = z.infer<typeof revokedSectionSchema>
+
 /** The reasons a `listeners` report may be incomplete. A missing listener is never a closed one. */
 export const LISTENER_PARTIAL_REASONS = ['permission', 'otherNamespace', 'truncated'] as const
 

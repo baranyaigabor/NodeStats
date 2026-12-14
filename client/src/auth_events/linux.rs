@@ -14,10 +14,17 @@ use super::{
     syslog::parse_line,
 };
 use crate::section_wire::SourceStatus;
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 use time::OffsetDateTime;
 
 const MAX_MARKS: usize = 4;
+/// The most journal pages one pass reads. A first read of a busy host continues on the next pass.
+const MAX_PAGES_PER_PASS: usize = 4;
+/// The longest a pass keeps starting new journal pages.
+const PAGING_BUDGET: Duration = Duration::from_secs(30);
 
 /// The places the section reads from.
 pub(crate) struct Sources {
@@ -52,6 +59,13 @@ impl Sources {
             sessions: Sessions::new(loginctl, utmp),
         }
     }
+
+    /// The same sources with a smaller journal page, so tests can cut a run cheaply.
+    #[cfg(all(test, unix))]
+    pub(crate) fn with_journal_page_limit(mut self, bytes: usize) -> Self {
+        self.journal = self.journal.with_output_limit(bytes);
+        self
+    }
 }
 
 fn combine(journal: SourceStatus, authlog: SourceStatus) -> SourceStatus {
@@ -64,6 +78,33 @@ fn combine(journal: SourceStatus, authlog: SourceStatus) -> SourceStatus {
     }
 }
 
+/// Counts the journal pages that are new, up to [`MAX_PAGES_PER_PASS`] and [`PAGING_BUDGET`].
+///
+/// A page that the output limit cut ends at its last complete entry, and the next page continues
+/// from that entry's cursor, so a first read of a journal larger than one page is spread over
+/// pages and, when needed, passes. Each page is counted before the next is read, so a later
+/// failure keeps what was counted. Only a failure of the first page is an error.
+fn read_journal(
+    sources: &Sources,
+    ledger: &mut Ledger,
+    now: OffsetDateTime,
+    with_sources: bool,
+) -> Result<(), SourceStatus> {
+    let started = Instant::now();
+    for page_number in 1..=MAX_PAGES_PER_PASS {
+        let page = match sources.journal.read(ledger.journal_cursor()) {
+            Ok(page) => page,
+            Err(status) if page_number == 1 => return Err(status),
+            Err(_) => return Ok(()),
+        };
+        ledger.ingest_journal(&page.entries, now, with_sources);
+        if !page.more || started.elapsed() >= PAGING_BUDGET {
+            break;
+        }
+    }
+    Ok(())
+}
+
 /// Reads whatever is new from the journal, or from the log file when the journal cannot serve.
 ///
 /// The journal is preferred once it has delivered anything. A journal that is readable but has
@@ -74,19 +115,16 @@ pub(crate) fn pull(
     now: OffsetDateTime,
     with_sources: bool,
 ) -> Intake {
-    let journal = sources.journal.read(ledger.journal_cursor());
+    let journal = read_journal(sources, ledger, now, with_sources);
     match journal {
-        Ok(entries) if !entries.is_empty() || ledger.journal_cursor().is_some() => {
-            ledger.ingest_journal(&entries, now, with_sources);
-            Intake {
-                coverage: Coverage::Journal,
-                status: SourceStatus::Ok,
-                sources: SourceStatuses {
-                    journal: Some(SourceStatus::Ok),
-                    ..SourceStatuses::default()
-                },
-            }
-        }
+        Ok(()) if ledger.journal_cursor().is_some() => Intake {
+            coverage: Coverage::Journal,
+            status: SourceStatus::Ok,
+            sources: SourceStatuses {
+                journal: Some(SourceStatus::Ok),
+                ..SourceStatuses::default()
+            },
+        },
         other => {
             let journal_status = other.as_ref().err().copied().unwrap_or(SourceStatus::Ok);
             match read_incremental(&sources.authlog, ledger.authlog_mark()) {

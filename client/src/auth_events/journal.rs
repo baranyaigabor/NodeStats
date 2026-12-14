@@ -3,6 +3,11 @@
 //! The query selects the `auth` and `authpriv` syslog facilities, so the result matches what a
 //! classic `auth.log` would hold. Every entry carries its own cursor, which the caller persists to
 //! resume after the last entry it has seen.
+//!
+//! Without a cursor the reader looks back 24 hours. One run keeps at most
+//! [`MAX_OUTPUT_BYTES`] of output; when the journal holds more, the run is a page that ends at the
+//! last complete entry and the caller reads the next page from that entry's cursor. A cut is
+//! therefore progress and never a failure.
 
 use crate::{
     section_command::{self, Limits},
@@ -12,7 +17,9 @@ use serde_json::Value;
 use std::{ffi::OsString, io, path::PathBuf, time::Duration};
 
 const BUDGET: Duration = Duration::from_secs(15);
-const MAX_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
+/// The most output one `journalctl` run keeps, in bytes.
+pub(crate) const MAX_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
+/// How far back the first read without a cursor looks: the last 24 hours.
 const FIRST_READ_SINCE: &str = "--since=-24h";
 const FIELDS: &str = "--output-fields=MESSAGE,SYSLOG_IDENTIFIER,_COMM";
 const FACILITIES: [&str; 2] = ["SYSLOG_FACILITY=4", "SYSLOG_FACILITY=10"];
@@ -72,6 +79,16 @@ pub(crate) fn parse_entries(output: &str) -> Vec<Entry> {
         .collect()
 }
 
+/// What one `journalctl` run delivered.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Page {
+    /// The complete entries of the run, oldest first.
+    pub entries: Vec<Entry>,
+    /// Whether the run was cut short by the output limit or the time budget, so more entries wait
+    /// after the last one.
+    pub more: bool,
+}
+
 /// Classifies a failed `journalctl` run from its error text.
 pub(crate) fn classify_failure(stderr: &str) -> SourceStatus {
     let lowered = stderr.to_ascii_lowercase();
@@ -85,16 +102,31 @@ pub(crate) fn classify_failure(stderr: &str) -> SourceStatus {
 /// The journal reader.
 pub(crate) struct Journal {
     candidates: Vec<PathBuf>,
+    max_output: usize,
 }
 
 impl Journal {
     /// A reader that tries the given `journalctl` locations in order.
     pub(crate) fn new(candidates: Vec<PathBuf>) -> Self {
-        Self { candidates }
+        Self {
+            candidates,
+            max_output: MAX_OUTPUT_BYTES,
+        }
     }
 
-    /// Reads the entries after `cursor`, or the last day when there is no cursor yet.
-    pub(crate) fn read(&self, cursor: Option<&str>) -> Result<Vec<Entry>, SourceStatus> {
+    /// The same reader with a smaller page size, so tests can cut a run without megabytes of data.
+    #[cfg(all(test, unix))]
+    pub(crate) fn with_output_limit(mut self, bytes: usize) -> Self {
+        self.max_output = bytes;
+        self
+    }
+
+    /// Reads one page of entries after `cursor`, or of the last day when there is no cursor yet.
+    ///
+    /// A run that was cut by the output limit or the time budget still delivers the complete
+    /// entries it produced and sets [`Page::more`]. Only a run without any complete entry, or one
+    /// that failed, is an error.
+    pub(crate) fn read(&self, cursor: Option<&str>) -> Result<Page, SourceStatus> {
         let tool = self
             .candidates
             .iter()
@@ -113,7 +145,7 @@ impl Journal {
         let outcome = section_command::run(
             tool.as_os_str(),
             args.iter().map(OsString::as_os_str),
-            Limits::new(BUDGET, MAX_OUTPUT_BYTES),
+            Limits::new(BUDGET, self.max_output),
         )
         .map_err(|error| match error.kind() {
             io::ErrorKind::PermissionDenied => SourceStatus::Denied,
@@ -122,12 +154,13 @@ impl Journal {
         })?;
         let entries = parse_entries(&String::from_utf8_lossy(&outcome.stdout));
         let verdict = classify_failure(&outcome.stderr_text());
-        if !outcome.succeeded() {
+        let cut = outcome.truncated || outcome.timed_out;
+        if outcome.code != Some(0) && !outcome.timed_out {
             return Err(verdict);
         }
-        if entries.is_empty() && verdict == SourceStatus::Denied {
-            return Err(SourceStatus::Denied);
+        if entries.is_empty() && (cut || verdict == SourceStatus::Denied) {
+            return Err(verdict);
         }
-        Ok(entries)
+        Ok(Page { entries, more: cut })
     }
 }

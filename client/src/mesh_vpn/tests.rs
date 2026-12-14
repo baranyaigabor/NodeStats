@@ -429,6 +429,7 @@ fn context() -> Context {
 #[test]
 fn nothing_is_read_without_the_vpn_inventory_capability() {
     let (_dir, _policy, mut provider) = provider("", Flags::default(), vec![]);
+    assert_eq!(provider.grant(), Grant::Withheld);
     assert!(provider.collect(&context()).is_none());
 }
 
@@ -439,6 +440,7 @@ fn an_enabled_provider_reports_adapters_and_the_toggles_switch_them_off() {
         Flags::default(),
         vec![fetched(vec![peer("a", PathKind::Direct)]), fetched(vec![])],
     );
+    assert_eq!(provider.grant(), Grant::Given);
     let section = provider.collect(&context()).unwrap();
     assert_eq!(section["version"], 1);
     assert_eq!(section["adapters"][0]["kind"], "wireguard");
@@ -450,6 +452,7 @@ fn an_enabled_provider_reports_adapters_and_the_toggles_switch_them_off() {
     )
     .unwrap();
     policy.fresh();
+    assert_eq!(provider.grant(), Grant::Withheld);
     assert!(provider.collect(&context()).is_none());
 }
 

@@ -17,13 +17,13 @@ use crate::{
     policy::PolicyHandle,
     process_sample::ProcessSampler,
     scheduler::{
-        Availability, Context, Handle, Provider, Reading, Registration, Scheduler, SectionReport,
-        Status, Tier,
+        Availability, Context, Grant, Handle, Provider, Reading, Registration, Scheduler,
+        SectionReport, Status, Tier,
     },
     workload_sections,
 };
 use ring::digest::{self, Digest};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use std::{
     collections::BTreeMap,
     error::Error,
@@ -50,6 +50,9 @@ pub(crate) const RESERVED_NAMES: [&str; 7] = [
     "sample",
     "metalFps",
 ];
+/// The `reason` of a section that was reported and then lost its grant. The section is sent with
+/// the status `denied` and only this field.
+pub(crate) const REVOKED_REASON: &str = "policy";
 /// Fields the registry writes into every section. A provider cannot set these.
 pub(crate) const METADATA_KEYS: [&str; 5] =
     ["tier", "status", "collectedAt", "partial", "intervalMs"];
@@ -112,6 +115,18 @@ pub(crate) trait SectionProvider: Send + 'static {
     /// missing permission and a missing source from a value that is simply not there.
     fn availability(&self) -> Availability {
         Availability::Available
+    }
+
+    /// Whether a switch outside the section lets it collect right now, for example an opt-in
+    /// capability of the policy. The default is [`Grant::Unconditional`].
+    ///
+    /// A section whose grant is [`Grant::Withheld`] collects nothing. The registry looks at the
+    /// grant between ticks and collects as soon as it is given, so a freshly enabled section
+    /// reports within seconds. A section that reported a value and then loses its grant is reported
+    /// once as `denied` with [`REVOKED_REASON`], so a consumer stops showing the last value as
+    /// current.
+    fn grant(&self) -> Grant {
+        Grant::Unconditional
     }
 
     /// Collects the section. May block; only this provider's own slot waits for it.
@@ -222,13 +237,27 @@ struct Adapter<P> {
     name: &'static str,
     ignore: &'static [&'static str],
     reported: bool,
+    delivered: bool,
+    revoked: bool,
+}
+
+impl<P: SectionProvider> Adapter<P> {
+    fn revocation(&self) -> Option<Prepared> {
+        Prepared::new(json!({ "reason": REVOKED_REASON }), self.ignore).ok()
+    }
 }
 
 impl<P: SectionProvider> Provider for Adapter<P> {
     type Output = Option<Prepared>;
 
     fn collect(&mut self, context: &Context) -> Option<Prepared> {
+        if self.provider.grant() == Grant::Withheld {
+            self.revoked = self.delivered;
+            return self.revoked.then(|| self.revocation()).flatten();
+        }
+        self.revoked = false;
         let value = self.provider.collect(context)?;
+        self.delivered = true;
         match Prepared::new(value, self.ignore) {
             Ok(prepared) => Some(prepared),
             Err(reason) => {
@@ -242,7 +271,15 @@ impl<P: SectionProvider> Provider for Adapter<P> {
     }
 
     fn availability(&self) -> Availability {
-        self.provider.availability()
+        if self.revoked {
+            Availability::Denied
+        } else {
+            self.provider.availability()
+        }
+    }
+
+    fn grant(&self) -> Grant {
+        self.provider.grant()
     }
 }
 
@@ -440,6 +477,8 @@ impl Sections {
                 name,
                 ignore,
                 reported: false,
+                delivered: false,
+                revoked: false,
             },
         );
         self.entries.push(Entry {
