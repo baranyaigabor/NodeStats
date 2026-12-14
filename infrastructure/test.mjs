@@ -283,6 +283,8 @@ try {
                     'queue',
                     'http',
                     'alerts',
+                    'anomaly',
+                    'summary-feed',
                     ...(native ? ['native'] : []),
                 ])
                     await run(process.execPath, [`backend/test/integration/${name}.mjs`], { env: testEnv })

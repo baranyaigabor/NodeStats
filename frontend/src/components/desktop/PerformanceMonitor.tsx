@@ -36,6 +36,9 @@ const metricLabels: Record<OverlayMetric, string> = {
     power: 'Power',
     network: 'Network',
     displayHz: 'Display refresh rate',
+    frametime: 'Frame time',
+    low1: '1% low FPS',
+    low01: '0.1% low FPS',
 }
 const metricIcons: Record<OverlayMetric, Group> = {
     fps: 'gpu',
@@ -47,7 +50,11 @@ const metricIcons: Record<OverlayMetric, Group> = {
     power: 'power',
     network: 'network',
     displayHz: 'gpu',
+    frametime: 'gpu',
+    low1: 'gpu',
+    low01: 'gpu',
 }
+const frameStatistics: readonly OverlayMetric[] = ['frametime', 'low1', 'low01']
 const label = (value: string) => value.charAt(0).toUpperCase() + value.slice(1).replace('-', ' ')
 const applicationLabel = (id: string, platform?: string) =>
     (id.startsWith('wayland:') ? id.slice('wayland:'.length).split('.').at(-1) : undefined) ??
@@ -285,6 +292,11 @@ export default function PerformanceMonitor({
                                                 />
                                                 <MetricIcon group={metricIcons[metric]} compact />
                                                 {name}
+                                                {frameStatistics.includes(metric) && platform?.platform === 'darwin' && (
+                                                    <span className='text-xs text-muted-foreground'>
+                                                        Not measurable on macOS
+                                                    </span>
+                                                )}
                                             </label>
                                             {active && (
                                                 <div className='flex gap-1'>

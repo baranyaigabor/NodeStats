@@ -24,7 +24,7 @@ import { decideDelivery, type DeliveryDecision } from './suppression.js'
 
 type IncidentRow = { rule_key: string; node_id: string | null; node_name: string | null; rule_name: string | null }
 
-const RETIRE_DETAIL = 'Alert rule disabled.'
+export const RETIRE_DETAIL = 'Alert rule disabled.'
 const MAX_REMINDERS_PER_PASS = 200
 
 /** Summary of one evaluation pass. */
@@ -84,8 +84,14 @@ export class AlertEngine {
      * @param userId Owner account.
      * @param rules Rule keys that are no longer evaluated.
      * @param now Epoch milliseconds.
+     * @param detail Text of the closing event, which names why the incident ended.
      */
-    async retire(userId: string, rules: readonly string[], now: number): Promise<AlertApplyResult> {
+    async retire(
+        userId: string,
+        rules: readonly string[],
+        now: number,
+        detail: string = RETIRE_DETAIL,
+    ): Promise<AlertApplyResult> {
         if (!rules.length) return { events: 0, delivered: 0 }
         const { rows } = await this.database.pool.query<IncidentRow>(
             `SELECT s.rule_key, s.node_id, n.name AS node_name, p.rule->>'name' AS rule_name
@@ -95,7 +101,7 @@ export class AlertEngine {
              WHERE s.user_id=$1 AND s.rule_key = ANY($2::text[]) AND s.state IN ('pending','firing')`,
             [userId, rules],
         )
-        const targets = rows.map((row) => incidentTarget(row))
+        const targets = rows.map((row) => incidentTarget(row, detail))
         return this.apply(userId, targets, now)
     }
 
@@ -217,6 +223,7 @@ export class AlertEngine {
             occurredAt: effect.at,
             ...message,
             suppressedReason: decision.deliver ? null : decision.reason,
+            ...(observation.data ? { data: observation.data } : {}),
         }
         const eventId = await insertEvent(client, event)
         const queued =
@@ -321,14 +328,29 @@ function afterTransition(
     return { ...stored, snoozedUntil: decision.reason === 'snoozed' ? decision.snoozedUntil : null }
 }
 
-function incidentTarget(row: IncidentRow): AlertTarget {
-    const observation = (at: number): AlertObservation => ({ kind: 'healthy', at, detail: RETIRE_DETAIL })
+/**
+ * Builds a target that closes an open incident with a healthy observation.
+ * @param incident Rule and node of the incident.
+ * @param detail Text of the closing event, which names why the incident ended.
+ */
+export function closingTarget(
+    incident: { rule: string; nodeId: string | null; nodeName: string; ruleName?: string | null },
+    detail: string = RETIRE_DETAIL,
+): AlertTarget {
+    const observation = (at: number): AlertObservation => ({ kind: 'healthy', at, detail })
     return {
-        rule: row.rule_key,
-        nodeId: row.node_id,
-        nodeName: row.node_name ?? '',
-        ruleName: row.rule_name,
+        rule: incident.rule,
+        nodeId: incident.nodeId,
+        nodeName: incident.nodeName,
+        ruleName: incident.ruleName,
         params: { forDurationMs: 0, maxGapMs: 0, noData: 'keep' },
         observe: (_previous, now) => observation(now),
     }
+}
+
+function incidentTarget(row: IncidentRow, detail: string = RETIRE_DETAIL): AlertTarget {
+    return closingTarget(
+        { rule: row.rule_key, nodeId: row.node_id, nodeName: row.node_name ?? '', ruleName: row.rule_name },
+        detail,
+    )
 }

@@ -25,6 +25,7 @@ type EventRow = {
     title: string
     body: string
     suppressed_reason: AlertEvent['suppressedReason']
+    data: Record<string, unknown> | null
 }
 
 export const DEFAULT_EVENT_LIMIT = 50
@@ -54,6 +55,21 @@ export class AlertOverviewService {
         return { incidents, events, mutes, now }
     }
 
+    /**
+     * Lists the incidents that are firing right now, without the pending ones.
+     * @param userId Owner account.
+     * @returns Node id and rule key of each firing incident, oldest first and bounded.
+     */
+    async firing(userId: string): Promise<Pick<AlertIncident, 'nodeId' | 'rule'>[]> {
+        const { rows } = await this.database.pool.query<Pick<IncidentRow, 'node_id' | 'rule_key'>>(
+            `SELECT node_id, rule_key FROM monitor_alert_state
+             WHERE user_id=$1 AND state='firing'
+             ORDER BY since NULLS LAST, rule_key, node_key LIMIT $2`,
+            [userId, MAX_INCIDENTS],
+        )
+        return rows.map((row) => ({ nodeId: row.node_id, rule: row.rule_key }))
+    }
+
     private async incidents(userId: string): Promise<AlertIncident[]> {
         const { rows } = await this.database.pool.query<IncidentRow>(
             `SELECT s.node_id, COALESCE(n.name, '') AS node_name, s.rule_key, s.state, s.episode, s.since, s.last_value,
@@ -77,7 +93,7 @@ export class AlertOverviewService {
 
     private async events(userId: string, limit: number): Promise<AlertEvent[]> {
         const { rows } = await this.database.pool.query<EventRow>(
-            `SELECT id, node_id, node_name, rule_key, episode, transition, reason, occurred_at, title, body, suppressed_reason
+            `SELECT id, node_id, node_name, rule_key, episode, transition, reason, occurred_at, title, body, suppressed_reason, data
              FROM monitor_alert_event WHERE user_id=$1 ORDER BY occurred_at DESC, id DESC LIMIT $2`,
             [userId, limit],
         )
@@ -93,6 +109,7 @@ export class AlertOverviewService {
             title: row.title,
             body: row.body,
             suppressedReason: row.suppressed_reason,
+            ...(row.data ? { data: row.data } : {}),
         }))
     }
 }

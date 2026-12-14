@@ -1,0 +1,36 @@
+{
+    "adapters": [
+        {
+            "driver": "amdgpu",
+            "id": "pci:0000:06:00.0",
+            "memory": {
+                "dedicatedTotalBytes": 536870912,
+                "dedicatedUsedBytes": 268435456,
+                "sharedTotalBytes": 16106127360,
+                "sharedUsedBytes": 1073741824
+            },
+            "pciAddress": "0000:06:00.0",
+            "pciId": "1002:164e",
+            "reason": "may not read: fan",
+            "sources": ["sysfs"],
+            "status": "ok",
+            "temperatureC": 47.0,
+            "utilizationPercent": 3.0,
+            "vendor": "amd"
+        }
+    ],
+    "processes": [],
+    "sources": {
+        "fdinfo": {
+            "reason": "the process directory is not readable",
+            "status": "denied"
+        },
+        "nvml": {
+            "reason": "the NVIDIA library is not installed",
+            "status": "unsupported"
+        },
+        "sysfs": {
+            "status": "ok"
+        }
+    }
+}

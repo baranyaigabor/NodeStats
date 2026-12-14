@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- Electron main process module. */
 const { hudDimensions, normalizeActiveAlerts, normalizePins } = require('../workspace-panel.cjs')
+const { normalizeNotice } = require('./details.cjs')
 
 const utilization = ['cpu', 'gpu', 'memory']
 const extraUnits = { network: 'B/s', power: 'W', temperature: '°C', storage: '%', system: 's' }
@@ -103,7 +104,7 @@ function normalizeSnapshot(raw) {
         nodes: raw?.signedIn === true ? nodes : nodes.filter(({ id }) => id === localNodeId),
         pins: normalizePins(raw?.pins),
         activeAlerts: raw?.signedIn === true ? normalizeActiveAlerts(raw?.activeAlerts) : [],
-        snooze: { available: raw?.snooze?.available === true },
+        snooze: { available: raw?.snooze?.available === true, notice: normalizeNotice(raw?.snooze?.notice) },
     }
 }
 

@@ -38,6 +38,14 @@ reads combine all tiers in one statement, so a window that crosses a boundary ne
 Allowed values: raw 15 to 60 minutes, minute 1 to 30 days, hour 90 to 730 days. An out of range value stops the
 backend at start-up with an error that names the variable. The history API accepts windows of up to 90 days.
 
+### Memory growth history
+
+The memory growth detection keeps its own bounded series (`monitor_memory_subject` and `monitor_memory_point`, migration
+`0013_memory_anomaly`) because per-container byte readings are not part of the rollups. It is configured by
+`NODESTATS_ANOMALY_RETENTION_HOURS` (6 to 168, default 24), `NODESTATS_ANOMALY_SAMPLE_SECONDS` (30 to 600, default 60),
+`NODESTATS_ANOMALY_MAX_POINTS` (100 to 20000, default 2000) and `NODESTATS_ANOMALY_SUBJECTS_PER_NODE` (8 to 256, default 64).
+The rollup worker expires old points and silent series in its `expireMemoryHistory` step. See `docs/spec/anomaly.md`.
+
 Every rollup bucket stores the sum and count of its readings (averages are always `sum / count`), the minimum,
 the maximum and a compact quantile sketch. Buckets are keyed by node, metric key and a UTC aligned start
 (`monitor_rollup_{minute,hour}_node_id_key_bucket_start_pk`); CHECK constraints reject a bucket that is not aligned

@@ -57,6 +57,7 @@ const StorageView = dynamic(() => import('./StorageView'))
 const EnergyCost = dynamic(() => import('./EnergyCost'))
 import { useAlertInbox } from '@/components/desktop/alert-inbox'
 import { useStorageViewPalette, useWorkspacePalette } from '@/components/palette/palette-hooks'
+import { useMemoryGrowthPalette } from './anomaly/useMemoryGrowthPalette'
 import { operationEvent, sampleEvents, workspaceHostEventHistory, type HostEventHistory } from './host-events'
 import { timeRangeBounds } from './timeRange'
 import { useWorkspaceVisibility } from './useWorkspaceVisibility'
@@ -79,6 +80,8 @@ const WorkloadView = dynamic(() => import('./WorkloadView'), {
     ),
 })
 const WorkloadCharts = dynamic(() => import('./WorkloadCharts'))
+const FrametimeChart = dynamic(() => import('@/components/desktop/FrametimeChart'))
+import { throttleMarkers } from './chart-markers'
 import { collectWorkloadLeaves, findWorkload, workloadHierarchy, type WorkloadTarget } from './workload-hierarchy'
 import { clampSidebarWidth, readSavedSidebarWidth, writeSavedSidebarWidth } from './sidebar-width'
 import {
@@ -691,6 +694,7 @@ function NodeView({
                             onZoomOut={onZoomOut}
                             renderEvents={renderEvents}
                             onMetricChange={setSelected}
+                            markers={isLocal ? throttleMarkers : undefined}
                         />
                     ) : (
                         renderEvents(
@@ -721,6 +725,7 @@ function NodeView({
                                     onZoom={onZoom}
                                     onZoomOut={onZoomOut}
                                     onMetricChange={setSelected}
+                                    markers={isLocal ? throttleMarkers : undefined}
                                 />
                             ) : metric ? (
                                 <div className='waiting-panel' role='status'>
@@ -765,6 +770,14 @@ function NodeView({
                         </section>
                     </div>
                     {!isLocal && <EnergyCost nodeId={node.id} active={active} />}
+                    {isLocal && (
+                        <FrametimeChart
+                            active={active}
+                            liveSample={sample}
+                            range={range}
+                            refreshIntervalMs={effectiveRefreshMs}
+                        />
+                    )}
                     {metric?.group === 'cpu' && cores.length > 0 && (
                         <section className='cores'>
                             <div className='overview-title'>
@@ -1292,6 +1305,11 @@ export default function Dashboard() {
             },
             connectNode: () => edit({ kind: 'pair' }),
         },
+    })
+    useMemoryGrowthPalette({
+        account: user ?? null,
+        nodes: remoteNodes,
+        navigation: { openNode: (id) => select(id), openWorkload: (id, item) => select(id, item) },
     })
     if (!user && !isDesktop)
         return (

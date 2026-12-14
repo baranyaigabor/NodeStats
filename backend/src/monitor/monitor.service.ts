@@ -4,6 +4,7 @@ import {
     GoneException,
     Injectable,
     NotFoundException,
+    Optional,
     UnauthorizedException,
 } from '@nestjs/common'
 import { randomBytes, randomInt } from 'node:crypto'
@@ -30,6 +31,7 @@ import { eligibleWorkload } from './workload-actions.js'
 import { CommandService } from './control/command-service.js'
 import { reportFreshnessMs } from './control/control.constants.js'
 import { SampleSectionRegistry } from './sections/section-sink.js'
+import { MemoryHistory } from './anomaly/memory-history.js'
 import {
     exposeCapabilities,
     tasksSupported,
@@ -55,6 +57,7 @@ export class MonitorService {
         private readonly nodeQuota: NodeQuota,
         private readonly control: CommandService,
         private readonly sections: SampleSectionRegistry,
+        @Optional() private readonly memoryHistory?: MemoryHistory,
     ) {}
 
     private async transaction<T>(work: (client: PoolClient) => Promise<T>) {
@@ -272,6 +275,7 @@ export class MonitorService {
                 [node.id, timestamp, JSON.stringify(sample.metrics), state],
             )
             if (!saved.rowCount) return { ok: true, ...refreshMeta }
+            void this.memoryHistory?.track(node.id, sample)
             await this.sections.ingest({ client, node, sample, receivedAt: new Date(now) })
             const handoff = await this.control.handleSample(client, {
                 node,
