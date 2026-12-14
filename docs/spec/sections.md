@@ -85,13 +85,13 @@ The defaults hold on a small server. Every knob is an environment variable that 
 
 ## Adding a typed section
 
-1. Add the payload schema to `SAMPLE_SECTION_SCHEMAS` in `shared/src/monitor-sections.ts`:
+1. Add the payload schema to `SAMPLE_SECTION_SCHEMAS` in `shared/src/sample-sections.ts` (the registry lives there and not in `monitor-sections.ts`, because section modules such as `shared/src/sections/host.ts` import the metadata fields from `monitor-sections.ts` and would form an import cycle). A module whose schema already contains the metadata fields, like the host sections, is listed as it is:
 
 ```ts
 export const SAMPLE_SECTION_SCHEMAS = {
     capabilities: withSectionMeta(AgentCapabilitiesSchema),
     processSample: withSectionMeta(ProcessSampleSchema),
-    host: withSectionMeta(HostSectionSchema),
+    cpuTopology: CpuTopologySectionSchema,
 } as const
 ```
 

@@ -1,5 +1,7 @@
 'use client'
 
+import { HostNoDataSettings } from '@/components/monitor/anomaly/HostNoDataSettings'
+import { MemoryGrowthRuleEditor } from '@/components/monitor/anomaly/MemoryGrowthRuleEditor'
 import { NumberStepper } from '@/components/ui/number-stepper'
 import type { AlertPreferences } from '@fullstack-starter/shared/workspace-panel'
 
@@ -65,6 +67,8 @@ export function AlertSettings({ rules, save }: { rules: AlertPreferences; save: 
                     />
                 ))}
             </div>
+            <HostNoDataSettings />
+            <MemoryGrowthRuleEditor />
         </>
     )
 }

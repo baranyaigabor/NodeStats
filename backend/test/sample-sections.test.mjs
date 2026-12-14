@@ -78,7 +78,15 @@ const ingestInput = (sample, client = recordingClient()) => ({
 })
 
 test('the sample schema composes the registered sections and keeps their metadata', () => {
-    assert.deepEqual(Object.keys(SAMPLE_SECTION_SCHEMAS), ['capabilities', 'processSample'])
+    assert.deepEqual(Object.keys(SAMPLE_SECTION_SCHEMAS), [
+        'capabilities',
+        'processSample',
+        'cpuTopology',
+        'osLimits',
+        'failedServices',
+        'memoryBreakdown',
+        'powerSources',
+    ])
     const sample = sampleOf({
         capabilities: { ...capabilityReport(), tier: 'fast', status: 'ok', partial: true, intervalMs: 2000 },
         processSample: { tier: 'medium', status: 'ok', limit: 25, processes: [worker] },
@@ -99,6 +107,23 @@ test('a typed section may be metadata only while its status is not ok', () => {
     assert.deepEqual(roundTrip(sample.capabilities), { status: 'unsupported' })
     assert.equal(sampleOf({ processSample: { status: 'ok', tier: 'medium' } }).processSample, undefined)
     assert.equal(sampleOf({ processSample: { tier: 'medium' } }).processSample, undefined)
+})
+
+test('the host sections are typed: values stay, unsupported ones keep only metadata, malformed ones vanish', () => {
+    const topology = { source: 'sysfs', heterogeneous: false, cpus: [{ osId: 0, online: true }] }
+    const sample = sampleOf({
+        cpuTopology: { tier: 'slow', status: 'ok', collectedAt: at, ...topology, surplus: 1 },
+        powerSources: { tier: 'medium', status: 'unsupported' },
+        failedServices: { tier: 'slow', status: 'denied', services: 'nonsense' },
+        memoryBreakdown: { tier: 'medium', status: 'ok', parts: 'nonsense' },
+        osLimits: { tier: 'slow', status: 'ok', inodes: 'nonsense' },
+    })
+    assert.deepEqual(roundTrip(sample.cpuTopology), { tier: 'slow', status: 'ok', collectedAt: at, ...topology })
+    assert.deepEqual(roundTrip(sample.powerSources), { tier: 'medium', status: 'unsupported' })
+    assert.equal(sample.failedServices.status, 'denied')
+    assert.equal('services' in sample.failedServices, false)
+    assert.equal(sample.memoryBreakdown, undefined)
+    assert.equal(sample.osLimits, undefined)
 })
 
 test('the sample schema tolerates unknown sections, unknown keys and malformed typed sections', () => {

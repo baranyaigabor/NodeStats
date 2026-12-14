@@ -1,5 +1,4 @@
 import { z } from 'zod'
-import { AgentCapabilitiesSchema } from './monitor-capabilities.js'
 import { MonitorTaskProcessSchema } from './monitor-tasks.js'
 
 /** Pattern of a section name: a camelCase ASCII identifier of at most 32 characters. */
@@ -69,10 +68,11 @@ export function omitSectionMeta(section: object): Record<string, unknown> {
  * sends no metadata. Any other status than `ok` means the value is not fresh or not shared, so the stored
  * state stays as it is. A section is never read as a deletion.
  *
- * @param meta The metadata of the section.
- * @returns `true` when the payload is a fresh value.
+ * @param meta The metadata of the section, or the whole section.
+ * @returns `true` when the payload is a fresh value. For a whole section the type narrows to the variants that can
+ * carry a payload.
  */
-export function sectionIsCurrent(meta: SectionMeta): boolean {
+export function sectionIsCurrent<Section extends SectionMeta>(meta: Section): meta is Section & { status?: 'ok' } {
     return meta.status === undefined || meta.status === 'ok'
 }
 
@@ -92,39 +92,6 @@ export const ProcessSampleSchema = z.object({
     processes: z.array(MonitorTaskProcessSchema).max(200),
 })
 export type ProcessSample = z.infer<typeof ProcessSampleSchema>
-
-/**
- * Registry of the typed sample sections. The sample schema composes one tolerant optional field per entry,
- * so a package adds a typed section with one line here. Sections the server only handles in the backend
- * need no entry: they pass through the sample untouched and are validated by their sink.
- */
-export const SAMPLE_SECTION_SCHEMAS = {
-    capabilities: withSectionMeta(AgentCapabilitiesSchema),
-    processSample: withSectionMeta(ProcessSampleSchema),
-} as const
-
-export type SampleSectionName = keyof typeof SAMPLE_SECTION_SCHEMAS
-
-const MetadataOnlySectionSchema = z.object({
-    ...SECTION_META_SHAPE,
-    status: z.enum(['stale', 'unknown', 'denied', 'unsupported']),
-})
-
-const tolerantSection = <Schema extends z.ZodObject>(schema: Schema) =>
-    z.union([schema, MetadataOnlySectionSchema]).optional().catch(undefined)
-
-type SampleSectionFields = {
-    [Name in SampleSectionName]: ReturnType<typeof tolerantSection<(typeof SAMPLE_SECTION_SCHEMAS)[Name]>>
-}
-
-/**
- * The optional section fields of a sample. A section is either a full value or, for a status other than `ok`
- * (for example `denied`), only metadata. Anything else counts as absent, so one malformed section never
- * rejects the sample and stops the metrics of the node.
- */
-export const sampleSectionFields = Object.fromEntries(
-    Object.entries(SAMPLE_SECTION_SCHEMAS).map(([name, schema]) => [name, tolerantSection(schema)]),
-) as SampleSectionFields
 
 /** Top-level `sections` map with the metadata of sections that live inside other fields of the sample. */
 export const SectionMetaMapSchema = z

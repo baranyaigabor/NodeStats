@@ -1,4 +1,4 @@
-import { Controller, Delete, Get, Headers, HttpCode, Param, ParseUUIDPipe, Query, Req, Sse } from '@nestjs/common'
+import { Controller, Delete, Headers, HttpCode, Param, ParseUUIDPipe, Query, Req, Sse } from '@nestjs/common'
 import type { MessageEvent } from '@nestjs/common'
 import { Session, type UserSession } from '@thallesp/nestjs-better-auth'
 import type { Request } from 'express'

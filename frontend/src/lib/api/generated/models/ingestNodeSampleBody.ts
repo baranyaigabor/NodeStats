@@ -5,7 +5,12 @@
  * OpenAPI spec version: 1.0.0
  */
 import type { IngestNodeSampleBodyCapabilities } from './ingestNodeSampleBodyCapabilities'
+import type { IngestNodeSampleBodyCpuTopology } from './ingestNodeSampleBodyCpuTopology'
+import type { IngestNodeSampleBodyFailedServices } from './ingestNodeSampleBodyFailedServices'
+import type { IngestNodeSampleBodyMemoryBreakdown } from './ingestNodeSampleBodyMemoryBreakdown'
 import type { IngestNodeSampleBodyMetricsItem } from './ingestNodeSampleBodyMetricsItem'
+import type { IngestNodeSampleBodyOsLimits } from './ingestNodeSampleBodyOsLimits'
+import type { IngestNodeSampleBodyPowerSources } from './ingestNodeSampleBodyPowerSources'
 import type { IngestNodeSampleBodyProcessSample } from './ingestNodeSampleBodyProcessSample'
 import type { IngestNodeSampleBodySections } from './ingestNodeSampleBodySections'
 import type { IngestNodeSampleBodyTasks } from './ingestNodeSampleBodyTasks'
@@ -24,6 +29,11 @@ export type IngestNodeSampleBody = {
     workloadControl?: IngestNodeSampleBodyWorkloadControl
     capabilities?: IngestNodeSampleBodyCapabilities
     processSample?: IngestNodeSampleBodyProcessSample
+    cpuTopology?: IngestNodeSampleBodyCpuTopology
+    osLimits?: IngestNodeSampleBodyOsLimits
+    failedServices?: IngestNodeSampleBodyFailedServices
+    memoryBreakdown?: IngestNodeSampleBodyMemoryBreakdown
+    powerSources?: IngestNodeSampleBodyPowerSources
     sections?: IngestNodeSampleBodySections
     [key: string]: unknown
 }

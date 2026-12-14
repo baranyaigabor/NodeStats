@@ -87,7 +87,12 @@ Optional top-level sample fields written by the agent scheduler (WP1):
 ```json
 {
     "sections": {
-        "workloads": { "tier": "medium", "status": "ok", "collectedAt": "2026-01-01T00:00:00+00:00", "intervalMs": 10000 },
+        "workloads": {
+            "tier": "medium",
+            "status": "ok",
+            "collectedAt": "2026-01-01T00:00:00+00:00",
+            "intervalMs": 10000
+        },
         "smart": { "tier": "slow", "status": "stale", "collectedAt": "2026-01-01T00:00:00+00:00", "intervalMs": 300000 }
     },
     "processSample": {
@@ -128,7 +133,7 @@ The ingest schema is not strict, because an HTTP 400 would stop the agent and it
 
 Every section that follows the rules is stored by the registry in the generic section store (`monitor_node_section`, one latest row per node and name) and served by the read API, with or without a sink. A name with a validator is stored `typed`, any other name that has a `status` is stored `unvalidated`. A sink or a typed schema only adds validation and behavior on top of that.
 
-1. **Typed schema (optional).** Add the payload schema to `SAMPLE_SECTION_SCHEMAS` in `shared/src/monitor-sections.ts` with `withSectionMeta(payloadSchema)`. `MonitorSampleSchema` composes every entry as a tolerant optional field, so the section is typed in `MonitorSample`. A section the backend handles alone needs no entry and passes through the sample untouched.
+1. **Typed schema (optional).** Add the payload schema to `SAMPLE_SECTION_SCHEMAS` in `shared/src/sample-sections.ts` with `withSectionMeta(payloadSchema)`, or list a schema that already contains the metadata fields as it is. The five host sections (`cpuTopology`, `osLimits`, `failedServices`, `memoryBreakdown`, `powerSources`) are registered this way. `MonitorSampleSchema` composes every entry as a tolerant optional field, so the section is typed in `MonitorSample`. A section the backend handles alone needs no entry and passes through the sample untouched.
 2. **Sink (optional).** Implement `SampleSectionSink` from `backend/src/monitor/sections/section-sink.ts`. Both hooks are optional: `ingest` runs for a current valid value after the store accepted it, `stateChanged` runs when the reported status differs from the stored one.
 
 ```ts
@@ -158,7 +163,7 @@ The API in detail:
 | `SectionStateChange` | `client`, `nodeId`, `userId`, `section`, `from` (absent on the first report), `to` and `receivedAt`. |
 | `@SectionSink()` | Class decorator that marks a provider for the discovery. |
 | `SampleSectionRegistry` | `new SampleSectionRegistry(store, drops)`, `register(sink)`, `sections()`, `validation(name)` and `ingest(input)`. Tests that build services by hand call `register` themselves. |
-| `sectionIsCurrent(meta)` | `true` for a missing or `ok` status. Replace stored state only then. |
+| `sectionIsCurrent(meta)` | `true` for a missing or `ok` status. Replace stored state only then. It is a type guard: on a typed section of a sample (`MonitorSample['processSample']`, a full value or only metadata) it narrows to the variant that carries the payload. |
 
 The hooks run once per accepted sample inside the transaction that holds the node row lock, after the metrics were stored, and only when the section is present, valid, within the size limit and accepted by the store. Sinks run in an undefined order and must not depend on each other. A sink uses `client` for every query, bounds what it stores, scopes it by `node.id` and never logs payload data.
 
@@ -226,4 +231,13 @@ Owned by the alert engine work package; the full specification is `docs/spec/ale
 - Alert state is `ok`, `pending`, `firing`, `resolved` per account, rule and node. Missing data follows an explicit `keep`, `resolve` or `fire` policy per rule.
 - Mutes are stored as UTC `mutedUntil` with `account`, `node` and `rule` scope. Snooze affects delivery only; the incident state and the event are still recorded. An incident that fired during a snooze sends one reminder when the snooze ends and the incident is still firing.
 - Channels implement one provider contract: `discord`, `telegram`, `slack`, `email`, `ntfy`, `webhook` and a reserved `push` slot. The generic webhook body is versioned and signed with `X-NodeStats-Signature`.
-- Exactly one source delivers each incident: with server evaluation enabled the server delivers host and Prometheus rules, otherwise the device does. Restart rules stay on the device.
+- Exactly one source delivers each incident: with server evaluation enabled the server delivers host and Prometheus rules, otherwise the device does. Restart rules stay on the device. Memory growth rules are always delivered by the server.
+- An alert event and its webhook body may carry an optional `data` object with the structured facts of the rule (`kind` names the shape). A consumer must ignore unknown keys.
+
+## Memory history
+
+Owned by the memory anomaly work package; the full specification is `docs/spec/anomaly.md`.
+
+- The server keeps a bounded memory history per workload and per explicitly watched process, fed by the ingest path from the known `workload.*.memory.used` readings and from `processSample` (or the Task Manager list). Unknown readings are never stored and a missing process is never an exit.
+- A process series is keyed by the process start identifier (`started`), so a restart starts a new series.
+- Retention and caps are configuration: `NODESTATS_ANOMALY_RETENTION_HOURS`, `NODESTATS_ANOMALY_SAMPLE_SECONDS`, `NODESTATS_ANOMALY_MAX_POINTS` and `NODESTATS_ANOMALY_SUBJECTS_PER_NODE`.
