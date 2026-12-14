@@ -16,6 +16,7 @@ mod process_sample;
 mod scheduler;
 mod service;
 mod smart;
+mod status;
 mod tasks;
 mod update;
 #[cfg(target_os = "windows")]
@@ -65,7 +66,18 @@ enum Cmd {
         state_dir: Option<PathBuf>,
     },
     /// Show the background agent's status.
-    Status,
+    Status {
+        /// Print the latest readings as JSON for status bars such as Waybar and Polybar. This only
+        /// reads the cache the running agent keeps and never starts a collector.
+        #[arg(long)]
+        json: bool,
+        #[arg(long, env = "NODESTATS_STATE_DIR")]
+        state_dir: Option<PathBuf>,
+        /// Exit with 0 even when the cache is stale, missing or unreadable, for bars that hide a
+        /// module whose command fails.
+        #[arg(long, requires = "json")]
+        exit_zero: bool,
+    },
     /// Start the configured background agent.
     Start,
     /// Stop the background agent until the next start or reboot.
@@ -622,6 +634,24 @@ enum ReportingSample {
 }
 
 impl ReportingSample {
+    fn status_snapshot(&self, interval: Duration) -> status::Snapshot {
+        let now = OffsetDateTime::now_utc();
+        match self {
+            Self::Native(sample) => status::Snapshot::from_observations(
+                status::observe_metrics(&sample.metrics),
+                status::Source::Run,
+                interval,
+                now,
+            ),
+            Self::Desktop(value) => status::Snapshot::from_observations(
+                status::observe_values(value["metrics"].as_array().map_or(&[], Vec::as_slice)),
+                status::Source::Run,
+                interval,
+                now,
+            ),
+        }
+    }
+
     fn attach(
         &mut self,
         capabilities: Option<capabilities::Capabilities>,
@@ -825,6 +855,7 @@ fn run(options: RunOptions) -> Result<()> {
     });
     let mut capability_reports = capabilities::Reporter::default();
     let mut process_delivery = process_sample::Delivery::default();
+    let mut status_cache = status::StatusWriter::new(dir.clone(), true);
     let mut tasks: Option<tasks::Tasks> = None;
     let mut workload_result: Option<workload_control::Result> = None;
     let mut task_result: Option<tasks::TaskResult> = None;
@@ -886,6 +917,7 @@ fn run(options: RunOptions) -> Result<()> {
             .as_ref()
             .map(|section| section.report.collected_at);
         sample.attach(capabilities.clone(), process_section)?;
+        status_cache.publish(&sample.status_snapshot(interval));
         let manage_workloads = host && policy.allows(Capability::WorkloadManagement);
         sync_task_sharing(
             &mut tasks,
@@ -1062,9 +1094,13 @@ fn desktop_local(
     state_dir: Option<PathBuf>,
     read_only: bool,
 ) -> Result<()> {
+    let state_dir = resolve_state_dir(state_dir).ok();
+    let mut status_cache = state_dir
+        .clone()
+        .map(|dir| status::StatusWriter::new(dir, false));
     let policy = PolicyHandle::load(
         EntryPoint::DesktopLocal,
-        resolve_state_dir(state_dir).ok(),
+        state_dir,
         Flags {
             read_only,
             ..Flags::default()
@@ -1206,6 +1242,14 @@ fn desktop_local(
                 .filter_map(|metric| serde_json::to_value(metric).ok())
                 .collect();
             inventory_at = Instant::now();
+            if let Some(cache) = &mut status_cache {
+                cache.publish(&status::Snapshot::from_observations(
+                    status::observe_metrics(&sample.metrics),
+                    status::Source::DesktopLocal,
+                    interval,
+                    OffsetDateTime::now_utc(),
+                ));
+            }
             let report = capability_reports.due(
                 &policy.current(),
                 &engines::current(&engine_probe.read()),
@@ -1237,7 +1281,17 @@ fn main() -> Result<()> {
             name,
             state_dir,
         } => setup(server, name, state_dir),
-        Cmd::Status => service::Manager::detect()?.control(service::Action::Status),
+        Cmd::Status {
+            json: true,
+            state_dir,
+            exit_zero,
+        } => match status::print(&resolve_state_dir(state_dir)?, exit_zero)? {
+            0 => Ok(()),
+            code => std::process::exit(code.into()),
+        },
+        Cmd::Status { json: false, .. } => {
+            service::Manager::detect()?.control(service::Action::Status)
+        }
         Cmd::Start => service::Manager::detect()?.control(service::Action::Start),
         Cmd::Stop => service::Manager::detect()?.control(service::Action::Stop),
         #[cfg(target_os = "windows")]
