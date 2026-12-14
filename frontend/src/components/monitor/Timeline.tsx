@@ -3,7 +3,7 @@ import { timelineCsvTraces } from './export-data'
 import ChartMetricsExport from './ChartMetricsExport'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { Area, AreaChart, CartesianGrid, ReferenceArea, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { LuChartNoAxesCombined, LuClock3 } from 'react-icons/lu'
 import {
     describeHistoryResolution,
@@ -18,6 +18,7 @@ import TimeRangePicker from './TimeRangePicker'
 import ChartZoom from './ChartZoom'
 import { isMovingRange, timeRangeBounds, zoomOutTimeRange } from './timeRange'
 import type { MetricEventGap } from './event-presentation'
+import { activeIntervals, mergeMarkerPoints, type MarkerSource } from './chart-markers'
 
 export type Batch = MonitorSeries
 
@@ -102,6 +103,7 @@ export default function Timeline({
     onZoomOut,
     renderEvents,
     onMetricChange,
+    markers,
 }: {
     active?: boolean
     nodeId: string
@@ -123,6 +125,7 @@ export default function Timeline({
         historyStatus?: 'loading' | 'unavailable',
     ) => React.ReactNode
     onMetricChange: (key: string) => void
+    markers?: readonly MarkerSource[]
 }) {
     const [batch, setBatch] = useState<Batch | null>(null)
     const [error, setError] = useState('')
@@ -140,6 +143,7 @@ export default function Timeline({
         ...new Set([
             metric.key,
             ...related.map((m) => m.key),
+            ...(markers?.map(({ key }) => key) ?? []),
             ...(network?.flatMap(({ reading }) => (reading ? [reading.key] : [])) ?? []),
         ]),
     ]
@@ -293,6 +297,21 @@ export default function Timeline({
         return { data, max, latestValue }
     }, [activeLivePoints, gapMs, history, metricKey, start])
 
+    const markerBands = useMemo(
+        () =>
+            (markers ?? []).flatMap((source) =>
+                activeIntervals(
+                    mergeMarkerPoints(batch?.series[source.key], activeLivePoints, source.key, start),
+                    source,
+                    {
+                        gapMs,
+                        end,
+                        minSpanMs: gapMs / 1.8,
+                    },
+                ),
+            ),
+        [markers, batch, activeLivePoints, start, end, gapMs],
+    )
     const color = colors[metric.group]
     const networkLabel = network?.find(({ reading }) => reading?.key === metric.key)?.name
     const resolutionLabel = batch ? describeHistoryResolution(batch.resolutionSeconds, batch.tier) : 'History'
@@ -446,6 +465,18 @@ export default function Timeline({
                                     )
                                 }}
                             />
+                            {markerBands.map((band) => (
+                                <ReferenceArea
+                                    key={band.key + ':' + band.from}
+                                    x1={band.from}
+                                    x2={band.to}
+                                    fill={band.color}
+                                    fillOpacity={0.16}
+                                    stroke={band.color}
+                                    strokeOpacity={0.4}
+                                    ifOverflow='hidden'
+                                />
+                            ))}
                             {batch && batch.resolutionSeconds > 2 && (
                                 <Area
                                     dataKey='peak'
@@ -509,6 +540,15 @@ export default function Timeline({
                 <span>
                     Peak <b>{fmt(max, metric.unit)}</b>
                 </span>
+                {(markers ?? []).map((source) => {
+                    const count = markerBands.filter((band) => band.key === source.key).length
+                    return count > 0 ? (
+                        <span key={source.key}>
+                            <i className='trace-mark' style={{ background: source.color }} />
+                            {source.label} <b>{count}</b>
+                        </span>
+                    ) : null
+                })}
                 {data.length > 0 && (
                     <span className='text-muted-foreground'>
                         Click twice or drag to zoom in · Right-click to zoom out

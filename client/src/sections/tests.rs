@@ -2,6 +2,7 @@ use super::*;
 use crate::{
     config::{CONFIG_FILE, Sampling},
     engines::{EngineState, Engines},
+    hardware,
     policy::{self, EntryPoint, Flags},
     scheduler::{Clock, ManualClock},
 };
@@ -626,6 +627,10 @@ fn the_standard_sections_depend_on_the_entry_point() {
         cfg!(target_os = "linux"),
         "authEvents is Linux only"
     );
+    for name in hardware::section_names() {
+        assert!(with.contains(&name), "{name}");
+        assert!(!without.contains(&name), "{name}");
+    }
 }
 
 #[test]

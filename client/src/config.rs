@@ -3,6 +3,7 @@
 //! One schema serves three sources: the file, `NODESTATS_*` environment variables and the legacy
 //! command-line switches. Unknown keys are rejected so a typo can never silently relax a safeguard.
 
+use crate::hardware::power_devices::nut::NutSettings;
 use crate::network_config::{AuditFileConfig, UptimeFileConfig, VpnFileConfig};
 use serde::Deserialize;
 use std::{
@@ -53,6 +54,7 @@ pub(crate) struct FileConfig {
     pub vpn: Option<VpnFileConfig>,
     pub audit: Option<AuditFileConfig>,
     pub uptime: Option<UptimeFileConfig>,
+    pub nut: Option<NutSettings>,
 }
 
 /// The outcome of looking for `config.toml`.
@@ -92,6 +94,7 @@ impl FileConfig {
             allow_network_inventory: flag("allow_network_inventory")?,
             allow_vpn_inventory: flag("allow_vpn_inventory")?,
             allow_audit_events: flag("allow_audit_events")?,
+            nut: NutSettings::from_env(lookup)?,
             ..Self::default()
         })
     }

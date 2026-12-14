@@ -69,6 +69,8 @@ import {
     NativeWebHandoffResponseSchema,
     ProfileImageUploadResultSchema,
     PublicConfigSchema,
+    summaryFeedEventSchema,
+    summaryFeedMetrics,
     UpdateUserProfileBodySchema,
     UserProfileSchema,
 } from '@fullstack-starter/shared'
@@ -94,6 +96,8 @@ import { CommandService } from './monitor/control/command-service.js'
 import { ControlController } from './monitor/control/control.controller.js'
 import { MonitorController } from './monitor/monitor.controller.js'
 import { MonitorService } from './monitor/monitor.service.js'
+import { SummaryFeedController } from './monitor/summary-feed/summary-feed.controller.js'
+import { SummaryFeedService } from './monitor/summary-feed/summary-feed.service.js'
 import { UserController } from './user/user.controller.js'
 import { UserService } from './user/user.service.js'
 import { VirusScannerService } from './virusscanner/virusscanner.service.js'
@@ -111,6 +115,7 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         PrometheusAlertsController,
         NotificationChannelsController,
         AlertsController,
+        SummaryFeedController,
         AnomalyController,
         EnergyController,
         ProfileImageController,
@@ -133,6 +138,7 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         AlertMutesService,
         AlertOverviewService,
         AlertSettingsService,
+        SummaryFeedService,
         AnomalyRulesService,
         AnomalyService,
         EnergyService,
@@ -507,6 +513,30 @@ const operations: Record<
     'get /api/monitor/tree': {
         ...monitorOperation('getNodeTree', 'Get your ordered folders and nodes', MonitorTreeSchema),
         parameters: [{ name: 'summary', in: 'query', required: false, schema: { type: 'string', enum: ['1'] } }],
+    },
+    'get /api/monitor/summary-feed': {
+        ...monitorOperation('streamNodeSummaryFeed', 'Stream your node summaries as Server-Sent Events', z.never()),
+        parameters: [
+            {
+                name: 'metrics',
+                in: 'query',
+                required: false,
+                schema: { type: 'string', example: summaryFeedMetrics.join(',') },
+                description: 'Comma separated metric fields to include. Defaults to all of them.',
+            },
+            { name: 'workloads', in: 'query', required: false, schema: { type: 'string', enum: ['true', 'false'] } },
+        ],
+        responses: {
+            200: {
+                description:
+                    'A snapshot first, then versioned changes. Reconnect for a fresh snapshot when a sequence gap appears. The stream ends after five minutes at most; GET /monitor/tree?summary=1 stays the fallback.',
+                content: { 'text/event-stream': { schema: schema(summaryFeedEventSchema, 'output') } },
+            },
+            400: problem,
+            401: problem,
+            429: problem,
+            503: problem,
+        },
     },
     'post /api/monitor/folders': monitorOperation(
         'createNodeFolder',

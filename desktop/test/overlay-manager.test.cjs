@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- Node test for the Electron main process. */
 const assert = require('node:assert/strict')
 const { EventEmitter } = require('node:events')
-const { Writable } = require('node:stream')
+const { PassThrough, Writable } = require('node:stream')
 const { test } = require('node:test')
 const {
     createOverlayManager,
@@ -25,6 +25,7 @@ function fakeSpawn(holdWrite = () => false) {
         child.exitCode = null
         child.signalCode = null
         child.killed = false
+        child.stdout = new PassThrough()
         child.stdin = new Writable({
             write(chunk, _encoding, callback) {
                 const message = JSON.parse(chunk.toString())
@@ -208,6 +209,9 @@ test('overlayMetrics places network directly below memory metrics', () => {
         'temperature',
         'power',
         'displayHz',
+        'frametime',
+        'low1',
+        'low01',
     ])
     assert.deepEqual(lines(sample([]), ['fps', 'displayHz']), [
         { metric: 'fps', label: 'FPS', value: '--', unit: '', status: 'unknown' },
@@ -249,7 +253,7 @@ test('launch writes config then the latest frame, and stop or a crash is publish
         supported: true,
     })
     const [{ child, options }] = calls
-    assert.deepEqual(options, { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true })
+    assert.deepEqual(options, { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
     assert.deepEqual(child.writes, [
         { type: 'config', position: 'top-left', size: 'Standard', color: 'green', layout: 'vertical', opacity: 70 },
         { type: 'frame', lines: [{ metric: 'cpu', label: 'CPU', value: '41', unit: '%', status: 'good' }] },
@@ -374,4 +378,69 @@ test('only fresh PID-attributed Metal timing reaches a macOS HUD with FPS select
     manager.push(read(), timing)
     assert.equal(child.writes.at(-1).metalFps, undefined)
     manager.close()
+})
+
+const statsLine = (generation, extra = {}) =>
+    JSON.stringify({
+        type: 'frameStats',
+        generation,
+        samples: 300,
+        avgMs: 16.7,
+        p50Ms: 16.6,
+        p95Ms: 18,
+        p99Ms: 25,
+        avgFps: 59.9,
+        low1Fps: 41,
+        ...extra,
+    }) + '\n'
+
+test('frame statistics lines from the helper become local metrics until the target resets or the helper stops', async () => {
+    const { calls, spawnProcess } = fakeSpawn()
+    const manager = createOverlayManager({ executable: '/overlay', spawnProcess, exists: () => true })
+    assert.deepEqual(manager.frameMetrics(), [])
+    manager.launch(settings(['cpu']))
+    const { child } = calls[0]
+
+    child.stdout.write(statsLine(1).slice(0, 40))
+    child.stdout.write(statsLine(1).slice(40))
+    child.stdout.write('garbage\n' + JSON.stringify({ type: 'frameStats', generation: 1, samples: -4 }) + '\n')
+    await new Promise((resolve) => setImmediate(resolve))
+    const metrics = manager.frameMetrics()
+    assert.equal(metrics.find(({ key }) => key === 'frame.time.p99').value, 25)
+    assert.equal(metrics.find(({ key }) => key === 'frame.fps.low1').value, 41)
+    assert.equal(
+        metrics.some(({ key }) => key === 'frame.fps.low01'),
+        false,
+        'the 0.1% low stays absent without enough frames',
+    )
+
+    child.stdout.write(JSON.stringify({ type: 'frameStats', generation: 1, reset: true }) + '\n')
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.deepEqual(manager.frameMetrics(), [])
+
+    child.stdout.write(statsLine(2))
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.ok(manager.frameMetrics().length > 0)
+    child.emit('close', 1, null)
+    assert.deepEqual(manager.frameMetrics(), [], 'a stopped helper leaves no stale statistics behind')
+
+    manager.launch(settings(['cpu']))
+    calls[1].child.stdout.write(statsLine(0))
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.ok(manager.frameMetrics().length > 0)
+    await manager.stop()
+    assert.deepEqual(manager.frameMetrics(), [])
+})
+
+test('frame statistics HUD lines are selectable and stay placeholders for the native helper to fill', () => {
+    assert.ok(['frametime', 'low1', 'low01'].every((metric) => overlayMetrics.includes(metric)))
+    assert.deepEqual(lines(sample([]), ['frametime', 'low1', 'low01']), [
+        { metric: 'frametime', label: 'FRAME', value: '--', unit: 'ms', status: 'unknown' },
+        { metric: 'low1', label: '1% LOW', value: '--', unit: '', status: 'unknown' },
+        { metric: 'low01', label: '0.1% LOW', value: '--', unit: '', status: 'unknown' },
+    ])
+    assert.deepEqual(normalizeOverlaySettings({ metrics: ['low1', 'bogus', 'frametime'] }).metrics, [
+        'low1',
+        'frametime',
+    ])
 })

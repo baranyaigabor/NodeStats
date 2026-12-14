@@ -2,13 +2,16 @@ import { apiUrl } from './url'
 import { ApiError } from './errors'
 import { isNative, sessionToken, setSessionToken } from '../native/platform'
 
-export const apiFetch: typeof fetch = async (input, init) => {
+const REQUEST_TIMEOUT_MS = 15_000
+
+async function send(timeoutMs: number | null, ...[input, init]: Parameters<typeof fetch>): Promise<Response> {
     const callerSignal = init?.signal || (input instanceof Request ? input.signal : undefined)
-    const timeout = AbortSignal.timeout(15_000)
-    const signal = callerSignal ? AbortSignal.any([callerSignal, timeout]) : timeout
+    const timeout = timeoutMs === null ? undefined : AbortSignal.timeout(timeoutMs)
+    const signals = [callerSignal, timeout].filter((entry): entry is AbortSignal => entry !== undefined)
+    const signal = signals.length > 1 ? AbortSignal.any(signals) : signals[0]
     const execute = (options: RequestInit) =>
         fetch(input, { ...options, signal }).catch((cause: unknown) => {
-            if (timeout.aborted)
+            if (timeout?.aborted)
                 throw new ApiError({
                     kind: 'timeout',
                     message: 'Request timed out',
@@ -65,3 +68,9 @@ export const apiFetch: typeof fetch = async (input, init) => {
     }
     return response
 }
+
+/** Fetches JSON and other short responses. Every request ends after fifteen seconds. */
+export const apiFetch: typeof fetch = (...request) => send(REQUEST_TIMEOUT_MS, ...request)
+
+/** Fetches a response that stays open, such as an event stream. Only the caller's signal ends the request. */
+export const apiStreamFetch: typeof fetch = (...request) => send(null, ...request)

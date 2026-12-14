@@ -1,0 +1,13 @@
+{
+    "devices": [],
+    "sources": {
+        "battery": {
+            "reason": "no battery",
+            "status": "unsupported"
+        },
+        "ups": {
+            "reason": "NUT is not configured",
+            "status": "unsupported"
+        }
+    }
+}

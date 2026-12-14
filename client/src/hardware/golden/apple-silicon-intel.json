@@ -1,0 +1,22 @@
+{
+    "chip": {
+        "appleSilicon": false,
+        "name": "Intel(R) Core(TM) i9-9980HK CPU @ 2.40GHz"
+    },
+    "memoryPressure": {
+        "freePercent": 50,
+        "level": "normal",
+        "swapEncrypted": true,
+        "swapTotalBytes": 2147483648,
+        "swapUsedBytes": 1073741824
+    },
+    "sources": {
+        "ioreport": {
+            "reason": "this Mac does not have an Apple Silicon chip",
+            "status": "unsupported"
+        },
+        "memoryPressure": {
+            "status": "ok"
+        }
+    }
+}

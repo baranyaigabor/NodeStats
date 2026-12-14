@@ -29,6 +29,10 @@ import { EnergyModule } from './energy/energy.module.js'
 import { MonitorController } from './monitor.controller.js'
 import { MonitorService } from './monitor.service.js'
 import { RetentionService } from './retention.service.js'
+import { SummaryFeedController } from './summary-feed/summary-feed.controller.js'
+import { SummaryFeedHub } from './summary-feed/summary-feed-hub.js'
+import { SummaryFeedService } from './summary-feed/summary-feed.service.js'
+import { SummaryFeedSource } from './summary-feed/summary-feed-source.js'
 
 @Module({
     imports: [DatabaseModule, RateLimitModule, CacheModule, MailModule, ControlModule, SectionsModule, EnergyModule],
@@ -39,6 +43,7 @@ import { RetentionService } from './retention.service.js'
         PrometheusAlertsController,
         NotificationChannelsController,
         AlertsController,
+        SummaryFeedController,
         AnomalyController,
     ],
     providers: [
@@ -52,6 +57,9 @@ import { RetentionService } from './retention.service.js'
         AlertMutesService,
         AlertOverviewService,
         AlertSettingsService,
+        SummaryFeedSource,
+        SummaryFeedHub,
+        SummaryFeedService,
         MemorySeriesStore,
         MemoryHistory,
         MemoryAnalysis,

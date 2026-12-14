@@ -59,6 +59,17 @@ function hudMenuItems(hud, { onToggleHud, onSelectHudPosition }) {
 }
 
 /**
+ * Builds the alert snooze entry of the tray menu.
+ *
+ * @param {boolean} available Whether the workspace can snooze alerts right now.
+ * @param {{ onSnooze(): void }} handlers Menu callbacks.
+ * @returns {object[]} The menu template items, empty while snoozing is not available.
+ */
+function snoozeMenuItems(available, { onSnooze }) {
+    return available ? [{ label: 'Snooze alerts for 1 hour', click: onSnooze }] : []
+}
+
+/**
  * Builds the context menu shown by the Windows and Linux tray.
  *
  * @param {{
@@ -70,6 +81,7 @@ function hudMenuItems(hud, { onToggleHud, onSelectHudPosition }) {
  *     onOpenPanel(): void,
  *     onToggleHud(): void,
  *     onSelectHudPosition(position: string): void,
+ *     onSnooze(): void,
  *   },
  * }} input Presented state, the one-line readings summary, the HUD state and the callbacks.
  * @returns {object[]} Menu template items.
@@ -100,6 +112,7 @@ function buildContextMenuTemplate({ display, readings, hud, handlers }) {
     }
     const hudItems = hudMenuItems(hud, handlers)
     if (hudItems.length) template.push({ type: 'separator' }, ...hudItems)
+    template.push(...snoozeMenuItems(display.snoozeAvailable, handlers))
     template.push(
         { type: 'separator' },
         { label: 'Connect node', click: () => onAction('connect') },
@@ -118,12 +131,13 @@ function buildContextMenuTemplate({ display, readings, hud, handlers }) {
  *
  * @param {{
  *   hud: Parameters<typeof hudMenuItems>[0],
+ *   snoozeAvailable?: boolean,
  *   handlers: Parameters<typeof buildContextMenuTemplate>[0]['handlers'],
- * }} input HUD state and callbacks.
+ * }} input HUD state, whether snoozing is available and callbacks.
  * @returns {object[]} Menu template items.
  */
-function buildMacContextMenuTemplate({ hud, handlers }) {
-    const hudItems = hudMenuItems(hud, handlers)
+function buildMacContextMenuTemplate({ hud, snoozeAvailable = false, handlers }) {
+    const hudItems = [...hudMenuItems(hud, handlers), ...snoozeMenuItems(snoozeAvailable, handlers)]
     return [
         { label: 'Open Dashboard', click: () => handlers.onAction('workspace') },
         ...(hudItems.length ? [{ type: 'separator' }, ...hudItems, { type: 'separator' }] : []),

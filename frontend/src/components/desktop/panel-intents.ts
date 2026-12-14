@@ -8,12 +8,26 @@ export interface PanelIntentActions {
     restartTarget(nodeId: string, target: string): Promise<DetailNotice>
     changePin(nodeId: string, pinned: boolean): void
     snooze: SnoozeEndpoint
+    reportSnooze(notice: DetailNotice): void
 }
 
 /** The subscriptions of the desktop bridge the quick panel intents depend on. */
 export interface PanelIntentSource {
     onIntent(listener: (intent: PanelIntent) => void): () => void
     onPanelVisible?(listener: (visible: boolean) => void): () => void
+}
+
+const snoozeFailed: DetailNotice = { tone: 'error', text: 'Could not snooze alerts.' }
+
+/**
+ * Runs the snooze the panel asked for and reports its outcome, success or failure, back to the panel.
+ *
+ * @param actions Actions behind the intents.
+ * @param nodeId Node to snooze, or nothing for every alert.
+ */
+async function snooze(actions: PanelIntentActions, nodeId: string | undefined): Promise<void> {
+    const notice = await actions.snooze.run(quickPanelSnooze(nodeId)).catch(() => snoozeFailed)
+    actions.reportSnooze(notice)
 }
 
 /**
@@ -47,7 +61,7 @@ export function connectPanelIntents({
                 actions.changePin(intent.nodeId, intent.pinned)
                 return
             case 'snooze':
-                if (actions.snooze.available) void actions.snooze.run(quickPanelSnooze()).catch(() => undefined)
+                if (actions.snooze.available) void snooze(actions, intent.nodeId)
                 return
             default: {
                 const unreachable: never = intent
