@@ -14,8 +14,16 @@ import {
 } from '@fullstack-starter/shared'
 import { PRESENCE_TTL_MS, reportFreshnessMs } from './control.constants.js'
 
-/** Observation state kept per node by the HTTP ingest: the last process snapshot and the workload control marker. */
-export type TaskState = { at: number; processes: MonitorTasks['processes']; control?: { at: number } }
+/**
+ * Observation state kept per node by the HTTP ingest: the last process snapshot, the workload control marker and
+ * whether the sample came from the NodeStats desktop app.
+ */
+export type TaskState = {
+    at: number
+    processes: MonitorTasks['processes']
+    desktopApp?: boolean
+    control?: { at: number }
+}
 
 /** Columns of `monitor_node` that decide which commands a node accepts. */
 export type NodeControlRow = {

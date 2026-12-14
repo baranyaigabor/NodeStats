@@ -3,9 +3,7 @@ import { monitorRangeLimit, type MonitorTier } from '@fullstack-starter/shared'
 import type { RetentionPolicy } from '../rollup/retention-policy.js'
 import { findGaps, type TimeGap } from './history-gaps.js'
 import { planHistory, sourceCadenceSeconds } from './history-plan.js'
-import { readSeriesPoints, type SeriesPoint } from './history-query.js'
-
-const WORKLOAD_KEY_PREFIX = 'workload.'
+import { WORKLOAD_KEY_PREFIX, readSeriesPoints, type SeriesPoint } from './history-query.js'
 
 /** A request for the binned series of several metrics of one node over a window. */
 export interface SeriesRequest {

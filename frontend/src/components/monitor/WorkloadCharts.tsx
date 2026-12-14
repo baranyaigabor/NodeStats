@@ -653,7 +653,6 @@ export default function WorkloadCharts({
         const allKeys = ids.flatMap((id) => [`${id}.cpu.used`, `${id}.memory.used`])
         const controller = new AbortController()
         let timeout: ReturnType<typeof setTimeout>
-
         const chunks = historyKeyBatches(allKeys)
         async function fetchAll() {
             try {

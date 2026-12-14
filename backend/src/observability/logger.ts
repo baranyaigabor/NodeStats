@@ -42,6 +42,7 @@ export function safeRequestPath(rawUrl?: string): string {
     return pathname
         .replace(/(\/reset-password\/)[^/]+/gi, '$1[redacted]')
         .replace(/(\/verify-email\/)[^/]+/gi, '$1[redacted]')
+        .replace(/(\/native-auth\/oauth\/)[a-f0-9]{64}(?=\/|$)/gi, '$1[redacted]')
 }
 
 export function createPinoHttpOptions(): PinoHttpOptions {

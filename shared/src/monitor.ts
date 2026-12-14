@@ -102,29 +102,29 @@ export function monitorWorkloads(metrics: readonly MonitorMetric[]): MonitorWork
             storage.set(key, value)
         }
     }
-    return metrics.flatMap((metric) => {
+    const workloads: MonitorWorkload[] = []
+    for (const metric of metrics) {
         const match = monitorWorkloadMarker.exec(metric.key)
-        if (!match) return []
+        if (!match) continue
         const used = storage.get(match[1] + '.storage.used')
         const capacity = storage.get(match[1] + '.storage.capacity')
         const level = MonitorWorkloadLevelSchema.safeParse(metric.scope).data
-        return [
-            {
-                id: match[1],
-                kind: match[2] as MonitorWorkload['kind'],
-                name: metric.label,
-                running: metric.value === 1,
-                ...(metric.value !== 0 && metric.value !== 1 ? { stateKnown: false } : {}),
-                ...(level ? { level } : {}),
-                ...(controls.has(match[1] + '.control') ? { control: true } : {}),
-                ...(metric.scope === 'Kubernetes deployment' ? { deployment: true } : {}),
-                ...(match[2] === 'docker' && metric.composeProject ? { composeProject: metric.composeProject } : {}),
-                ...(match[2] === 'docker' && metric.composeService ? { composeService: metric.composeService } : {}),
-                ...(used !== undefined ? { storageUsedBytes: used } : {}),
-                ...(capacity !== undefined && capacity > 0 ? { storageCapacityBytes: capacity } : {}),
-            },
-        ]
-    })
+        workloads.push({
+            id: match[1],
+            kind: match[2] as MonitorWorkload['kind'],
+            name: metric.label,
+            running: metric.value === 1,
+            ...(metric.value !== 0 && metric.value !== 1 ? { stateKnown: false } : {}),
+            ...(level ? { level } : {}),
+            ...(controls.has(match[1] + '.control') ? { control: true } : {}),
+            ...(metric.scope === 'Kubernetes deployment' ? { deployment: true } : {}),
+            ...(match[2] === 'docker' && metric.composeProject ? { composeProject: metric.composeProject } : {}),
+            ...(match[2] === 'docker' && metric.composeService ? { composeService: metric.composeService } : {}),
+            ...(used !== undefined ? { storageUsedBytes: used } : {}),
+            ...(capacity !== undefined && capacity > 0 ? { storageCapacityBytes: capacity } : {}),
+        })
+    }
+    return workloads
 }
 export const MonitorNodeSchema = MonitorIdentitySchema.extend({
     id: z.uuid(),

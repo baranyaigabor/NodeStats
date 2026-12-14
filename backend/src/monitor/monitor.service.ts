@@ -12,6 +12,7 @@ import type { PoolClient } from 'pg'
 import {
     MonitorWorkloadLevelSchema,
     deduplicateMonitorNodes,
+    supportsTaskManager,
     monitorRangeSeconds,
     monitorWorkloadMarker,
     monitorWorkloadControl,
@@ -42,8 +43,7 @@ import { DatabaseService } from '../database/database.service.js'
 import { readSeries } from './history/series-reader.js'
 import { retentionPolicyFromEnvironment } from './rollup/retention-policy.js'
 
-const treeColumns =
-    'id,name,platform,workload,hostname,arch,os_version AS "osVersion",folder_id AS "folderId",position,refresh_interval_ms AS "refreshIntervalMs",last_seen AS "lastSeen",capabilities AS "capabilityReport",capabilities_seen_at AS "capabilitiesSeenAt",control_seen_at AS "controlSeenAt"'
+const treeColumns = `id,name,platform,workload,hostname,arch,os_version AS "osVersion",folder_id AS "folderId",position,refresh_interval_ms AS "refreshIntervalMs",last_seen AS "lastSeen",capabilities AS "capabilityReport",capabilities_seen_at AS "capabilitiesSeenAt",control_seen_at AS "controlSeenAt",COALESCE(task_state->'desktopApp' = 'true'::jsonb,false) AS "desktopApp"`
 
 const controlColumns = 'user_id,capabilities,capabilities_seen_at,control_seen_at,last_seen'
 
@@ -225,52 +225,47 @@ export class MonitorService {
             if (node.sample_at && sampleTime === new Date(node.sample_at).getTime()) {
                 return { ok: true, ...refreshMeta }
             }
-            const includeWorkloads =
-                !node.sample_at ||
-                Math.floor(sampleTime / 10_000) > Math.floor(new Date(node.sample_at).getTime() / 10_000)
-            const readings = Object.fromEntries(
-                sample.metrics
-                    .filter(
-                        ({ key, value, scope }) =>
-                            value !== null &&
-                            (!key.startsWith('workload.') ||
-                                (includeWorkloads &&
-                                    (/[.](allocated|host)$/.test(key) ||
-                                        (key.endsWith('.used') && monitorWorkloadStorage.test(key)) ||
-                                        (/[.](cpu|memory)[.]used$/.test(key) &&
-                                            (scope === 'Kubernetes deployment' ||
-                                                MonitorWorkloadLevelSchema.safeParse(scope).success))))),
-                    )
-                    .map(({ key, value }) => [key, value]),
-            )
-            if (node.refresh_interval_ms != null && node.refresh_interval_ms < 1000) {
-                const prevWrite = this.lastHistoryWrite.get(node.id) ?? 0
-                if (prevWrite === 0 || sampleTime - prevWrite >= 1000) {
-                    const inserted = await client.query(
-                        'INSERT INTO monitor_sample(node_id,at,readings) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
-                        [node.id, timestamp, readings],
-                    )
-                    if (!inserted.rowCount) return { ok: true, ...refreshMeta }
-                    this.lastHistoryWrite.set(node.id, sampleTime)
-                }
-            } else {
+            const fastHistory = node.refresh_interval_ms != null && node.refresh_interval_ms < 1000
+            const prevWrite = fastHistory ? (this.lastHistoryWrite.get(node.id) ?? 0) : 0
+            if (!fastHistory || prevWrite === 0 || sampleTime - prevWrite >= 1000) {
+                const includeWorkloads =
+                    !node.sample_at ||
+                    Math.floor(sampleTime / 10_000) > Math.floor(new Date(node.sample_at).getTime() / 10_000)
+                const readings = Object.fromEntries(
+                    sample.metrics
+                        .filter(
+                            ({ key, value, scope }) =>
+                                value !== null &&
+                                (!key.startsWith('workload.') ||
+                                    (includeWorkloads &&
+                                        (/[.](allocated|host)$/.test(key) ||
+                                            (key.endsWith('.used') && monitorWorkloadStorage.test(key)) ||
+                                            (/[.](cpu|memory)[.]used$/.test(key) &&
+                                                (scope === 'Kubernetes deployment' ||
+                                                    MonitorWorkloadLevelSchema.safeParse(scope).success))))),
+                        )
+                        .map(({ key, value }) => [key, value]),
+                )
                 const inserted = await client.query(
                     'INSERT INTO monitor_sample(node_id,at,readings) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
                     [node.id, timestamp, readings],
                 )
                 if (!inserted.rowCount) return { ok: true, ...refreshMeta }
+                if (fastHistory) this.lastHistoryWrite.set(node.id, sampleTime)
             }
 
             const now = Date.now()
             const ingestAgeWindow = Math.max(15_000, (node.refresh_interval_ms ?? 2_000) * 2 + 6_000)
+            const desktopApp = supportsTaskManager({ ...node, desktopApp: sample.desktopApp })
             const fresh = Math.abs(age) < ingestAgeWindow && tasksSupported(node)
             const report = fresh ? sample.tasks : undefined
             const workloadReport = fresh ? sample.workloadControl : undefined
             const state: TaskState | null =
-                report || workloadReport
+                desktopApp || report || workloadReport
                     ? {
                           at: report ? now : 0,
                           processes: report?.processes ?? [],
+                          ...(desktopApp ? { desktopApp } : {}),
                           ...(workloadReport ? { control: { at: now } } : {}),
                       }
                     : null

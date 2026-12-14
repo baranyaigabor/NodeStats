@@ -32,6 +32,7 @@ test('shared refresh interval schemas and helpers enforce 0.01s to 60s bounds', 
 test('MonitorService persists per-node refresh intervals, returns them on ingest, and throttles <1s history writes', async () => {
     let storedRefresh = null
     let storedSampleAt = null
+    let taskState = null
     const historyInserts = []
     const updates = []
     const quotaIntervals = new Map()
@@ -49,7 +50,7 @@ test('MonitorService persists per-node refresh intervals, returns them on ingest
                         {
                             platform: 'linux',
                             workload: null,
-                            task_state: null,
+                            task_state: taskState,
                             refresh_interval_ms: storedRefresh,
                         },
                     ],
@@ -71,7 +72,7 @@ test('MonitorService persists per-node refresh intervals, returns them on ingest
                             id: 'node-1',
                             platform: 'linux',
                             workload: null,
-                            task_state: null,
+                            task_state: taskState,
                             sample_at: storedSampleAt,
                             refresh_interval_ms: storedRefresh,
                         },
@@ -84,6 +85,7 @@ test('MonitorService persists per-node refresh intervals, returns them on ingest
             }
             if (q.startsWith('UPDATE monitor_node SET last_seen=now(), sample_at=$2')) {
                 storedSampleAt = params[1].toISOString()
+                taskState = params[3]
                 return { rowCount: 1, rows: [] }
             }
             if (q.startsWith('SELECT sample_at AS at,metrics,refresh_interval_ms AS "refreshIntervalMs"')) {
@@ -120,6 +122,7 @@ test('MonitorService persists per-node refresh intervals, returns them on ingest
     const makeSample = (offsetMs) =>
         MonitorSampleSchema.parse({
             at: new Date(now + offsetMs).toISOString(),
+            desktopApp: true,
             metrics: [{ key: 'cpu.usage', label: 'CPU', unit: '%', value: 42, group: 'cpu' }],
         })
 
@@ -164,7 +167,7 @@ test('MonitorService persists per-node refresh intervals, returns them on ingest
     assert.deepEqual(await service.ingest(authHeader, makeSample(2200)), { ok: true })
 })
 
-test('RateLimitGuard scales ingest, live, tasks, workload-actions, history, and tree limits for fast-refresh nodes without weakening other routes', async () => {
+test('RateLimitGuard scales ingest, live, tasks, workload-actions, and history limits for fast-refresh nodes and leaves the monitor tree to its own guard', async () => {
     const consumed = []
     const intervals = new Map([
         ['11111111-1111-4111-8111-111111111111', 10],
@@ -181,7 +184,6 @@ test('RateLimitGuard scales ingest, live, tasks, workload-actions, history, and 
         {
             principal: (digest) => (digest ? '11111111-1111-4111-8111-111111111111' : undefined),
             intervalForNode: (nodeId) => intervals.get(nodeId) ?? null,
-            fastestInterval: () => 10,
         },
     )
 
@@ -221,7 +223,11 @@ test('RateLimitGuard scales ingest, live, tasks, workload-actions, history, and 
     assert.equal(consumed[2].limitOverride, 240)
     assert.equal(consumed[3].limitOverride, 240)
     assert.equal(consumed[4].limitOverride, 240)
-    assert.equal(consumed[5].limitOverride, 480)
+    assert.equal(consumed[5].limitOverride, undefined)
     assert.equal(consumed[6].limitOverride, undefined)
-    assert.equal(consumed[7].limitOverride, undefined)
+    assert.equal(consumed.length, 7)
+    assert.equal(
+        consumed.some(({ key }) => key.includes('/api/monitor/tree')),
+        false,
+    )
 })

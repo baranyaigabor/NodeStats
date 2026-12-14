@@ -1,24 +1,24 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common'
 import { AuthService } from '@thallesp/nestjs-better-auth'
-import { createHash, createHmac, randomBytes } from 'node:crypto'
+import { createHmac, randomBytes } from 'node:crypto'
 import {
     applicationOrigin,
     NativeExchangeSchema,
+    NativeOAuthPollSchema,
     NativeStartSchema,
     NativeWebHandoffConsumeSchema,
+    SocialProviderSchema,
 } from '@fullstack-starter/shared'
 import { CacheService } from '../cache/cache.service.js'
 import type { createAuth } from './auth.js'
 
-type Flow = {
-    intent: 'sign-in' | 'password-reset'
-    challenge: string
-    state: string
-    userId?: string
-    codeHash?: string
-    resetToken?: string
-}
-const hash = (value: string) => createHash('sha256').update(value).digest('base64url')
+import {
+    desktopOAuthOrigin,
+    hashNativeSecret as hash,
+    nativeAuthKey,
+    nativeOAuthInitiation,
+    type NativeFlow as Flow,
+} from './native-oauth.js'
 
 @Injectable()
 export class NativeAuthService {
@@ -32,7 +32,7 @@ export class NativeAuthService {
     }
     private key(flow: string) {
         if (!/^[a-f0-9]{64}$/.test(flow)) throw new BadRequestException('Invalid native sign-in request')
-        return `native-auth:${process.env.APP_ID}:${flow}`
+        return nativeAuthKey(flow)
     }
     private webHandoffKey(code: string) {
         if (!/^[a-f0-9]{64}$/.test(code)) throw new BadRequestException('Invalid sign-in handoff')
@@ -107,8 +107,19 @@ export class NativeAuthService {
         this.enabled()
         const parsed = NativeStartSchema.safeParse(body)
         if (!parsed.success) throw new BadRequestException('Invalid native sign-in request')
+        const { intent, provider } = parsed.data
+        if (provider) {
+            const context = await this.auth.instance.$context
+            if (intent !== 'sign-in' || !context.socialProviders.some((entry) => entry.id === provider)) {
+                throw new BadRequestException('This sign-in provider is unavailable')
+            }
+        }
         const flow = randomBytes(32).toString('hex')
         await this.cache.set(this.key(flow), JSON.stringify(parsed.data), 300)
+        if (provider) {
+            const url = new URL(`/api/native-auth/oauth/${flow}`, desktopOAuthOrigin())
+            return { flow, browserUrl: url.href, expiresIn: 300 }
+        }
         const url = new URL(
             parsed.data.intent === 'password-reset' ? '/forgot-password' : '/native/connect',
             applicationOrigin(process.env),
@@ -117,13 +128,85 @@ export class NativeAuthService {
         url.searchParams.set('flow', flow)
         return { flow, browserUrl: url.toString(), expiresIn: 300 }
     }
+    async openDesktopOAuth(flow: string) {
+        this.enabled()
+        const key = this.key(flow)
+        const raw = await this.cache.get(key)
+        const value = raw ? (JSON.parse(raw) as Flow) : undefined
+        const provider = SocialProviderSchema.safeParse(value?.provider)
+        if (!value || !provider.success || value.oauthStarted) {
+            throw new BadRequestException('Desktop sign-in expired. Start again in the app.')
+        }
+        const started = await this.cache.client.eval(
+            "if redis.call('GET',KEYS[1]) == ARGV[1] then redis.call('SET',KEYS[1],ARGV[2],'KEEPTTL'); return 1 else return 0 end",
+            1,
+            key,
+            raw!,
+            JSON.stringify({ ...value, oauthStarted: true }),
+        )
+        if (!started) throw new BadRequestException('Desktop sign-in already started')
+        const origin = desktopOAuthOrigin()
+        const errorCallbackURL = new URL(`/api/native-auth/oauth/${flow}/error`, origin).href
+        try {
+            const { headers, response } = await nativeOAuthInitiation.run(flow, () =>
+                this.auth.instance.api.signInSocial({
+                    body: { provider: provider.data, callbackURL: origin, errorCallbackURL, disableRedirect: true },
+                    headers: new Headers({ origin }),
+                    returnHeaders: true,
+                }),
+            )
+            if (!response.url) throw new Error('No provider authorization URL')
+            return { location: response.url, cookies: headers.getSetCookie() }
+        } catch {
+            await this.failDesktopOAuth(flow, undefined)
+        }
+    }
+
+    async failDesktopOAuth(flow: string, reason: string | undefined) {
+        this.enabled()
+        const key = this.key(flow)
+        const raw = await this.cache.get(key)
+        const value = raw ? (JSON.parse(raw) as Flow) : undefined
+        if (!value?.provider || !value.oauthStarted || value.otpChallenge || value.oauthFailure) return
+        const failure = reason === 'access_denied' ? 'cancelled' : 'failed'
+        await this.cache.client.eval(
+            "if redis.call('GET',KEYS[1]) == ARGV[1] then redis.call('SET',KEYS[1],ARGV[2],'KEEPTTL'); return 1 else return 0 end",
+            1,
+            key,
+            raw!,
+            JSON.stringify({ ...value, oauthFailure: failure }),
+        )
+    }
+
+    async pollDesktopOAuth(body: unknown) {
+        this.enabled()
+        const parsed = NativeOAuthPollSchema.safeParse(body)
+        if (!parsed.success) throw new BadRequestException('Invalid native sign-in request')
+        const { flow, state, verifier } = parsed.data
+        const key = this.key(flow)
+        const raw = await this.cache.get(key)
+        const value = raw ? (JSON.parse(raw) as Flow) : undefined
+        if (!value?.provider || value.state !== state || value.challenge !== hash(verifier)) {
+            throw new BadRequestException('Desktop sign-in expired. Start again in the app.')
+        }
+        if (!value.otpChallenge && !value.oauthFailure) return { status: 'pending' as const }
+        if (!(await this.consume(key, raw!))) throw new BadRequestException('Desktop sign-in already completed')
+        if (value.oauthFailure) return { status: value.oauthFailure }
+
+        const context = await this.auth.instance.$context
+        const { name, attributes } = context.createAuthCookie('two_factor', { maxAge: 600 })
+        const signature = createHmac('sha256', context.secret).update(value.otpChallenge!).digest('base64')
+        const cookieValue = encodeURIComponent(`${value.otpChallenge}.${signature}`)
+        return { status: 'ready' as const, setCookie: this.serializeSessionCookie(name, cookieValue, attributes) }
+    }
+
     async authorize(flow: string, userId: string) {
         this.enabled()
         const key = this.key(flow)
         const raw = await this.cache.get(key)
         if (!raw) throw new BadRequestException('Sign-in request expired')
         const value = JSON.parse(raw) as Flow
-        if (value.intent !== 'sign-in' || value.codeHash)
+        if (value.intent !== 'sign-in' || value.provider || value.codeHash)
             throw new BadRequestException('Sign-in request already approved')
         return this.approve(flow, key, raw, { ...value, userId })
     }
@@ -169,18 +252,14 @@ export class NativeAuthService {
         const value: Flow | null = raw ? JSON.parse(raw) : null
         if (
             !value ||
+            value.provider ||
             !(value.intent === 'password-reset' ? value.resetToken : value.userId) ||
             value.state !== state ||
             value.challenge !== hash(verifier) ||
             value.codeHash !== hash(code)
         )
             throw new BadRequestException('Invalid or expired native sign-in exchange')
-        const consumed = await this.cache.client.eval(
-            "if redis.call('GET',KEYS[1]) == ARGV[1] then return redis.call('DEL',KEYS[1]) else return 0 end",
-            1,
-            key,
-            raw!,
-        )
+        const consumed = await this.consume(key, raw!)
         if (!consumed) throw new BadRequestException('Sign-in request already consumed')
         if (value.intent === 'password-reset') return { resetToken: value.resetToken! }
         const context = await this.auth.instance.$context
@@ -192,5 +271,13 @@ export class NativeAuthService {
             token: encodeURIComponent(`${session.token}.${signature}`),
             expiresAt: session.expiresAt.toISOString(),
         }
+    }
+    private consume(key: string, raw: string) {
+        return this.cache.client.eval(
+            "if redis.call('GET',KEYS[1]) == ARGV[1] then return redis.call('DEL',KEYS[1]) else return 0 end",
+            1,
+            key,
+            raw,
+        )
     }
 }

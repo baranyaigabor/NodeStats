@@ -391,18 +391,13 @@ The check is anonymous, HTTPS only, cached and limited to a few lookups per coll
 
 ## Task Manager
 
-On a Linux, macOS, or Windows host, enable Task Manager for this installation
-when starting the collector as the ordinary user whose processes you want to manage.
+Task Manager requires the NodeStats desktop app on the target node. To share
+processes with your paired account, enable **Remote Task Manager** in the app’s
+Settings. Then select the node in the workspace and open **Task Manager**.
 
-```sh
-nodestats run --allow-task-management
-```
-
-In the paired account, select the node and open **Task Manager**. The collector
-shares the names, PIDs, CPU usage, and memory usage of up to 200 processes. The
-node owner can request a confirmed force quit for one eligible process. Run the
-collector without the flag to disable process sharing and control. Docker and
-Kubernetes collectors do not offer Task Manager.
+The desktop collector shares the names, PIDs, CPU usage, and memory usage of up
+to 200 processes. The node owner can request a confirmed force quit for one
+eligible process.
 
 ## Status for status bars
 

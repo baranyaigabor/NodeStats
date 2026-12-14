@@ -82,7 +82,7 @@ export default function LoginForm() {
             setMessage('Sign-in settings are loading or unavailable. Please try again.')
             return
         }
-        if (publicConfig.captcha?.enabled && !siteKey) {
+        if (publicConfig.captcha?.enabled && !siteKey && !isDesktop) {
             setMessage('The security check is unavailable. Please try again later.')
             return
         }
@@ -96,7 +96,14 @@ export default function LoginForm() {
             if (isDesktop) {
                 const platform = requireNativePlatform()
                 if (!platform.emailSignIn) throw new Error('Update NodeStats to sign in with email.')
-                await platform.emailSignIn('start', { email: address, password, captcha: captchaResponse ?? undefined })
+                let captcha = captchaResponse ?? undefined
+                if (!siteKey) {
+                    if (publicConfig.captcha?.enabled) {
+                        if (!platform.verifySecurityCheck) throw new Error('Update NodeStats to sign in with email.')
+                        captcha = await platform.verifySecurityCheck()
+                    }
+                }
+                await platform.emailSignIn('start', { email: address, password, captcha })
             } else {
                 const { data, error } = await authClient.signIn.email({
                     email: address,

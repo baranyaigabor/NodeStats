@@ -513,7 +513,7 @@ test('NodeTasks displays process details and keeps host readings visible when pr
 
     processSnapshot = { available: false, job: null, processes: [] }
     const noProcesses = textContent(renderTasks())
-    assert.match(noProcesses, /enable Task Manager on the host/)
+    assert.match(noProcesses, /enable remote Task Manager in its Desktop Settings/)
     assert.match(noProcesses, /38%/)
     assert.match(noProcesses, /Download\s*1 KiB\/s/)
     assert.doesNotMatch(noProcesses, /Memory Footprint/)
@@ -796,11 +796,7 @@ test('NodeContextMenu and Sidebar allow removing paired account nodes via right-
         'radix-ui': { Collapsible: makeNamedModule('Collapsible'), Dialog: makeNamedModule('Dialog') },
         'react-icons/lu': makeNamedModule('Lu'),
         './data': { online: () => true },
-        '@fullstack-starter/shared': {
-            MONITOR_REFRESH_DEFAULT_MS: 2000,
-            MONITOR_REFRESH_LOCAL_DEFAULT_MS: 1000,
-            supportsTaskManager: () => false,
-        },
+        '@fullstack-starter/shared': shared,
         './NodeContextMenu': {
             __esModule: true,
             default: (props) => jsx('NodeContextMenu', props),
@@ -836,7 +832,10 @@ test('NodeContextMenu and Sidebar allow removing paired account nodes via right-
 
     const editableTree = renderTree(
         Sidebar({
-            tree: { nodes: [remoteNode], folders: [] },
+            tree: {
+                nodes: [remoteNode, { ...remoteNode, id: 'node-uuid-2', name: 'desktop-host', desktopApp: true }],
+                folders: [],
+            },
             selected: 'node-uuid-1',
             local: localNode,
             localNodeIds: new Set(),
@@ -854,6 +853,10 @@ test('NodeContextMenu and Sidebar allow removing paired account nodes via right-
     const editableMenus = findElements(editableTree, (el) => el.type === 'NodeContextMenu')
     const remoteMenu = editableMenus.find((el) => el.props.name === 'worker-1')
     const localMenu = editableMenus.find((el) => el.props.name === 'MacBook')
+    const desktopMenu = editableMenus.find((el) => el.props.name === 'desktop-host')
+    assert.equal(remoteMenu.props.onTasks, undefined)
+    assert.equal(typeof localMenu.props.onTasks, 'function')
+    assert.equal(typeof desktopMenu.props.onTasks, 'function')
     assert.ok(remoteMenu.props.onDelete)
     assert.equal(localMenu.props.onDelete, undefined)
     remoteMenu.props.onDelete()

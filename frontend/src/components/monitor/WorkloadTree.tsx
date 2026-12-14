@@ -1,5 +1,5 @@
 import { Collapsible } from 'radix-ui'
-import { useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { IconBase, type IconBaseProps } from 'react-icons'
 import { LuBoxes, LuChevronRight, LuContainer, LuFolder, LuLayers, LuMonitor, LuNetwork } from 'react-icons/lu'
 import { SiDocker, SiKubernetes } from 'react-icons/si'
@@ -93,6 +93,7 @@ export default function WorkloadTree({
     onSelect: (item: WorkloadTarget) => void
     onAction?: (item: WorkloadTarget, operation: WorkloadOperation) => void
 }) {
+    const branches = useMemo(() => (items?.length ? workloadHierarchy(items) : []), [items])
     if (!items?.length) return null
 
     function row(branch: WorkloadBranch): ReactNode {
@@ -149,5 +150,5 @@ export default function WorkloadTree({
         )
     }
 
-    return <div className='workload-tree'>{workloadHierarchy(items).map(row)}</div>
+    return <div className='workload-tree'>{branches.map(row)}</div>
 }

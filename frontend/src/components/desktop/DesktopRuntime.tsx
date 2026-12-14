@@ -475,7 +475,11 @@ function DesktopRuntimeActive() {
         if (remote && typeof BroadcastChannel !== 'undefined') {
             try {
                 channel = new BroadcastChannel('nodestats:refresh')
-                channel.onmessage = () => remote.refresh()
+                channel.onmessage = ({ data }: MessageEvent<{ nodeId?: unknown }>) => {
+                    if (typeof data?.nodeId === 'string' && latestRemote.some(({ id }) => id === data.nodeId)) {
+                        remote.refresh()
+                    }
+                }
             } catch {
                 // BroadcastChannel may be unavailable in restricted contexts.
             }

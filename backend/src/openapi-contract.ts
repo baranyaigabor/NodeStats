@@ -87,6 +87,8 @@ import {
     NodeControlStatusSchema,
     NodeSectionSchema,
     NodeSectionsSchema,
+    NativeOAuthPollSchema,
+    NativeOAuthPollResponseSchema,
     NativeExchangeResponseSchema,
     NativeCallbackResponseSchema,
     NativeStartResponseSchema,
@@ -848,6 +850,45 @@ const operations: Record<
         summary: 'Begin native sign-in or password reset',
         requestBody: { required: true, ...json(NativeStartSchema, 'input') },
         responses: { 201: response(NativeStartResponseSchema), 400: problem },
+    },
+    'get /api/native-auth/oauth/{flow}': {
+        operationId: 'openDesktopOAuth',
+        tags: ['native-auth'],
+        summary: 'Open the desktop sign-in provider',
+        parameters: [{ name: 'flow', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: {
+            302: { description: 'Redirect to the provider' },
+            204: { description: 'The app can retrieve the provider error' },
+            400: problem,
+        },
+    },
+    'get /api/native-auth/oauth/{flow}/error': {
+        operationId: 'cancelDesktopOAuth',
+        tags: ['native-auth'],
+        summary: 'Return provider sign-in failure to the desktop app',
+        parameters: [
+            { name: 'flow', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'error', in: 'query', schema: { type: 'string' } },
+        ],
+        responses: { 204: { description: 'The app can retrieve the provider error' }, 400: problem },
+    },
+    'post /api/native-auth/oauth/poll': {
+        operationId: 'pollDesktopOAuth',
+        tags: ['native-auth'],
+        summary: 'Check the desktop OAuth result and claim the email-code challenge',
+        requestBody: { required: true, ...json(NativeOAuthPollSchema, 'input') },
+        responses: {
+            201: {
+                ...response(NativeOAuthPollResponseSchema),
+                headers: {
+                    'Set-Cookie': {
+                        description: 'The pending email-code challenge when the provider sign-in is ready.',
+                        schema: { type: 'string' },
+                    },
+                },
+            },
+            400: problem,
+        },
     },
     'post /api/native-auth/authorize': {
         operationId: 'authorizeNativeAuth',

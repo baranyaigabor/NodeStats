@@ -76,7 +76,6 @@ function createEmailSignIn({ apiUrl, origin, request = fetch }) {
         }
         if (!challenge || Date.now() >= challenge.expires) throw new Error('Sign-in expired. Start sign-in again.')
         const currentChallenge = challenge
-        const attempt = signInAttempt
         const headers = { Cookie: currentChallenge.cookie }
         if (action === 'send') {
             await post('auth/two-factor/send-otp', {}, headers)
@@ -85,8 +84,7 @@ function createEmailSignIn({ apiUrl, origin, request = fetch }) {
         if (action !== 'verify' || typeof input.code !== 'string' || !/^\d{6}$/.test(input.code))
             throw new Error('Enter the six-digit verification code.')
         const { response } = await post('auth/two-factor/verify-otp', { code: input.code }, headers)
-        if (attempt !== signInAttempt || challenge !== currentChallenge) throw new Error('A new sign-in has started.')
-        challenge = undefined
+        if (challenge === currentChallenge) challenge = undefined
         const token = response.headers.get('set-auth-token')
         if (!token || !token.includes('.')) throw new Error('Could not establish the desktop session.')
         return { ok: true, token }

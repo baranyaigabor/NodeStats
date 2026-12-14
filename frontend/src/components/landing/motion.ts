@@ -38,9 +38,9 @@ export function useInView<T extends HTMLElement>(threshold = 0.35) {
         if (!element || inView) return
         const observer = new IntersectionObserver(
             ([entry]) => {
-                if (entry?.isIntersecting) setInView(true)
+                if (entry?.isIntersecting && entry.intersectionRatio >= threshold) setInView(true)
             },
-            { threshold },
+            { rootMargin: '0px 0px -8% 0px', threshold },
         )
         observer.observe(element)
         return () => observer.disconnect()

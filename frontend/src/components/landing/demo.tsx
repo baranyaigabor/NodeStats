@@ -136,12 +136,12 @@ export function useDemoReadings(tick: number) {
     return nodes
 }
 
-const points = 46
+export const chartHistoryPoints = 46
 function makeInitialSeries(latest: number[], seed: number) {
     const random = seeded(seed)
     return latest.map((value) => {
         let current = value
-        return Array.from({ length: points + 1 }, () => {
+        return Array.from({ length: chartHistoryPoints + 1 }, () => {
             current = clamp(current + (random() - 0.5) * 14 + (value - current) * 0.2, 2, 98)
             return current
         })
@@ -187,7 +187,7 @@ export function LiveChart({
     grid?: boolean
 }) {
     const width = 600
-    const step = width / (points - 1)
+    const step = width / (chartHistoryPoints - 1)
     const id = useMemo(() => `lp-g-${colors.join('').replace(/#/g, '')}-${height}`, [colors, height])
     const paths = series.map((line) => {
         const coords = line.map((value, index) => [(index - 1) * step, height - (value / 100) * (height - 12) - 4])

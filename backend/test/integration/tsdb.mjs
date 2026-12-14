@@ -522,6 +522,26 @@ try {
     )
     console.log('PASS merging duplicate hosts keeps the minute and hour history of every duplicate')
 
+    const sparseNode = await createNode(owner)
+    const sparseKeys = ['workload.alpha.cpu.used', 'workload.beta.cpu.used']
+    const sparseStart = minuteAnchor - 10 * MINUTE
+    await pool.query(
+        `INSERT INTO monitor_sample(node_id,at,readings)
+         SELECT $1, to_timestamp(($2::float8 + g * 1000) / 1000.0),
+                CASE WHEN g % 10 = 0 THEN jsonb_build_object($3::text, g, $4::text, g * 2)
+                     ELSE jsonb_build_object('cpu.usage', g) END
+         FROM generate_series(0, 599) AS g`,
+        [sparseNode, sparseStart, ...sparseKeys],
+    )
+    const sparseWindow = window(sparseStart, sparseStart + 10 * MINUTE)
+    const sparsePair = await monitor.series(owner, sparseNode, sparseWindow, sparseKeys, false)
+    for (const key of sparseKeys) {
+        const single = await monitor.series(owner, sparseNode, sparseWindow, [key], false)
+        assert.equal(sparsePair.series[key].length, 60, `${key}: one reading per sparse sample`)
+        assert.deepEqual(sparsePair.series[key], single.series[key], `${key}: same points as a single key request`)
+    }
+    console.log('PASS requesting several raw workload readings returns the same points as requesting each one alone')
+
     await monitor.remove(owner, nodeId, 'monitor_node')
     assert.deepEqual(await tierCounts(nodeId), { raw: 0, minute: 0, hour: 0 })
     console.log('PASS deleting a node removes its history from every tier')

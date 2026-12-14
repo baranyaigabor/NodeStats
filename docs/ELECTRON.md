@@ -334,7 +334,7 @@ NATIVE_APP_SCHEME=nodestats
 NATIVE_TRUSTED_ORIGINS=app://localhost
 ```
 
-The `APP_URL` hosts browser authorization. The optional build-time
+The `APP_URL` hosts website authorization. The optional build-time
 `NATIVE_API_URL` is the HTTPS API ending in `/api`, and defaults to
 `APP_URL/api`. The native client uses NodeStats bearer sessions and the included
 collector uses its own per-installation device credential. If the web domain
@@ -346,12 +346,23 @@ must never be used for this purpose.
 
 For this deployment, set `CLOUDFLARE_NATIVE_API_DOMAIN=api.nodestats.hu` and
 build the desktop app with `NATIVE_API_URL=https://api.nodestats.hu/api`.
-Leave `APP_URL=https://nodestats.hu` so browser sign-in and OAuth callbacks
-continue through the website. The tunnel directs the API hostname to the
-internal Nginx listener on port 8083. That listener exposes the desktop routes
-and accepts native authentication and node credentials through the existing
-backend. Browser session cookies are stripped, with the email OTP challenge
-as the only exception.
+Leave `APP_URL=https://nodestats.hu` for website sign-in. On macOS, Windows,
+and Linux, the desktop app opens the provider in the system browser. The
+provider returns to the public API callback, and NodeStats brings the desktop
+window forward to enter the emailed code. The NodeStats website is outside this
+flow. Register `https://api.nodestats.hu/api/auth/callback/<provider>`
+for Apple, Google, and Microsoft in their provider consoles. Keep the existing
+website callback registrations. GitHub OAuth Apps have a single callback URL.
+Create a separate GitHub OAuth App with
+`https://api.nodestats.hu/api/auth/callback/github` as its callback, then set
+`GITHUB_DESKTOP_CLIENT_ID` and `GITHUB_DESKTOP_CLIENT_SECRET` on the backend
+alongside the existing GitHub website credentials. Keep the backend and desktop
+build on the same native API origin.
+
+The tunnel directs the API hostname to the internal Nginx listener on port 8083.
+That listener exposes the desktop routes and accepts native authentication and
+node credentials through the existing backend. It forwards OAuth state cookies
+only on the provider callback and email challenge cookies on the OTP endpoints.
 
 The release workflow builds installers for Apple silicon and Intel, Windows x64
 and ARM64, and Linux x64 and ARM64. It separately archives the Linux collector
