@@ -122,18 +122,22 @@ export class SectionStore {
     }
 
     /**
-     * Whether the node belongs to the account.
+     * Deletes the values of opt-in sections whose capability the policy of the node switched off. The rows stay as
+     * `denied` without a payload, so the section reads as withheld and a later delivery starts from nothing.
      *
-     * @param userId The account.
+     * @param db The ingest transaction client.
      * @param nodeId The node.
-     * @returns `true` when the account owns the node.
+     * @param names The names of the sections to clear.
+     * @returns The number of cleared rows.
      */
-    async owns(userId: string, nodeId: string): Promise<boolean> {
-        const { rowCount } = await this.database.pool.query(
-            'SELECT 1 FROM monitor_node WHERE id = $1 AND user_id = $2',
-            [nodeId, userId],
+    async withdraw(db: Queryable, nodeId: string, names: readonly string[]): Promise<number> {
+        if (names.length === 0) return 0
+        const { rowCount } = await db.query(
+            `UPDATE monitor_node_section SET payload = NULL, size_bytes = 0, status = 'denied'
+             WHERE node_id = $1 AND name = ANY($2::text[]) AND (payload IS NOT NULL OR status <> 'denied')`,
+            [nodeId, names],
         )
-        return Boolean(rowCount)
+        return rowCount ?? 0
     }
 
     /**

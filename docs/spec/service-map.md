@@ -52,6 +52,15 @@ with the traffic, so they are handled as measurements of the latest delivery.
 The capability itself is `trafficSummary` (`docs/spec/contracts.md`): it is off in the agent by default, read-only mode does not clear
 it, and the server computes `effective.trafficSummary` and its reason from the reported policy like for the other read capabilities.
 
+## Switching the traffic summary off
+
+While a current capability report has `trafficSummary: false`, the server keeps no traffic: the report removes the observed
+edges, the `external` nodes, `traffic` and `trafficWindow` from the latest map and sets `trafficAccess: unsupported`, and every
+later delivery is stored without them, whatever it carries (also an agent `denied` access reads `unsupported`). The configured
+nodes and edges, the earlier topologies and the topology hash are untouched, so this is no topology change and adds no snapshot.
+A current delivery after the capability is on again stores the traffic as usual. See "Switching an opt-in capability off" in
+`docs/spec/sections.md`.
+
 ## Access state
 
 - A delivery replaces the stored graph only when it is current, carries a node list and at least one engine is readable.

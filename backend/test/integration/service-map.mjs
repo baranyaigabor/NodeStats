@@ -15,6 +15,7 @@ import {
     HOUR,
     MINUTE,
     assertNoSinkFailures,
+    capabilitiesSection,
     count,
     createNode,
     createRegistry,
@@ -361,6 +362,71 @@ try {
     assert.deepEqual([legacy.trafficAccess, legacy.traffic], [null, null])
     assert.equal(legacy.nodes.length, 2, 'a graph stored before the traffic fields stays readable')
     console.log('PASS a withheld traffic reading says why there are no observed edges and old graphs stay readable')
+
+    const optional = await createNode(pool, owner, 'edge-optional-traffic')
+    const trafficPolicy = (granted, minutes) =>
+        ingest(
+            pool,
+            registry,
+            optional,
+            capabilitiesSection({ trafficSummary: granted }, new Date(T0 + minutes * MINUTE)),
+            new Date(T0 + minutes * MINUTE),
+        )
+    const sampledFields = {
+        nodes: [...structure.nodes, external],
+        edges: [...structure.edges, flow('docker/-/shop/api', 8080, 3), flow(publicId, 443, 1)],
+        trafficAccess: 'available',
+        trafficWindow: window,
+        traffic: summary,
+    }
+    const shape = (graph) => [
+        graph.nodes.length,
+        graph.edges.map((entry) => entry.type),
+        graph.trafficAccess,
+        graph.traffic,
+        graph.trafficWindow,
+    ]
+    await trafficPolicy(true, 10)
+    await deliver(optional, sampledFields, T0 + 11 * MINUTE)
+    assert.deepEqual(shape((await latest(optional, new Date(T0 + 11 * MINUTE))).graph), [
+        3,
+        ['configured', 'observed', 'observed'],
+        'available',
+        summary,
+        window,
+    ])
+    const before = await snapshotCount(optional)
+    await trafficPolicy(false, 12)
+    const withdrawn = await latest(optional, new Date(T0 + 12 * MINUTE))
+    assert.deepEqual(shape(withdrawn.graph), [2, ['configured'], 'unsupported', null, null])
+    assert.equal(withdrawn.state, 'ok')
+    assert.equal(await snapshotCount(optional), before, 'withdrawing traffic is not a topology change')
+    await deliver(optional, sampledFields, T0 + 13 * MINUTE)
+    assert.deepEqual(shape((await latest(optional, new Date(T0 + 13 * MINUTE))).graph), [
+        2,
+        ['configured'],
+        'unsupported',
+        null,
+        null,
+    ])
+    await deliver(optional, { ...structure, trafficAccess: 'denied' }, T0 + 14 * MINUTE)
+    assert.equal((await latest(optional, new Date(T0 + 14 * MINUTE))).graph.trafficAccess, 'unsupported')
+    await deliver(optional, { status: 'denied' }, T0 + 15 * MINUTE)
+    const deniedDelivery = await latest(optional, new Date(T0 + 15 * MINUTE))
+    assert.deepEqual([deniedDelivery.state, deniedDelivery.graph.edges.length], ['denied', 1])
+    assert.equal(await snapshotCount(optional), before)
+    await trafficPolicy(true, 16)
+    await deliver(optional, sampledFields, T0 + 17 * MINUTE)
+    assert.deepEqual(shape((await latest(optional, new Date(T0 + 17 * MINUTE))).graph), [
+        3,
+        ['configured', 'observed', 'observed'],
+        'available',
+        summary,
+        window,
+    ])
+    console.log(
+        'PASS switching the traffic summary off strips the latest map and later deliveries, keeping the topology',
+    )
 
     const busyNode = await createNode(pool, owner, 'edge-busy')
     for (let index = 0; index < SERVICE_MAP_MAX_SNAPSHOTS + 5; index += 1)

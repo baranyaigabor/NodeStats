@@ -56,6 +56,11 @@ A Linux agent without a saved position reads the last 24 hours of the journal in
   double count and never lower a total.
 - **Source state is always stored.** Coverage and the status of every source come from every delivery. Counters only come from a
   current one (`status` `ok` or missing). A journal that the agent may not read is shown as `denied`, never as an empty list.
+- **Switching the capability off deletes the data.** When the policy of the node reports `auditEvents: false` in a current capability
+  report, the server deletes the counters and the state of the node in the transaction of that report, withholds the section as
+  `denied` with `reason: capabilityMissing` and stores no later `authEvents` delivery until the capability is on again. An open
+  burst incident is resolved by the rule worker with the no-data reason, since the node has no state. An absent flag (an older
+  agent) and a stale report change nothing. See "Switching an opt-in capability off" in `docs/spec/sections.md`.
 - **Denied is shown.** `denied`, `unsupported`, `stale` and `unknown` are returned as they are, together with `lastOkAt`. A
   Windows agent that runs with a restricted token and may not read the event log reports `coverage: none`, `eventsStatus: denied`
   and `sourceStatus.eventlog: denied`, which the state shows as `eventlogStatus: denied` and no counters.
