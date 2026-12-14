@@ -51,6 +51,19 @@ export const SECTION_META_SHAPE = {
 export const SectionMetaSchema = z.object(SECTION_META_SHAPE)
 export type SectionMeta = z.infer<typeof SectionMetaSchema>
 
+/** The key names of the section metadata. */
+export const SECTION_META_KEYS: readonly string[] = Object.keys(SECTION_META_SHAPE)
+
+/**
+ * Removes the metadata fields from a section.
+ *
+ * @param section The section as the agent sent it.
+ * @returns A copy with the payload fields only.
+ */
+export function omitSectionMeta(section: object): Record<string, unknown> {
+    return Object.fromEntries(Object.entries(section).filter(([key]) => !SECTION_META_KEYS.includes(key)))
+}
+
 /**
  * Whether a section carries a value that may replace what is stored. A missing `status` is an old agent that
  * sends no metadata. Any other status than `ok` means the value is not fresh or not shared, so the stored
@@ -92,16 +105,25 @@ export const SAMPLE_SECTION_SCHEMAS = {
 
 export type SampleSectionName = keyof typeof SAMPLE_SECTION_SCHEMAS
 
+const MetadataOnlySectionSchema = z.object({
+    ...SECTION_META_SHAPE,
+    status: z.enum(['stale', 'unknown', 'denied', 'unsupported']),
+})
+
+const tolerantSection = <Schema extends z.ZodObject>(schema: Schema) =>
+    z.union([schema, MetadataOnlySectionSchema]).optional().catch(undefined)
+
 type SampleSectionFields = {
-    [Name in SampleSectionName]: z.ZodCatch<z.ZodOptional<(typeof SAMPLE_SECTION_SCHEMAS)[Name]>>
+    [Name in SampleSectionName]: ReturnType<typeof tolerantSection<(typeof SAMPLE_SECTION_SCHEMAS)[Name]>>
 }
 
 /**
- * The optional section fields of a sample. A section that does not match its schema counts as absent, so one
- * malformed section never rejects the sample and stops the metrics of the node.
+ * The optional section fields of a sample. A section is either a full value or, for a status other than `ok`
+ * (for example `denied`), only metadata. Anything else counts as absent, so one malformed section never
+ * rejects the sample and stops the metrics of the node.
  */
 export const sampleSectionFields = Object.fromEntries(
-    Object.entries(SAMPLE_SECTION_SCHEMAS).map(([name, schema]) => [name, tolerant(schema)]),
+    Object.entries(SAMPLE_SECTION_SCHEMAS).map(([name, schema]) => [name, tolerantSection(schema)]),
 ) as SampleSectionFields
 
 /** Top-level `sections` map with the metadata of sections that live inside other fields of the sample. */
@@ -114,3 +136,63 @@ export const SectionMetaMapSchema = z
     )
     .optional()
     .catch(undefined)
+
+/** Number of cadence intervals after which a section that did not arrive again counts as stale. */
+export const SECTION_FRESHNESS_FACTOR = 3
+
+/** Cadence assumed for a section that reports a tier but no `intervalMs`, in milliseconds. */
+export const SECTION_TIER_INTERVAL_MS: Record<SectionTier, number> = { fast: 2_000, medium: 10_000, slow: 300_000 }
+
+/** Read states of a stored section. `current` is a fresh value, everything else carries no usable value. */
+export const SECTION_STATES = ['current', 'stale', 'unknown', 'denied', 'unsupported'] as const
+export const SectionStateSchema = z.enum(SECTION_STATES)
+export type SectionState = z.infer<typeof SectionStateSchema>
+
+/** How a stored payload was checked: against a registered schema, or only against the generic section rules. */
+export const SectionValidationSchema = z.enum(['typed', 'unvalidated'])
+export type SectionValidation = z.infer<typeof SectionValidationSchema>
+
+/** What the freshness of a stored section is computed from. */
+export type SectionFreshnessInput = {
+    status: SectionStatus
+    collectedAt?: Date | null
+    intervalMs?: number | null
+    tier?: SectionTier | null
+}
+
+/**
+ * Computes the state a reader sees. A reported `denied`, `unsupported` or `unknown` stays as it is and a
+ * reported `stale` stays stale. An `ok` value without a collection time is `unknown`, and one older than
+ * {@link SECTION_FRESHNESS_FACTOR} times its cadence is `stale`. A value without any cadence is never
+ * called stale, and a missing value is never turned into a zero.
+ *
+ * @param input The stored status, collection time and cadence.
+ * @param now The reference time in epoch milliseconds.
+ * @returns The state of the section.
+ */
+export function computeSectionState(input: SectionFreshnessInput, now: number): SectionState {
+    if (input.status !== 'ok') return input.status
+    if (!input.collectedAt) return 'unknown'
+    const cadence = input.intervalMs ?? (input.tier ? SECTION_TIER_INTERVAL_MS[input.tier] : undefined)
+    if (cadence === undefined) return 'current'
+    return now - input.collectedAt.getTime() > cadence * SECTION_FRESHNESS_FACTOR ? 'stale' : 'current'
+}
+
+/** One stored section of a node as the read API returns it. `payload` is absent while no value was ever reported. */
+export const NodeSectionSchema = z.object({
+    name: z.string().regex(SECTION_NAME_PATTERN),
+    state: SectionStateSchema,
+    reportedStatus: SectionStatusSchema,
+    validation: SectionValidationSchema,
+    payload: z.record(z.string(), z.unknown()).optional(),
+    tier: SectionTierSchema.optional(),
+    collectedAt: z.iso.datetime({ offset: true }).optional(),
+    intervalMs: z.number().int().positive().optional(),
+    partial: z.boolean(),
+    receivedAt: z.iso.datetime({ offset: true }).optional(),
+    sectionVersion: z.number().int().min(1),
+})
+export type NodeSection = z.infer<typeof NodeSectionSchema>
+
+export const NodeSectionsSchema = z.object({ sections: z.array(NodeSectionSchema) })
+export type NodeSections = z.infer<typeof NodeSectionsSchema>
