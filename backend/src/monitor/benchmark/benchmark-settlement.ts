@@ -2,7 +2,13 @@ import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@ne
 import { BenchmarkReportSchema, type BenchmarkReport, type SupportedCommandKind } from '@fullstack-starter/shared'
 import type { PoolClient } from 'pg'
 import { CommandOutputRegistry, type CommandOutputHandler, type FinishedCommand } from '../control/command-output.js'
-import { settleFromCommand, settleFromReport, type BenchmarkRunRecord, type RunPatch } from './benchmark-lifecycle.js'
+import {
+    settleFromCommand,
+    settleFromReport,
+    type BenchmarkRunRecord,
+    type RunCommand,
+    type RunPatch,
+} from './benchmark-lifecycle.js'
 import { BenchmarkStore } from './benchmark-store.js'
 
 /** Cadence at which active runs are compared with the state of their commands. */
@@ -45,9 +51,23 @@ export class BenchmarkSettlement implements CommandOutputHandler, OnModuleInit, 
 
     async handle(client: PoolClient, { record, output }: FinishedCommand): Promise<void> {
         if (record.kind !== 'runBenchmark') return
+        const now = new Date()
         const report = BenchmarkReportSchema.safeParse(output?.benchmark)
-        if (!report.success || report.data.runId !== record.args.runId) return
-        await this.acceptReport(client, record.nodeId, report.data, new Date())
+        if (report.success && report.data.runId === record.args.runId) {
+            await this.acceptReport(client, record.nodeId, report.data, now)
+            return
+        }
+        const run = await this.store.find(client, record.nodeId, record.args.runId, true)
+        if (!run) return
+        const command: RunCommand = {
+            state: record.state,
+            failureCode: record.failureCode,
+            errorMessage: record.result?.error?.message ?? null,
+            startedAt: record.startedAt,
+            ackedAt: record.ackedAt,
+            finishedAt: record.finishedAt,
+        }
+        await this.apply(client, run, settleFromCommand(run, command, now))
     }
 
     private async pass(): Promise<void> {
