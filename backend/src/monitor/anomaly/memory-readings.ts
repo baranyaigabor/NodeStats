@@ -1,5 +1,11 @@
 import { createHash } from 'node:crypto'
-import { sectionIsCurrent, type MemorySubject, type MonitorMetric, type MonitorSample } from '@fullstack-starter/shared'
+import {
+    sectionIsCurrent,
+    type MemorySubject,
+    type MonitorMetric,
+    type MonitorSample,
+    type ProcessSample,
+} from '@fullstack-starter/shared'
 
 /** One known memory reading of a workload or process taken from a sample. */
 export type MemoryReading = {
@@ -17,7 +23,7 @@ const NAME_LIMIT = 160
 const NAME_DIGEST_LENGTH = 8
 const PROCESS_PREFIX = 'process.'
 
-type NamedProcess = NonNullable<NonNullable<MonitorSample['processSample']>['processes']>[number]
+type NamedProcess = ProcessSample['processes'][number]
 
 function knownBytes(metric: MonitorMetric | undefined): number | null {
     if (!metric || metric.unit !== 'B' || metric.value === null) return null

@@ -14,15 +14,14 @@ import {
 
 const disk = (id, model = 'Samsung SSD 980', sizeBytes = 500_107_862_016) => ({ id, model, sizeBytes })
 
-function host(overrides = {}) {
+function host({ kernel = '6.1.0-18', ...overrides } = {}) {
     return InventorySectionSchema.parse({
         complete: true,
-        os: { name: 'Debian', version: '12' },
-        kernel: { version: '6.1.0-18' },
+        os: { name: 'Debian', version: '12', kernel, architecture: 'x86_64' },
         cpu: { model: 'AMD EPYC 7302', logicalCount: 32, physicalCount: 16 },
-        memory: { physicalBytes: 68_719_476_736 },
+        memory: { totalBytes: 68_719_476_736 },
         disks: [disk('S1'), disk('S2')],
-        engines: [{ name: 'docker', version: '26.1.0' }],
+        containerEngines: [{ name: 'docker', version: '26.1.0', source: 'server' }],
         ...overrides,
     })
 }
@@ -58,7 +57,7 @@ test('a reordered and duplicated snapshot records nothing', () => {
     const baseline = first(host())
     const shuffled = host({
         disks: [disk('S2'), disk('S1'), disk('S2'), disk('S1')],
-        engines: [{ name: 'docker', version: '26.1.0' }],
+        containerEngines: [{ name: 'docker', version: '26.1.0' }],
     })
     assert.deepEqual(next(baseline, shuffled).changes, [])
     assert.deepEqual(next(baseline, host()).changes, [])
@@ -69,8 +68,8 @@ test('a changed kernel, memory size and disk are recorded with the old and the n
     const step = next(
         baseline,
         host({
-            kernel: { version: '6.1.0-21' },
-            memory: { physicalBytes: 137_438_953_472 },
+            kernel: '6.1.0-21',
+            memory: { totalBytes: 137_438_953_472 },
             disks: [disk('S1', 'Samsung SSD 980', 1_000_204_886_016), disk('S2')],
         }),
     )
@@ -86,8 +85,8 @@ test('a changed kernel, memory size and disk are recorded with the old and the n
         next(
             step,
             host({
-                kernel: { version: '6.1.0-21' },
-                memory: { physicalBytes: 137_438_953_472 },
+                kernel: '6.1.0-21',
+                memory: { totalBytes: 137_438_953_472 },
                 disks: [disk('S1', 'Samsung SSD 980', 1_000_204_886_016), disk('S2')],
             }),
         ).changes,
@@ -107,20 +106,24 @@ test('an added and a removed disk are recorded only against a complete state', (
 
 test('a partial snapshot marks no deletion and keeps what it does not mention', () => {
     const baseline = first(host())
-    const partial = next(baseline, host({ complete: false, unavailable: ['disks'], disks: [disk('S2')] }))
+    const partial = next(baseline, host({ complete: false, uncollected: ['disks'], disks: [disk('S2')] }))
     assert.deepEqual(partial.changes, [])
     assert.equal(partial.baseline.facts[factKey('disk', 'S1', 'device')], 'Samsung SSD 980 | 500107862016 B')
     const missingCollection = next(baseline, host({ complete: true, disks: undefined }))
     assert.deepEqual(missingCollection.changes, [])
 })
 
-test('an incomplete flag, a partial section and an unavailable list each stop removals', () => {
+test('an unexplained incomplete flag, a partial section and an uncollected collection each stop removals', () => {
     const baseline = first(host())
     for (const overrides of [
         { complete: false, disks: [] },
         { complete: undefined, disks: [] },
         { partial: true, disks: [] },
-        { unavailable: ['cpu'], disks: [] },
+        { complete: false, uncollected: ['disks.id'], disks: [] },
+        { complete: false, uncollected: ['disks'], disks: [] },
+        { complete: false, uncollected: ['containerEngines.docker'], disks: [] },
+        { disks: [null, disk('S2')] },
+        { disks: [{ model: 'no identity' }] },
     ]) {
         assert.deepEqual(next(baseline, host(overrides)).changes, [], JSON.stringify(overrides))
     }
@@ -130,22 +133,29 @@ test('an incomplete flag, a partial section and an unavailable list each stop re
     ])
 })
 
+test('a field that could not be collected does not block the removal of a disk', () => {
+    const baseline = first(host())
+    const uncollectedScalar = host({ complete: false, uncollected: ['cpu.model', 'os.kernel'], disks: [disk('S2')] })
+    assert.deepEqual(keys(next(baseline, uncollectedScalar)), [`removed:${factKey('disk', 'S1', 'device')}`])
+    assert.equal(first(uncollectedScalar).baseline.complete, true)
+})
+
 test('a missing scalar is never read as a removal', () => {
     const baseline = first(host())
-    const step = next(baseline, host({ cpu: undefined, kernel: undefined }))
+    const step = next(baseline, host({ cpu: undefined, os: { name: 'Debian', version: '12', architecture: 'x86_64' } }))
     assert.deepEqual(step.changes, [])
     assert.equal(step.baseline.facts[factKey('kernel', null, 'version')], '6.1.0-18')
 })
 
 test('additions before a complete baseline exists are absorbed, changes are not', () => {
-    const partialFirst = first(host({ complete: false, disks: [disk('S1')], kernel: { version: '6.1.0-18' } }))
+    const partialFirst = first(host({ complete: false, disks: [disk('S1')], kernel: '6.1.0-18' }))
     assert.equal(partialFirst.baseline.complete, false)
     const completed = next(partialFirst, host({ disks: [disk('S1'), disk('S2')] }))
     assert.deepEqual(completed.changes, [])
     assert.equal(completed.baseline.complete, true)
     const later = next(completed, host({ disks: [disk('S1'), disk('S2'), disk('S3')] }))
     assert.deepEqual(keys(later), [`added:${factKey('disk', 'S3', 'device')}`])
-    const changed = next(partialFirst, host({ complete: false, disks: [disk('S1')], kernel: { version: '6.6.0' } }))
+    const changed = next(partialFirst, host({ complete: false, disks: [disk('S1')], kernel: '6.6.0' }))
     assert.deepEqual(keys(changed), [`changed:${factKey('kernel', null, 'version')}`])
 })
 

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { UptimeCheckResultSchema } from '@fullstack-starter/shared'
+import { wireCheck } from './support/uptime-wire.mjs'
 import {
     certificateDaysLeft,
     deriveTransitions,
@@ -23,8 +24,8 @@ const DAY = 86_400_000
 const NOW = Date.parse('2026-06-01T12:00:00Z')
 const RECEIVED = new Date(NOW)
 const parse = (value) =>
-    UptimeCheckResultSchema.parse({ name: 'api', up: true, checkedAt: new Date(NOW - 5_000).toISOString(), ...value })
-const normalized = (value, sectionIntervalMs) => normalizeResult(parse(value), RECEIVED, sectionIntervalMs)
+    UptimeCheckResultSchema.parse(wireCheck({ name: 'api', checkedAt: new Date(NOW - 5_000).toISOString(), ...value }))
+const normalized = (value, timing = {}) => normalizeResult(parse(value), RECEIVED, timing)
 const facts = (overrides = {}) => ({
     id: 'check-1',
     nodeId: 'node-1',
@@ -75,15 +76,52 @@ test('a result is cleaned and its shown time never lies in the future', () => {
     assert.equal(normalized({ up: true }).consecutiveFailures, 0)
 })
 
-test('a malformed result is rejected by the schema', () => {
-    for (const bad of [{ up: 'yes' }, { name: '' }, { checkedAt: 'noon' }])
-        assert.equal(
-            UptimeCheckResultSchema.safeParse({ name: 'api', up: true, checkedAt: new Date(NOW).toISOString(), ...bad })
-                .success,
-            false,
-        )
+test('a malformed result is rejected by the schema and a malformed optional field is dropped', () => {
+    const entry = (value) => wireCheck({ name: 'api', checkedAt: new Date(NOW).toISOString(), ...value })
+    for (const bad of [{ name: '' }, { name: 7 }])
+        assert.equal(UptimeCheckResultSchema.safeParse(entry(bad)).success, false)
+    assert.equal(UptimeCheckResultSchema.safeParse({ ...entry({}), state: 'maybe' }).success, false)
+    assert.equal(UptimeCheckResultSchema.safeParse({ ...entry({}), state: undefined }).success, false)
+    assert.equal(parse({ checkedAt: 'noon' }).checkedAt, undefined)
     assert.equal(parse({ latencyMs: -4 }).latencyMs, undefined)
     assert.equal(parse({ httpStatus: 99 }).httpStatus, undefined)
+    assert.equal(parse({ tlsError: 'x'.repeat(2000), certNotAfter: 'soon' }).tls.notAfter, undefined)
+})
+
+test('the agent judgment decides the state and a check that is not judged yet changes nothing', () => {
+    assert.equal(normalized({ up: true }).up, true)
+    assert.equal(normalized({ up: false }).up, false)
+    const unjudged = UptimeCheckResultSchema.parse({
+        name: 'api',
+        state: 'unknown',
+        checkedAt: new Date(NOW).toISOString(),
+    })
+    assert.equal(normalizeResult(unjudged, RECEIVED, {}), null)
+})
+
+test('a result without its own time falls back to the collection time of the section', () => {
+    const untimed = UptimeCheckResultSchema.parse({ name: 'api', state: 'up' })
+    const collectedAt = new Date(NOW - 20_000).toISOString()
+    assert.equal(normalizeResult(untimed, RECEIVED, { collectedAt }).sourceAt.getTime(), NOW - 20_000)
+    assert.equal(normalizeResult(untimed, RECEIVED, {}), null)
+})
+
+test('the certificate, the failure text and the target are read from the shape of the agent', () => {
+    const expired = normalized({
+        up: false,
+        failure: 'TLS validation failed: certificate has expired',
+        tlsError: 'certificate has expired',
+        certNotAfter: '2024-01-02T00:00:00Z',
+    })
+    assert.equal(expired.tlsError, 'certificate has expired')
+    assert.equal(expired.certNotAfter.toISOString(), '2024-01-02T00:00:00.000Z')
+    assert.equal(expired.failure, 'TLS validation failed: certificate has expired')
+    assert.equal(
+        deriveTransitions(null, expired).find((draft) => draft.kind === 'down').detail,
+        'TLS validation failed: certificate has expired',
+    )
+    assert.equal(normalized({ up: true }).tlsError, null)
+    assert.equal(normalized({ up: true }).certNotAfter, null)
 })
 
 test('state transitions are derived once per change', () => {
