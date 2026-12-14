@@ -201,6 +201,8 @@ impl Provider for Sensors {
         let mut values = Vec::new();
         let io = if self.host {
             self.io_history
+                .set_gap_limit((_context.interval * 4).max(Duration::from_secs(10)));
+            self.io_history
                 .sample(crate::io_metrics::Snapshot::default())
         } else {
             Vec::new()

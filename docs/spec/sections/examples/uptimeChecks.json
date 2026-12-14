@@ -1,0 +1,62 @@
+{
+    "checks": [
+        {
+            "changedAt": "2026-12-14T01:44:16.529129614Z",
+            "checkedAt": "2026-12-14T01:44:16.529129614Z",
+            "consecutiveFailures": 1,
+            "error": "TLS validation failed: certificate has expired",
+            "failureThreshold": 1,
+            "intervalSeconds": 10,
+            "kind": "http",
+            "lastProbeOk": false,
+            "name": "expired cert",
+            "state": "down",
+            "target": "https://127.0.0.1:4433/",
+            "timeoutSeconds": 10,
+            "tls": {
+                "daysRemaining": -1078,
+                "error": "certificate has expired",
+                "notAfter": "2024-01-02T00:00:00Z"
+            }
+        },
+        {
+            "changedAt": "2026-12-14T01:44:16.779175591Z",
+            "checkedAt": "2026-12-14T01:44:16.779175591Z",
+            "consecutiveFailures": 1,
+            "error": "TLS validation failed: certificate rejected: CaUsedAsEndEntity",
+            "failureThreshold": 1,
+            "intervalSeconds": 10,
+            "kind": "http",
+            "lastProbeOk": false,
+            "name": "self signed fresh",
+            "state": "down",
+            "target": "https://127.0.0.1:4434/",
+            "timeoutSeconds": 10,
+            "tls": {
+                "daysRemaining": 29,
+                "error": "certificate rejected: CaUsedAsEndEntity",
+                "notAfter": "2027-01-13T01:33:12Z"
+            }
+        },
+        {
+            "changedAt": "2026-12-14T01:44:17.027478496Z",
+            "checkedAt": "2026-12-14T01:44:17.027478496Z",
+            "consecutiveFailures": 0,
+            "failureThreshold": 2,
+            "intervalSeconds": 10,
+            "kind": "tcp",
+            "lastProbeOk": true,
+            "latencyMs": 0,
+            "name": "sshd",
+            "state": "up",
+            "target": "127.0.0.1:22",
+            "timeoutSeconds": 10
+        }
+    ],
+    "collectedAt": "2026-12-14T01:44:26.526726411Z",
+    "intervalMs": 10000,
+    "rejected": [],
+    "status": "ok",
+    "tier": "medium",
+    "version": 1
+}

@@ -1,3 +1,5 @@
+#[cfg(any(target_os = "linux", test))]
+mod auth_events;
 mod benchmark;
 mod capabilities;
 mod cleanup;
@@ -6,26 +8,36 @@ mod devices;
 mod disk_activity;
 mod engine_access;
 mod engines;
+mod hardware;
+mod host;
 mod image_freshness;
 mod image_reference;
 mod io_metrics;
 #[cfg(target_os = "linux")]
 mod linux;
+mod listeners;
 #[cfg(target_os = "macos")]
 mod macos;
+mod mesh_vpn;
 mod metrics;
 mod network;
+mod network_config;
+mod network_sections;
 mod platform;
 mod policy;
 mod process_sample;
 mod scheduler;
+mod section_command;
+mod section_wire;
 mod sections;
 mod service;
 mod service_map;
 mod smart;
 mod status;
+mod system_inventory;
 mod tasks;
 mod update;
+mod uptime_checks;
 #[cfg(target_os = "windows")]
 mod windows;
 mod workload_control;

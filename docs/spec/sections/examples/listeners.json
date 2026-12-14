@@ -1,0 +1,71 @@
+{
+    "availability": "ok",
+    "collectedAt": "2026-12-14T01:34:52.916350621Z",
+    "coverage": "partial",
+    "intervalMs": 300000,
+    "listeners": [
+        {
+            "address": "0.0.0.0",
+            "family": "ipv4",
+            "owners": [
+                {
+                    "name": "sshd",
+                    "pid": 1242,
+                    "started": "430"
+                }
+            ],
+            "port": 22,
+            "protocol": "tcp",
+            "wildcard": true
+        },
+        {
+            "address": "::",
+            "family": "ipv6",
+            "owners": [
+                {
+                    "name": "sshd",
+                    "pid": 1242,
+                    "started": "430"
+                }
+            ],
+            "port": 22,
+            "protocol": "tcp",
+            "wildcard": true
+        },
+        {
+            "address": "127.0.0.1",
+            "family": "ipv4",
+            "owners": [
+                {
+                    "name": "cupsd",
+                    "pid": 1231,
+                    "started": "427"
+                }
+            ],
+            "port": 631,
+            "protocol": "tcp",
+            "wildcard": false
+        },
+        {
+            "address": "::1",
+            "family": "ipv6",
+            "owners": [
+                {
+                    "name": "cupsd",
+                    "pid": 1231,
+                    "started": "427"
+                }
+            ],
+            "port": 631,
+            "protocol": "tcp",
+            "wildcard": false
+        }
+    ],
+    "partialReasons": ["otherNamespace"],
+    "platform": "linux",
+    "processRates": "available",
+    "status": "ok",
+    "tier": "slow",
+    "total": 10,
+    "version": 1
+}

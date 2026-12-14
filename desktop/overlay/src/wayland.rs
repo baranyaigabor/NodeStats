@@ -39,9 +39,10 @@ use wayland_protocols_plasma::plasma_window_management::client::org_kde_plasma_w
 use crate::{
     app_memory::{self, AppMemory},
     desktop_target::{ForegroundTracker, FrameTarget},
-    frame_capture::{FrameMonitor, FrameRate},
+    frame_capture::{FrameMonitor, FrameRate, FrameReading},
+    frametime::{self, FrameStats},
     render::{MetricLine, MetricStatus, COLOR_OUTSIDE},
-    resolve_display_lines, wants_screen_fps, Config, HudRenderer, HudVisual, IncomingMessage,
+    resolve_display_lines, wants_capture, Config, HudRenderer, HudVisual, IncomingMessage,
     Position,
 };
 
@@ -101,7 +102,7 @@ impl Target {
 enum Update {
     Message(IncomingMessage),
     SwayTarget(Option<Target>, Option<String>),
-    FrameRate(FrameTarget, Option<FrameRate>),
+    Frames(FrameTarget, FrameReading),
     Exit,
 }
 
@@ -134,6 +135,7 @@ struct Hud {
     capture: Option<FrameMonitor>,
     fps_target: Option<FrameTarget>,
     fps: Option<FrameRate>,
+    frame_stats: Option<FrameStats>,
     demo: bool,
     exit: bool,
 }
@@ -183,6 +185,7 @@ impl Session {
             memory_deadline: None,
             capture: None,
             fps_target: None,
+            frame_stats: None,
             fps: None,
             demo: false,
             exit: false,
@@ -265,9 +268,9 @@ impl Session {
             if std::env::var_os("DISPLAY").is_some() {
                 hud.x11 = Some(ForegroundTracker::new());
                 let capture_sender = sender.clone();
-                hud.capture = Some(FrameMonitor::new(move |target, rate| {
+                hud.capture = Some(FrameMonitor::new(move |target, reading| {
                     target.is_none_or(|target| {
-                        capture_sender.send(Update::FrameRate(target, rate)).is_ok()
+                        capture_sender.send(Update::Frames(target, reading)).is_ok()
                     })
                 }));
             }
@@ -303,8 +306,11 @@ impl Hud {
                 self.sway_target = target;
                 self.sway_output = output;
             }
-            Update::FrameRate(target, fps) if self.fps_target == Some(target) => self.fps = fps,
-            Update::FrameRate(..) => {}
+            Update::Frames(target, reading) if self.fps_target == Some(target) => {
+                self.fps = reading.rate;
+                self.frame_stats = reading.stats;
+            }
+            Update::Frames(..) => {}
             Update::Exit => self.exit = true,
         }
     }
@@ -347,7 +353,7 @@ impl Hud {
 
     fn refresh(&mut self) -> Result<(), Error> {
         let scoped = !self.application.as_bytes().is_empty();
-        let wants_fps = !self.demo && wants_screen_fps(&self.lines);
+        let wants_fps = !self.demo && wants_capture(&self.lines);
         let target = self.target();
         // A compositor PID must agree with the X11 focus before using XWayland telemetry.
         let x11 = target
@@ -380,6 +386,7 @@ impl Hud {
         if self.fps_target != fps_target {
             self.fps_target = fps_target;
             self.fps = None;
+            self.frame_stats = None;
             if let Some(capture) = self.capture.as_ref() {
                 capture.set_target(fps_target);
             }
@@ -410,6 +417,7 @@ impl Hud {
             .map_or(1, |info| info.scale_factor.clamp(1, 8));
         let mut lines =
             resolve_display_lines(&self.lines, self.fps.map(|rate| rate.value), self.demo);
+        frametime::apply_lines(&mut lines, self.frame_stats.as_ref());
         for line in &mut lines {
             match line.metric.as_deref() {
                 Some("fps") if self.fps.is_some_and(|rate| rate.estimated) => {

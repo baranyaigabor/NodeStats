@@ -2,6 +2,7 @@ use super::*;
 use crate::{
     config::{CONFIG_FILE, Sampling},
     engines::{EngineState, Engines},
+    hardware,
     policy::{self, EntryPoint, Flags},
     scheduler::{Clock, ManualClock},
 };
@@ -613,11 +614,23 @@ fn a_provider_that_reports_its_availability_plugs_in_as_the_readme_describes() {
 fn the_standard_sections_depend_on_the_entry_point() {
     let scheduler = Scheduler::new(FAST, &Sampling::default());
     let (_dir, handle) = policy::testing::handle(EntryPoint::Host, Flags::default());
-    let without_process_sample = standard(&scheduler, &handle, false).names();
-    assert_eq!(without_process_sample[0], "capabilities");
-    assert!(!without_process_sample.contains(&"processSample"));
-    let with_process_sample = standard(&scheduler, &handle, true).names();
-    assert_eq!(with_process_sample[..2], ["capabilities", "processSample"]);
+    let without = standard(&scheduler, &handle, false).names();
+    assert_eq!(without.first(), Some(&"capabilities"));
+    assert!(!without.contains(&"processSample"));
+    let with = standard(&scheduler, &handle, true).names();
+    assert_eq!(with[..2], ["capabilities", "processSample"]);
+    for network in ["listeners", "meshVpn", "uptimeChecks", "inventory"] {
+        assert!(without.contains(&network), "{network}");
+    }
+    assert_eq!(
+        without.contains(&"authEvents"),
+        cfg!(target_os = "linux"),
+        "authEvents is Linux only"
+    );
+    for name in hardware::section_names() {
+        assert!(with.contains(&name), "{name}");
+        assert!(!without.contains(&name), "{name}");
+    }
 }
 
 #[test]

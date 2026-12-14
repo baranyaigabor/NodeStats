@@ -1,6 +1,6 @@
 const hudUnsupported = 'The Mini HUD is not available on this system.'
-const snoozeUnavailable = 'Snoozing alerts from the quick panel is not available yet.'
-const snoozeTitle = 'Pause alerts for 1 hour'
+const snoozeUnavailable = 'Snoozing alerts from the quick panel is not available right now.'
+const snoozeAllTitle = 'Pause all alerts for 1 hour'
 const focusFields = ['action', 'id', 'pid', 'started', 'target', 'sort']
 
 /**
@@ -67,12 +67,14 @@ function buildFrame() {
     hud.append(element('span', 'switch-track'), element('span', 'switch-text', 'Mini HUD'))
     const view = actionButton('view-toggle', '', 'view')
     const snooze = actionButton('snooze', 'Snooze 1h', 'snooze')
+    const notice = element('p', 'notice snooze-notice')
+    notice.hidden = true
     const footer = element('footer', 'panel-footer')
-    footer.append(hud, view, snooze)
+    footer.append(notice, hud, view, snooze)
 
     const root = element('div', 'quick-view')
     root.append(header, main, footer)
-    return { root, parts: { alert, hint, nodes, hud, view, snooze } }
+    return { root, parts: { alert, hint, nodes, hud, view, snooze, notice } }
 }
 
 /**
@@ -120,7 +122,20 @@ window.mountNodeStatsPanel = function mountNodeStatsPanel(host, bridge) {
         parts.view.textContent = view.showAll ? 'Show pinned' : `Show all (${next.nodes.length})`
         parts.view.setAttribute('aria-pressed', String(view.showAll))
         parts.snooze.disabled = !next.snoozeAvailable
-        parts.snooze.title = next.snoozeAvailable ? snoozeTitle : snoozeUnavailable
+        parts.snooze.title = next.snoozeAvailable ? snoozeTitle(findNode(view.expanded)) : snoozeUnavailable
+        renderSnoozeNotice(next.snoozeNotice)
+    }
+
+    function snoozeTitle(node) {
+        return node ? `Pause alerts of ${node.name} for 1 hour` : snoozeAllTitle
+    }
+
+    function renderSnoozeNotice(notice) {
+        parts.notice.hidden = !notice
+        parts.notice.textContent = notice?.text ?? ''
+        if (notice) parts.notice.dataset.tone = notice.tone
+        else delete parts.notice.dataset.tone
+        parts.notice.setAttribute('role', notice?.tone === 'error' ? 'alert' : 'status')
     }
 
     function hintText({ phase }, visibleCount, total) {
@@ -209,7 +224,7 @@ window.mountNodeStatsPanel = function mountNodeStatsPanel(host, bridge) {
         confirm: accept,
         cancel: dismiss,
         hud: () => bridge.intent({ kind: 'hud' }),
-        snooze: () => bridge.intent({ kind: 'snooze' }),
+        snooze: () => bridge.intent(view.expanded ? { kind: 'snooze', nodeId: view.expanded } : { kind: 'snooze' }),
         view: () => {
             view.showAll = !view.showAll
             redraw()

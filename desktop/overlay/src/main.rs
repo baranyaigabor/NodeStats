@@ -6,6 +6,8 @@ mod desktop_target;
 mod fps;
 #[cfg(any(windows, target_os = "linux"))]
 mod frame_capture;
+#[cfg(any(windows, target_os = "linux", test))]
+mod frametime;
 #[cfg(any(windows, test))]
 #[path = "frame_capture/presentmon_csv.rs"]
 mod presentmon_csv;
@@ -345,6 +347,20 @@ fn effective_opacity(config_opacity: u8, hovered: bool) -> u8 {
 
 fn wants_screen_fps(lines: &[MetricLine]) -> bool {
     lines.iter().any(|l| l.label.eq_ignore_ascii_case("FPS"))
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn wants_frame_statistics(lines: &[MetricLine]) -> bool {
+    lines.iter().any(frametime::is_statistic_line)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn wants_frame_statistics(_lines: &[MetricLine]) -> bool {
+    false
+}
+
+fn wants_capture(lines: &[MetricLine]) -> bool {
+    wants_screen_fps(lines) || wants_frame_statistics(lines)
 }
 
 fn resolve_display_lines(
@@ -997,9 +1013,9 @@ mod platform {
 enum UserEvent {
     Message(IncomingMessage),
     #[cfg(any(windows, target_os = "linux"))]
-    CapturedFrameRate(
+    CapturedFrames(
         Option<desktop_target::FrameTarget>,
-        Option<frame_capture::FrameRate>,
+        frame_capture::FrameReading,
     ),
     ContextChanged,
     Exit,
@@ -1046,6 +1062,8 @@ struct OverlayApp {
     #[cfg(any(windows, target_os = "linux"))]
     fps_target: Option<desktop_target::FrameTarget>,
     #[cfg(any(windows, target_os = "linux"))]
+    frame_stats: Option<frametime::FrameStats>,
+    #[cfg(any(windows, target_os = "linux"))]
     frame_monitor: Option<frame_capture::FrameMonitor>,
     #[cfg(any(windows, target_os = "linux"))]
     next_context_check: Option<Instant>,
@@ -1091,6 +1109,8 @@ impl OverlayApp {
             target_center: None,
             #[cfg(any(windows, target_os = "linux"))]
             fps_target: None,
+            #[cfg(any(windows, target_os = "linux"))]
+            frame_stats: None,
             #[cfg(any(windows, target_os = "linux"))]
             frame_monitor: None,
             #[cfg(any(windows, target_os = "linux"))]
@@ -1220,6 +1240,8 @@ impl OverlayApp {
                 _ => {}
             }
         }
+        #[cfg(any(windows, target_os = "linux"))]
+        frametime::apply_lines(&mut display_lines, self.frame_stats.as_ref());
         if !self.application.as_bytes().is_empty() {
             self.app_memory.apply(&mut display_lines);
         }
@@ -1380,6 +1402,7 @@ impl OverlayApp {
             self.fps_target = fps_target;
             self.screen_fps = None;
             self.estimated_fps = false;
+            self.frame_stats = None;
             self.present_pending = true;
             if let Some(monitor) = &self.frame_monitor {
                 monitor.set_target(fps_target);
@@ -1560,7 +1583,7 @@ impl ApplicationHandler<UserEvent> for OverlayApp {
                 #[cfg(target_os = "macos")]
                 metal_fps,
             }) => {
-                let wants_fps = wants_screen_fps(&next_lines);
+                let wants_fps = wants_capture(&next_lines);
                 let wanted_fps = std::mem::replace(&mut self.fps_wanted, wants_fps);
                 self.context_changed |=
                     self.lines.is_empty() != next_lines.is_empty() || wanted_fps != wants_fps;
@@ -1577,14 +1600,17 @@ impl ApplicationHandler<UserEvent> for OverlayApp {
                 }
             }
             #[cfg(any(windows, target_os = "linux"))]
-            UserEvent::CapturedFrameRate(target, rate) => {
+            UserEvent::CapturedFrames(target, reading) => {
                 if self.fps_wanted && self.fps_target == target {
-                    let fps = rate.map(|rate| rate.value);
-                    let estimated = rate.is_some_and(|rate| rate.estimated);
-                    self.present_pending |=
-                        self.screen_fps != fps || self.estimated_fps != estimated;
+                    let fps = reading.rate.map(|rate| rate.value);
+                    let estimated = reading.rate.is_some_and(|rate| rate.estimated);
+                    self.present_pending |= self.screen_fps != fps
+                        || self.estimated_fps != estimated
+                        || self.frame_stats.map(frametime::FrameStats::display_key)
+                            != reading.stats.map(frametime::FrameStats::display_key);
                     self.screen_fps = fps;
                     self.estimated_fps = estimated;
+                    self.frame_stats = reading.stats;
                 }
             }
         }
@@ -1878,9 +1904,9 @@ fn main() {
         });
         #[cfg(any(windows, target_os = "linux"))]
         {
-            app.frame_monitor = Some(frame_capture::FrameMonitor::new(move |target, rate| {
+            app.frame_monitor = Some(frame_capture::FrameMonitor::new(move |target, reading| {
                 proxy
-                    .send_event(UserEvent::CapturedFrameRate(target, rate))
+                    .send_event(UserEvent::CapturedFrames(target, reading))
                     .is_ok()
             }));
         }

@@ -34,9 +34,13 @@ export type PresentedEvent = {
     workloadId?: string
 }
 
+const DRIFT_EVENT_ID_PREFIX = 'drift:'
+
 const isTimestamp = (value: number) => Number.isFinite(value) && Math.abs(value) <= 8.64e15
 
 function describeSavedEvent(event: HostEvent) {
+    if (event.id.startsWith(DRIFT_EVENT_ID_PREFIX))
+        return { title: 'Configuration changed', source: 'Drift log', severity: 'info' } as const
     switch (event.kind) {
         case 'gap':
             return { title: 'Observation coverage gap', source: 'Live observation', severity: 'warning' } as const
