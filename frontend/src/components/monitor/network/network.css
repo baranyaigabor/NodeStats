@@ -133,3 +133,6 @@
     color: #ff8f80;
     font-size: 12px;
 }
+.audit-rule-form > .insight-check {
+    justify-self: start;
+}
