@@ -5,6 +5,7 @@
 //! - [`workload::WorkloadLogs`] reads a bounded log excerpt of a workload.
 //! - [`update::SelfUpdate`] stages a signed release and restarts the agent through its supervisor.
 //! - [`benchmark::RunBenchmark`] runs the fixed processor, memory and disk tests once.
+//! - [`cancel_benchmark::CancelBenchmark`] stops the benchmark run that is measuring and confirms it.
 //! - [`cleanup::Cleanup`] removes the Docker objects a user selected from the cleanup inventory.
 //!
 //! Every executor authorizes its command again through [`Gate`] right before it acts, so a policy
@@ -20,6 +21,7 @@ use serde_json::Value;
 use std::{sync::Arc, time::Duration};
 
 pub(crate) mod benchmark;
+pub(crate) mod cancel_benchmark;
 pub(crate) mod cleanup;
 pub(crate) mod process;
 pub(crate) mod update;
@@ -85,7 +87,16 @@ impl Gate {
 }
 
 /// Parses the arguments of a command, or the outcome that reports why they are unusable.
+///
+/// The arguments are always a JSON object: a list of values would otherwise be read as the fields
+/// of a one-field command by position.
 pub(crate) fn arguments<T: DeserializeOwned>(args: &Value) -> Result<T, Outcome> {
+    if !args.is_object() {
+        return Err(Outcome::failed(
+            INVALID_ARGUMENTS,
+            "The command arguments are malformed: an object is expected",
+        ));
+    }
     serde_json::from_value(args.clone()).map_err(|error| {
         Outcome::failed(
             INVALID_ARGUMENTS,

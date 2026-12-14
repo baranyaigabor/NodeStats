@@ -131,6 +131,71 @@ fn the_freed_bytes_come_from_the_total_line_of_a_build_cache_prune() {
     assert_eq!(freed_bytes(""), None);
 }
 
+fn listed(kind: ResourceKind, instance: &str) -> Resource {
+    Resource {
+        id: "id".to_owned(),
+        kind,
+        engine: "docker",
+        name: "name".to_owned(),
+        instance: instance.to_owned(),
+        estimated_bytes: Some(1),
+        in_use: false,
+        executable: true,
+    }
+}
+
+#[test]
+fn the_freed_size_is_only_stated_when_the_removal_was_confirmed() {
+    assert_eq!(reclaimed(Some(25), Some(9), Some(true)), Some(25));
+    assert_eq!(
+        reclaimed(Some(25), None, None),
+        Some(25),
+        "the total of Docker needs no listing"
+    );
+    assert_eq!(reclaimed(None, Some(9), Some(true)), Some(9));
+    assert_eq!(
+        reclaimed(None, Some(9), Some(false)),
+        Some(0),
+        "an object that is still held freed nothing"
+    );
+    assert_eq!(reclaimed(None, None, Some(true)), None);
+    assert_eq!(
+        reclaimed(None, Some(9), None),
+        None,
+        "an unreadable listing never turns the estimate into a measurement"
+    );
+}
+
+#[test]
+fn an_image_is_the_same_object_under_another_tag_or_as_a_dangling_layer() {
+    let item = selection(ResourceKind::Image, "web:1", IMAGE_ID);
+    assert!(is_same_object(
+        &listed(ResourceKind::Image, IMAGE_ID),
+        &item
+    ));
+    assert!(is_same_object(
+        &listed(ResourceKind::DanglingLayer, IMAGE_ID),
+        &item
+    ));
+    assert!(!is_same_object(
+        &listed(ResourceKind::Image, "sha256:other"),
+        &item
+    ));
+    assert!(!is_same_object(
+        &listed(ResourceKind::StoppedContainer, IMAGE_ID),
+        &item
+    ));
+    let volume = selection(ResourceKind::Volume, "data", "data");
+    assert!(is_same_object(
+        &listed(ResourceKind::Volume, "data"),
+        &volume
+    ));
+    assert!(!is_same_object(
+        &listed(ResourceKind::Image, "data"),
+        &volume
+    ));
+}
+
 mod real_docker {
     use super::*;
     use crate::cleanup::engine::{Request, Status, run};
@@ -141,7 +206,12 @@ mod real_docker {
         sync::atomic::AtomicBool,
     };
 
-    const BASE_IMAGE: &str = "node:22.23.2-alpine";
+    const DEFAULT_BASE_IMAGE: &str = "node:22.23.2-alpine";
+    const BASE_IMAGE_VARIABLE: &str = "NODESTATS_TEST_DOCKER_IMAGE";
+
+    fn base_image() -> String {
+        std::env::var(BASE_IMAGE_VARIABLE).unwrap_or_else(|_| DEFAULT_BASE_IMAGE.to_owned())
+    }
 
     struct Lab {
         prefix: String,
@@ -189,7 +259,7 @@ mod real_docker {
                 .stderr(Stdio::null())
                 .spawn()
                 .unwrap();
-            let dockerfile = format!("FROM {BASE_IMAGE}\nRUN echo {marker} > /marker\n");
+            let dockerfile = format!("FROM {}\nRUN echo {marker} > /marker\n", base_image());
             child
                 .stdin
                 .take()
@@ -232,10 +302,15 @@ mod real_docker {
             for container in containers {
                 self.docker(&["rm", "-f", &container]);
             }
-            for suffix in ["unused", "keep", "used"] {
+            for suffix in ["unused", "keep", "used", "blob"] {
                 self.docker(&["volume", "rm", "-f", &self.name(suffix)]);
             }
-            for tag in [self.name("img:1"), self.name("spare:1")] {
+            for tag in [
+                self.name("img:1"),
+                self.name("spare:1"),
+                self.name("twin:1"),
+                self.name("twin:2"),
+            ] {
                 self.docker(&["rmi", "-f", &tag]);
             }
             self.prune_own_build_cache();
@@ -361,5 +436,83 @@ mod real_docker {
         )
         .unwrap();
         assert_eq!(again.results[0].status, Status::SkippedMissing);
+    }
+
+    #[test]
+    #[ignore = "creates labeled objects on the local Docker daemon and removes them again"]
+    fn a_removal_states_the_size_it_measurably_freed_and_nothing_for_a_tag_that_only_untagged() {
+        let lab = Lab::new();
+        let (blob, first, second) = (lab.name("blob"), lab.name("twin:1"), lab.name("twin:2"));
+        let twin = lab.name("twin:");
+        assert!(lab.docker(&[
+            "volume",
+            "create",
+            "--label",
+            "nodestats.wp14=executor",
+            &blob
+        ]));
+        assert!(lab.docker(&[
+            "run",
+            "--rm",
+            "--pull",
+            "never",
+            "-v",
+            &format!("{blob}:/data"),
+            &base_image(),
+            "sh",
+            "-c",
+            "head -c 5000000 /dev/zero > /data/blob",
+        ]));
+        lab.build(&first, &format!("{}-twin", lab.marker));
+        assert!(lab.docker(&["tag", &first, &second]));
+
+        let mut executor = DockerExecutor::connect().expect("a reachable Docker daemon");
+        let usage = docker::read_usage(&executor.engine).unwrap();
+        let resources = docker::resources(&usage);
+        let (volume, untagged) = (selected(&resources, &blob), selected(&resources, &twin));
+        let cancel = AtomicBool::new(false);
+
+        let run_one = |executor: &mut DockerExecutor, item: &Selection| {
+            let outcome = run(
+                executor,
+                &Request {
+                    items: vec![item.clone()],
+                    dry_run: false,
+                },
+                &cancel,
+            )
+            .unwrap();
+            outcome.results[0].clone()
+        };
+
+        let volume_result = run_one(&mut executor, &volume);
+        assert_eq!(volume_result.status, Status::Removed, "{volume_result:?}");
+        let freed = volume_result.reclaimed_bytes.expect("a measured size");
+        assert!(
+            (4_900_000..=5_100_000).contains(&freed),
+            "the volume held about 5 MB: {freed}"
+        );
+        assert!(!lab.exists(&["volume", "inspect", &blob]));
+
+        let untag_result = run_one(&mut executor, &untagged);
+        assert_eq!(untag_result.status, Status::Removed, "{untag_result:?}");
+        assert_eq!(
+            untag_result.reclaimed_bytes,
+            Some(0),
+            "the other tag still holds the image"
+        );
+        let remaining = [&first, &second]
+            .into_iter()
+            .filter(|tag| lab.exists(&["image", "inspect", tag.as_str()]))
+            .count();
+        assert_eq!(remaining, 1, "exactly one tag is left");
+
+        let usage = docker::read_usage(&executor.engine).unwrap();
+        let last_tag = selected(&docker::resources(&usage), &twin);
+        let last_result = run_one(&mut executor, &last_tag);
+        assert_eq!(last_result.status, Status::Removed, "{last_result:?}");
+        assert!(last_result.reclaimed_bytes.is_some(), "{last_result:?}");
+        assert!(!lab.exists(&["image", "inspect", &first]));
+        assert!(!lab.exists(&["image", "inspect", &second]));
     }
 }

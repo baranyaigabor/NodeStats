@@ -166,9 +166,12 @@ The agent:
   `docker builder prune --force --filter id=<one id>`); a failure of one item never stops the others;
 - lists Kubernetes claims and finished pods and the system log read-only (`executable: false`) and reports them `unsupported` if a
   job names them anyway; it never touches system logs, never accepts a path and never runs a shell;
-- reports one result per item as text (below); the server counts the attempts and stops after 3 per item;
+- reports one result per item as typed `output.cleanup` and as text (below); the server counts the attempts and stops after 3 per item;
 - delivers the `cleanupInventory` section on change and at the latest every 15 minutes, sorted so the reclaimable objects come first.
-  `estimatedBytes` is an estimate (Docker reports decimal human sizes); the freed bytes are reported once per job.
+  `estimatedBytes` is an estimate (Docker reports decimal human sizes); `reclaimedBytes` of a removed item is measured: Docker's
+  own total for a build cache prune, otherwise the size Docker listed right before the removal, counted only when a fresh listing
+  right after it no longer holds the object (an image that only lost one of several tags reports `0`, and the field is left out
+  when the listing cannot be read).
 
 The result carries the report as text in `output.logs` (the agent keeps the last 12 000 characters), in three shapes the server
 reads with `cleanup-report.ts`:
@@ -197,9 +200,11 @@ kind (`Cleanup` for a dry run) or without the counts line is not a report and fa
 the reclaimed bytes for the whole job, so the server splits them over the removed items in proportion to their estimated sizes
 (the sum is exact, a single removed item gets all of it).
 
-An agent may instead send the typed `output.cleanup` (`CleanupOutcomeSchema`: `{ dryRun, results: [{ id, status, attempts?,
-retryable?, estimatedBytes?, reclaimedBytes?, message? }] }`), which wins over the text when it parses; a result for an id that is
-not in the job is ignored and an outcome whose `dryRun` does not match the job is ignored.
+The agent of this repository sends the typed `output.cleanup` with every result of a job that ran (also `failed` and
+`unavailable` ones, at most 64 items, item messages shortened first when the frame is too large) and keeps the text above as the
+fallback. The typed outcome (`CleanupOutcomeSchema`: `{ dryRun, results: [{ id, status, attempts?, retryable?, estimatedBytes?,
+reclaimedBytes?, message? }] }`) wins over the text when it parses; a result for an id that is not in the job is ignored and an
+outcome whose `dryRun` does not match the job is ignored.
 
 A command that succeeds without an applicable report fails the job with `invalidOutcome`. The reasons shown for whole-job failures
 are `commandExpired`, `dispatchLost`, `policyDenied`, `targetUnavailable`, `agentError`, `invalidOutcome`, `capabilityRevoked`,

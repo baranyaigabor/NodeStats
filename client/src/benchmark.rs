@@ -27,7 +27,11 @@ pub(crate) mod model;
 pub(crate) mod runner;
 pub(crate) mod section;
 
-pub(crate) use self::{control::Cancel, scratch::VolumeSpace, store::Store};
+pub(crate) use self::{
+    control::Cancel,
+    scratch::VolumeSpace,
+    store::{Store, validate_run_id},
+};
 
 #[cfg(test)]
 mod tests;
