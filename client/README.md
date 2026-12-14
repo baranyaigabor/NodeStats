@@ -16,11 +16,25 @@ Samples keep their JSON fields and reporting cadence. For larger uploads the age
 Install the NodeStats collector for your platform, then run `nodestats setup --server https://nodestats.hu`. On Linux, extract the archive and run `./nodestats setup`. Run setup from your regular account. Approve the printed code in the workspace, then grant the operating system's permission to register startup. An existing pairing is reused.
 
 - **macOS:** launchd starts NodeStats at machine startup. The service runs as your user and never prompts for the optional chip power sampler.
-- **Windows:** Task Scheduler starts the collector at boot as Local Service. Setup copies the pairing and optional Cloudflare Access file into private service storage. Run setup again after changing either credential.
+- **Windows:** Task Scheduler starts the collector at boot as Local Service and again within a minute whenever the process has ended, so a crash does not leave the agent off. Setup copies the pairing and optional Cloudflare Access file into private service storage. Run setup again after changing either credential.
 - **Linux:** systemd or OpenRC starts the collector at boot under your account. Setup uses sudo to register the service and installs the extracted executable in `/usr/local/bin`. On a system with a different init, run `nodestats run` under its supervisor.
 - **Docker and Kubernetes:** keep the collector in the foreground inside the container. Docker's `unless-stopped` restart policy or the Kubernetes Deployment starts and supervises it and the mounted state preserves pairing.
 
-After setup you can close the terminal. Use `nodestats status`, `nodestats stop`, and `nodestats start` to manage the background service. Stopping the service pauses it until you start it again or reboot. Stop the running service before rerunning setup. Use `nodestats run` for foreground diagnostics.
+After setup you can close the terminal. Use `nodestats status`, `nodestats stop`, and `nodestats start` to manage the background service. Stopping the service pauses it until you start it again or reboot. On Windows a stop also holds across a reboot, because it disables the startup task until the next start. Stop the running service before rerunning setup. Use `nodestats run` for foreground diagnostics.
+
+### Remove the background agent
+
+On Windows the NodeStats uninstaller runs `nodestats unregister-startup`, which removes the startup task, the copy of the agent under `C:\Program Files\NodeStats Agent` with its pairing, and the system status directory under `C:\ProgramData\NodeStats`.
+
+On Linux and macOS there is no removal command yet. Remove the service by hand, then delete the state directory (`~/.config/NodeStats` on Linux, `~/Library/Application Support/NodeStats` on macOS) to forget the pairing:
+
+```sh
+sudo systemctl disable --now nodestats
+sudo rm /etc/systemd/system/nodestats.service /usr/local/bin/nodestats
+sudo systemctl daemon-reload
+```
+
+On OpenRC use `sudo rc-service nodestats stop`, `sudo rc-update del nodestats default` and remove `/etc/init.d/nodestats`. On macOS use `sudo launchctl bootout system/com.nodestats.agent`, `sudo launchctl bootout system/com.nodestats.agent.prepare` and remove the two plists named `com.nodestats.agent` and `com.nodestats.agent.prepare` from `/Library/LaunchDaemons`.
 
 The packaged desktop application opens in the tray at user sign-in after its first launch and keeps running when its window closes. It uses the operating system's login items or the Linux desktop's autostart directory. Approve the login item in system settings if macOS requests it.
 
@@ -399,7 +413,7 @@ The agent publishes the file in two places:
 
 `status --json` checks the state directory first and then the system location, so a user can read the status of the system service without access to its private state. A fresh cache wins over a stale one, a stale cache over an unusable one, and the state directory wins a tie. The output names the place it used in `location` (`state` or `system`), and a missing cache lists both directories in its tooltip. The file never holds a secret, and the system copy is replaced atomically like the private one.
 
-`nodestats setup` provisions the system directory: the systemd unit declares `RuntimeDirectory=nodestats` with mode `0755`, the OpenRC script runs `checkpath` before every start, a one-shot LaunchDaemon (`com.nodestats.agent.prepare`) recreates `/var/run/nodestats` for the agent's user at every boot because the agent itself does not run as root, and the Windows setup creates the directory with read access for every local account and modify access for Local Service only. systemd removes the directory when the service stops, so a stopped service reports `missing` there. Elsewhere a cache left by a stopped service turns `stale`.
+`nodestats setup` provisions the system directory: the systemd unit declares `RuntimeDirectory=nodestats` with mode `0755`, the OpenRC script runs `checkpath` before every start, a one-shot LaunchDaemon (`com.nodestats.agent.prepare`) recreates `/var/run/nodestats` for the agent's user at every boot because the agent itself does not run as root, and the Windows setup creates the directory owned by the Administrators group with read access for every local account and modify access for Local Service only, and keeps ordinary accounts from adding anything next to it. systemd removes the directory when the service stops, so a stopped service reports `missing` there. Elsewhere a cache left by a stopped service turns `stale`.
 
 ```json
 {"text":"CPU 12% RAM 41%","tooltip":"CPU 12.3%\nRAM 41.2%\nTemperature 55 °C (CPU die)\nUpdated 1 s ago","class":"ok","state":"fresh","stale":false,"updatedAt":"2026-12-14T09:30:00.123Z","cpu":12.34,"ram":41.2,"gpu":5.0,"net":{"down":1500.0,"up":250000.0},"power":{"watts":12.5,"label":"Package"},"temperature":55.0}
