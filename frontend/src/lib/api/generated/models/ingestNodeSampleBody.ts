@@ -16,6 +16,7 @@ export type IngestNodeSampleBody = {
      * @maxItems 4096
      */
     metrics: IngestNodeSampleBodyMetricsItem[]
+    desktopApp?: boolean
     tasks?: IngestNodeSampleBodyTasks
     workloadControl?: IngestNodeSampleBodyWorkloadControl
 }

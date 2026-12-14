@@ -4,6 +4,7 @@
  * Fullstack application API
  * OpenAPI spec version: 1.0.0
  */
+import type { GetNodeHistoryPercentiles } from './getNodeHistoryPercentiles'
 
 export type GetNodeHistoryParams = {
     /**
@@ -12,12 +13,16 @@ export type GetNodeHistoryParams = {
      */
     range?: string
     /**
-     * Supply both absolute bounds together for a window of up to 30 days.
+     * Supply both absolute bounds together for a window of up to 90 days.
      */
     from?: string
     /**
-     * Supply both absolute bounds together for a window of up to 30 days.
+     * Supply both absolute bounds together for a window of up to 90 days.
      */
     to?: string
+    /**
+     * Include the 95th percentile of every point. Points without a complete distribution report p95Missing.
+     */
+    percentiles?: GetNodeHistoryPercentiles
     key?: string
 }

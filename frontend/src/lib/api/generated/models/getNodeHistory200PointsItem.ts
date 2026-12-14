@@ -11,4 +11,6 @@ export type GetNodeHistory200PointsItem = {
     value: number
     min: number
     max: number
+    p95?: number
+    p95Missing?: boolean
 }
