@@ -2,7 +2,7 @@
 
 #[cfg(target_os = "windows")]
 use super::Unreadable;
-use super::{Manager, Report, Unit, UnitState, report};
+use super::{Excluded, Manager, Report, Unit, UnitState, report};
 #[cfg(target_os = "windows")]
 use crate::platform::probe_detailed;
 use serde::Deserialize;
@@ -13,10 +13,13 @@ use std::time::Duration;
 const SCRIPT: &str = "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false); \
 $rows = @(Get-CimInstance Win32_Service -Filter \"StartMode='Auto' AND State='Stopped'\" | \
 Where-Object { $_.ExitCode -ne 0 } | \
-ForEach-Object { @{name=$_.Name; displayName=$_.DisplayName; exitCode=[int64]$_.ExitCode; specificExitCode=[int64]$_.ServiceSpecificExitCode} }); \
+ForEach-Object { @{name=$_.Name; displayName=$_.DisplayName; exitCode=[int64]$_.ExitCode; specificExitCode=[int64]$_.ServiceSpecificExitCode; triggerStart=[bool](Test-Path -LiteralPath ('HKLM:\\SYSTEM\\CurrentControlSet\\Services\\' + $_.Name + '\\TriggerInfo'))} }); \
 ConvertTo-Json -InputObject $rows -Compress";
-const NEVER_STARTED: i64 = 1077;
 const SERVICE_SPECIFIC_ERROR: i64 = 1066;
+/// Exit codes that are not a failure: `ERROR_SERVICE_NEVER_STARTED` (1077) is how delayed and
+/// trigger started services look until their moment, and `ERROR_SUCCESS_REBOOT_REQUIRED` (3010)
+/// and `ERROR_SUCCESS_RESTART_REQUIRED` (3011) are named as successful in the Win32 error list.
+const BENIGN_EXIT_CODES: [i64; 3] = [1077, 3010, 3011];
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,43 +30,76 @@ struct Row {
     exit_code: i64,
     #[serde(default)]
     specific_exit_code: i64,
+    #[serde(default)]
+    trigger_start: bool,
+}
+
+impl Row {
+    /// The code 1066 only says that the service chose its own code, which is the one that counts.
+    fn effective_code(&self) -> i64 {
+        if self.exit_code == SERVICE_SPECIFIC_ERROR {
+            self.specific_exit_code
+        } else {
+            self.exit_code
+        }
+    }
+
+    fn is_benign(&self) -> bool {
+        BENIGN_EXIT_CODES.contains(&self.exit_code) || self.effective_code() == 0
+    }
+}
+
+/// The failed services and the count of the candidates left out.
+#[derive(Debug, PartialEq)]
+pub(super) struct Parsed {
+    pub(super) units: Vec<Unit>,
+    pub(super) excluded: Excluded,
 }
 
 /// Parses the JSON array the script prints. An empty output means no service matched.
 ///
-/// Exit code 1077 means the service never ran since the start, which is how delayed and trigger
-/// started services look until their moment, so it is not a failure. Code 1066 stands for the
-/// code the service chose itself, which is reported instead.
-pub(super) fn parse(text: &str) -> Result<Vec<Unit>, serde_json::Error> {
+/// A service that the manager starts on demand is stopped most of the time and is not a failure.
+/// A service that stopped with a documented success code is not one either. Both are counted in
+/// [`Excluded`] instead of listed. A service without an exit code to speak of (0) is a normal
+/// stop and is not counted at all.
+pub(super) fn parse(text: &str) -> Result<Parsed, serde_json::Error> {
     let text = text.trim();
+    let mut parsed = Parsed {
+        units: Vec::new(),
+        excluded: Excluded::default(),
+    };
     if text.is_empty() {
-        return Ok(Vec::new());
+        return Ok(parsed);
     }
     let rows: Vec<Row> = serde_json::from_str(text)?;
-    Ok(rows
+    for row in rows
         .into_iter()
-        .filter(|row| row.exit_code != 0 && row.exit_code != NEVER_STARTED && !row.name.is_empty())
-        .map(|row| Unit {
-            exit_code: Some(if row.exit_code == SERVICE_SPECIFIC_ERROR {
-                row.specific_exit_code
-            } else {
-                row.exit_code
-            }),
-            name: row.name,
-            display_name: row.display_name.filter(|name| !name.is_empty()),
-            state: UnitState::Failed,
-            result: Some("exit-code".to_owned()),
-            signal: None,
-            since: None,
-        })
-        .collect())
+        .filter(|row| row.exit_code != 0 && !row.name.is_empty())
+    {
+        if row.trigger_start {
+            parsed.excluded.trigger_start += 1;
+        } else if row.is_benign() {
+            parsed.excluded.benign_exit_code += 1;
+        } else {
+            parsed.units.push(Unit {
+                exit_code: Some(row.effective_code()),
+                display_name: row.display_name.filter(|name| !name.is_empty()),
+                name: row.name,
+                state: UnitState::Failed,
+                result: Some("exit-code".to_owned()),
+                signal: None,
+                since: None,
+            });
+        }
+    }
+    Ok(parsed)
 }
 
 /// Builds the report from the script output, or `None` when the output is not the expected JSON.
 pub(super) fn assemble(text: &str) -> Option<Report> {
     parse(text)
         .ok()
-        .map(|units| report(Manager::WindowsServices, units))
+        .map(|parsed| report(Manager::WindowsServices, parsed.units).excluding(parsed.excluded))
 }
 
 /// Reads the stopped automatic services with PowerShell.

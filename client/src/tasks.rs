@@ -855,6 +855,8 @@ mod tests {
         engines::{EngineState, FixedReachability},
         policy::{self, EntryPoint, Flags, Freshness},
     };
+    #[cfg(target_os = "linux")]
+    use std::fs;
 
     #[test]
     fn rejects_unreported_and_changed_processes_and_can_stop_a_reported_child() {
@@ -1068,5 +1070,36 @@ mod tests {
                 .iter()
                 .any(|item| item.status.is_some() && item.run_time.is_some())
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    fn current_thread_id() -> Option<u32> {
+        fs::read_link("/proc/thread-self")
+            .ok()?
+            .file_name()?
+            .to_str()?
+            .parse()
+            .ok()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn threads_are_never_listed_as_processes() {
+        let (id_sender, id_receiver) = std::sync::mpsc::channel();
+        let (stop_sender, stop_receiver) = std::sync::mpsc::channel::<()>();
+        let worker = std::thread::spawn(move || {
+            id_sender.send(current_thread_id()).unwrap();
+            let _ = stop_receiver.recv();
+        });
+        let thread_id = id_receiver
+            .recv()
+            .unwrap()
+            .expect("the thread id is readable");
+        let snapshot = Tasks::new().snapshot();
+        drop(stop_sender);
+        worker.join().unwrap();
+        assert_ne!(thread_id, process::id());
+        assert!(snapshot.iter().any(|item| item.pid == process::id()));
+        assert!(snapshot.iter().all(|item| item.pid != thread_id));
     }
 }
