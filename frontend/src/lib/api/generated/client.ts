@@ -89,6 +89,7 @@ import type {
     StartNativeAuthBody,
     StartNodePairing201,
     StartNodePairingBody,
+    StreamWorkloadLogsParams,
     SubmitNodeCommand201,
     SubmitNodeCommandBody,
     TestNotificationChannel200,
@@ -970,6 +971,54 @@ export const getNodeSection = async (
     return generatedApiRequest<GetNodeSection200>(getGetNodeSectionUrl(id, name), {
         ...options,
         method: 'GET',
+    })
+}
+
+export const getStreamWorkloadLogsUrl = (id: string, params?: StreamWorkloadLogsParams) => {
+    const normalizedParams = new URLSearchParams()
+
+    Object.entries(params || {}).forEach(([key, value]) => {
+        if (value !== undefined) {
+            normalizedParams.append(key, value === null ? 'null' : String(value))
+        }
+    })
+
+    const stringifiedParams = normalizedParams.toString()
+
+    return stringifiedParams.length > 0
+        ? `/api/monitor/nodes/${id}/logs/stream?${stringifiedParams}`
+        : `/api/monitor/nodes/${id}/logs/stream`
+}
+
+/**
+ * @summary Follow the logs of one workload as server-sent events
+ */
+export const streamWorkloadLogs = async (
+    id: string,
+    params?: StreamWorkloadLogsParams,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<string> => {
+    return generatedApiRequest<string>(getStreamWorkloadLogsUrl(id, params), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getCancelWorkloadLogStreamUrl = (id: string, streamId: string) => {
+    return `/api/monitor/nodes/${id}/logs/streams/${streamId}`
+}
+
+/**
+ * @summary End one log stream before its window closes
+ */
+export const cancelWorkloadLogStream = async (
+    id: string,
+    streamId: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<void> => {
+    return generatedApiRequest<void>(getCancelWorkloadLogStreamUrl(id, streamId), {
+        ...options,
+        method: 'DELETE',
     })
 }
 

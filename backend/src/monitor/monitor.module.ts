@@ -15,6 +15,7 @@ import { MetricsExportController } from './metrics-export.controller.js'
 import { Module } from '@nestjs/common'
 import { CacheModule } from '../cache/cache.module.js'
 import { ControlModule } from './control/control.module.js'
+import { LogsModule } from './log-streams/logs.module.js'
 import { SectionsModule } from './sections/sections.module.js'
 import { DatabaseModule } from '../database/database.module.js'
 import { RateLimitModule } from '../rate-limit/rate-limit.module.js'
@@ -24,7 +25,7 @@ import { MonitorService } from './monitor.service.js'
 import { RetentionService } from './retention.service.js'
 
 @Module({
-    imports: [DatabaseModule, RateLimitModule, CacheModule, MailModule, ControlModule, SectionsModule, EnergyModule],
+    imports: [DatabaseModule, RateLimitModule, CacheModule, MailModule, ControlModule, SectionsModule, LogsModule, EnergyModule],
     controllers: [
         MonitorController,
         MetricsExportController,

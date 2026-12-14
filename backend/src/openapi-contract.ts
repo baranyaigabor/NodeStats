@@ -85,6 +85,9 @@ import { energyOperations } from './monitor/energy/energy-openapi.js'
 import { TariffService } from './monitor/energy/tariff.service.js'
 import { CommandService } from './monitor/control/command-service.js'
 import { ControlController } from './monitor/control/control.controller.js'
+import { LogStreamManager } from './monitor/log-streams/log-stream-manager.js'
+import { LogsController } from './monitor/log-streams/logs.controller.js'
+import { logOperations } from './monitor/log-streams/logs-openapi.js'
 import { SectionReader } from './monitor/sections/section-reader.js'
 import { SectionsController } from './monitor/sections/sections.controller.js'
 import { MonitorController } from './monitor/monitor.controller.js'
@@ -102,6 +105,7 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         MonitorController,
         ControlController,
         SectionsController,
+        LogsController,
         MetricsExportController,
         PrometheusController,
         PrometheusAlertsController,
@@ -123,6 +127,7 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         MonitorService,
         CommandService,
         SectionReader,
+        LogStreamManager,
         RateLimitService,
         PrometheusAlertsService,
         NotificationChannelsService,
@@ -579,6 +584,7 @@ const operations: Record<
         ],
     },
     ...energyOperations(monitorOperation, nodeParam, schema),
+    ...logOperations(nodeParam, problem, schema),
     'get /api/health': {
         operationId: 'getHealth',
         tags: ['health'],
