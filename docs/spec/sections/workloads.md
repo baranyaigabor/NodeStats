@@ -133,8 +133,8 @@ Payload: `engines`, `nodes`, `edges`, `complete`, `trafficAccess`, `version` and
 
 At most 400 nodes and 1000 configured edges, plus at most 300 observed edges. `complete` is `false` when an engine could not
 be read or a list was cut. When the whole value would exceed the section budget of 200 KiB, edges are cut from the end of
-the list, observed edges first, and `complete` is `false`. The server does not read `complete` yet: it derives partial from
-the engine statuses.
+the list, observed edges first, and `complete` is `false`. The server reads `complete: false` as a partial graph, besides the
+engine statuses, and keeps observed edges in the latest map only (`docs/spec/service-map.md`).
 
 ### Observed edges (opt-in)
 

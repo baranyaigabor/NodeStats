@@ -150,6 +150,35 @@ try {
     assert.equal(storedMap.graph.trafficWindow, null)
     console.log('PASS the serviceMap example reaches the service map sink with every node and edge')
 
+    const trafficExamples = {
+        serviceMapTraffic: { observed: 2, external: 1, access: 'available' },
+        serviceMapTrafficKube: { observed: 4, external: 1, access: 'available' },
+        serviceMapTrafficUnattributed: { observed: 0, external: 0, access: 'available' },
+        serviceMapTrafficDenied: { observed: 0, external: 0, access: 'denied' },
+    }
+    for (const [name, expected] of Object.entries(trafficExamples)) {
+        const trafficNode = await createNode(pool, owner, `section-examples-${name}`)
+        const raw = example(name)
+        const receivedAt = new Date(raw.collectedAt)
+        await ingestParsed(trafficNode, { serviceMap: raw }, receivedAt)
+        const trafficMap = await reader.nodeMap(owner, trafficNode, receivedAt)
+        assert.equal(trafficMap.state, 'ok', name)
+        assert.equal(trafficMap.graph.nodes.length, raw.nodes.length, name)
+        assert.equal(trafficMap.graph.edges.length, raw.edges.length, name)
+        assert.equal(trafficMap.graph.edges.filter((edge) => edge.type === 'observed').length, expected.observed, name)
+        assert.equal(trafficMap.graph.trafficAccess, expected.access, name)
+        assert.equal(trafficMap.graph.traffic?.connections, raw.traffic?.connections, name)
+        const {
+            rows: [snapshot],
+        } = await pool.query('SELECT node_count, edge_count FROM monitor_service_map_snapshot WHERE node_id=$1', [
+            trafficNode,
+        ])
+        assert.equal(snapshot.node_count, raw.nodes.length - expected.external, name)
+        assert.equal(snapshot.edge_count, raw.edges.length - expected.observed, name)
+    }
+    assertNoSinkFailures(warnings)
+    console.log('PASS the observed edge examples reach the service map sink and stay out of the earlier topology')
+
     const auditSources = {
         authEventsWindows: ['eventlog', 'eventlog_status', 'ok'],
         authEventsMacos: ['unifiedlog', 'unifiedlog_status', 'ok'],
