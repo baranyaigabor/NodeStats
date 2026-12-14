@@ -82,21 +82,15 @@ impl Manager {
     }
 
     fn serve(&mut self, socket: Socket) -> Duration {
-        let ended = session::run(socket, &self.environment);
-        if ended.welcomed {
-            self.report_connected();
-        }
-        self.settle(ended)
-    }
-
-    fn report_connected(&mut self) {
-        self.report(
-            Reported::Up,
-            &format!(
-                "Control channel connected to {}.",
-                self.target.display_url()
-            ),
+        let message = format!(
+            "Control channel connected to {}.",
+            self.target.display_url()
         );
+        let reported = &mut self.reported;
+        let ended = session::run(socket, &self.environment, &mut || {
+            announce(reported, Reported::Up, &message);
+        });
+        self.settle(ended)
     }
 
     fn settle(&mut self, ended: Ended) -> Duration {
@@ -137,9 +131,9 @@ impl Manager {
         self.report(
             Reported::Down,
             &format!(
-                "{notice} ({}). Commands arrive over HTTP, retrying in {} s.",
+                "{notice} ({}). Commands arrive over HTTP, retrying in {:.1} s.",
                 ended.reason,
-                pause.as_secs()
+                pause.as_secs_f64()
             ),
         );
         pause
@@ -180,8 +174,8 @@ impl Manager {
         self.report(
             Reported::Down,
             &format!(
-                "{notice} ({error}). Commands arrive over HTTP, retrying in {} s.",
-                pause.as_secs()
+                "{notice} ({error}). Commands arrive over HTTP, retrying in {:.1} s.",
+                pause.as_secs_f64()
             ),
         );
         pause
@@ -192,9 +186,13 @@ impl Manager {
     }
 
     fn report(&mut self, state: Reported, message: &str) {
-        if self.reported != state {
-            eprintln!("{message}");
-            self.reported = state;
-        }
+        announce(&mut self.reported, state, message);
+    }
+}
+
+fn announce(reported: &mut Reported, state: Reported, message: &str) {
+    if *reported != state {
+        eprintln!("{message}");
+        *reported = state;
     }
 }

@@ -96,8 +96,13 @@ pub(crate) struct Ended {
     pub(crate) lasted: Duration,
 }
 
-/// Runs one session over `socket` until it ends and closes the socket.
-pub(crate) fn run(socket: Socket, environment: &Environment) -> Ended {
+/// Runs one session over `socket` until it ends and closes the socket. `on_welcome` is called once
+/// the server accepted the connection, before the first command can arrive.
+pub(crate) fn run(
+    socket: Socket,
+    environment: &Environment,
+    on_welcome: &mut dyn FnMut(),
+) -> Ended {
     let started = Instant::now();
     let mut session = Session {
         socket,
@@ -106,6 +111,7 @@ pub(crate) fn run(socket: Socket, environment: &Environment) -> Ended {
     let (reason, guidance, welcomed) = match session.establish() {
         Ok(link) => {
             let guidance = link.guidance;
+            on_welcome();
             (session.serve(link), Some(guidance), true)
         }
         Err(reason) => (reason, None, false),
