@@ -158,4 +158,16 @@ mod tests {
         assert!(setup.contains("/setowner $admins"));
         assert!(setup.contains("Set-Access $statusRoot"));
     }
+
+    #[test]
+    fn the_service_writes_to_its_state_but_cannot_change_the_credentials_or_the_policy() {
+        let setup = include_str!("windows-setup.ps1");
+        assert!(setup.contains(r#"Set-Access $state @("${admins}:(OI)(CI)F", "${system}:(OI)(CI)F", "${service}:(OI)(CI)M")"#));
+        assert!(setup.contains("@($identity, $access, $config)"));
+        assert!(
+            setup.contains(
+                r#"Set-Access $protected @("${admins}:F", "${system}:F", "${service}:R")"#
+            )
+        );
+    }
 }
