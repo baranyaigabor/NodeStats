@@ -1782,7 +1782,7 @@
 /* ---------------- Architecture Stats ---------------- */
 .lp-stats-grid {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 12px;
 }
 
@@ -1977,7 +1977,6 @@
     background: #0d0e11;
 }
 
-.lp-footer-inner,
 .lp-footer-bottom {
     max-width: 1200px;
     margin: 0 auto;
@@ -1987,29 +1986,6 @@
     justify-content: space-between;
     gap: 20px;
     flex-wrap: wrap;
-}
-
-.lp-footer-brand {
-    font-size: 30px;
-    line-height: 1.15;
-}
-
-.lp-footer-nav {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px 20px;
-    font-size: 13px;
-    color: #b7b8bd;
-}
-
-.lp-footer-nav a:hover {
-    color: var(--primary);
-}
-
-.lp-footer-bottom {
-    padding-top: 16px;
-    padding-bottom: 22px;
-    border-top: 1px solid #222328;
     font: 12px var(--mono);
     color: #8f9096;
 }
@@ -2018,6 +1994,10 @@
     display: inline-flex;
     align-items: center;
     gap: 8px;
+}
+
+.lp-footer-host:hover {
+    text-decoration: underline;
 }
 
 /* ---------------- Keyframes ---------------- */
@@ -2167,7 +2147,7 @@
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
     .lp-card-wide {
-        grid-column: auto;
+        grid-column: span 2;
     }
     .lp-flow-grid {
         grid-template-columns: 1fr;
@@ -2175,6 +2155,7 @@
     .lp-signal-bridge {
         display: none;
     }
+    .lp-stats-grid,
     .lp-platform-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }

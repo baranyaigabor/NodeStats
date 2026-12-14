@@ -4,6 +4,7 @@ import {
     Controller,
     ForbiddenException,
     Get,
+    Header,
     NotFoundException,
     Query,
     Res,
@@ -129,14 +130,17 @@ export class AppController {
     }
 
     @Get('config')
+    @Header('Cache-Control', 'no-store')
     async getPublicConfig(): Promise<PublicConfig> {
         const { socialProviders } = await this.auth.instance.$context
+        const siteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim()
         return {
             socialProviders: SocialProviderSchema.options.filter((id) =>
                 socialProviders.some((provider) => provider.id === id),
             ),
             captcha: {
                 enabled: Boolean(process.env.TURNSTILE_SECRET_KEY?.trim()),
+                ...(siteKey && turnstileSiteKeyPattern.test(siteKey) ? { siteKey } : {}),
                 expoReturnUrls:
                     process.env.EXPO_AUTH_ENABLED === 'true'
                         ? [

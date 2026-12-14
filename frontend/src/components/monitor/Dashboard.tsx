@@ -984,9 +984,9 @@ export default function Dashboard() {
     }, [snapshotInterval, polling])
     const [ranges, setRanges] = useState<MonitorHistoryRange[]>(() => [readViewRange(search)])
     const range = ranges[ranges.length - 1]
-    const [workspace, setWorkspace] = useState<{ account: string; tree: Tree; summary: boolean } | null>(null),
-        [error, setError] = useState(''),
-        [selected, setSelected] = useState('')
+    const [workspace, setWorkspace] = useState<{ account: string; tree: Tree; summary: boolean } | null>(null)
+    const [treeError, setTreeError] = useState<{ account: string; message: string; rateLimited: boolean } | null>(null)
+    const [selected, setSelected] = useState('')
     const [workloadSelection, setWorkloadSelection] = useState<{
         nodeId: string
         item: WorkloadTarget
@@ -1057,7 +1057,7 @@ export default function Dashboard() {
     const receiveWorkspace = useEffectEvent((account: string, summary: boolean, result: Tree) => {
         if (account !== user || summary !== fleetOpen) return
         setWorkspace({ account, tree: result, summary })
-        setError('')
+        setTreeError(null)
         setSelected((previous) => {
             const wanted = previous || localStorage.getItem(storageKey) || ''
             if (isDesktop && (!wanted || wanted === localNodeId || wanted === localId)) return localNodeId
@@ -1076,18 +1076,25 @@ export default function Dashboard() {
             read: (signal) => monitor<Tree>(workspaceTreePath(fleetOpen), 'GET', undefined, signal),
             onTree: (result) => receiveWorkspace(user, fleetOpen, result),
             onError: (error) => {
-                if (error instanceof ApiError && error.kind === 'rate-limited') {
-                    setError('Workspace refresh is paused temporarily.')
-                    return
-                }
-                setError(error instanceof Error ? error.message : 'Could not load nodes.')
+                const rateLimited = error instanceof ApiError && error.kind === 'rate-limited'
+                setTreeError({
+                    account: user,
+                    message: rateLimited
+                        ? 'Workspace refresh is paused temporarily. Retrying automatically…'
+                        : error instanceof Error
+                          ? error.message
+                          : 'Could not load nodes.',
+                    rateLimited,
+                })
             },
         })
         refreshWorkspace.current = poller.refresh
+        document.addEventListener('visibilitychange', poller.updateVisibility)
         window.addEventListener('focus', poller.updateVisibility)
         poller.updateVisibility()
         return () => {
             refreshWorkspace.current = null
+            document.removeEventListener('visibilitychange', poller.updateVisibility)
             window.removeEventListener('focus', poller.updateVisibility)
             poller.stop()
         }
@@ -1295,6 +1302,7 @@ export default function Dashboard() {
     const machine = localNode
     const node = remoteNode ?? machine ?? visibleNodes[0]
     const viewingLocal = node?.id === localNodeId
+    const workspaceError = treeError?.account === user ? treeError : null
     const activeWorkload = workloadSelection?.nodeId === node?.id ? workloadSelection : undefined
     const workload = activeWorkload
         ? (findWorkload(workloadHierarchy(node?.workloads ?? []), activeWorkload.item.id) ?? activeWorkload.item)
@@ -1382,10 +1390,17 @@ export default function Dashboard() {
                     <LuPanelLeftOpen />
                     Nodes
                 </button>
-                {error && !viewingLocal && (
-                    <p className='inline-error' role='alert'>
-                        {error} Retrying…
+                {workspaceError?.rateLimited ? (
+                    <p className='inline-error' role='status'>
+                        {workspaceError.message}
                     </p>
+                ) : (
+                    workspaceError &&
+                    !viewingLocal && (
+                        <p className='inline-error' role='alert'>
+                            {workspaceError.message} Retrying…
+                        </p>
+                    )
                 )}
                 <nav aria-label='Workspace views' className='workspace-view-toolbar'>
                     <button
@@ -1504,8 +1519,8 @@ export default function Dashboard() {
                     close={() => setEditor((current) => current && { ...current, open: false })}
                     onSaveRefresh={saveNodeRefresh}
                     done={async (result) => {
-                        if (user && editor.value.kind !== 'refresh') refreshWorkspace.current?.()
                         if (result?.nodeId) select(result.nodeId)
+                        if (user && editor.value.kind !== 'refresh') refreshWorkspace.current?.()
                         toast.success(
                             result?.deletedFolder
                                 ? folderDeletedMessage(result.deletedFolder.movedNodes)

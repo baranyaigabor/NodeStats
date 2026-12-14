@@ -24,14 +24,6 @@ export class NodeQuota implements OnModuleInit {
         return this.intervals.get(nodeId) ?? null
     }
 
-    fastestInterval(): number | null {
-        let fastest: number | null = null
-        for (const interval of this.intervals.values()) {
-            if (interval != null && (fastest === null || interval < fastest)) fastest = interval
-        }
-        return fastest
-    }
-
     setInterval(nodeId: string, refreshIntervalMs: number | null) {
         this.intervals.set(nodeId, refreshIntervalMs)
     }

@@ -197,9 +197,159 @@
                                         "enum": ["sign-in", "password-reset"]
                                     },
                                     "challenge": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" },
+                                    "provider": {
+                                        "type": "string",
+                                        "enum": ["apple", "github", "google", "microsoft", "facebook"]
+                                    },
                                     "state": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" }
                                 },
                                 "required": ["challenge", "state"],
+                                "additionalProperties": false
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/native-auth/oauth/{flow}": {
+            "get": {
+                "operationId": "openDesktopOAuth",
+                "parameters": [{ "name": "flow", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "responses": {
+                    "204": { "description": "The app can retrieve the provider error" },
+                    "302": { "description": "Redirect to the provider" },
+                    "400": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    }
+                },
+                "tags": ["native-auth"],
+                "summary": "Open the desktop sign-in provider"
+            }
+        },
+        "/api/native-auth/oauth/{flow}/error": {
+            "get": {
+                "operationId": "cancelDesktopOAuth",
+                "parameters": [
+                    { "name": "flow", "in": "path", "required": true, "schema": { "type": "string" } },
+                    { "name": "error", "in": "query", "schema": { "type": "string" } }
+                ],
+                "responses": {
+                    "204": { "description": "The app can retrieve the provider error" },
+                    "400": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    }
+                },
+                "tags": ["native-auth"],
+                "summary": "Return provider sign-in failure to the desktop app"
+            }
+        },
+        "/api/native-auth/oauth/poll": {
+            "post": {
+                "operationId": "pollDesktopOAuth",
+                "parameters": [{ "name": "origin", "required": true, "in": "header", "schema": { "type": "string" } }],
+                "responses": {
+                    "201": {
+                        "description": "Successful response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "status": {
+                                            "type": "string",
+                                            "enum": ["pending", "ready", "cancelled", "failed"]
+                                        }
+                                    },
+                                    "required": ["status"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        },
+                        "headers": {
+                            "Set-Cookie": {
+                                "description": "The pending email-code challenge when the provider sign-in is ready.",
+                                "schema": { "type": "string" }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    }
+                },
+                "tags": ["native-auth"],
+                "summary": "Check the desktop OAuth result and claim the email-code challenge",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "flow": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+                                    "verifier": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43,128}$" },
+                                    "state": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" }
+                                },
+                                "required": ["flow", "verifier", "state"],
                                 "additionalProperties": false
                             }
                         }

@@ -81,6 +81,8 @@ const schema = z
         GOOGLE_CLIENT_SECRET: optional,
         GITHUB_CLIENT_ID: optional,
         GITHUB_CLIENT_SECRET: optional,
+        GITHUB_DESKTOP_CLIENT_ID: optional,
+        GITHUB_DESKTOP_CLIENT_SECRET: optional,
         MICROSOFT_CLIENT_ID: optional,
         MICROSOFT_CLIENT_SECRET: optional,
         FACEBOOK_CLIENT_ID: optional,
@@ -110,7 +112,7 @@ const schema = z
             !NativeSchemeSchema.safeParse(env.EXPO_APP_SCHEME || env.APP_ID).success
         )
             issue('EXPO_APP_SCHEME', 'must be a unique application URL scheme')
-        for (const provider of ['APPLE', 'GOOGLE', 'GITHUB', 'MICROSOFT', 'FACEBOOK'])
+        for (const provider of ['APPLE', 'GOOGLE', 'GITHUB', 'GITHUB_DESKTOP', 'MICROSOFT', 'FACEBOOK'])
             group(`${provider} login`, [`${provider}_CLIENT_ID`, `${provider}_CLIENT_SECRET`])
         group('Stripe', ['STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET', 'STRIPE_ALLOWED_PRICE_IDS'])
         group('Turnstile', ['NEXT_PUBLIC_TURNSTILE_SITE_KEY', 'TURNSTILE_SECRET_KEY'])

@@ -730,14 +730,9 @@ export default function NodeTasks({
             )}
             {snapshot && !snapshot.available && (
                 <p className='rounded-lg border border-[#2d2f36] bg-[#18191e] p-4 text-sm text-muted-foreground'>
-                    {local ? (
-                        'Process readings are available while the local collector is running.'
-                    ) : (
-                        <>
-                            Bring this node online and enable Task Manager on the host. Use Desktop Settings or start
-                            the CLI with <code>--allow-task-management</code>.
-                        </>
-                    )}
+                    {local
+                        ? 'Process readings are available while the local collector is running.'
+                        : 'Bring this node online and enable remote Task Manager in its Desktop Settings.'}
                 </p>
             )}
 

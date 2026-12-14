@@ -75,8 +75,13 @@ test('local collector supports 10ms–60s intervals cleanly, forwards every samp
         assert.equal(forwarded[1].metalFps, undefined)
         assert.equal(collector.snapshot().sample.metalFps, undefined)
         assert.equal(collector.snapshot().sample.metrics[0].value, 15)
-        const history = await collector.series(baseAt - 1000, baseAt + 2000, ['cpu.usage'], true)
+        const [history, narrow] = await Promise.all([
+            collector.series(baseAt - 1000, baseAt + 2000, ['cpu.usage'], true),
+            collector.series(baseAt, baseAt + 500, ['cpu.usage'], false),
+        ])
         assert.equal(history.series['cpu.usage'].length, 2)
+        assert.equal(narrow.series['cpu.usage'].length, 1)
+        assert.equal(narrow.series['cpu.usage'][0].value, 10)
 
         collector.setEnabled(false)
         await new Promise((resolve) => setTimeout(resolve, 25))
@@ -233,6 +238,37 @@ test('the snapshot carries the latest local sections and forgets them when the c
         collector.setEnabled(false)
         await new Promise((resolve) => setTimeout(resolve, 25))
         assert.equal('sections' in collector.snapshot(), false)
+    } finally {
+        collector.close()
+        await new Promise((resolve) => setTimeout(resolve, 25))
+        rmSync(dir, { recursive: true, force: true })
+    }
+})
+
+test('a failed bounded history read rejects only that request and later reads still succeed', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'nodestats-local-history-reads-'))
+    const { calls, spawnProcess } = fakeSpawn()
+    const collector = createLocalCollector({
+        executable: '/collector',
+        stateDirectory: () => dir,
+        forward: () => {},
+        spawnProcess,
+    })
+
+    try {
+        collector.setEnabled(true)
+        const at = Math.floor(Date.now() / 1000) * 1000
+        const sample = {
+            at: new Date(at).toISOString(),
+            metrics: [{ key: 'cpu.usage', label: 'CPU', group: 'cpu', unit: '%', value: 7, scope: 'host' }],
+        }
+        calls[0].child.stdout.write(JSON.stringify({ sample }) + '\n')
+        await new Promise((resolve) => setTimeout(resolve, 25))
+
+        await assert.rejects(collector.series(at - 1000, at + 1000, null, true))
+        const recovered = await collector.series(at - 1000, at + 1000, ['cpu.usage'], true)
+        assert.equal(recovered.series['cpu.usage'].length, 1)
+        assert.equal(recovered.series['cpu.usage'][0].value, 7)
     } finally {
         collector.close()
         await new Promise((resolve) => setTimeout(resolve, 25))

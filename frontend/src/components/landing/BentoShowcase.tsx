@@ -14,7 +14,7 @@ import {
     LuTimer,
 } from 'react-icons/lu'
 import MetricIcon from '@/components/monitor/MetricIcon'
-import { LiveChart, accents, useSeries } from './demo'
+import { LiveChart, accents, chartHistoryPoints } from './demo'
 import { usePointerVars } from './motion'
 
 function SpotlightCard({ className, delay, children }: { className?: string; delay?: number; children: ReactNode }) {
@@ -71,6 +71,20 @@ const processList = [
     { name: 'nodestats-agent', pid: '742', cpu: 0.2, mem: '9.4 MB', highlight: true },
 ]
 
+// A sample history with idle stretches, bursts, and sustained load.
+const historyTraces = [
+    [
+        28, 29, 27, 31, 30, 34, 48, 77, 59, 43, 41, 46, 44, 49, 61, 58, 64, 62, 65, 53, 38, 35, 33, 37, 31, 26, 28, 21,
+        22, 24, 23, 28, 35, 32, 54, 46, 71, 83, 74, 59, 61, 49, 43, 45, 37, 39, 32, 34, 27, 24, 25, 30, 36, 34, 38, 48,
+        44, 42, 33, 35, 30, 27, 29, 27,
+    ],
+    [
+        19, 20, 20, 18, 19, 22, 25, 33, 37, 35, 31, 29, 30, 32, 36, 38, 39, 42, 40, 37, 34, 29, 28, 26, 25, 22, 23, 20,
+        18, 19, 19, 20, 24, 26, 29, 29, 35, 46, 48, 44, 40, 34, 32, 35, 34, 31, 27, 25, 26, 23, 22, 22, 25, 24, 27, 31,
+        33, 30, 29, 25, 24, 23, 22, 20,
+    ],
+]
+
 export default function BentoShowcase({ tick }: { tick: number }) {
     const [hudCorner, setHudCorner] = useState<(typeof hudCorners)[number]>('top-right')
     const [restarting, setRestarting] = useState<string | null>(null)
@@ -79,7 +93,9 @@ export default function BentoShowcase({ tick }: { tick: number }) {
     const hudGpu = 84 + ((tick * 3) % 9)
     const hudTemp = 69 + (tick % 4)
 
-    const zoomSeries = useSeries(tick, [38 + ((tick * 11) % 34), 24 + ((tick * 7) % 18)], 31)
+    const zoomSeries = historyTraces.map((trace) =>
+        Array.from({ length: chartHistoryPoints + 1 }, (_, index) => trace[(tick + index) % trace.length]!),
+    )
     const activeAlertIndex = tick % alertItems.length
 
     function triggerRestart(name: string) {

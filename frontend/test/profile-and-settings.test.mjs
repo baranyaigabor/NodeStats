@@ -269,7 +269,7 @@ test('ProfileCard matches Settings layout and shows Web app section only on Desk
     }
 })
 
-test('DesktopSettings exposes Cmd+Shift+N shortcut, GitHub section on Web+Desktop, and Web app section only on Desktop', () => {
+test('DesktopSettings exposes Cmd+Shift+N shortcut, GitHub links on web and a single three-button row on desktop', () => {
     const mainCjs = readFileSync(new URL('../../desktop/src/main.cjs', import.meta.url), 'utf8')
     assert.match(mainCjs, /const accelerator = 'CommandOrControl\+Shift\+N'/)
 
@@ -286,6 +286,15 @@ test('DesktopSettings exposes Cmd+Shift+N shortcut, GitHub section on Web+Deskto
     assert.equal(textContent(macKbd[0]), '⌘ Shift N')
     assert.match(textContent(macDesktopTree), /Open nodestats\.hu/)
     assert.match(textContent(macDesktopTree), /signed in automatically/)
+    const linksRow = findElements(
+        macDesktopTree,
+        (el) =>
+            el.type === 'div' &&
+            el.props.className === 'flex flex-wrap gap-2' &&
+            /Star on GitHub/.test(textContent(el)),
+    )
+    assert.equal(linksRow.length, 1)
+    assert.match(textContent(linksRow[0]), /Open nodestats\.hu.*View on GitHub.*Star on GitHub/)
 
     const winDesktopTree = renderSettings({ desktopRuntime: true, platformName: 'win32', sessionUser: null })
     const winKbd = findElements(winDesktopTree, (el) => el.type === 'kbd')

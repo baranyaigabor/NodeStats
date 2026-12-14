@@ -158,7 +158,7 @@ test('Desktop LoginForm matches Web layout with SocialAuthButtons, inline Turnst
     assert.equal(findElements(tree, (el) => el.type === 'input' && el.props?.type === 'password').length, 1)
 })
 
-test('Desktop password sign-in stays in the app when the captcha site key is unavailable', async () => {
+test('Desktop password sign-in runs the hosted security check when the captcha site key is unavailable', async () => {
     const calls = []
     const tree = renderAuthForm('../src/components/auth/LoginForm.tsx', {
         isDesktop: true,
@@ -172,7 +172,7 @@ test('Desktop password sign-in stays in the app when the captcha site key is una
     })
     const [passwordForm] = findElements(tree, (el) => el.type === 'form')
     await passwordForm.props.onSubmit({ preventDefault() {} })
-    assert.deepEqual(calls, [])
+    assert.deepEqual(calls, ['hosted-captcha', 'start', 'send'])
 })
 
 test('Desktop OAuth opens only the native API and returns to the local email-code prompt', async () => {

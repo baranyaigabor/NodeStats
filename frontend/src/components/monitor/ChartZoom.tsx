@@ -24,7 +24,6 @@ export default function ChartZoom({
     const [preview, setPreview] = useState<{ from: number; to: number } | null>(null)
     const [dragging, setDragging] = useState(false)
     const pointer = useRef<{ id: number; x: number; at: number; dragged: boolean } | null>(null)
-
     const previewFrame = useRef<number | null>(null)
     const latestPreview = useRef<{ from: number; clientX: number } | null>(null)
 

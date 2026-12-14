@@ -33,12 +33,16 @@ type SeriesRow = {
     raw_values?: number[] | null
 }
 
+/** Prefix of the keys of workload readings, which a sample holds only every few seconds. */
+export const WORKLOAD_KEY_PREFIX = 'workload.'
+
 const SOURCES_SQL = `
     SELECT at AS bucket, key, v AS total, 1 AS samples, v AS low, v AS high, NULL::bytea AS sketch, true AS is_raw
     FROM monitor_sample
     CROSS JOIN unnest($2::text[]) AS keys(key)
     CROSS JOIN LATERAL (SELECT (readings->>key)::float8 AS v OFFSET 0) r
     WHERE node_id=$1 AND at >= $3 AND at <= $4 AND r.v IS NOT NULL
+        AND (NOT $6::boolean OR readings ?| $2::text[])
     UNION ALL
     SELECT bucket_start, key, total, samples, low, high, sketch, false
     FROM monitor_rollup_minute
@@ -68,6 +72,10 @@ function seriesSql(percentiles: boolean): string {
     )
     SELECT ${BIN_SQL} AS at, key, ${columns}
     FROM source GROUP BY 1,2 ORDER BY 1`
+}
+
+function hasSparseRawReadings(keys: readonly string[]): boolean {
+    return keys.length > 1 && keys.every((key) => key.startsWith(WORKLOAD_KEY_PREFIX))
 }
 
 function decodeSketches(stored: readonly Buffer[]): QuantileSketch[] | null {
@@ -105,7 +113,8 @@ function toPoint(row: SeriesRow, percentiles: boolean): SeriesPoint {
  * Reads every tier in one statement, so a transfer that commits while the request runs can never show a
  * sample twice or not at all, and bins the rows to the requested resolution. Averages are weighted by the
  * number of samples. With percentiles, the 95th percentile of a bin comes from merging the distributions of
- * its buckets and is reported as missing when any sample of the bin has no distribution.
+ * its buckets and is reported as missing when any sample of the bin has no distribution. Raw workload readings
+ * are sparse, so a request for several of them first drops the samples that hold none of the requested keys.
  * @returns The points of each requested key in ascending time order. Keys without data map to an empty list.
  */
 export async function readSeriesPoints(pool: Pool, query: SeriesQuery): Promise<Record<string, SeriesPoint[]>> {
@@ -116,6 +125,7 @@ export async function readSeriesPoints(pool: Pool, query: SeriesQuery): Promise<
         query.from,
         query.to,
         query.resolutionSeconds,
+        hasSparseRawReadings(query.keys),
     ])
     for (const row of rows) series[row.key]?.push(toPoint(row, query.percentiles))
     return series

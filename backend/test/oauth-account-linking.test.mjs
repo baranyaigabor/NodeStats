@@ -73,9 +73,10 @@ test('Apple sign-in links a verified email to the existing password account', as
 
     emailVerified = true
     const signedIn = await signInWithApple()
-    assert.equal(signedIn.headers.get('location'), callbackURL)
+    assert.equal(signedIn.headers.get('location'), `${origin}/login?oauthCode=1&redirectTo=%2Fdashboard`)
     const session = await request('get-session', { cookie: responseCookies(signedIn) })
-    assert.equal((await session.json()).user.id, user.id)
+    assert.equal(await session.json(), null)
+    assert.equal(store.session.length, 0)
     assert.equal(store.user.length, 1)
     assert.equal(store.account.find(({ providerId }) => providerId === 'apple').userId, user.id)
 

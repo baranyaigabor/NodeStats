@@ -5,11 +5,13 @@
  * OpenAPI spec version: 1.0.0
  */
 import type { StartNativeAuthBodyIntent } from './startNativeAuthBodyIntent'
+import type { StartNativeAuthBodyProvider } from './startNativeAuthBodyProvider'
 
 export type StartNativeAuthBody = {
     intent?: StartNativeAuthBodyIntent
     /** @pattern ^[A-Za-z0-9_-]{43}$ */
     challenge: string
+    provider?: StartNativeAuthBodyProvider
     /** @pattern ^[A-Za-z0-9_-]{43}$ */
     state: string
 }

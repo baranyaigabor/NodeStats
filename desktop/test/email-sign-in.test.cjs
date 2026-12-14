@@ -7,7 +7,6 @@ test('email sign-in forwards captcha, uses credentials omit, and parses fallback
     const requests = []
     const emailSignIn = createEmailSignIn({
         apiUrl: 'https://api.nodestats.test/api',
-        appId: 'nodestats-test-worktree',
         origin: 'app://localhost',
         request: async (url, options) => {
             requests.push({ url, options })
