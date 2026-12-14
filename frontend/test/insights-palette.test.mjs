@@ -124,6 +124,8 @@ function withAnimationFrames(run) {
     }
 }
 
+const environment = ({ root, now = () => 0, watch = () => () => {} }) => ({ root, now, watch })
+
 test('scrolling waits for a lazily rendered panel and then scrolls once', () => {
     withAnimationFrames(({ step, pending }) => {
         const scrolled = []
@@ -131,7 +133,7 @@ test('scrolling waits for a lazily rendered panel and then scrolls once', () => 
         const root = {
             querySelectorAll: () => elements,
         }
-        navigation.scrollToPanel('Drift log', root)
+        navigation.scrollToPanel('Drift log', environment({ root }))
         step()
         step()
         assert.equal(pending(), 1)
@@ -149,7 +151,7 @@ test('scrolling gives up after a bounded wait', () => {
     withAnimationFrames(({ step, pending }) => {
         const frameMs = 100
         let time = 0
-        navigation.scrollToPanel('Missing', frames([]), () => time)
+        navigation.scrollToPanel('Missing', environment({ root: frames([]), now: () => time }))
         let steps = 0
         while (pending() > 0 && steps < navigation.MAX_SCROLL_WAIT_MS) {
             time += frameMs
@@ -166,9 +168,60 @@ test('a cancelled scroll never runs', () => {
         const root = {
             querySelectorAll: () => [{ getAttribute: () => 'Drift log', scrollIntoView: () => scrolled.push(1) }],
         }
-        const cancel = navigation.scrollToPanel('Drift log', root)
+        const cancel = navigation.scrollToPanel('Drift log', environment({ root }))
         cancel()
         step()
         assert.deepEqual(scrolled, [])
+    })
+})
+
+function watchedScroll() {
+    const scrolled = []
+    const watchers = []
+    const stopped = []
+    const root = {
+        querySelectorAll: () => [{ getAttribute: () => 'VPN and mesh', scrollIntoView: () => scrolled.push(1) }],
+    }
+    const watch = (element, onChange) => {
+        watchers.push(onChange)
+        return () => stopped.push(element)
+    }
+    return { scrolled, watchers, stopped, environment: environment({ root, watch }) }
+}
+
+test('the panel is scrolled to again whenever the layout around it changes while it settles', () => {
+    withAnimationFrames(({ step }) => {
+        const { scrolled, watchers, environment: env } = watchedScroll()
+        navigation.scrollToPanel('VPN and mesh', env)
+        step()
+        assert.equal(scrolled.length, 1)
+        assert.equal(watchers.length, 1)
+        watchers[0]()
+        watchers[0]()
+        assert.equal(scrolled.length, 3)
+    })
+})
+
+test('cancelling the scroll also stops watching the layout', () => {
+    withAnimationFrames(({ step }) => {
+        const { stopped, environment: env } = watchedScroll()
+        const cancel = navigation.scrollToPanel('VPN and mesh', env)
+        step()
+        assert.equal(stopped.length, 0)
+        cancel()
+        assert.equal(stopped.length, 1)
+    })
+})
+
+test('nothing is watched while the panel has not rendered', () => {
+    withAnimationFrames(({ step }) => {
+        const watchers = []
+        const cancel = navigation.scrollToPanel(
+            'Missing',
+            environment({ root: frames([]), watch: (element, onChange) => watchers.push(onChange) }),
+        )
+        step()
+        cancel()
+        assert.equal(watchers.length, 0)
     })
 })
