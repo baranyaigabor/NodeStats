@@ -2,6 +2,7 @@
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 
+const { installApplicationMenu } = require('../src/tray/app-menu.cjs')
 const { detectStatusNotifierHost } = require('../src/tray/linux-host.cjs')
 const {
     buildContextMenuTemplate,
@@ -213,4 +214,106 @@ test('without a usable D-Bus tool the host state stays unknown and other platfor
     assert.equal(await detectStatusNotifierHost({ platform: 'linux', execFile: run }), 'unknown')
     assert.equal(await detectStatusNotifierHost({ platform: 'win32', execFile: run }), 'not-applicable')
     assert.equal(await detectStatusNotifierHost({ platform: 'darwin', execFile: run }), 'not-applicable')
+})
+
+function fakeMenuApi({ existing } = {}) {
+    const byId = new Map()
+    const register = (template) => {
+        if (template.id) byId.set(template.id, template)
+        for (const child of Array.isArray(template.submenu) ? template.submenu : []) register(child)
+    }
+    let applied
+    const menu = {
+        appended: [],
+        append(item) {
+            menu.appended.push(item)
+            register(item.template)
+        },
+        getMenuItemById: (id) => byId.get(id) ?? null,
+    }
+    class MenuItem {
+        constructor(template) {
+            this.template = template
+        }
+    }
+    const Menu = {
+        getApplicationMenu: () => (existing === null ? null : menu),
+        buildFromTemplate: () => menu,
+        setApplicationMenu: (value) => (applied = value),
+    }
+    return { Menu, MenuItem, menu, applied: () => applied, byId }
+}
+
+test('the application menu entry offers the quick panel and Performance Monitor controls on Windows and Linux', () => {
+    for (const platform of ['win32', 'linux']) {
+        const api = fakeMenuApi()
+        const { calls, handlers } = handlerLog()
+        const hud = {
+            state: () => hudOf({ running: true, position: 'above-taskbar' }),
+            toggle: async () => calls.push(['toggle']),
+            setPosition: async (position) => calls.push(['position', position]),
+        }
+        installApplicationMenu({
+            Menu: api.Menu,
+            MenuItem: api.MenuItem,
+            platform,
+            hud,
+            openPanel: handlers.onOpenPanel,
+        })
+        assert.equal(api.menu.appended.length, 1)
+        assert.equal(api.applied(), api.menu)
+        const [item] = api.menu.appended
+        assert.equal(item.template.label, 'NodeStats')
+        item.template.submenu[0].click()
+        api.byId.get('nodestats-hud-toggle').click()
+        api.byId.get('nodestats-hud-position-top-left').click()
+        assert.deepEqual(calls, [['panel'], ['toggle'], ['position', 'top-left']])
+        assert.equal(api.byId.get('nodestats-hud-toggle').checked, true)
+        assert.equal(api.byId.get('nodestats-hud-position-above-taskbar').checked, true)
+    }
+})
+
+test('the application menu is created when no default menu exists and refreshes with the monitor state', () => {
+    const api = fakeMenuApi({ existing: null })
+    let model = hudOf({ running: false })
+    const hud = { state: () => model, toggle: async () => undefined, setPosition: async () => undefined }
+    const installed = installApplicationMenu({
+        Menu: api.Menu,
+        MenuItem: api.MenuItem,
+        platform: 'win32',
+        hud,
+        openPanel: () => undefined,
+    })
+    assert.equal(api.byId.get('nodestats-hud-toggle').checked, false)
+    model = hudOf({ running: true, position: 'above-taskbar', supported: true })
+    installed.refresh()
+    assert.equal(api.byId.get('nodestats-hud-toggle').checked, true)
+    assert.equal(api.byId.get('nodestats-hud-position-above-taskbar').checked, true)
+    assert.equal(api.byId.get('nodestats-hud-position-top-left').checked, false)
+    model = hudOf({ supported: false })
+    installed.refresh()
+    assert.equal(api.byId.get('nodestats-hud-toggle').enabled, false)
+    assert.equal(api.byId.get('nodestats-hud-positions').enabled, false)
+})
+
+test('macOS keeps its native menu bar and an absent monitor leaves the entries disabled', () => {
+    const mac = fakeMenuApi()
+    installApplicationMenu({
+        Menu: mac.Menu,
+        MenuItem: mac.MenuItem,
+        platform: 'darwin',
+        hud: undefined,
+        openPanel: () => undefined,
+    }).refresh()
+    assert.equal(mac.menu.appended.length, 0)
+
+    const win = fakeMenuApi()
+    installApplicationMenu({
+        Menu: win.Menu,
+        MenuItem: win.MenuItem,
+        platform: 'win32',
+        hud: undefined,
+        openPanel: () => undefined,
+    })
+    assert.equal(win.byId.get('nodestats-hud-toggle').enabled, false)
 })
