@@ -19,6 +19,7 @@ export class AgentConnection {
     lastActivityAt: number
     presenceStamp: Date | null = null
     ready = false
+    features: ReadonlySet<string> = new Set()
     private tokens = INBOUND_BURST_MESSAGES
     private refilledAt: number
     private pending = 0

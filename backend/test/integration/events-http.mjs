@@ -19,11 +19,15 @@ import {
     UptimeRuleListSchema,
     UptimeRuleSchema,
 } from '@fullstack-starter/shared'
+import { DatabaseModule } from '../../dist/database/database.module.js'
 import { runMigrations } from '../../dist/database/migrations.js'
 import { AuditModule } from '../../dist/monitor/audit-events/audit.module.js'
 import { DriftModule } from '../../dist/monitor/drift/drift.module.js'
 import { MonitorModule } from '../../dist/monitor/monitor.module.js'
+import { SectionDrops } from '../../dist/monitor/sections/section-drops.js'
+import { SECTION_POLICY, sectionPolicyFromEnvironment } from '../../dist/monitor/sections/section-policy.js'
 import { SampleSectionDiscovery, SampleSectionRegistry } from '../../dist/monitor/sections/section-sink.js'
+import { SectionStore } from '../../dist/monitor/sections/section-store.js'
 import { ServiceMapModule } from '../../dist/monitor/service-map/service-map.module.js'
 import { UptimeModule } from '../../dist/monitor/uptime/uptime.module.js'
 import { wireCheck } from '../support/uptime-wire.mjs'
@@ -50,9 +54,16 @@ const sessionGuard = {
 }
 
 class SectionRegistryModule {}
-Module({ imports: [DiscoveryModule], providers: [SampleSectionRegistry, SampleSectionDiscovery] })(
-    SectionRegistryModule,
-)
+Module({
+    imports: [DiscoveryModule, DatabaseModule],
+    providers: [
+        { provide: SECTION_POLICY, useValue: sectionPolicyFromEnvironment({}) },
+        SectionDrops,
+        SectionStore,
+        SampleSectionRegistry,
+        SampleSectionDiscovery,
+    ],
+})(SectionRegistryModule)
 
 class HttpTestModule {}
 Module({
