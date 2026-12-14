@@ -439,3 +439,34 @@ fn the_provider_is_a_partial_medium_section() {
     assert_eq!(provider.tier(), Tier::Medium);
     assert!(provider.partial());
 }
+
+#[cfg(target_os = "linux")]
+fn current_thread_id() -> Option<u32> {
+    fs::read_link("/proc/thread-self")
+        .ok()?
+        .file_name()?
+        .to_str()?
+        .parse()
+        .ok()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn threads_are_never_listed_as_processes() {
+    let (id_sender, id_receiver) = std::sync::mpsc::channel();
+    let (stop_sender, stop_receiver) = std::sync::mpsc::channel::<()>();
+    let worker = std::thread::spawn(move || {
+        id_sender.send(current_thread_id()).unwrap();
+        let _ = stop_receiver.recv();
+    });
+    let thread_id = id_receiver
+        .recv()
+        .unwrap()
+        .expect("the thread id is readable");
+    let listing = drilldown::Drilldown::new().listing();
+    drop(stop_sender);
+    worker.join().unwrap();
+    assert_ne!(thread_id, std::process::id());
+    assert!(listing.iter().any(|(pid, _, _)| *pid == std::process::id()));
+    assert!(listing.iter().all(|(pid, _, _)| *pid != thread_id));
+}
