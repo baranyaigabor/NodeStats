@@ -23,6 +23,8 @@ Use `git tag -s` instead of `git tag -a` for a signed tag. `packaging/release-ch
 3. `publish` proves that every expected asset exists, writes `nodestats-<ver>-SHA256SUMS.txt`, and creates the GitHub Release with the `CHANGELOG.md` section as its notes plus the generated notes.
 4. `apt-rpm-pages` updates the signed APT and RPM repositories (section 3). It never blocks or fails the release.
 
+`publish` runs only when all six builds succeeded, so a release never ships with a missing platform. When a build job fails for a runner reason (for example a runner that could not be acquired), use **Re-run failed jobs** on the run; `publish` and `apt-rpm-pages` then run after the repaired build.
+
 The GitHub Release attaches:
 - `nodestats-<ver>-linux-amd64.tar.gz`, `nodestats-<ver>-linux-arm64.tar.gz` (static musl binaries)
 - `.deb` packages (`cargo-deb`) for `amd64` and `arm64`
