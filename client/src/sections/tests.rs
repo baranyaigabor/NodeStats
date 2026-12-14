@@ -2,6 +2,7 @@ use super::*;
 use crate::{
     config::{CONFIG_FILE, Sampling},
     engines::{EngineState, Engines},
+    hardware,
     policy::{self, EntryPoint, Flags},
     scheduler::{Clock, ManualClock},
 };
@@ -462,10 +463,9 @@ fn the_standard_sections_depend_on_the_entry_point() {
         standard(&scheduler, &handle, false).names(),
         ["capabilities"]
     );
-    assert_eq!(
-        standard(&scheduler, &handle, true).names(),
-        ["capabilities", "processSample"]
-    );
+    let mut host = vec!["capabilities", "processSample"];
+    host.extend(hardware::section_names());
+    assert_eq!(standard(&scheduler, &handle, true).names(), host);
 }
 
 #[test]

@@ -3,6 +3,7 @@ mod config;
 mod devices;
 mod disk_activity;
 mod engines;
+mod hardware;
 mod io_metrics;
 #[cfg(target_os = "linux")]
 mod linux;

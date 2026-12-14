@@ -1,0 +1,97 @@
+//! Hardware detail sections of a sample: Apple Silicon chip power and memory pressure, GPU details
+//! and battery and UPS state.
+//!
+//! Every package is a [`SectionProvider`](crate::sections::SectionProvider) that lives in its own
+//! module directory and is registered by [`register`]. The wire shapes are documented in
+//! `docs/spec/sections/hardware.md` and validated by `shared/src/sections/hardware.ts`.
+//!
+//! Each source inside a section reports its own [`SourceStatus`], so a consumer can tell a value
+//! from a source that is missing on this machine (`unsupported`), refused to this account
+//! (`denied`), never read (`unknown`) or older than its freshness window (`stale`). A real zero is
+//! always a number and never one of these states.
+
+pub(crate) mod power_devices;
+
+use crate::{
+    policy::PolicyHandle,
+    scheduler::Scheduler,
+    sections::{Sections, log_registration},
+};
+use serde::Serialize;
+use std::sync::Arc;
+
+/// The longest reason text a source state carries, in characters.
+const MAX_REASON_CHARS: usize = 160;
+
+/// How trustworthy one source of a hardware section is right now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum SourceStatus {
+    /// The value was read and is within its freshness window.
+    Ok,
+    /// The value is older than its freshness window. Its original `collectedAt` is kept.
+    Stale,
+    /// Nothing was read yet, or the read failed without a more specific cause.
+    Unknown,
+    /// The source exists but this account may not read it.
+    Denied,
+    /// The platform, hardware or vendor library behind the source is not present.
+    Unsupported,
+}
+
+/// A source status with an optional human readable cause.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct SourceState {
+    pub(crate) status: SourceStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) reason: Option<String>,
+}
+
+impl SourceState {
+    /// A source that delivered its values.
+    pub(crate) const fn ok() -> Self {
+        Self {
+            status: SourceStatus::Ok,
+            reason: None,
+        }
+    }
+
+    /// A source in `status` for `reason`. The reason is cut to a bounded length.
+    pub(crate) fn because(status: SourceStatus, reason: impl AsRef<str>) -> Self {
+        Self {
+            status,
+            reason: Some(reason.as_ref().chars().take(MAX_REASON_CHARS).collect()),
+        }
+    }
+
+    /// A source that is not present on this machine.
+    pub(crate) fn unsupported(reason: impl AsRef<str>) -> Self {
+        Self::because(SourceStatus::Unsupported, reason)
+    }
+
+    /// A source this account may not read.
+    pub(crate) fn denied(reason: impl AsRef<str>) -> Self {
+        Self::because(SourceStatus::Denied, reason)
+    }
+
+    /// A source that has not produced a value.
+    pub(crate) fn unknown(reason: impl AsRef<str>) -> Self {
+        Self::because(SourceStatus::Unknown, reason)
+    }
+}
+
+/// Registers the hardware sections that exist on this platform.
+///
+/// A registration problem is logged and never stops the agent.
+pub(crate) fn register(sections: &mut Sections, scheduler: &Scheduler, policy: &Arc<PolicyHandle>) {
+    log_registration(sections.register(
+        scheduler,
+        power_devices::PowerSection::new(Arc::clone(policy)),
+    ));
+}
+
+/// The names of the sections [`register`] adds on this platform, in registration order.
+#[cfg(test)]
+pub(crate) fn section_names() -> Vec<&'static str> {
+    vec![power_devices::SECTION]
+}
