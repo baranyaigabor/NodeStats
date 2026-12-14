@@ -17,13 +17,61 @@ import {
     type Sample,
     type Tree,
 } from '@/components/monitor/data'
-import { localNodeId, utilizationMetrics, extraTrayMetrics, type TrayMetric, type TrayNode } from '@/lib/native/desktop'
+import {
+    localNodeId,
+    utilizationMetrics,
+    extraTrayMetrics,
+    type OverlayPosition,
+    type TrayMetric,
+    type TrayNode,
+} from '@/lib/native/desktop'
 
 import type { AlertPreferences } from '@fullstack-starter/shared/workspace-panel'
 
 export const PANEL_IDLE_REFRESH_MS = 10_000
 export const PANEL_REMOTE_MIN_REFRESH_MS = 5000
 export const PANEL_OPEN_REFRESH_MIN_GAP_MS = 2000
+
+/**
+ * Decides whether the stored Performance Monitor settings still have to be sent to the desktop shell, which only
+ * happens until the shell has stored a preference of its own.
+ *
+ * @param pending True while the session is still loading.
+ * @param configured The shell's report of whether it holds a stored preference.
+ * @returns True when the local settings should be pushed once.
+ */
+export function shouldPushOverlay(pending: boolean, configured: boolean | undefined): boolean {
+    return !pending && configured === false
+}
+
+/**
+ * Decides whether a position stored by the desktop shell, for example after a tray menu choice, has to be copied into
+ * the local preferences. Each reported position is considered once, so a stale report cannot undo a newer local edit.
+ *
+ * @param input Session state and the positions involved.
+ * @param input.pending True while the session is still loading.
+ * @param input.configured The shell's report of whether it holds a stored preference.
+ * @param input.stored The position the shell currently reports.
+ * @param input.seen The last reported position that was already considered.
+ * @param input.preferred The position in the local preferences.
+ * @returns Nothing to do, or the position to remember and whether it must be saved locally.
+ */
+export function reconcileOverlayPosition({
+    pending,
+    configured,
+    stored,
+    seen,
+    preferred,
+}: {
+    pending: boolean
+    configured: boolean | undefined
+    stored: OverlayPosition | undefined
+    seen: OverlayPosition | undefined
+    preferred: OverlayPosition
+}): { seen: OverlayPosition; save: boolean } | undefined {
+    if (pending || configured !== true || !stored || stored === seen) return undefined
+    return { seen: stored, save: stored !== preferred }
+}
 
 /**
  * Decides whether opening the quick panel should fetch a fresh snapshot instead of showing the cached one.
