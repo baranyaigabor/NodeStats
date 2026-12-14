@@ -32,6 +32,17 @@ export function queryRedirectPath(next: string | null) {
     return allowed && target.search.length <= COMPARE_MAX_QUERY_LENGTH ? target.pathname + target.search : null
 }
 
+/**
+ * Builds the login page address for a signed out visitor of a page. A comparison deep link keeps its query, so
+ * the visitor returns to the same comparison after signing in; every other page opens the plain login page.
+ * @param pathname Path of the page the visitor opened.
+ * @param search Query string of that page, with its leading question mark or empty.
+ */
+export function loginPathFor(pathname: string, search: string) {
+    const returnTo = queryRedirectPath(pathname + search)
+    return returnTo === null ? '/login' : `/login?${new URLSearchParams({ redirectTo: returnTo })}`
+}
+
 export function postAuthPath(search = new URLSearchParams(window.location.search)) {
     const next = search.get('redirectTo')
     const nativePath = nativeAuthReturnPath(search)

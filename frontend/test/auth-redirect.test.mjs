@@ -70,3 +70,16 @@ test('the fixed redirects and the native connect flow keep working', () => {
     assert.equal(redirect(web, flow), flow)
     assert.equal(web.postAuthPath(new URLSearchParams()), web.workspacePath)
 })
+
+test('a signed out visitor of a comparison is sent to the login page that returns to the same comparison', () => {
+    const query = `?t=${NODE}&ch=cpu.usage`
+    const params = new URL(web.loginPathFor('/compare', query), 'http://localhost').searchParams
+    assert.equal(params.get('redirectTo'), `/compare${query}`)
+    assert.equal(web.postAuthPath(params), `/compare${query}`)
+    assert.equal(web.loginPathFor('/compare', ''), '/login?redirectTo=%2Fcompare')
+})
+
+test('every other page opens the plain login page', () => {
+    for (const pathname of ['/user', '/user/abc', '/profile', '/compare/', '/downloads'])
+        assert.equal(web.loginPathFor(pathname, '?x=1'), '/login', pathname)
+})
