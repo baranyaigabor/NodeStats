@@ -1,3 +1,4 @@
+mod benchmark;
 mod capabilities;
 mod cleanup;
 mod config;
@@ -99,6 +100,8 @@ enum Cmd {
     Run(RunOptions),
     /// Collect and print one local sample without pairing or uploading.
     Snapshot,
+    /// Run the fixed processor, memory and disk benchmark, or compare stored results.
+    Benchmark(benchmark::cli::BenchmarkArgs),
     /// Stream local samples and respond to process requests over standard I/O.
     #[command(hide = true)]
     DesktopLocal {
@@ -1268,6 +1271,7 @@ fn main() -> Result<()> {
             state_dir,
             read_only,
         } => desktop_local(server, interval_ms, state_dir, read_only),
+        Cmd::Benchmark(args) => benchmark::cli::execute(args),
         Cmd::Snapshot => {
             let interval = sample_interval(platform_name(), false, desktop_app_installed());
             let mut c = Collector::new(

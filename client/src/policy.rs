@@ -408,6 +408,11 @@ impl PolicyHandle {
         })
     }
 
+    /// The state directory the policy and the agent's own files live in, when there is one.
+    pub(crate) fn state_dir(&self) -> Option<&Path> {
+        self.state_dir.as_deref()
+    }
+
     /// The policy, re-read from disk when the cached copy is older than a couple of seconds.
     pub(crate) fn current(&self) -> Arc<Policy> {
         let mut cached = self.cached.lock().unwrap();

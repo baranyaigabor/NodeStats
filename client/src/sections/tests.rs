@@ -476,6 +476,7 @@ fn the_workload_sections_are_part_of_the_standard_sections() {
         "serviceMap",
         "cleanupInventory",
         "workloadInventory",
+        "benchmark",
     ] {
         assert!(names.contains(&section), "{section}");
     }
