@@ -163,7 +163,7 @@ export function applyTransitions(records: Incident[], events: AlertTransition[],
             .reverse()
             .find((r) => r.id === event.id && r.rule === event.rule && r.notified !== undefined)?.notified
         const send =
-            !alertMuted(rules, event.at) &&
+            !alertMuted(rules, event.at, event) &&
             (event.status === 'resolved'
                 ? rules.recovery && last?.notified !== undefined && event.title !== 'Alert rule disabled'
                 : lastNotification === undefined || event.at - lastNotification >= rules.cooldownMinutes * 60_000)

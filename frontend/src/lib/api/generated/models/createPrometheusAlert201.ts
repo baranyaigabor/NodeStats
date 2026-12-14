@@ -5,6 +5,7 @@
  * OpenAPI spec version: 1.0.0
  */
 import type { CreatePrometheusAlert201Comparison } from './createPrometheusAlert201Comparison'
+import type { CreatePrometheusAlert201NoData } from './createPrometheusAlert201NoData'
 import type { CreatePrometheusAlert201State } from './createPrometheusAlert201State'
 
 export type CreatePrometheusAlert201 = {
@@ -25,6 +26,7 @@ export type CreatePrometheusAlert201 = {
      * @maximum 86400
      */
     durationSeconds: number
+    noData?: CreatePrometheusAlert201NoData
     /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
     id: string
     state: CreatePrometheusAlert201State

@@ -4,6 +4,7 @@
  * Fullstack application API
  * OpenAPI spec version: 1.0.0
  */
+import type { GetNodeTasks200Capabilities } from './getNodeTasks200Capabilities'
 import type { GetNodeTasks200Job } from './getNodeTasks200Job'
 import type { GetNodeTasks200ProcessesItem } from './getNodeTasks200ProcessesItem'
 
@@ -18,4 +19,5 @@ export type GetNodeTasks200 = {
      * @nullable
      */
     refreshIntervalMs?: number | null
+    capabilities?: GetNodeTasks200Capabilities
 }
