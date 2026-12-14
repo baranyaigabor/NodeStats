@@ -3666,7 +3666,7 @@
                                                     },
                                                     "coverage": {
                                                         "type": "string",
-                                                        "enum": ["journal", "authlog", "none"]
+                                                        "enum": ["journal", "authlog", "eventlog", "unifiedlog", "none"]
                                                     },
                                                     "eventsStatus": {
                                                         "type": "string",
@@ -3686,6 +3686,26 @@
                                                                 ]
                                                             },
                                                             "authlog": {
+                                                                "type": "string",
+                                                                "enum": [
+                                                                    "ok",
+                                                                    "stale",
+                                                                    "unknown",
+                                                                    "denied",
+                                                                    "unsupported"
+                                                                ]
+                                                            },
+                                                            "eventlog": {
+                                                                "type": "string",
+                                                                "enum": [
+                                                                    "ok",
+                                                                    "stale",
+                                                                    "unknown",
+                                                                    "denied",
+                                                                    "unsupported"
+                                                                ]
+                                                            },
+                                                            "unifiedlog": {
                                                                 "type": "string",
                                                                 "enum": [
                                                                     "ok",
@@ -3725,12 +3745,24 @@
                                                                         "loginSuccess",
                                                                         "loginFailure",
                                                                         "invalidUser",
-                                                                        "privilegeUse"
+                                                                        "privilegeUse",
+                                                                        "logoff",
+                                                                        "logCleared"
                                                                     ]
                                                                 },
                                                                 "service": {
                                                                     "type": "string",
-                                                                    "enum": ["sshd", "sudo", "su", "login"]
+                                                                    "enum": [
+                                                                        "sshd",
+                                                                        "sudo",
+                                                                        "su",
+                                                                        "login",
+                                                                        "console",
+                                                                        "rdp",
+                                                                        "network",
+                                                                        "system",
+                                                                        "other"
+                                                                    ]
                                                                 },
                                                                 "bucketStart": {
                                                                     "type": "string",
@@ -3804,7 +3836,7 @@
                                                             },
                                                             "source": {
                                                                 "type": "string",
-                                                                "enum": ["loginctl", "utmp"]
+                                                                "enum": ["loginctl", "utmp", "who", "wts"]
                                                             },
                                                             "total": {
                                                                 "type": "integer",
@@ -18120,6 +18152,12 @@
                         "schema": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]{0,31}$" }
                     },
                     {
+                        "name": "service",
+                        "in": "query",
+                        "required": false,
+                        "schema": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]{0,31}$" }
+                    },
+                    {
                         "name": "granularity",
                         "in": "query",
                         "required": false,
@@ -18152,7 +18190,7 @@
                                                 "coverage": {
                                                     "nullable": true,
                                                     "type": "string",
-                                                    "enum": ["journal", "authlog", "none"]
+                                                    "enum": ["journal", "authlog", "eventlog", "unifiedlog", "none"]
                                                 },
                                                 "eventsStatus": {
                                                     "type": "string",
@@ -18164,6 +18202,16 @@
                                                     "enum": ["ok", "stale", "unknown", "denied", "unsupported"]
                                                 },
                                                 "authlogStatus": {
+                                                    "nullable": true,
+                                                    "type": "string",
+                                                    "enum": ["ok", "stale", "unknown", "denied", "unsupported"]
+                                                },
+                                                "eventlogStatus": {
+                                                    "nullable": true,
+                                                    "type": "string",
+                                                    "enum": ["ok", "stale", "unknown", "denied", "unsupported"]
+                                                },
+                                                "unifiedlogStatus": {
                                                     "nullable": true,
                                                     "type": "string",
                                                     "enum": ["ok", "stale", "unknown", "denied", "unsupported"]
@@ -18222,6 +18270,8 @@
                                                 "eventsStatus",
                                                 "journalStatus",
                                                 "authlogStatus",
+                                                "eventlogStatus",
+                                                "unifiedlogStatus",
                                                 "lastOkAt",
                                                 "bucketSeconds",
                                                 "eventsDropped",
@@ -18414,6 +18464,12 @@
                         "schema": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]{0,31}$" }
                     },
                     {
+                        "name": "service",
+                        "in": "query",
+                        "required": false,
+                        "schema": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]{0,31}$" }
+                    },
+                    {
                         "name": "granularity",
                         "in": "query",
                         "required": false,
@@ -18445,7 +18501,7 @@
                                                 "coverage": {
                                                     "nullable": true,
                                                     "type": "string",
-                                                    "enum": ["journal", "authlog", "none"]
+                                                    "enum": ["journal", "authlog", "eventlog", "unifiedlog", "none"]
                                                 },
                                                 "eventsStatus": {
                                                     "type": "string",
@@ -18457,6 +18513,16 @@
                                                     "enum": ["ok", "stale", "unknown", "denied", "unsupported"]
                                                 },
                                                 "authlogStatus": {
+                                                    "nullable": true,
+                                                    "type": "string",
+                                                    "enum": ["ok", "stale", "unknown", "denied", "unsupported"]
+                                                },
+                                                "eventlogStatus": {
+                                                    "nullable": true,
+                                                    "type": "string",
+                                                    "enum": ["ok", "stale", "unknown", "denied", "unsupported"]
+                                                },
+                                                "unifiedlogStatus": {
                                                     "nullable": true,
                                                     "type": "string",
                                                     "enum": ["ok", "stale", "unknown", "denied", "unsupported"]
@@ -18515,6 +18581,8 @@
                                                 "eventsStatus",
                                                 "journalStatus",
                                                 "authlogStatus",
+                                                "eventlogStatus",
+                                                "unifiedlogStatus",
                                                 "lastOkAt",
                                                 "bucketSeconds",
                                                 "eventsDropped",
@@ -18729,6 +18797,23 @@
                                                             "enum": ["loginFailure", "invalidUser"]
                                                         }
                                                     },
+                                                    "services": {
+                                                        "type": "array",
+                                                        "items": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "sshd",
+                                                                "sudo",
+                                                                "su",
+                                                                "login",
+                                                                "console",
+                                                                "rdp",
+                                                                "network",
+                                                                "system",
+                                                                "other"
+                                                            ]
+                                                        }
+                                                    },
                                                     "nodeId": {
                                                         "nullable": true,
                                                         "type": "string",
@@ -18753,6 +18838,7 @@
                                                     "threshold",
                                                     "windowMinutes",
                                                     "kinds",
+                                                    "services",
                                                     "nodeId",
                                                     "noData",
                                                     "enabled",
@@ -18919,6 +19005,23 @@
                                             "type": "array",
                                             "items": { "type": "string", "enum": ["loginFailure", "invalidUser"] }
                                         },
+                                        "services": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "string",
+                                                "enum": [
+                                                    "sshd",
+                                                    "sudo",
+                                                    "su",
+                                                    "login",
+                                                    "console",
+                                                    "rdp",
+                                                    "network",
+                                                    "system",
+                                                    "other"
+                                                ]
+                                            }
+                                        },
                                         "nodeId": {
                                             "nullable": true,
                                             "type": "string",
@@ -18943,6 +19046,7 @@
                                         "threshold",
                                         "windowMinutes",
                                         "kinds",
+                                        "services",
                                         "nodeId",
                                         "noData",
                                         "enabled",
@@ -19094,6 +19198,25 @@
                                         "type": "array",
                                         "items": { "type": "string", "enum": ["loginFailure", "invalidUser"] }
                                     },
+                                    "services": {
+                                        "default": [],
+                                        "maxItems": 9,
+                                        "type": "array",
+                                        "items": {
+                                            "type": "string",
+                                            "enum": [
+                                                "sshd",
+                                                "sudo",
+                                                "su",
+                                                "login",
+                                                "console",
+                                                "rdp",
+                                                "network",
+                                                "system",
+                                                "other"
+                                            ]
+                                        }
+                                    },
                                     "nodeId": {
                                         "default": null,
                                         "nullable": true,
@@ -19153,6 +19276,23 @@
                                             "type": "array",
                                             "items": { "type": "string", "enum": ["loginFailure", "invalidUser"] }
                                         },
+                                        "services": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "string",
+                                                "enum": [
+                                                    "sshd",
+                                                    "sudo",
+                                                    "su",
+                                                    "login",
+                                                    "console",
+                                                    "rdp",
+                                                    "network",
+                                                    "system",
+                                                    "other"
+                                                ]
+                                            }
+                                        },
                                         "nodeId": {
                                             "nullable": true,
                                             "type": "string",
@@ -19177,6 +19317,7 @@
                                         "threshold",
                                         "windowMinutes",
                                         "kinds",
+                                        "services",
                                         "nodeId",
                                         "noData",
                                         "enabled",
@@ -19327,6 +19468,25 @@
                                         "maxItems": 2,
                                         "type": "array",
                                         "items": { "type": "string", "enum": ["loginFailure", "invalidUser"] }
+                                    },
+                                    "services": {
+                                        "default": [],
+                                        "maxItems": 9,
+                                        "type": "array",
+                                        "items": {
+                                            "type": "string",
+                                            "enum": [
+                                                "sshd",
+                                                "sudo",
+                                                "su",
+                                                "login",
+                                                "console",
+                                                "rdp",
+                                                "network",
+                                                "system",
+                                                "other"
+                                            ]
+                                        }
                                     },
                                     "nodeId": {
                                         "default": null,

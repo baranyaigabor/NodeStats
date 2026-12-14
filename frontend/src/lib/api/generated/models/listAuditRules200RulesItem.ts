@@ -6,6 +6,7 @@
  */
 import type { ListAuditRules200RulesItemKindsItem } from './listAuditRules200RulesItemKindsItem'
 import type { ListAuditRules200RulesItemNoData } from './listAuditRules200RulesItemNoData'
+import type { ListAuditRules200RulesItemServicesItem } from './listAuditRules200RulesItemServicesItem'
 
 export type ListAuditRules200RulesItem = {
     /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
@@ -21,6 +22,7 @@ export type ListAuditRules200RulesItem = {
      */
     windowMinutes: number
     kinds: ListAuditRules200RulesItemKindsItem[]
+    services: ListAuditRules200RulesItemServicesItem[]
     /**
      * @nullable
      * @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$

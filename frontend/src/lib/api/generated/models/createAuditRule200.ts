@@ -6,6 +6,7 @@
  */
 import type { CreateAuditRule200KindsItem } from './createAuditRule200KindsItem'
 import type { CreateAuditRule200NoData } from './createAuditRule200NoData'
+import type { CreateAuditRule200ServicesItem } from './createAuditRule200ServicesItem'
 
 export type CreateAuditRule200 = {
     /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
@@ -21,6 +22,7 @@ export type CreateAuditRule200 = {
      */
     windowMinutes: number
     kinds: CreateAuditRule200KindsItem[]
+    services: CreateAuditRule200ServicesItem[]
     /**
      * @nullable
      * @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$

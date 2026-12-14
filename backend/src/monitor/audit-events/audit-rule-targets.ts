@@ -4,6 +4,7 @@ import {
     type AlertNoDataBehavior,
     type AuditBurstKind,
     type AuditCoverage,
+    type AuditEventService,
     type SectionStatus,
 } from '@fullstack-starter/shared'
 import type { AlertTarget } from '../alerts/alert-types.js'
@@ -16,6 +17,7 @@ export type AuditRuleSpec = {
     threshold: number
     windowMinutes: number
     kinds: readonly AuditBurstKind[]
+    services: readonly AuditEventService[]
     nodeId: string | null
     noData: AlertNoDataBehavior
 }
@@ -78,7 +80,8 @@ export function auditSourceIsReadable(node: AuditNodeFacts, now: number): boolea
 
 function burstDetail(rule: AuditRuleSpec, count: number): string {
     const noun = count === 1 ? 'event' : 'events'
-    return `${count} failed authentication ${noun} in the last ${rule.windowMinutes} minutes (threshold ${rule.threshold}).`
+    const services = rule.services.length ? ` on ${rule.services.join(', ')}` : ''
+    return `${count} failed authentication ${noun}${services} in the last ${rule.windowMinutes} minutes (threshold ${rule.threshold}).`
 }
 
 /**

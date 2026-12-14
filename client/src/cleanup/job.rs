@@ -68,6 +68,13 @@ pub(crate) fn execute(
 }
 
 /// Authorizes again and retries the failed items of an earlier job, item by item.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "a retry is a new command with the failed items, the agent keeps no earlier outcome"
+    )
+)]
 pub(crate) fn retry(
     authority: &Authority<'_>,
     request: &Request,

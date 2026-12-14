@@ -4,6 +4,7 @@ import {
     AUDIT_MAX_RULES,
     type AlertNoDataBehavior,
     type AuditBurstKind,
+    type AuditEventService,
     type AuditRule,
     type AuditRuleInput,
     type AuditRuleList,
@@ -17,6 +18,7 @@ import { closeIncidents, forgetIncidents, ruleIncidentKeys } from '../event-supp
 type RuleRecord = {
     id: string
     kinds: AuditBurstKind[]
+    services: AuditEventService[]
     threshold: number
     window_minutes: number
     node_id: string | null
@@ -26,7 +28,7 @@ type RuleRecord = {
     updated_at: Date
 }
 
-const RULE_COLUMNS = 'id, kinds, threshold, window_minutes, node_id, no_data, enabled, created_at, updated_at'
+const RULE_COLUMNS = 'id, kinds, services, threshold, window_minutes, node_id, no_data, enabled, created_at, updated_at'
 
 function toRule(record: RuleRecord): AuditRule {
     return {
@@ -34,6 +36,7 @@ function toRule(record: RuleRecord): AuditRule {
         threshold: record.threshold,
         windowMinutes: record.window_minutes,
         kinds: record.kinds,
+        services: record.services,
         nodeId: record.node_id,
         noData: record.no_data,
         enabled: record.enabled,
@@ -82,9 +85,19 @@ export class AuditRulesService {
             if (Number(counted[0]?.count ?? 0) >= AUDIT_MAX_RULES)
                 throw new BadRequestException(`An account can have at most ${AUDIT_MAX_RULES} authentication rules.`)
             const { rows } = await client.query<RuleRecord>(
-                `INSERT INTO monitor_audit_rule (user_id, kinds, threshold, window_minutes, node_id, no_data, enabled)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING ${RULE_COLUMNS}`,
-                [userId, input.kinds, input.threshold, input.windowMinutes, input.nodeId, input.noData, input.enabled],
+                `INSERT INTO monitor_audit_rule
+                     (user_id, kinds, services, threshold, window_minutes, node_id, no_data, enabled)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING ${RULE_COLUMNS}`,
+                [
+                    userId,
+                    input.kinds,
+                    input.services,
+                    input.threshold,
+                    input.windowMinutes,
+                    input.nodeId,
+                    input.noData,
+                    input.enabled,
+                ],
             )
             await client.query('COMMIT')
             return toRule(rows[0] as RuleRecord)
@@ -110,10 +123,20 @@ export class AuditRulesService {
         if (!input.enabled) await closeIncidents(this.engine, userId, await this.keysOf(userId, id), now)
         const { rows } = await this.database.pool.query<RuleRecord>(
             `UPDATE monitor_audit_rule
-             SET kinds = $3, threshold = $4, window_minutes = $5, node_id = $6, no_data = $7, enabled = $8,
-                 updated_at = now()
+             SET kinds = $3, services = $4, threshold = $5, window_minutes = $6, node_id = $7, no_data = $8,
+                 enabled = $9, updated_at = now()
              WHERE id = $1 AND user_id = $2 RETURNING ${RULE_COLUMNS}`,
-            [id, userId, input.kinds, input.threshold, input.windowMinutes, input.nodeId, input.noData, input.enabled],
+            [
+                id,
+                userId,
+                input.kinds,
+                input.services,
+                input.threshold,
+                input.windowMinutes,
+                input.nodeId,
+                input.noData,
+                input.enabled,
+            ],
         )
         return toRule(rows[0] as RuleRecord)
     }

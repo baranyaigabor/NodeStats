@@ -69,11 +69,11 @@ fn namespace_of(container_id: &str) -> &str {
     container_id.split('/').nth(2).unwrap_or(NO_NAMESPACE)
 }
 
-fn address_of(endpoint: &Value) -> Option<String> {
+fn addresses_of(endpoint: &Value) -> impl Iterator<Item = String> + '_ {
     ["IPAddress", "GlobalIPv6Address"]
         .into_iter()
         .filter_map(|key| endpoint[key].as_str())
-        .find(|address| !address.is_empty())
+        .filter(|address| !address.is_empty())
         .map(str::to_owned)
 }
 
@@ -118,7 +118,7 @@ pub(super) fn graph(containers: &[Value], networks: &[Value]) -> Graph {
             let network = network_node(&network_info(&known, key, endpoint));
             let edge = Edge::configured(&network.id, Relation::Member, &container.id);
             edges.insert(edge.id.clone(), edge);
-            if let Some(address) = address_of(endpoint) {
+            for address in addresses_of(endpoint) {
                 container.add_address(&network.name, address);
             }
             nodes.insert(network.id.clone(), network);

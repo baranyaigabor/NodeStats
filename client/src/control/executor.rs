@@ -30,6 +30,20 @@ pub(crate) trait CommandExecutor: Send + Sync + 'static {
     /// The executor re-checks the local policy, the target and the freshness of its state here.
     /// It never panics on a malformed argument: it reports a failed outcome instead.
     fn execute(&self, request: &ExecutionRequest<'_>) -> Outcome;
+
+    /// Settles a command of this kind that was running when the agent last stopped.
+    ///
+    /// The agent calls it once per such command, right after it started and on its own thread, so
+    /// it may wait. An executor whose operation outlives the process, such as an update that
+    /// restarts the agent, finds out how it ended and returns the outcome. `None`, the default,
+    /// means the executor cannot know: the command is reported as failed and never run again.
+    fn resume(&self, _command_id: &str) -> Option<Outcome> {
+        None
+    }
+
+    /// Called once the outcome returned by [`resume`](Self::resume) is saved in the ledger, so the
+    /// executor may forget what it kept for the report.
+    fn settled(&self, _command_id: &str) {}
 }
 
 /// Two executors claimed the same command kind.
@@ -164,6 +178,67 @@ pub(crate) mod fakes {
                 .unwrap()
                 .recv_timeout(Duration::from_secs(10));
             Outcome::succeeded()
+        }
+    }
+
+    /// An executor for tests whose commands survive a restart of the agent.
+    pub(crate) struct Resumable {
+        kind: &'static str,
+        resumed: Option<Outcome>,
+        panics: bool,
+        settled: Mutex<Vec<String>>,
+        executed: AtomicUsize,
+    }
+
+    impl Resumable {
+        /// An executor that settles every orphan with `resumed`.
+        pub(crate) fn new(kind: &'static str, resumed: Option<Outcome>) -> Arc<Self> {
+            Arc::new(Self {
+                kind,
+                resumed,
+                panics: false,
+                settled: Mutex::new(Vec::new()),
+                executed: AtomicUsize::new(0),
+            })
+        }
+
+        /// An executor whose `resume` panics.
+        pub(crate) fn panicking(kind: &'static str) -> Arc<Self> {
+            Arc::new(Self {
+                kind,
+                resumed: None,
+                panics: true,
+                settled: Mutex::new(Vec::new()),
+                executed: AtomicUsize::new(0),
+            })
+        }
+
+        pub(crate) fn settled_ids(&self) -> Vec<String> {
+            self.settled.lock().unwrap().clone()
+        }
+
+        pub(crate) fn executed(&self) -> usize {
+            self.executed.load(Ordering::SeqCst)
+        }
+    }
+
+    impl CommandExecutor for Resumable {
+        fn kind(&self) -> &'static str {
+            self.kind
+        }
+
+        fn execute(&self, _request: &ExecutionRequest<'_>) -> Outcome {
+            self.executed.fetch_add(1, Ordering::SeqCst);
+            Outcome::succeeded()
+        }
+
+        fn resume(&self, _command_id: &str) -> Option<Outcome> {
+            assert!(!self.panics, "the resume failed on purpose");
+            self.resumed.clone()
+        }
+
+        fn settled(&self, command_id: &str) {
+            self.settled.lock().unwrap().push(command_id.to_owned());
         }
     }
 

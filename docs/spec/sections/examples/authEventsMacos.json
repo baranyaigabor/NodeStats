@@ -1,0 +1,68 @@
+{
+    "bucketSeconds": 300,
+    "collectedAt": "2026-12-14T02:59:40.236031Z",
+    "coverage": "unifiedlog",
+    "events": [
+        {
+            "bucketStart": "2026-12-14T02:40:00Z",
+            "count": 1,
+            "kind": "privilegeUse",
+            "service": "sudo"
+        },
+        {
+            "bucketStart": "2026-12-14T02:45:00Z",
+            "count": 15,
+            "kind": "privilegeUse",
+            "service": "sudo"
+        },
+        {
+            "bucketStart": "2026-12-14T02:50:00Z",
+            "count": 3,
+            "kind": "loginFailure",
+            "service": "sudo"
+        },
+        {
+            "bucketStart": "2026-12-14T02:50:00Z",
+            "count": 1,
+            "kind": "privilegeUse",
+            "service": "sudo"
+        },
+        {
+            "bucketStart": "2026-12-14T02:55:00Z",
+            "count": 7,
+            "kind": "loginFailure",
+            "service": "sudo"
+        },
+        {
+            "bucketStart": "2026-12-14T02:55:00Z",
+            "count": 9,
+            "kind": "privilegeUse",
+            "service": "sudo"
+        }
+    ],
+    "eventsDropped": 0,
+    "eventsStatus": "ok",
+    "includeSources": false,
+    "intervalMs": 10000,
+    "sessions": {
+        "items": [
+            {
+                "class": "user",
+                "id": "console",
+                "remote": false,
+                "startedAt": "2026-12-09T21:30:00Z",
+                "type": "console"
+            }
+        ],
+        "source": "who",
+        "status": "ok",
+        "total": 1
+    },
+    "sourceStatus": {
+        "unifiedlog": "ok"
+    },
+    "status": "ok",
+    "tier": "medium",
+    "version": 1,
+    "windowSeconds": 86400
+}

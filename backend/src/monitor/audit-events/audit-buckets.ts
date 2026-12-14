@@ -27,6 +27,8 @@ export type AuditStateRow = {
     eventsStatus: SectionStatus
     journalStatus: SectionStatus | null
     authlogStatus: SectionStatus | null
+    eventlogStatus: SectionStatus | null
+    unifiedlogStatus: SectionStatus | null
     lastOkAt: Date | null
     bucketSeconds: number | null
     eventsDropped: number
@@ -90,6 +92,8 @@ export function readState(section: AuthEventsSection): AuditStateRow {
         eventsStatus: section.eventsStatus ?? section.status ?? 'unknown',
         journalStatus: section.sourceStatus?.journal ?? null,
         authlogStatus: section.sourceStatus?.authlog ?? null,
+        eventlogStatus: section.sourceStatus?.eventlog ?? null,
+        unifiedlogStatus: section.sourceStatus?.unifiedlog ?? null,
         lastOkAt: section.lastOkAt ? new Date(section.lastOkAt) : null,
         bucketSeconds: section.bucketSeconds ?? null,
         eventsDropped: section.eventsDropped ?? 0,
@@ -115,5 +119,7 @@ export function mergeState(previous: AuditStateRow | null, incoming: AuditStateR
         eventsStatus: incoming.eventsStatus,
         journalStatus: incoming.journalStatus ?? previous.journalStatus,
         authlogStatus: incoming.authlogStatus ?? previous.authlogStatus,
+        eventlogStatus: incoming.eventlogStatus ?? previous.eventlogStatus,
+        unifiedlogStatus: incoming.unifiedlogStatus ?? previous.unifiedlogStatus,
     }
 }
