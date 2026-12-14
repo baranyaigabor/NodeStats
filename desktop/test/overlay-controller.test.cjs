@@ -1,77 +1,12 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- Node test for the Electron main process. */
 const assert = require('node:assert/strict')
-const { join } = require('node:path')
 const { test } = require('node:test')
 
-const { createOverlayController } = require('../src/overlay-controller.cjs')
 const { overlayPositionsFor, normalizeOverlaySettings } = require('../src/overlay-manager.cjs')
 const { createOverlayPreferences } = require('../src/overlay-preferences.cjs')
+const { directory, memoryFiles, preferencePath, savedPreference, startRun } = require('./support/overlay-fixtures.cjs')
 
-const directory = '/user-data'
-const preferencePath = join(directory, 'overlay-preferences.json')
-
-function memoryFiles(initial = {}) {
-    const store = new Map(Object.entries(initial))
-    const writes = []
-    return {
-        store,
-        writes,
-        readFile: async (path) => {
-            if (!store.has(path)) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
-            return store.get(path)
-        },
-        writeFile: async (path, body) => {
-            writes.push(path)
-            store.set(path, body)
-        },
-        rename: async (from, to) => {
-            store.set(to, store.get(from))
-            store.delete(from)
-        },
-        mkdir: async () => undefined,
-    }
-}
-
-function fakeManager({ supported = true } = {}) {
-    let running = false
-    const calls = []
-    const status = () => ({ running, supported })
-    return {
-        calls,
-        status,
-        launch(settings) {
-            calls.push(['launch', settings])
-            running = supported
-            return status()
-        },
-        async stop() {
-            calls.push(['stop'])
-            running = false
-            return status()
-        },
-        configure: (settings) => calls.push(['configure', settings]),
-        close() {
-            running = false
-        },
-    }
-}
-
-function setup({ platform = 'win32', files = memoryFiles(), supported = true, onChange = () => undefined } = {}) {
-    const manager = fakeManager({ supported })
-    const preferences = createOverlayPreferences({ directory: () => directory, platform, files })
-    const errors = []
-    const controller = createOverlayController({
-        manager,
-        preferences,
-        platform,
-        isSupported: () => supported,
-        onChange,
-        log: (message) => errors.push(message),
-    })
-    return { manager, controller, files, errors }
-}
-
-const savedPreference = (files) => JSON.parse(files.store.get(preferencePath))
+const setup = startRun
 
 test('a launched monitor is stored as enabled together with its settings', async () => {
     const { controller, files } = setup()

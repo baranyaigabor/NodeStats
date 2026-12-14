@@ -12,6 +12,7 @@ import {
 import type { IconType } from 'react-icons'
 import {
     LuActivity,
+    LuBellOff,
     LuChartLine,
     LuContainer,
     LuDownload,
@@ -64,6 +65,7 @@ const ICONS: Record<PaletteIconKey, IconType> = {
     stop: LuSquare,
     restart: LuRotateCw,
     logs: LuTerminal,
+    snooze: LuBellOff,
 }
 
 const KIND_LABELS: Record<PaletteEntryKind, string> = {

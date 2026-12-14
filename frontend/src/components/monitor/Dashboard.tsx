@@ -55,6 +55,7 @@ const EnergyCost = dynamic(() => import('./EnergyCost'))
 import { useAlertInbox } from '@/components/desktop/alert-inbox'
 import { useStorageViewPalette, useWorkspacePalette } from '@/components/palette/palette-hooks'
 import { useMemoryGrowthPalette } from './anomaly/useMemoryGrowthPalette'
+import { parseDriftHostEvents } from './drift-events'
 import { operationEvent, sampleEvents, workspaceHostEventHistory, type HostEventHistory } from './host-events'
 import { timeRangeBounds } from './timeRange'
 import { useWorkspaceVisibility } from './useWorkspaceVisibility'
@@ -77,6 +78,8 @@ const WorkloadView = dynamic(() => import('./WorkloadView'), {
     ),
 })
 const WorkloadCharts = dynamic(() => import('./WorkloadCharts'))
+const FrametimeChart = dynamic(() => import('@/components/desktop/FrametimeChart'))
+import { throttleMarkers } from './chart-markers'
 import { collectWorkloadLeaves, findWorkload, workloadHierarchy, type WorkloadTarget } from './workload-hierarchy'
 import { clampSidebarWidth, readSavedSidebarWidth, writeSavedSidebarWidth } from './sidebar-width'
 import {
@@ -478,6 +481,14 @@ function NodeView({
         },
         [eventHistory, node.id],
     )
+    useEffect(() => {
+        if (!active || isLocal) return
+        const controller = new AbortController()
+        monitor<unknown>('/nodes/' + node.id + '/drift', 'GET', undefined, controller.signal)
+            .then((body) => eventHistory.record(node.id, ...parseDriftHostEvents(body)))
+            .catch(() => undefined)
+        return () => controller.abort()
+    }, [active, isLocal, eventHistory, node.id])
     function zoomToEvent(start: number, end: number, from: number, to: number) {
         const duration = to - from
         const context = Math.max(15_000, Math.min(120_000, duration / 2))
@@ -679,6 +690,7 @@ function NodeView({
                             onZoomOut={onZoomOut}
                             renderEvents={renderEvents}
                             onMetricChange={setSelected}
+                            markers={isLocal ? throttleMarkers : undefined}
                         />
                     ) : (
                         renderEvents(
@@ -709,6 +721,7 @@ function NodeView({
                                     onZoom={onZoom}
                                     onZoomOut={onZoomOut}
                                     onMetricChange={setSelected}
+                                    markers={isLocal ? throttleMarkers : undefined}
                                 />
                             ) : metric ? (
                                 <div className='waiting-panel' role='status'>
@@ -753,6 +766,14 @@ function NodeView({
                         </section>
                     </div>
                     {!isLocal && <EnergyCost nodeId={node.id} active={active} />}
+                    {isLocal && (
+                        <FrametimeChart
+                            active={active}
+                            liveSample={sample}
+                            range={range}
+                            refreshIntervalMs={effectiveRefreshMs}
+                        />
+                    )}
                     {metric?.group === 'cpu' && cores.length > 0 && (
                         <section className='cores'>
                             <div className='overview-title'>

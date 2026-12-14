@@ -86,7 +86,20 @@ function compileComponent(relativePath, dependencies) {
     return compileModule(relativePath, dependencies).default
 }
 
-const overlayMetrics = ['fps', 'cpu', 'gpu', 'memory', 'memoryUsed', 'network', 'temperature', 'power', 'displayHz']
+const overlayMetrics = [
+    'fps',
+    'cpu',
+    'gpu',
+    'memory',
+    'memoryUsed',
+    'network',
+    'temperature',
+    'power',
+    'displayHz',
+    'frametime',
+    'low1',
+    'low01',
+]
 
 test('PerformanceMonitor exposes toggleable and reorderable FPS across macOS, Windows, and Linux', () => {
     for (const platformName of ['darwin', 'win32', 'linux']) {

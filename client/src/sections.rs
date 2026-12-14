@@ -13,7 +13,7 @@
 
 use crate::{
     capabilities::CapabilitiesSection,
-    engines, host,
+    engines, hardware, host,
     policy::PolicyHandle,
     process_sample::ProcessSampler,
     scheduler::{
@@ -470,8 +470,10 @@ pub(crate) fn standard(
     ));
     if process_sample {
         log_registration(sections.register(scheduler, ProcessSampler::new(Arc::clone(policy))));
+        hardware::register(&mut sections, scheduler, policy);
     }
     host::register(&mut sections, scheduler, policy);
+    crate::network_sections::register(&mut sections, scheduler, policy);
     sections
 }
 

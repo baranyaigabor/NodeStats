@@ -1,0 +1,34 @@
+{
+    "devices": [
+        {
+            "collectedAt": "1970-01-01T00:00:00Z",
+            "id": "nut:rack",
+            "kind": "ups",
+            "manufacturer": "APC",
+            "model": "Smart-UPS 1500",
+            "name": "rack",
+            "percent": 100.0,
+            "reason": "the UPS did not answer for 3 polls",
+            "source": "nut",
+            "state": "full",
+            "status": "stale",
+            "ups": {
+                "inputVoltageV": 229.5,
+                "loadPercent": 23.0,
+                "missedPolls": 3,
+                "outputVoltageV": 230.0,
+                "runtimeSeconds": 1860,
+                "statusFlags": ["OL"]
+            }
+        }
+    ],
+    "sources": {
+        "battery": {
+            "reason": "no battery",
+            "status": "unsupported"
+        },
+        "ups": {
+            "status": "ok"
+        }
+    }
+}

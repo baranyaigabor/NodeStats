@@ -614,6 +614,11 @@ fn can_quit_in(system: &System, own_pid: Pid, can_signal: bool, target: &Process
     !protected_executable(exe)
 }
 
+/// The start identity of a process, the value the Task Manager reports as `started`.
+pub(crate) fn process_identity(pid: u32) -> Option<u64> {
+    platform::identity(pid)
+}
+
 /// Whether this account may signal its own processes. Elevated accounts are refused by design.
 pub(crate) fn can_signal() -> bool {
     #[cfg(unix)]

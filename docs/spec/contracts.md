@@ -229,6 +229,14 @@ Owned by the alert engine work package; the full specification is `docs/spec/ale
 - Exactly one source delivers each incident: with server evaluation enabled the server delivers host and Prometheus rules, otherwise the device does. Restart rules stay on the device. Memory growth rules are always delivered by the server.
 - An alert event and its webhook body may carry an optional `data` object with the structured facts of the rule (`kind` names the shape). A consumer must ignore unknown keys.
 
+## Drift, audit events, uptime and service map
+
+Owned by the event sections work package. The full specifications are `docs/spec/drift.md`, `docs/spec/audit-events.md`, `docs/spec/uptime.md` and `docs/spec/service-map.md`.
+
+- Four sample sections feed them: `inventory` and `workloadInventory` (drift log), `authEvents`, `uptimeChecks` and `serviceMap`. Their payload shapes are the interim shapes of `shared/src/monitor-{drift,audit,uptime,service-map}.ts`. A section that is not `ok`, an incomplete snapshot and an absent field never delete anything.
+- Routes: `GET /api/monitor/drift`, `GET /api/monitor/nodes/:id/drift`, `GET /api/monitor/nodes/:id/audit-events`, `GET /api/monitor/nodes/:id/audit-events/summary`, `GET /api/monitor/uptime`, `GET|POST /api/monitor/uptime/rules`, `PUT|DELETE /api/monitor/uptime/rules/:id`, `GET /api/monitor/nodes/:id/uptime`, `GET /api/monitor/nodes/:id/uptime/events`, `GET /api/monitor/nodes/:id/uptime/:checkId/history`, `GET /api/monitor/nodes/:id/service-map`, `GET /api/monitor/nodes/:id/service-map/snapshots` and `GET /api/monitor/nodes/:id/service-map/compare`. Every route is bound to the signed-in account and answers `404` for a node of another account.
+- Uptime rule templates are rules of the alert engine with the keys `uptime:<rule id>:<check id>`. They are always delivered by the server, like memory growth rules.
+
 ## Memory history
 
 Owned by the memory anomaly work package; the full specification is `docs/spec/anomaly.md`.

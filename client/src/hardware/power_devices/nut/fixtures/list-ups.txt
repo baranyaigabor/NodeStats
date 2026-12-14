@@ -1,0 +1,4 @@
+BEGIN LIST UPS
+UPS rack "APC Smart-UPS 1500"
+UPS desk "Eaton 3S"
+END LIST UPS
