@@ -14,6 +14,7 @@ import { MemoryGrowthDetector } from './anomaly/memory-growth-detector.js'
 import { MemoryHistory } from './anomaly/memory-history.js'
 import { MemorySeriesStore } from './anomaly/memory-series.store.js'
 import { BenchmarkModule } from './benchmark/benchmark.module.js'
+import { CleanupModule } from './cleanup/cleanup.module.js'
 import { NotificationChannelsController } from './notification-channels.controller.js'
 import { NotificationChannelsService } from './notification-channels.service.js'
 import { PrometheusAlertsController } from './prometheus-alerts.controller.js'
@@ -41,6 +42,7 @@ import { RetentionService } from './retention.service.js'
         SectionsModule,
         EnergyModule,
         BenchmarkModule,
+        CleanupModule,
     ],
     controllers: [
         MonitorController,

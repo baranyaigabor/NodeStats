@@ -66,7 +66,7 @@ test('system logs and read-only kinds cannot be selected', () => {
     assert.match(cleanupBlockedReason({ ...base, kind: 'finishedPod', executable: false }), /read-only/)
 })
 
-test('the agent section parses and rejects an oversize or malformed resource list', () => {
+test('the agent section parses, drops a malformed resource and rejects an oversize list', () => {
     const section = {
         version: 1,
         engines: { docker: 'available', kubernetes: 'unavailable' },
@@ -87,11 +87,16 @@ test('the agent section parses and rejects an oversize or malformed resource lis
         ],
     }
     assert.equal(CleanupInventorySectionSchema.safeParse(section).success, true)
-    assert.equal(
-        CleanupInventorySectionSchema.safeParse({ ...section, resources: [{ ...section.resources[0], id: '/tmp/x' }] })
-            .success,
-        false,
+    const mixed = CleanupInventorySectionSchema.parse({
+        ...section,
+        resources: [{ ...section.resources[0], id: '/tmp/x' }, section.resources[0]],
+    })
+    assert.deepEqual(
+        mixed.resources.map((resource) => resource.id),
+        [IMAGE],
     )
+    const oversize = Array.from({ length: 301 }, () => section.resources[0])
+    assert.equal(CleanupInventorySectionSchema.safeParse({ ...section, resources: oversize }).success, false)
 })
 
 test('item results read as the words of the wizard', () => {

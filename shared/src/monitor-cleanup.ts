@@ -25,7 +25,13 @@ export const CLEANUP_EXECUTION_TIMEOUT_MS = 300_000
 export const CLEANUP_INVENTORY_VERSION = 1
 
 const timestamp = z.iso.datetime({ offset: true })
-const shortText = (max: number) => z.string().trim().min(1).max(max)
+const shortText = (max: number) =>
+    z
+        .string()
+        .trim()
+        .min(1)
+        .max(max)
+        .refine((text) => !text.includes('\u0000'), 'The text contains a null character')
 
 export const CLEANUP_RESOURCE_KINDS = [
     'image',
@@ -84,14 +90,24 @@ export const CleanupKindSummarySchema = z.object({
 })
 export type CleanupKindSummary = z.infer<typeof CleanupKindSummarySchema>
 
-/** The `cleanupInventory` sample section as the agent delivers it. */
+const tolerantResources = z
+    .array(z.unknown())
+    .max(CLEANUP_INVENTORY_MAX_RESOURCES)
+    .transform((entries) =>
+        entries.flatMap((entry) => {
+            const parsed = CleanupInventoryResourceSchema.safeParse(entry)
+            return parsed.success ? [parsed.data] : []
+        }),
+    )
+
+/** The `cleanupInventory` sample section as the agent delivers it. A resource that does not parse is dropped. */
 export const CleanupInventorySectionSchema = z.object({
     version: z.number().int().min(1),
     engines: z.object({ docker: CleanupAccessSchema, kubernetes: CleanupAccessSchema }),
     systemLog: CleanupAccessSchema,
     complete: z.boolean(),
     summary: z.array(CleanupKindSummarySchema).max(CLEANUP_RESOURCE_KINDS.length),
-    resources: z.array(CleanupInventoryResourceSchema).max(CLEANUP_INVENTORY_MAX_RESOURCES),
+    resources: tolerantResources,
 })
 export type CleanupInventorySection = z.infer<typeof CleanupInventorySectionSchema>
 
@@ -260,6 +276,7 @@ export const CleanupJobSchema = z.object({
     status: CleanupJobStatusSchema,
     retryOf: z.uuid().nullable(),
     dryRunId: z.uuid().nullable(),
+    approvedJobId: z.uuid().nullable(),
     retryJobIds: z.array(z.uuid()),
     failure: CleanupFailureSchema.nullable(),
     totals: CleanupTotalsSchema,

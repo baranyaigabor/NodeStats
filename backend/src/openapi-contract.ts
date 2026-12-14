@@ -21,6 +21,9 @@ import { AnomalyController } from './monitor/anomaly/anomaly.controller.js'
 import { BenchmarkController } from './monitor/benchmark/benchmark.controller.js'
 import { benchmarkOperations } from './monitor/benchmark/benchmark-openapi.js'
 import { BenchmarkService } from './monitor/benchmark/benchmark.service.js'
+import { CleanupController } from './monitor/cleanup/cleanup.controller.js'
+import { cleanupOperations } from './monitor/cleanup/cleanup-openapi.js'
+import { CleanupService } from './monitor/cleanup/cleanup.service.js'
 import { AnomalyRulesService } from './monitor/anomaly/anomaly-rules.service.js'
 import { AnomalyService } from './monitor/anomaly/anomaly.service.js'
 import { MetricsExportController } from './monitor/metrics-export.controller.js'
@@ -116,6 +119,7 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         AlertsController,
         AnomalyController,
         BenchmarkController,
+        CleanupController,
         EnergyController,
         ProfileImageController,
         PaymentController,
@@ -140,6 +144,7 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         AnomalyRulesService,
         AnomalyService,
         BenchmarkService,
+        CleanupService,
         EnergyService,
         TariffService,
         ProfileImageService,
@@ -613,6 +618,7 @@ const operations: Record<
     },
     ...energyOperations(monitorOperation, nodeParam, schema),
     ...benchmarkOperations(monitorOperation, nodeParam, schema),
+    ...cleanupOperations(monitorOperation, nodeParam),
     'get /api/health': {
         operationId: 'getHealth',
         tags: ['health'],
