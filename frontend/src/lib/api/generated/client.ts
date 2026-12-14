@@ -39,6 +39,7 @@ import type {
     GetNodeControl200,
     GetNodeHistory200,
     GetNodeHistoryParams,
+    GetNodeSection200,
     GetNodeSeries200,
     GetNodeSeriesParams,
     GetNodeTasks200,
@@ -54,6 +55,7 @@ import type {
     IngestNodeSampleBody,
     IssueMetricsToken201,
     ListAlertMutes200,
+    ListNodeSections200,
     ListNotificationChannels200,
     ListPrometheusAlerts200Item,
     PollNodePairing201,
@@ -919,6 +921,41 @@ export const getNodeControl = async (
     options?: Parameters<typeof generatedApiRequest>[1],
 ): Promise<GetNodeControl200> => {
     return generatedApiRequest<GetNodeControl200>(getGetNodeControlUrl(id), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getListNodeSectionsUrl = (id: string) => {
+    return `/api/monitor/nodes/${id}/sections`
+}
+
+/**
+ * @summary Read the latest sections a node reported, with their freshness
+ */
+export const listNodeSections = async (
+    id: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<ListNodeSections200> => {
+    return generatedApiRequest<ListNodeSections200>(getListNodeSectionsUrl(id), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getGetNodeSectionUrl = (id: string, name: string) => {
+    return `/api/monitor/nodes/${id}/sections/${name}`
+}
+
+/**
+ * @summary Read one section of a node. A section the node never reported is unknown
+ */
+export const getNodeSection = async (
+    id: string,
+    name: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetNodeSection200> => {
+    return generatedApiRequest<GetNodeSection200>(getGetNodeSectionUrl(id, name), {
         ...options,
         method: 'GET',
     })

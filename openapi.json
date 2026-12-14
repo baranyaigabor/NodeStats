@@ -1571,218 +1571,326 @@
                                         }
                                     },
                                     "capabilities": {
-                                        "type": "object",
-                                        "properties": {
-                                            "version": { "type": "number", "enum": [1] },
-                                            "agentVersion": { "type": "string", "minLength": 1, "maxLength": 64 },
-                                            "policyRevision": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
-                                            "readOnly": { "type": "boolean" },
-                                            "policy": {
+                                        "anyOf": [
+                                            {
                                                 "type": "object",
                                                 "properties": {
-                                                    "taskManagement": { "default": false, "type": "boolean" },
-                                                    "workloadManagement": { "default": false, "type": "boolean" },
-                                                    "dockerControl": { "default": false, "type": "boolean" },
-                                                    "kubernetesControl": { "default": false, "type": "boolean" },
-                                                    "processKill": { "default": false, "type": "boolean" },
-                                                    "logRead": { "default": false, "type": "boolean" },
-                                                    "benchmark": { "default": false, "type": "boolean" },
-                                                    "updater": { "default": false, "type": "boolean" },
-                                                    "cleanup": { "default": false, "type": "boolean" },
-                                                    "remoteExec": {
-                                                        "default": false,
-                                                        "type": "boolean",
-                                                        "enum": [false]
+                                                    "version": { "type": "number", "enum": [1] },
+                                                    "agentVersion": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 64
+                                                    },
+                                                    "policyRevision": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+                                                    "readOnly": { "type": "boolean" },
+                                                    "policy": {
+                                                        "type": "object",
+                                                        "properties": {
+                                                            "taskManagement": { "default": false, "type": "boolean" },
+                                                            "workloadManagement": {
+                                                                "default": false,
+                                                                "type": "boolean"
+                                                            },
+                                                            "dockerControl": { "default": false, "type": "boolean" },
+                                                            "kubernetesControl": {
+                                                                "default": false,
+                                                                "type": "boolean"
+                                                            },
+                                                            "processKill": { "default": false, "type": "boolean" },
+                                                            "logRead": { "default": false, "type": "boolean" },
+                                                            "benchmark": { "default": false, "type": "boolean" },
+                                                            "updater": { "default": false, "type": "boolean" },
+                                                            "cleanup": { "default": false, "type": "boolean" },
+                                                            "remoteExec": {
+                                                                "default": false,
+                                                                "type": "boolean",
+                                                                "enum": [false]
+                                                            }
+                                                        }
+                                                    },
+                                                    "engines": {
+                                                        "default": {
+                                                            "docker": "unknown",
+                                                            "kubernetes": "unknown",
+                                                            "processes": "unknown"
+                                                        },
+                                                        "type": "object",
+                                                        "properties": {
+                                                            "docker": {
+                                                                "default": "unknown",
+                                                                "type": "string",
+                                                                "enum": [
+                                                                    "available",
+                                                                    "unavailable",
+                                                                    "denied",
+                                                                    "unknown"
+                                                                ]
+                                                            },
+                                                            "kubernetes": {
+                                                                "default": "unknown",
+                                                                "type": "string",
+                                                                "enum": [
+                                                                    "available",
+                                                                    "unavailable",
+                                                                    "denied",
+                                                                    "unknown"
+                                                                ]
+                                                            },
+                                                            "processes": {
+                                                                "default": "unknown",
+                                                                "type": "string",
+                                                                "enum": [
+                                                                    "available",
+                                                                    "unavailable",
+                                                                    "denied",
+                                                                    "unknown"
+                                                                ]
+                                                            }
+                                                        }
+                                                    },
+                                                    "effective": {
+                                                        "type": "object",
+                                                        "properties": {
+                                                            "processKill": { "default": false, "type": "boolean" },
+                                                            "dockerControl": { "default": false, "type": "boolean" },
+                                                            "kubernetesControl": {
+                                                                "default": false,
+                                                                "type": "boolean"
+                                                            },
+                                                            "logRead": { "default": false, "type": "boolean" },
+                                                            "benchmark": { "default": false, "type": "boolean" },
+                                                            "updater": { "default": false, "type": "boolean" },
+                                                            "cleanup": { "default": false, "type": "boolean" }
+                                                        }
+                                                    },
+                                                    "reportedAt": {
+                                                        "type": "string",
+                                                        "format": "date-time",
+                                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                    },
+                                                    "tier": { "type": "string", "enum": ["fast", "medium", "slow"] },
+                                                    "status": {
+                                                        "default": "unknown",
+                                                        "type": "string",
+                                                        "enum": ["ok", "stale", "unknown", "denied", "unsupported"]
+                                                    },
+                                                    "collectedAt": {
+                                                        "type": "string",
+                                                        "format": "date-time",
+                                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                    },
+                                                    "partial": { "type": "boolean" },
+                                                    "intervalMs": {
+                                                        "type": "integer",
+                                                        "minimum": 0,
+                                                        "exclusiveMinimum": true,
+                                                        "maximum": 86400000
                                                     }
-                                                }
-                                            },
-                                            "engines": {
-                                                "default": {
-                                                    "docker": "unknown",
-                                                    "kubernetes": "unknown",
-                                                    "processes": "unknown"
                                                 },
+                                                "required": [
+                                                    "version",
+                                                    "agentVersion",
+                                                    "policyRevision",
+                                                    "readOnly",
+                                                    "policy",
+                                                    "reportedAt"
+                                                ]
+                                            },
+                                            {
                                                 "type": "object",
                                                 "properties": {
-                                                    "docker": {
-                                                        "default": "unknown",
+                                                    "tier": { "type": "string", "enum": ["fast", "medium", "slow"] },
+                                                    "status": {
                                                         "type": "string",
-                                                        "enum": ["available", "unavailable", "denied", "unknown"]
+                                                        "enum": ["stale", "unknown", "denied", "unsupported"]
                                                     },
-                                                    "kubernetes": {
-                                                        "default": "unknown",
+                                                    "collectedAt": {
                                                         "type": "string",
-                                                        "enum": ["available", "unavailable", "denied", "unknown"]
+                                                        "format": "date-time",
+                                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
                                                     },
-                                                    "processes": {
-                                                        "default": "unknown",
-                                                        "type": "string",
-                                                        "enum": ["available", "unavailable", "denied", "unknown"]
+                                                    "partial": { "type": "boolean" },
+                                                    "intervalMs": {
+                                                        "type": "integer",
+                                                        "minimum": 0,
+                                                        "exclusiveMinimum": true,
+                                                        "maximum": 86400000
                                                     }
-                                                }
-                                            },
-                                            "effective": {
-                                                "type": "object",
-                                                "properties": {
-                                                    "processKill": { "default": false, "type": "boolean" },
-                                                    "dockerControl": { "default": false, "type": "boolean" },
-                                                    "kubernetesControl": { "default": false, "type": "boolean" },
-                                                    "logRead": { "default": false, "type": "boolean" },
-                                                    "benchmark": { "default": false, "type": "boolean" },
-                                                    "updater": { "default": false, "type": "boolean" },
-                                                    "cleanup": { "default": false, "type": "boolean" }
-                                                }
-                                            },
-                                            "reportedAt": {
-                                                "type": "string",
-                                                "format": "date-time",
-                                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
-                                            },
-                                            "tier": { "type": "string", "enum": ["fast", "medium", "slow"] },
-                                            "status": {
-                                                "default": "unknown",
-                                                "type": "string",
-                                                "enum": ["ok", "stale", "unknown", "denied", "unsupported"]
-                                            },
-                                            "collectedAt": {
-                                                "type": "string",
-                                                "format": "date-time",
-                                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
-                                            },
-                                            "partial": { "type": "boolean" },
-                                            "intervalMs": {
-                                                "type": "integer",
-                                                "minimum": 0,
-                                                "exclusiveMinimum": true,
-                                                "maximum": 86400000
+                                                },
+                                                "required": ["status"]
                                             }
-                                        },
-                                        "required": [
-                                            "version",
-                                            "agentVersion",
-                                            "policyRevision",
-                                            "readOnly",
-                                            "policy",
-                                            "reportedAt"
                                         ]
                                     },
                                     "processSample": {
-                                        "type": "object",
-                                        "properties": {
-                                            "limit": { "type": "integer", "minimum": 1, "maximum": 200 },
-                                            "processes": {
-                                                "maxItems": 200,
-                                                "type": "array",
-                                                "items": {
-                                                    "type": "object",
-                                                    "properties": {
-                                                        "pid": {
-                                                            "type": "integer",
-                                                            "minimum": 0,
-                                                            "exclusiveMinimum": true,
-                                                            "maximum": 2147483647
-                                                        },
-                                                        "started": { "type": "string", "pattern": "^\\d{1,24}$" },
-                                                        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
-                                                        "cpu": { "type": "number", "minimum": 0 },
-                                                        "memory": {
-                                                            "type": "integer",
-                                                            "minimum": 0,
-                                                            "maximum": 9007199254740991
-                                                        },
-                                                        "canQuit": { "type": "boolean" },
-                                                        "appName": {
-                                                            "type": "string",
-                                                            "minLength": 1,
-                                                            "maxLength": 120
-                                                        },
-                                                        "status": { "type": "string", "minLength": 1, "maxLength": 32 },
-                                                        "user": { "type": "string", "minLength": 1, "maxLength": 64 },
-                                                        "parentPid": {
-                                                            "type": "integer",
-                                                            "minimum": 0,
-                                                            "maximum": 2147483647
-                                                        },
-                                                        "memoryPercent": {
-                                                            "type": "number",
-                                                            "minimum": 0,
-                                                            "maximum": 100
-                                                        },
-                                                        "virtualMemory": {
-                                                            "type": "integer",
-                                                            "minimum": 0,
-                                                            "maximum": 9007199254740991
-                                                        },
-                                                        "gpuPercent": {
-                                                            "type": "number",
-                                                            "minimum": 0,
-                                                            "maximum": 100
-                                                        },
-                                                        "networkReceivedPerSec": {
-                                                            "type": "integer",
-                                                            "minimum": 0,
-                                                            "maximum": 9007199254740991
-                                                        },
-                                                        "networkSentPerSec": {
-                                                            "type": "integer",
-                                                            "minimum": 0,
-                                                            "maximum": 9007199254740991
-                                                        },
-                                                        "diskRead": {
-                                                            "type": "integer",
-                                                            "minimum": 0,
-                                                            "maximum": 9007199254740991
-                                                        },
-                                                        "diskWritten": {
-                                                            "type": "integer",
-                                                            "minimum": 0,
-                                                            "maximum": 9007199254740991
-                                                        },
-                                                        "totalDiskRead": {
-                                                            "type": "integer",
-                                                            "minimum": 0,
-                                                            "maximum": 9007199254740991
-                                                        },
-                                                        "totalDiskWritten": {
-                                                            "type": "integer",
-                                                            "minimum": 0,
-                                                            "maximum": 9007199254740991
-                                                        },
-                                                        "runTime": {
-                                                            "type": "integer",
-                                                            "minimum": 0,
-                                                            "maximum": 9007199254740991
-                                                        },
-                                                        "exe": { "type": "string", "minLength": 1, "maxLength": 260 },
-                                                        "command": {
-                                                            "type": "string",
-                                                            "minLength": 1,
-                                                            "maxLength": 300
+                                        "anyOf": [
+                                            {
+                                                "type": "object",
+                                                "properties": {
+                                                    "limit": { "type": "integer", "minimum": 1, "maximum": 200 },
+                                                    "processes": {
+                                                        "maxItems": 200,
+                                                        "type": "array",
+                                                        "items": {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "pid": {
+                                                                    "type": "integer",
+                                                                    "minimum": 0,
+                                                                    "exclusiveMinimum": true,
+                                                                    "maximum": 2147483647
+                                                                },
+                                                                "started": {
+                                                                    "type": "string",
+                                                                    "pattern": "^\\d{1,24}$"
+                                                                },
+                                                                "name": {
+                                                                    "type": "string",
+                                                                    "minLength": 1,
+                                                                    "maxLength": 120
+                                                                },
+                                                                "cpu": { "type": "number", "minimum": 0 },
+                                                                "memory": {
+                                                                    "type": "integer",
+                                                                    "minimum": 0,
+                                                                    "maximum": 9007199254740991
+                                                                },
+                                                                "canQuit": { "type": "boolean" },
+                                                                "appName": {
+                                                                    "type": "string",
+                                                                    "minLength": 1,
+                                                                    "maxLength": 120
+                                                                },
+                                                                "status": {
+                                                                    "type": "string",
+                                                                    "minLength": 1,
+                                                                    "maxLength": 32
+                                                                },
+                                                                "user": {
+                                                                    "type": "string",
+                                                                    "minLength": 1,
+                                                                    "maxLength": 64
+                                                                },
+                                                                "parentPid": {
+                                                                    "type": "integer",
+                                                                    "minimum": 0,
+                                                                    "maximum": 2147483647
+                                                                },
+                                                                "memoryPercent": {
+                                                                    "type": "number",
+                                                                    "minimum": 0,
+                                                                    "maximum": 100
+                                                                },
+                                                                "virtualMemory": {
+                                                                    "type": "integer",
+                                                                    "minimum": 0,
+                                                                    "maximum": 9007199254740991
+                                                                },
+                                                                "gpuPercent": {
+                                                                    "type": "number",
+                                                                    "minimum": 0,
+                                                                    "maximum": 100
+                                                                },
+                                                                "networkReceivedPerSec": {
+                                                                    "type": "integer",
+                                                                    "minimum": 0,
+                                                                    "maximum": 9007199254740991
+                                                                },
+                                                                "networkSentPerSec": {
+                                                                    "type": "integer",
+                                                                    "minimum": 0,
+                                                                    "maximum": 9007199254740991
+                                                                },
+                                                                "diskRead": {
+                                                                    "type": "integer",
+                                                                    "minimum": 0,
+                                                                    "maximum": 9007199254740991
+                                                                },
+                                                                "diskWritten": {
+                                                                    "type": "integer",
+                                                                    "minimum": 0,
+                                                                    "maximum": 9007199254740991
+                                                                },
+                                                                "totalDiskRead": {
+                                                                    "type": "integer",
+                                                                    "minimum": 0,
+                                                                    "maximum": 9007199254740991
+                                                                },
+                                                                "totalDiskWritten": {
+                                                                    "type": "integer",
+                                                                    "minimum": 0,
+                                                                    "maximum": 9007199254740991
+                                                                },
+                                                                "runTime": {
+                                                                    "type": "integer",
+                                                                    "minimum": 0,
+                                                                    "maximum": 9007199254740991
+                                                                },
+                                                                "exe": {
+                                                                    "type": "string",
+                                                                    "minLength": 1,
+                                                                    "maxLength": 260
+                                                                },
+                                                                "command": {
+                                                                    "type": "string",
+                                                                    "minLength": 1,
+                                                                    "maxLength": 300
+                                                                }
+                                                            },
+                                                            "required": [
+                                                                "pid",
+                                                                "started",
+                                                                "name",
+                                                                "cpu",
+                                                                "memory",
+                                                                "canQuit"
+                                                            ]
                                                         }
                                                     },
-                                                    "required": ["pid", "started", "name", "cpu", "memory", "canQuit"]
-                                                }
+                                                    "tier": { "type": "string", "enum": ["fast", "medium", "slow"] },
+                                                    "status": {
+                                                        "default": "unknown",
+                                                        "type": "string",
+                                                        "enum": ["ok", "stale", "unknown", "denied", "unsupported"]
+                                                    },
+                                                    "collectedAt": {
+                                                        "type": "string",
+                                                        "format": "date-time",
+                                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                    },
+                                                    "partial": { "type": "boolean" },
+                                                    "intervalMs": {
+                                                        "type": "integer",
+                                                        "minimum": 0,
+                                                        "exclusiveMinimum": true,
+                                                        "maximum": 86400000
+                                                    }
+                                                },
+                                                "required": ["processes"]
                                             },
-                                            "tier": { "type": "string", "enum": ["fast", "medium", "slow"] },
-                                            "status": {
-                                                "default": "unknown",
-                                                "type": "string",
-                                                "enum": ["ok", "stale", "unknown", "denied", "unsupported"]
-                                            },
-                                            "collectedAt": {
-                                                "type": "string",
-                                                "format": "date-time",
-                                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
-                                            },
-                                            "partial": { "type": "boolean" },
-                                            "intervalMs": {
-                                                "type": "integer",
-                                                "minimum": 0,
-                                                "exclusiveMinimum": true,
-                                                "maximum": 86400000
+                                            {
+                                                "type": "object",
+                                                "properties": {
+                                                    "tier": { "type": "string", "enum": ["fast", "medium", "slow"] },
+                                                    "status": {
+                                                        "type": "string",
+                                                        "enum": ["stale", "unknown", "denied", "unsupported"]
+                                                    },
+                                                    "collectedAt": {
+                                                        "type": "string",
+                                                        "format": "date-time",
+                                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                    },
+                                                    "partial": { "type": "boolean" },
+                                                    "intervalMs": {
+                                                        "type": "integer",
+                                                        "minimum": 0,
+                                                        "exclusiveMinimum": true,
+                                                        "maximum": 86400000
+                                                    }
+                                                },
+                                                "required": ["status"]
                                             }
-                                        },
-                                        "required": ["processes"]
+                                        ]
                                     },
                                     "sections": {
                                         "type": "object",
@@ -5782,6 +5890,391 @@
                 },
                 "tags": ["monitoring"],
                 "summary": "Read the control channel connection and the capabilities of a node",
+                "security": [{ "session": [] }]
+            }
+        },
+        "/api/monitor/nodes/{id}/sections": {
+            "get": {
+                "operationId": "listNodeSections",
+                "parameters": [
+                    { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "sections": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "object",
+                                                "properties": {
+                                                    "name": { "type": "string", "pattern": "^[a-z][A-Za-z0-9]{0,31}$" },
+                                                    "state": {
+                                                        "type": "string",
+                                                        "enum": ["current", "stale", "unknown", "denied", "unsupported"]
+                                                    },
+                                                    "reportedStatus": {
+                                                        "type": "string",
+                                                        "enum": ["ok", "stale", "unknown", "denied", "unsupported"]
+                                                    },
+                                                    "validation": {
+                                                        "type": "string",
+                                                        "enum": ["typed", "unvalidated"]
+                                                    },
+                                                    "payload": { "type": "object", "additionalProperties": {} },
+                                                    "tier": { "type": "string", "enum": ["fast", "medium", "slow"] },
+                                                    "collectedAt": {
+                                                        "type": "string",
+                                                        "format": "date-time",
+                                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                    },
+                                                    "intervalMs": {
+                                                        "type": "integer",
+                                                        "minimum": 0,
+                                                        "exclusiveMinimum": true,
+                                                        "maximum": 9007199254740991
+                                                    },
+                                                    "partial": { "type": "boolean" },
+                                                    "receivedAt": {
+                                                        "type": "string",
+                                                        "format": "date-time",
+                                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                    },
+                                                    "sectionVersion": {
+                                                        "type": "integer",
+                                                        "minimum": 1,
+                                                        "maximum": 9007199254740991
+                                                    }
+                                                },
+                                                "required": [
+                                                    "name",
+                                                    "state",
+                                                    "reportedStatus",
+                                                    "validation",
+                                                    "partial",
+                                                    "sectionVersion"
+                                                ],
+                                                "additionalProperties": false
+                                            }
+                                        }
+                                    },
+                                    "required": ["sections"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "410": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    }
+                },
+                "tags": ["monitoring"],
+                "summary": "Read the latest sections a node reported, with their freshness",
+                "security": [{ "session": [] }]
+            }
+        },
+        "/api/monitor/nodes/{id}/sections/{name}": {
+            "get": {
+                "operationId": "getNodeSection",
+                "parameters": [
+                    { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                    {
+                        "name": "name",
+                        "in": "path",
+                        "required": true,
+                        "schema": { "type": "string", "pattern": "^[a-z][A-Za-z0-9]{0,31}$" }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "name": { "type": "string", "pattern": "^[a-z][A-Za-z0-9]{0,31}$" },
+                                        "state": {
+                                            "type": "string",
+                                            "enum": ["current", "stale", "unknown", "denied", "unsupported"]
+                                        },
+                                        "reportedStatus": {
+                                            "type": "string",
+                                            "enum": ["ok", "stale", "unknown", "denied", "unsupported"]
+                                        },
+                                        "validation": { "type": "string", "enum": ["typed", "unvalidated"] },
+                                        "payload": { "type": "object", "additionalProperties": {} },
+                                        "tier": { "type": "string", "enum": ["fast", "medium", "slow"] },
+                                        "collectedAt": {
+                                            "type": "string",
+                                            "format": "date-time",
+                                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                        },
+                                        "intervalMs": {
+                                            "type": "integer",
+                                            "minimum": 0,
+                                            "exclusiveMinimum": true,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "partial": { "type": "boolean" },
+                                        "receivedAt": {
+                                            "type": "string",
+                                            "format": "date-time",
+                                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                        },
+                                        "sectionVersion": {
+                                            "type": "integer",
+                                            "minimum": 1,
+                                            "maximum": 9007199254740991
+                                        }
+                                    },
+                                    "required": [
+                                        "name",
+                                        "state",
+                                        "reportedStatus",
+                                        "validation",
+                                        "partial",
+                                        "sectionVersion"
+                                    ],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "410": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    }
+                },
+                "tags": ["monitoring"],
+                "summary": "Read one section of a node. A section the node never reported is unknown",
                 "security": [{ "session": [] }]
             }
         },

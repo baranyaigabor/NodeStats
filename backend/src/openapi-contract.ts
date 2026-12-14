@@ -51,6 +51,8 @@ import {
     MonitorRangeSchema,
     NativeExchangeSchema,
     NodeControlStatusSchema,
+    NodeSectionSchema,
+    NodeSectionsSchema,
     NativeExchangeResponseSchema,
     NativeCallbackResponseSchema,
     NativeStartResponseSchema,
@@ -79,6 +81,8 @@ import { StorageController } from './storage/storage.controller.js'
 import { StorageService } from './storage/storage.service.js'
 import { CommandService } from './monitor/control/command-service.js'
 import { ControlController } from './monitor/control/control.controller.js'
+import { SectionReader } from './monitor/sections/section-reader.js'
+import { SectionsController } from './monitor/sections/sections.controller.js'
 import { MonitorController } from './monitor/monitor.controller.js'
 import { MonitorService } from './monitor/monitor.service.js'
 import { UserController } from './user/user.controller.js'
@@ -93,6 +97,7 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         UserController,
         MonitorController,
         ControlController,
+        SectionsController,
         MetricsExportController,
         PrometheusController,
         PrometheusAlertsController,
@@ -112,6 +117,7 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         UserService,
         MonitorService,
         CommandService,
+        SectionReader,
         RateLimitService,
         PrometheusAlertsService,
         NotificationChannelsService,
@@ -167,6 +173,12 @@ const monitorOperation = (
 const commandOperation = (...definition: Parameters<typeof monitorOperation>) => {
     const operation = monitorOperation(...definition)
     return { ...operation, responses: { ...operation.responses, 403: problem, 422: problem, 429: problem } }
+}
+const sectionParam = {
+    name: 'name',
+    in: 'path',
+    required: true,
+    schema: { type: 'string', pattern: '^[a-z][A-Za-z0-9]{0,31}$' },
 }
 const commandParam = { name: 'commandId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }
 const nodeParam = { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }
@@ -505,6 +517,22 @@ const operations: Record<
         'Read the control channel connection and the capabilities of a node',
         NodeControlStatusSchema,
     ),
+    'get /api/monitor/nodes/{id}/sections': {
+        ...monitorOperation(
+            'listNodeSections',
+            'Read the latest sections a node reported, with their freshness',
+            NodeSectionsSchema,
+        ),
+        parameters: [nodeParam],
+    },
+    'get /api/monitor/nodes/{id}/sections/{name}': {
+        ...monitorOperation(
+            'getNodeSection',
+            'Read one section of a node. A section the node never reported is unknown',
+            NodeSectionSchema,
+        ),
+        parameters: [nodeParam, sectionParam],
+    },
     'patch /api/monitor/nodes/{id}': monitorOperation(
         'updateNode',
         'Rename, move, reorder, or change the refresh rate of a node',

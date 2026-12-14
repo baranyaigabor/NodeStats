@@ -44,7 +44,7 @@ const tokenFor = (secret: string) => 'ns_' + hashSecret('node credential:' + sec
 const treeColumns =
     'id,name,platform,workload,hostname,arch,os_version AS "osVersion",folder_id AS "folderId",position,refresh_interval_ms AS "refreshIntervalMs",last_seen AS "lastSeen",capabilities AS "capabilityReport",capabilities_seen_at AS "capabilitiesSeenAt",control_seen_at AS "controlSeenAt"'
 
-const controlColumns = 'capabilities,capabilities_seen_at,control_seen_at,last_seen'
+const controlColumns = 'user_id,capabilities,capabilities_seen_at,control_seen_at,last_seen'
 
 @Injectable()
 export class MonitorService {

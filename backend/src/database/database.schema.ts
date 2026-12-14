@@ -155,8 +155,6 @@ export const monitorNode = pgTable(
         capabilities: jsonb('capabilities'),
         capabilitiesSeenAt: timestamp('capabilities_seen_at', { withTimezone: true }),
         controlSeenAt: timestamp('control_seen_at', { withTimezone: true }),
-        processSample: jsonb('process_sample'),
-        processSampleAt: timestamp('process_sample_at', { withTimezone: true }),
     },
     (table) => [index('monitor_node_owner_idx').on(table.userId)],
 )
@@ -205,6 +203,38 @@ export const monitorCommand = pgTable(
         check(
             'monitor_command_state_check',
             sql`${table.state} IN ('queued','sent','acked','running','succeeded','failed','expired','cancelled')`,
+        ),
+    ],
+)
+
+export const monitorNodeSection = pgTable(
+    'monitor_node_section',
+    {
+        nodeId: uuid('node_id')
+            .notNull()
+            .references(() => monitorNode.id, { onDelete: 'cascade' }),
+        name: text('name').notNull(),
+        userId: text('user_id')
+            .notNull()
+            .references(() => user.id, { onDelete: 'cascade' }),
+        payload: jsonb('payload'),
+        payloadKind: text('payload_kind').notNull(),
+        sizeBytes: integer('size_bytes').notNull().default(0),
+        status: text('status').notNull(),
+        tier: text('tier'),
+        collectedAt: timestamp('collected_at', { withTimezone: true }),
+        intervalMs: integer('interval_ms'),
+        partial: boolean('partial').notNull().default(false),
+        receivedAt: timestamp('received_at', { withTimezone: true }).notNull(),
+        sectionVersion: integer('section_version').notNull().default(1),
+    },
+    (table) => [
+        primaryKey({ columns: [table.nodeId, table.name] }),
+        index('monitor_node_section_received_idx').on(table.receivedAt),
+        check('monitor_node_section_kind_check', sql`${table.payloadKind} IN ('typed','unvalidated')`),
+        check(
+            'monitor_node_section_status_check',
+            sql`${table.status} IN ('ok','stale','unknown','denied','unsupported')`,
         ),
     ],
 )
