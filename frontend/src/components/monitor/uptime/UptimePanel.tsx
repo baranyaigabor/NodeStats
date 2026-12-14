@@ -1,14 +1,15 @@
 'use client'
 
-import { Fragment, useMemo, useState } from 'react'
+import { Fragment, useId, useMemo, useState } from 'react'
 import { LuChevronDown, LuChevronRight } from 'react-icons/lu'
 import type { UptimeEvent } from '@fullstack-starter/shared'
 import type { SectionPanelProps } from '../sections/section-types'
 import { InsightFacts, InsightNotice, InsightPill } from '../insights/InsightParts'
 import { formatDateTime, formatLatency, formatSeconds, formatSince } from '../insights/insight-format'
 import { useNodeResource, type NodeResource } from '../insights/use-node-resource'
-import { MISSING_VALUE } from '../sections/section-status-model'
+import { MISSING_VALUE, SERVER_REQUIRED_DETAIL } from '../sections/section-status-model'
 import CertificateRuleAction from './CertificateRuleAction'
+import DisabledCertificateRuleAction from './DisabledCertificateRuleAction'
 import UptimeSparkline from './UptimeSparkline'
 import { readCheckHistory, readNodeUptime, readUptimeEvents, readUptimeRules } from './uptime-client'
 import {
@@ -60,11 +61,13 @@ function CheckDetails({
     row,
     nowMs,
     active,
+    local,
 }: {
     nodeId: string
     row: UptimeRow
     nowMs: number
     active: boolean
+    local: boolean
 }) {
     const { serverId } = row
     const history = useNodeResource(
@@ -92,8 +95,10 @@ function CheckDetails({
                 </InsightNotice>
             )}
             {serverId === undefined && (
-                <InsightNotice tone='info' title='No stored history yet'>
-                    The server has not stored this check yet, so only the live result is available.
+                <InsightNotice tone='info' title={local ? 'No stored history' : 'No stored history yet'}>
+                    {local
+                        ? 'The server keeps no history of this machine, so only the report of the agent is available.'
+                        : 'The server has not stored this check yet, so only the live result is available.'}
                 </InsightNotice>
             )}
             {serverId !== undefined && history.status === 'error' && (
@@ -111,6 +116,26 @@ function CheckDetails({
     )
 }
 
+function AlertCell({
+    row,
+    nodeId,
+    rules,
+    onRuleCreated,
+    local,
+    noteId,
+}: {
+    row: UptimeRow
+    nodeId: string
+    rules: RulesReading
+    onRuleCreated: () => void
+    local: boolean
+    noteId: string
+}) {
+    if (!row.hasCertificate) return <span className='insight-muted'>{MISSING_VALUE}</span>
+    if (local) return <DisabledCertificateRuleAction describedBy={noteId} />
+    return <CertificateRuleAction nodeId={nodeId} checkName={row.name} rules={rules} onCreated={onRuleCreated} />
+}
+
 function CheckRow({
     nodeId,
     row,
@@ -120,6 +145,8 @@ function CheckRow({
     onToggle,
     rules,
     onRuleCreated,
+    local,
+    noteId,
 }: {
     nodeId: string
     row: UptimeRow
@@ -129,6 +156,8 @@ function CheckRow({
     onToggle: () => void
     rules: RulesReading
     onRuleCreated: () => void
+    local: boolean
+    noteId: string
 }) {
     const Chevron = expanded ? LuChevronDown : LuChevronRight
     return (
@@ -152,22 +181,20 @@ function CheckRow({
                 </td>
                 <td title={formatDateTime(row.checkedAt)}>{formatSince(row.checkedAt, nowMs)}</td>
                 <td>
-                    {row.hasCertificate ? (
-                        <CertificateRuleAction
-                            nodeId={nodeId}
-                            checkName={row.name}
-                            rules={rules}
-                            onCreated={onRuleCreated}
-                        />
-                    ) : (
-                        <span className='insight-muted'>{MISSING_VALUE}</span>
-                    )}
+                    <AlertCell
+                        row={row}
+                        nodeId={nodeId}
+                        rules={rules}
+                        onRuleCreated={onRuleCreated}
+                        local={local}
+                        noteId={noteId}
+                    />
                 </td>
             </tr>
             {expanded && (
                 <tr className='uptime-details'>
                     <td colSpan={COLUMN_COUNT}>
-                        <CheckDetails nodeId={nodeId} row={row} nowMs={nowMs} active={active} />
+                        <CheckDetails nodeId={nodeId} row={row} nowMs={nowMs} active={active} local={local} />
                     </td>
                 </tr>
             )}
@@ -222,18 +249,22 @@ function UptimeContent({
     reading,
     nowMs,
     active,
+    local,
 }: {
     nodeId: string
     reading: UptimeChecksReading
     nowMs: number
     active: boolean
+    local: boolean
 }) {
     const [expanded, setExpanded] = useState<string | undefined>(undefined)
-    const stored = useNodeResource(['uptime', nodeId], (signal) => readNodeUptime(nodeId, signal), { enabled: active })
+    const noteId = useId()
+    const reads = active && !local
+    const stored = useNodeResource(['uptime', nodeId], (signal) => readNodeUptime(nodeId, signal), { enabled: reads })
     const events = useNodeResource(['uptime-events', nodeId], (signal) => readUptimeEvents(nodeId, signal), {
-        enabled: active,
+        enabled: reads,
     })
-    const ruleResource = useNodeResource(['uptime-rules'], (signal) => readUptimeRules(signal), { enabled: active })
+    const ruleResource = useNodeResource(['uptime-rules'], (signal) => readUptimeRules(signal), { enabled: reads })
     const rules: RulesReading = { status: ruleResource.status, rules: ruleResource.value, error: ruleResource.error }
     const rows = useMemo(
         () => buildRows(reading.checks, stored.value?.checks, nowMs),
@@ -253,6 +284,13 @@ function UptimeContent({
                 ]}
             />
             <Notes reading={reading} />
+            {local && rows.some((row) => row.hasCertificate) && (
+                <div id={noteId}>
+                    <InsightNotice tone='info' title='Alert rules need a server'>
+                        {SERVER_REQUIRED_DETAIL}
+                    </InsightNotice>
+                </div>
+            )}
             {rows.length === 0 && (
                 <InsightNotice tone='info' title='No checks configured'>
                     Add a check to the uptime table of config.toml on the host to probe an HTTP or TCP target.
@@ -287,6 +325,8 @@ function UptimeContent({
                                     }
                                     rules={rules}
                                     onRuleCreated={ruleResource.reload}
+                                    local={local}
+                                    noteId={noteId}
                                 />
                             ))}
                         </tbody>
@@ -302,13 +342,16 @@ function UptimeContent({
  * Uptime and certificate checks of a node: the latest result of every probe the administrator configured, the
  * state with its age, the latency, the certificate expiry in days and, per check, the history of the last day. A
  * check that stopped reporting is shown as stale and never as up. A certificate that expires soon offers the 14 day
- * alert rule of the server template, once the existing rules are known and none covers the check.
+ * alert rule of the server template, once the existing rules are known and none covers the check. The local desktop
+ * machine is not a node of a server, so there the panel shows the report of the agent only: it reads nothing from
+ * the server and the rule action is disabled and says what it requires.
  * @param props.sections The `uptimeChecks` section of the node.
  * @param props.nodeId Node the panel belongs to.
  * @param props.nowMs Time of this render, for the ages and the certificate days.
  * @param props.active Whether the workspace is visible, the server data is read only then.
+ * @param props.local Whether the node is the local desktop machine.
  */
-export default function UptimePanel({ sections, nodeId, nowMs, active }: SectionPanelProps) {
+export default function UptimePanel({ sections, nodeId, nowMs, active, local }: SectionPanelProps) {
     const reading = readUptimeChecks(sections.uptimeChecks)
     if (reading === undefined) {
         return (
@@ -317,5 +360,5 @@ export default function UptimePanel({ sections, nodeId, nowMs, active }: Section
             </InsightNotice>
         )
     }
-    return <UptimeContent nodeId={nodeId} reading={reading} nowMs={nowMs} active={active} />
+    return <UptimeContent nodeId={nodeId} reading={reading} nowMs={nowMs} active={active} local={Boolean(local)} />
 }

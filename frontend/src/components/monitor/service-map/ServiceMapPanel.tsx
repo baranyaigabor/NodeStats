@@ -224,15 +224,17 @@ function NoGraph({ map }: { map: NodeServiceMap }) {
  * attribute, and a missing or denied engine is stated and never drawn as an empty map. The graph
  * has pan, zoom and keyboard navigation, a drawer with the details of a node, and a comparison with an earlier
  * topology. The canonical graph comes from the server. When the server cannot be read, the live report of the agent
- * is drawn instead.
+ * is drawn instead. The local desktop machine is not a node of a server, so there the live report is all there is:
+ * nothing is read from the server and no comparison is offered.
  * @param props.sections The `serviceMap` and `capabilities` sections of the node.
  * @param props.nodeId Node the panel belongs to.
  * @param props.nowMs Time of this render, for the ages.
  * @param props.active Whether the workspace is visible, the server data is read only then.
+ * @param props.local Whether the node is the local desktop machine.
  */
-export default function ServiceMapPanel({ sections, nodeId, nowMs, active }: SectionPanelProps) {
+export default function ServiceMapPanel({ sections, nodeId, nowMs, active, local }: SectionPanelProps) {
     const stored = useNodeResource(['service-map', nodeId], (signal) => readServiceMap(nodeId, signal), {
-        enabled: active,
+        enabled: active && !local,
     })
     const live = useMemo(() => readServiceMapSection(sections.serviceMap), [sections.serviceMap])
     const map = stored.value ?? live
@@ -250,7 +252,12 @@ export default function ServiceMapPanel({ sections, nodeId, nowMs, active }: Sec
                     {stored.failure} Showing the last answer.
                 </InsightNotice>
             )}
-            {stored.status === 'loading' && map === undefined && (
+            {local && (
+                <InsightNotice tone='info' title='The server keeps no map of this machine'>
+                    The topology is the report of the agent, so there are no stored maps to compare with.
+                </InsightNotice>
+            )}
+            {!local && stored.status === 'loading' && map === undefined && (
                 <p className='insight-muted' role='status'>
                     Loading the service map…
                 </p>
