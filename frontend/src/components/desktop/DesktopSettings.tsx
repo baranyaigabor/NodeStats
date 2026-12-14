@@ -30,6 +30,7 @@ import { NumberStepper } from '@/components/ui/number-stepper'
 import { ExternalLinksSection } from './ExternalLinks'
 import { AlertSettings } from './AlertSettings'
 import { NotificationChannels } from './NotificationChannels'
+import { TrayControls } from './TrayControls'
 
 function SettingsBackLink() {
     const from = useSearchParams().get('from')
@@ -307,6 +308,7 @@ export default function DesktopSettings() {
                                 The system could not register this shortcut.
                             </p>
                         )}
+                        {isDesktop && <TrayControls />}
                         {inventory?.failed && (
                             <p role='status' className='text-sm text-muted-foreground'>
                                 Could not refresh the workspace’s nodes. Retrying…

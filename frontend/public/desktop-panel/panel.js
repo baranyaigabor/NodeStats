@@ -104,9 +104,19 @@ if (window.nodeStatsPanel) {
         window.nodeStatsPanel.resize(Math.ceil(height))
     }
     const observer = new ResizeObserver(fitPanel)
-    for (const section of sections) observer.observe(section)
-    window.nodeStatsPanel.onState((state) => {
-        render(state)
-        fitPanel()
+    const lifecycle = window.createPanelLifecycle({
+        apply(state) {
+            render(state)
+            fitPanel()
+        },
+        setSuspended: (suspended) => document.body.classList.toggle('panel-suspended', suspended),
     })
+    lifecycle.addEffect({
+        start() {
+            for (const section of sections) observer.observe(section)
+        },
+        stop: () => observer.disconnect(),
+    })
+    window.nodeStatsPanel.onState(lifecycle.receive)
+    window.nodeStatsPanel.onVisibility(lifecycle.setVisible)
 }

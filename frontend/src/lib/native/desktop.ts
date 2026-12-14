@@ -51,7 +51,8 @@ export const overlayMetrics = [
     'power',
     'displayHz',
 ] as const
-export const overlayPositions = ['top-left', 'top-right', 'bottom-left', 'bottom-right'] as const
+export const overlayPositions = ['top-left', 'top-right', 'bottom-left', 'bottom-right', 'above-taskbar'] as const
+export type OverlayPosition = (typeof overlayPositions)[number]
 export const overlaySizes = hudSizes
 export const overlayColors = ['green', 'white', 'yellow', 'cyan', 'orange'] as const
 export const overlayLayouts = ['vertical', 'horizontal'] as const
@@ -60,7 +61,7 @@ export type OverlayMetric = (typeof overlayMetrics)[number]
 export type OverlaySettings = {
     application?: string
     metrics: OverlayMetric[]
-    position: (typeof overlayPositions)[number]
+    position: OverlayPosition
     size: (typeof overlaySizes)[number]
     color: (typeof overlayColors)[number]
     layout: (typeof overlayLayouts)[number]
@@ -73,7 +74,17 @@ export type OverlayStatus = {
     collecting?: boolean
     nativeWayland?: boolean
     applicationTargeting?: boolean
+    /** Position stored by the desktop shell, which the tray menu can change without the settings dialog. */
+    position?: OverlayPosition
+    /** False until the desktop shell has stored a Performance Monitor preference. */
+    configured?: boolean
     error?: string
+}
+export type TrayHost = 'available' | 'missing' | 'unknown' | 'not-applicable'
+export type TrayStatus = {
+    /** False when the system tray icon could not be created or no tray host is running. */
+    iconVisible: boolean
+    host: TrayHost
 }
 const defaultOverlay: OverlaySettings = {
     metrics: ['fps', 'cpu', 'gpu', 'memory', 'temperature'],
@@ -207,6 +218,9 @@ interface DesktopPlatform {
     onLocalRefreshInterval?(listener: (intervalMs: number | null) => void): () => void
     workspaceVisible?(): Promise<boolean>
     onWorkspaceVisible?(listener: (visible: boolean) => void): () => void
+    onTrayPanelVisible?(listener: (visible: boolean) => void): () => void
+    openQuickPanel?(): Promise<void>
+    trayStatus?(): Promise<TrayStatus>
     localSnapshot(): Promise<LocalSnapshot>
     localSeries(start: number, end: number, keys: string[], relative: boolean): Promise<MonitorSeries>
     setLocalWorkloadManagement?(enabled: boolean): Promise<void>
