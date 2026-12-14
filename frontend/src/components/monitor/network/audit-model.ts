@@ -5,6 +5,7 @@
  * same functions serve both.
  * @module
  */
+import type { SectionStatus } from '@fullstack-starter/shared'
 import type { AuthBucketReading, AuthEventsReading } from './network-sections'
 
 /** One counter of a time bucket, as the agent report and the server history both deliver it. */
@@ -341,4 +342,45 @@ export function eventsReasonView(reason: string): EventsReasonView {
                 detail: `Reason: ${reason}. The counts of this delivery are not trusted.`,
             }
     }
+}
+
+/** What a delivery says about the source of its counters. */
+export interface CounterSource {
+    readonly status: SectionStatus
+    readonly reason?: string | null
+}
+
+/**
+ * Tells whether a delivery carries counters at all. A delivery whose status is `unknown` with a reason is current, so
+ * the server stores its counters, while an `unknown` status without one, a denied or an unsupported source has none.
+ * @param source Status and reason of the delivery.
+ */
+export function deliversCounters(source: CounterSource): boolean {
+    switch (source.status) {
+        case 'ok':
+        case 'stale':
+            return true
+        case 'unknown':
+            return hasReason(source)
+        case 'denied':
+        case 'unsupported':
+            return false
+        default: {
+            const unreachable: never = source.status
+            return unreachable
+        }
+    }
+}
+
+/**
+ * Tells whether the counters of a delivery are not confirmed by the agent: the status is not `ok`, or the agent gave a
+ * reason, for example that it cannot save its reading position.
+ * @param source Status and reason of the delivery.
+ */
+export function countersUnconfirmed(source: CounterSource): boolean {
+    return source.status !== 'ok' || hasReason(source)
+}
+
+function hasReason(source: CounterSource): boolean {
+    return source.reason !== undefined && source.reason !== null && source.reason !== ''
 }

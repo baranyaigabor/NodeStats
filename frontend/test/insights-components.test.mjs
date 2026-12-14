@@ -178,11 +178,46 @@ test('an agent that cannot save its position says why and its counts are not tru
     })
     assert.match(output, /The agent cannot save its reading position/)
     assert.match(output, /not trusted/)
+    assert.match(output, /Counted in .* \(unconfirmed\)/)
+    assert.match(output, /Unconfirmed counts/)
+    const unconfirmedTable = render(AuditEvents, {
+        authEvents: section('authEvents', {
+            ...example('authEvents'),
+            eventsStatus: 'unknown',
+            eventsReason: 'stateNotWritable',
+        }),
+        capabilities: policy({}),
+    })
+    assert.match(unconfirmedTable, /aria-label="Events by kind, unconfirmed counts"/)
     const strange = rendered(AuditEvents, {
         authEvents: section('authEvents', { ...example('authEvents'), eventsStatus: 'unknown', eventsReason: 'novel' }),
         capabilities: policy({}),
     })
     assert.match(strange, /Reason: novel/)
+})
+
+test('a confirmed report shows no unconfirmed mark and a denied one shows no zero count', () => {
+    const confirmed = rendered(AuditEvents, {
+        authEvents: section('authEvents', example('authEvents')),
+        capabilities: policy({}),
+    })
+    assert.doesNotMatch(confirmed, /nconfirmed/)
+    const denied = rendered(AuditEvents, {
+        authEvents: section('authEvents', {
+            eventsStatus: 'denied',
+            coverage: 'none',
+            sourceStatus: { journal: 'denied' },
+            events: [],
+        }),
+        capabilities: policy({}),
+    })
+    assert.match(denied, /Counted in the report —/)
+    assert.doesNotMatch(denied, /Unconfirmed counts/)
+    const stale = rendered(AuditEvents, {
+        authEvents: section('authEvents', { ...example('authEvents'), eventsStatus: 'stale' }),
+        capabilities: policy({}),
+    })
+    assert.match(stale, /Unconfirmed counts/)
 })
 
 test('a denied journal is explained and an unsupported platform or a disabled policy has its own sentence', () => {
