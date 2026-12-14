@@ -678,6 +678,30 @@ export const monitorAuditState = pgTable('monitor_audit_state', {
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
 })
 
+export const monitorAuditRule = pgTable(
+    'monitor_audit_rule',
+    {
+        id: uuid('id').primaryKey().defaultRandom(),
+        userId: text('user_id')
+            .notNull()
+            .references(() => user.id, { onDelete: 'cascade' }),
+        kinds: text('kinds').array().notNull(),
+        threshold: integer('threshold').notNull(),
+        windowMinutes: integer('window_minutes').notNull(),
+        nodeId: uuid('node_id').references(() => monitorNode.id, { onDelete: 'cascade' }),
+        noData: text('no_data').notNull().default('keep'),
+        enabled: boolean('enabled').notNull().default(true),
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+        updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    },
+    (table) => [
+        index('monitor_audit_rule_owner_idx').on(table.userId),
+        check('monitor_audit_rule_threshold', sql`${table.threshold} > 0`),
+        check('monitor_audit_rule_window', sql`${table.windowMinutes} > 0`),
+        check('monitor_audit_rule_kinds', sql`cardinality(${table.kinds}) > 0`),
+    ],
+)
+
 export const monitorUptimeCheck = pgTable(
     'monitor_uptime_check',
     {

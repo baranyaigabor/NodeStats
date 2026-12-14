@@ -113,6 +113,13 @@
       "when": 1797213608805,
       "tag": "0015_agent_enrollment",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797214995775,
+      "tag": "0016_audit_burst_rules",
+      "breakpoints": true
     }
   ]
 }

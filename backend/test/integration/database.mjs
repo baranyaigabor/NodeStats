@@ -38,6 +38,7 @@ try {
         'monitor_anomaly_rule',
         'monitor_anomaly_watch',
         'monitor_audit_bucket',
+        'monitor_audit_rule',
         'monitor_audit_state',
         'monitor_command',
         'monitor_drift_event',
