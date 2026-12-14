@@ -336,4 +336,16 @@ mod tests {
         assert!(!printed.contains("ns_token_value"));
         assert!(!printed.contains("very-secret"));
     }
+
+    #[test]
+    #[ignore = "needs internet access, run with `cargo test -- --ignored`"]
+    fn the_tls_handshake_with_a_public_server_reaches_the_http_upgrade() {
+        let target = target("https://example.com").unwrap();
+        let outcome = Transport::new(Tuning::default()).connect(&target);
+        match outcome {
+            Err(ConnectError::Rejected { status, .. }) => assert!(status >= 200),
+            Err(ConnectError::Network(reason)) => panic!("the handshake failed: {reason}"),
+            Ok(_) => panic!("a public web server must not accept the control upgrade"),
+        }
+    }
 }
