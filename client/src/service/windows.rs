@@ -63,31 +63,79 @@ pub fn install(executable: &Path, state: &Path) -> Result<()> {
     elevate(&script, "Registering the NodeStats startup task")
 }
 
+/// The script that stops the agent. The task is disabled first, so its repeating trigger cannot
+/// start the agent again.
+fn stop_script() -> &'static str {
+    "$ErrorActionPreference = 'Stop'; Disable-ScheduledTask -TaskName NodeStats | Out-Null; Stop-ScheduledTask -TaskName NodeStats"
+}
+
+/// The script that lets the startup task run again and starts the agent now.
+fn start_script() -> &'static str {
+    "$ErrorActionPreference = 'Stop'; Enable-ScheduledTask -TaskName NodeStats | Out-Null; Start-ScheduledTask -TaskName NodeStats"
+}
+
+/// Queries, starts or stops the startup task of the agent.
+///
+/// Stopping disables the task so its once-a-minute trigger does not start the agent again, and
+/// starting enables it again. A stop therefore also holds across a reboot until the next start.
 pub fn control(action: Action) -> Result<()> {
-    let (verb, operation) = match action {
-        Action::Status => ("/Query", "Checking the NodeStats startup task"),
-        Action::Start => ("/Run", "Starting NodeStats"),
-        Action::Stop => ("/End", "Stopping NodeStats"),
+    let (script, operation) = match action {
+        Action::Status => {
+            return checked(
+                Command::new(system_tool("schtasks.exe")?).args(["/Query", "/TN", "NodeStats"]),
+                "Checking the NodeStats startup task",
+            );
+        }
+        Action::Start => (start_script(), "Starting NodeStats"),
+        Action::Stop => (stop_script(), "Stopping NodeStats"),
     };
-    let scheduler = system_tool("schtasks.exe")?;
-    if matches!(action, Action::Status) {
-        return checked(
-            Command::new(scheduler).args([verb, "/TN", "NodeStats"]),
-            operation,
-        );
-    }
+    elevate(script, operation)
+}
+
+/// Removes the startup task together with everything the setup installed: the copy of the agent,
+/// its paired identity and the system status directory.
+pub fn unregister() -> Result<()> {
     elevate(
-        &format!(
-            "& {} {verb} /TN NodeStats; exit $LASTEXITCODE",
-            path_literal(&scheduler)?
-        ),
-        operation,
+        include_str!("windows-unregister.ps1"),
+        "Removing automatic startup",
     )
 }
 
-pub fn unregister() -> Result<()> {
-    elevate(
-        "$ErrorActionPreference = 'Stop';          $task = Get-ScheduledTask -TaskName NodeStats -ErrorAction SilentlyContinue;          if ($task) { if ($task.State -eq 'Running') { Stop-ScheduledTask -InputObject $task };          Unregister-ScheduledTask -InputObject $task -Confirm:$false }",
-        "Removing automatic startup",
-    )
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stopping_disables_the_task_before_ending_it() {
+        let script = stop_script();
+        let disable = script.find("Disable-ScheduledTask").unwrap();
+        let end = script.find("Stop-ScheduledTask").unwrap();
+        assert!(disable < end);
+    }
+
+    #[test]
+    fn starting_enables_the_task_before_running_it() {
+        let script = start_script();
+        let enable = script.find("Enable-ScheduledTask").unwrap();
+        let run = script.find("Start-ScheduledTask").unwrap();
+        assert!(enable < run);
+    }
+
+    #[test]
+    fn the_removal_deletes_the_installed_copy_the_identity_and_the_status_directory() {
+        let removal = include_str!("windows-unregister.ps1");
+        assert!(removal.contains("Unregister-ScheduledTask"));
+        assert!(removal.contains("'NodeStats Agent'"));
+        assert!(removal.contains("GetFolderPath('CommonApplicationData')"));
+        assert!(removal.contains("rmdir /s /q"));
+    }
+
+    #[test]
+    fn the_setup_restarts_a_crashed_agent_and_owns_the_status_directories() {
+        let setup = include_str!("windows-setup.ps1");
+        assert!(setup.contains("-RepetitionInterval ([TimeSpan]::FromMinutes(1))"));
+        assert!(setup.contains("-Trigger @($startup, $watchdog)"));
+        assert!(setup.contains("/setowner $admins"));
+        assert!(setup.contains("Set-Access $statusRoot"));
+    }
 }
