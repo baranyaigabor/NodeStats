@@ -18,7 +18,7 @@ Reported by the agent in `MonitorSample.capabilities` on startup, on every polic
 ```json
 {
     "version": 1,
-    "agentVersion": "0.2.5",
+    "agentVersion": "0.3.0",
     "policyRevision": "sha256 hex of the canonical policy",
     "readOnly": false,
     "policy": {
