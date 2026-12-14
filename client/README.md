@@ -26,6 +26,71 @@ The packaged desktop application opens in the tray at user sign-in after its fir
 
 A managed agent built with the release public key checks for a signed update before starting. If the update host is unavailable, the agent continues with a verified cached release or the installed binary. Use a new container image to update Docker and Kubernetes deployments.
 
+## Sampling tiers
+
+Every provider collects on its own thread into a timestamped slot, so a slow tool never delays the live readings.
+
+| Tier | Cadence | Providers |
+| --- | --- | --- |
+| Fast | The refresh interval the server sets, or the desktop local interval. The default is one to two seconds. | CPU and per-core load, RAM, network throughput, volumes and temperatures (`devices`), hardware sensors and power (`sensors`), NVIDIA boards (`gpu`) |
+| Medium | 10 seconds by default, 2 to 120 seconds | Workload discovery for Docker, Kubernetes, Multipass and libvirt (`workloads`), engine reachability (`engines`), the background process sample (`processes`) |
+| Slow | 5 minutes by default, 1 to 60 minutes | S.M.A.R.T. (`smart`) |
+
+- Ticks sit on a fixed grid. A provider that overruns skips the ticks it missed and never runs a burst of catch-up collections.
+- A value that is older than its freshness window keeps its original `collectedAt` and is reported with `status: "stale"`. It is dropped after ten times its cadence, and the section then reports `stale` without values. A provider that never finished reports `unknown`. A real zero is a number and never one of these.
+- `Sample.sections` is optional and lists `tier`, `status`, `collectedAt`, `partial` (only when true) and `intervalMs` for each provider. Old servers ignore it.
+- The background process sample (`processSample`) carries the 25 busiest processes, is always `partial: true`, and exists only while task sharing is allowed. A server must never infer from a missing entry that a process exited. It is a complete snapshot of itself and never a diff, so nothing has to be replayed after a reconnect. The complete Task Manager list stays a separate path.
+- S.M.A.R.T. runs in the desktop app as before. On a service or foreground host it is off until you opt in with `enable_smart = true`, and the values are then uploaded. A change takes effect after the next start.
+
+Set the medium and slow cadences in `config.toml` (`medium_interval_secs`, `slow_interval_secs`) or with `NODESTATS_MEDIUM_INTERVAL_SECS` and `NODESTATS_SLOW_INTERVAL_SECS`. Values outside the range are clamped, and cadence changes apply to the running agent within a couple of seconds.
+
+## Capability policy
+
+One policy decides what the agent may do, whatever started it. Every capability is off in a host agent until you allow it. The desktop app on its own machine keeps the controls it always had.
+
+The policy sources, from the strongest to the weakest:
+
+1. `read_only`, from `--read-only`, `NODESTATS_READ_ONLY` or `config.toml`. It is sticky. Once any source sets it, nothing clears it. Write capabilities (force quit, Docker and Kubernetes control, benchmark, updater, cleanup) are refused. Reading (task list, logs) continues.
+2. Command-line switches (`--allow-task-management`, `--allow-workload-management`).
+3. Environment variables, the upper-case key name with the `NODESTATS_` prefix, for example `NODESTATS_ALLOW_DOCKER_CONTROL=true`. Booleans accept `1`, `true`, `yes`, `on` and their opposites.
+4. `config.toml` in the state directory, the same directory as `identity.json`.
+5. The defaults of the entry point.
+
+```toml
+read_only = false
+allow_task_management = true
+allow_workload_management = true
+allow_docker_control = true
+allow_k8s_control = false
+allow_process_kill = true
+allow_log_read = true
+allow_benchmark = false
+allow_updater = false
+allow_cleanup = false
+medium_interval_secs = 10
+slow_interval_secs = 300
+enable_smart = false
+```
+
+`allow_remote_exec` is reserved. It can never be enabled, and setting it to `true` fails closed like any other invalid configuration.
+
+A file that cannot be read, is larger than 64 KiB, is not valid TOML or contains an unknown key (a typo must not silently relax a safeguard) fails closed. The agent forces read-only, logs the reason and the line once, and applies the file again as soon as it is valid. A malformed environment variable behaves the same way.
+
+### Legacy switches
+
+| Switch | Capabilities it grants |
+| --- | --- |
+| `--allow-task-management` or `allow_task_management` | `taskManagement`, `processKill` |
+| `--allow-workload-management` or `allow_workload_management` | `workloadManagement`, `dockerControl`, `kubernetesControl`, `logRead` |
+| No switch, desktop app (`desktop-local`) | `taskManagement`, `workloadManagement`, `dockerControl`, `kubernetesControl`, `processKill`, `logRead` |
+
+Within one source a specific key refines a legacy switch of the same source. `allow_workload_management = true` with `allow_docker_control = false` leaves Docker control off. A switch of a stronger source wins over a key of a weaker one, so a flag grant is revoked at runtime with `read_only = true` in `config.toml` or by restarting without the flag. `benchmark`, `updater` and `cleanup` are reserved for later features and are reported but not yet used by any command.
+
+### What is reported and enforced
+
+- The agent reports `capabilities` (contract version 1) in the sample at startup, whenever the policy or an engine's reachability changes, and at least once an hour. `effective` is the intersection of the policy, the reachable engines and read-only mode. `engines` shows `available`, `unavailable`, `denied` or `unknown` for Docker, Kubernetes and processes. The desktop app receives the same object in the `capabilities` field of a local sample line.
+- The policy is read again for every command, so a revoked capability applies to the next command. The agent refuses a command whose capability is not granted, whose engine cannot be reached, whose `expiresAt` has passed or whose targeted state is older than the allowed window. A refused command is reported as `unavailable` and the reason is written to the log.
+
 ## Sensors
 
 - **Native machines** report logical CPU utilization and available clock frequencies, RAM, swap, volume usage and throughput, network throughput, uptime, and accessible component temperatures.
@@ -105,6 +170,57 @@ shares the names, PIDs, CPU usage, and memory usage of up to 200 processes. The
 node owner can request a confirmed force quit for one eligible process. Run the
 collector without the flag to disable process sharing and control. Docker and
 Kubernetes collectors do not offer Task Manager.
+
+## Status for status bars
+
+`nodestats status --json` prints the latest readings of the running agent as one line of JSON. It only reads a small file, `status.json`, that the agent rewrites on every fast tick in its state directory (owner-only permissions, atomic replace, at most 8 KiB). It never starts a collector, so polling it is cheap. Use `--state-dir` or `NODESTATS_STATE_DIR` when the agent does not use the default directory. Without `--json`, `nodestats status` still shows the background service. The Windows background task runs as Local Service and keeps its state in storage that your own account cannot read, so there `status --json` reports `missing` until you point `--state-dir` at a directory the agent writes to, for example when you run `nodestats run` as your user.
+
+```json
+{"text":"CPU 12% RAM 41%","tooltip":"CPU 12.3%\nRAM 41.2%\nTemperature 55 °C (CPU die)\nUpdated 1 s ago","class":"ok","state":"fresh","stale":false,"updatedAt":"2026-12-14T09:30:00.123Z","cpu":12.34,"ram":41.2,"gpu":5.0,"net":{"down":1500.0,"up":250000.0},"power":{"watts":12.5,"label":"Package"},"temperature":55.0}
+```
+
+`text`, `tooltip` and `class` are the fields of a Waybar module. The rest is the machine part. `cpu`, `ram` and `gpu` are percentages, `net` is bytes per second, `power.watts` is the largest single power reading (power domains overlap, so they are never added up), and `temperature` is the hottest sensor in °C. A reading the machine does not have is left out. It is never reported as zero.
+
+| `class` | `state` | Meaning | Exit code |
+| --- | --- | --- | --- |
+| `ok`, `warning`, `critical` | `fresh` | Updated within three reporting intervals, at least 10 seconds. `warning` starts at CPU 75%, RAM 85% or 80 °C. `critical` starts at CPU 90%, RAM 95% or 90 °C. | 0 |
+| `stale` | `stale` | The cache is older than that. The last values are still printed and `text` ends with `(stale)`. | 3 |
+| `offline` | `missing` | The agent never published a cache in this state directory. | 4 |
+| `offline` | `corrupt` | The file is unreadable, larger than the bound, malformed, from an unknown version or has out-of-range values. The tooltip says why. | 5 |
+
+Some status bars hide a custom module whose command exits with a non-zero code. Add `--exit-zero` to always exit with 0, so the module stays visible and shows the `stale` and `offline` classes. A usage error exits with 2 and any other failure with 1. The JSON is always one line and the tooltip lines are separated by `\n`. Characters that are special in Pango markup are escaped.
+
+Waybar module (`~/.config/waybar/config.jsonc`):
+
+```jsonc
+"custom/nodestats": {
+    "exec": "nodestats status --json --exit-zero",
+    "return-type": "json",
+    "interval": 2,
+    "format": "{}",
+    "tooltip": true
+}
+```
+
+```css
+#custom-nodestats.warning { color: #f5a97f; }
+#custom-nodestats.critical { color: #ed8796; }
+#custom-nodestats.stale, #custom-nodestats.offline { color: #6e738d; }
+```
+
+Polybar module with field selection through `jq`:
+
+```ini
+[module/nodestats]
+type = custom/script
+exec = nodestats status --json --exit-zero | jq -r '"CPU \(.cpu // 0 | round)%  RAM \(.ram // 0 | round)%" + (if .stale or .state != "fresh" then " (" + .state + ")" else "" end)'
+interval = 2
+label = %output%
+```
+
+Select any other field the same way, for example `nodestats status --json | jq -r '.net.down'`.
+
+Refresh interval advice: the cache changes about once per reporting interval, so polling faster than that only repeats a value. Poll every 2 seconds, or at the refresh interval you configured, and not below 1 second. A bar that polls much slower than the agent reports shows the same data for longer but is never wrong about staleness, because `updatedAt` is part of the output.
 
 ## Docker Desktop
 

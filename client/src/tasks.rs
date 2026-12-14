@@ -1,3 +1,7 @@
+use crate::{
+    engines::EngineKind,
+    policy::{Authority, Capability},
+};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::{
@@ -10,6 +14,7 @@ use std::{
 use sysinfo::{
     Pid, Process, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System, UpdateKind,
 };
+use time::OffsetDateTime;
 
 const MAX_JS_SAFE_INT: u64 = (1 << 53) - 1;
 
@@ -70,11 +75,17 @@ pub struct TaskProcess {
     command: Option<String>,
 }
 
+/// A force quit requested for one process.
+///
+/// `expiresAt` is optional so commands from older servers keep working. A command past its
+/// expiry is refused.
 #[derive(Deserialize)]
 pub struct TaskCommand {
     pub id: String,
     pid: u32,
     started: String,
+    #[serde(default, rename = "expiresAt", with = "time::serde::rfc3339::option")]
+    expires_at: Option<OffsetDateTime>,
 }
 
 #[derive(Serialize)]
@@ -521,8 +532,26 @@ impl Tasks {
             .collect()
     }
 
-    pub fn force_quit(&self, task: TaskCommand, reported: &[TaskProcess]) -> TaskResult {
-        let status = self.execute(&task, reported);
+    /// Force quits the reported process after authorizing the command again.
+    ///
+    /// Refused commands report `unavailable`, the same outcome as a process that is gone.
+    pub fn force_quit(
+        &self,
+        task: TaskCommand,
+        reported: &[TaskProcess],
+        authority: &Authority,
+    ) -> TaskResult {
+        let status = match authority.authorize(
+            Capability::ProcessKill,
+            Some(EngineKind::Processes),
+            task.expires_at,
+        ) {
+            Ok(()) => self.execute(&task, reported),
+            Err(denial) => {
+                eprintln!("Force quit {} refused: {denial}.", task.id);
+                "unavailable"
+            }
+        };
         TaskResult {
             id: task.id,
             status,
@@ -585,7 +614,8 @@ fn can_quit_in(system: &System, own_pid: Pid, can_signal: bool, target: &Process
     !protected_executable(exe)
 }
 
-fn can_signal() -> bool {
+/// Whether this account may signal its own processes. Elevated accounts are refused by design.
+pub(crate) fn can_signal() -> bool {
     #[cfg(unix)]
     return unsafe { libc::getuid() != 0 && libc::geteuid() == libc::getuid() };
     #[cfg(windows)]
@@ -816,6 +846,10 @@ mod platform {
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod tests {
     use super::*;
+    use crate::{
+        engines::{EngineState, FixedReachability},
+        policy::{self, EntryPoint, Flags, Freshness},
+    };
 
     #[test]
     fn rejects_unreported_and_changed_processes_and_can_stop_a_reported_child() {
@@ -835,6 +869,7 @@ mod tests {
                 id: String::from("test"),
                 pid: child.id(),
                 started,
+                expires_at: None,
             };
             let entry = TaskProcess {
                 pid: child.id(),
@@ -860,9 +895,20 @@ mod tests {
                 exe: None,
                 command: None,
             };
+            let (_dir, policy) =
+                policy::testing::handle(EntryPoint::DesktopLocal, Flags::default());
+            let reachability = FixedReachability(EngineState::Available);
+            let authority = Authority {
+                policy: &policy,
+                reachability: &reachability,
+                freshness: Freshness {
+                    state_age: Duration::ZERO,
+                    max_state_age: Duration::from_secs(5),
+                },
+            };
             assert_eq!(
                 manager
-                    .force_quit(make_command(started.clone()), &[])
+                    .force_quit(make_command(started.clone()), &[], &authority)
                     .status,
                 "unavailable"
             );
@@ -870,14 +916,17 @@ mod tests {
                 manager
                     .force_quit(
                         make_command(String::from("0")),
-                        std::slice::from_ref(&entry)
+                        std::slice::from_ref(&entry),
+                        &authority
                     )
                     .status,
                 "unavailable"
             );
             if manager.can_signal {
                 assert_eq!(
-                    manager.force_quit(make_command(started), &[entry]).status,
+                    manager
+                        .force_quit(make_command(started), &[entry], &authority)
+                        .status,
                     "stopped"
                 );
             }
@@ -887,6 +936,96 @@ mod tests {
         if let Err(failure) = check {
             std::panic::resume_unwind(failure);
         }
+    }
+
+    fn refused_status(
+        flags: Flags,
+        expires_at: Option<OffsetDateTime>,
+        config: Option<&str>,
+    ) -> bool {
+        let executable = if cfg!(target_os = "macos") {
+            "/bin/sleep"
+        } else {
+            "/usr/bin/sleep"
+        };
+        let Ok(mut child) = std::process::Command::new(executable).arg("30").spawn() else {
+            return true;
+        };
+        let (dir, policy) = policy::testing::handle(EntryPoint::DesktopLocal, flags);
+        if let Some(config) = config {
+            std::fs::write(dir.path().join(crate::config::CONFIG_FILE), config).unwrap();
+        }
+        let mut manager = Tasks::new();
+        manager.snapshot();
+        let started = platform::identity(child.id()).unwrap().to_string();
+        let reported = TaskProcess {
+            pid: child.id(),
+            started: started.clone(),
+            name: String::from("sleep"),
+            cpu: 0.0,
+            memory: 0,
+            can_quit: true,
+            app_name: None,
+            status: Some("Sleeping"),
+            user: None,
+            parent_pid: None,
+            memory_percent: None,
+            virtual_memory: None,
+            gpu_percent: None,
+            network_received_per_sec: None,
+            network_sent_per_sec: None,
+            disk_read: None,
+            disk_written: None,
+            total_disk_read: None,
+            total_disk_written: None,
+            run_time: None,
+            exe: None,
+            command: None,
+        };
+        let reachability = FixedReachability(EngineState::Available);
+        let authority = Authority {
+            policy: &policy,
+            reachability: &reachability,
+            freshness: Freshness {
+                state_age: Duration::ZERO,
+                max_state_age: Duration::from_secs(5),
+            },
+        };
+        let command = TaskCommand {
+            id: String::from("test"),
+            pid: child.id(),
+            started,
+            expires_at,
+        };
+        let status = manager.force_quit(command, &[reported], &authority).status;
+        let survived = child.try_wait().unwrap().is_none();
+        let _ = child.kill();
+        let _ = child.wait();
+        status == "unavailable" && survived
+    }
+
+    #[test]
+    fn force_quit_is_refused_in_read_only_mode_after_revocation_and_when_expired() {
+        let read_only = Flags {
+            read_only: true,
+            ..Flags::default()
+        };
+        assert!(refused_status(read_only, None, None));
+        assert!(refused_status(
+            Flags::default(),
+            None,
+            Some("allow_process_kill = false\n")
+        ));
+        assert!(refused_status(
+            Flags::default(),
+            Some(OffsetDateTime::now_utc() - Duration::from_secs(1)),
+            None
+        ));
+        assert!(refused_status(
+            Flags::default(),
+            None,
+            Some("not valid = = toml")
+        ));
     }
 
     #[test]

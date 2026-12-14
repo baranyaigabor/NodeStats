@@ -1,77 +1,56 @@
 use crate::{
     metrics::Metric,
     platform::{probe, probe_with_status},
+    scheduler::{Context, Provider, Reading, Status},
 };
 use serde_json::Value;
-use std::{
-    env,
-    path::PathBuf,
-    sync::{
-        Arc, Mutex,
-        mpsc::{self, Sender},
-    },
-    thread,
-    time::{Duration, Instant},
-};
+use std::{env, path::PathBuf, time::Duration};
 use time::OffsetDateTime;
 
-const POLL_INTERVAL: Duration = Duration::from_secs(300);
-const MAX_AGE: Duration = Duration::from_secs(660);
 const SCOPE: &str = "physical drive";
 
-type Cache = Arc<Mutex<Option<(Instant, Vec<Metric>)>>>;
+/// The slow tier provider that scans the physical drives with the bundled `smartctl`.
+pub(crate) struct Smart;
 
-pub(crate) struct Smart {
-    cache: Cache,
-    _stop: Sender<()>,
+impl Provider for Smart {
+    type Output = Vec<Metric>;
+
+    fn collect(&mut self, _context: &Context) -> Vec<Metric> {
+        let mut readings = collect();
+        readings.push(Metric::new(
+            "storage.smart.observed_at",
+            "SMART scan time",
+            "storage",
+            "s",
+            OffsetDateTime::now_utc().unix_timestamp() as f64,
+            SCOPE,
+        ));
+        readings
+    }
 }
 
-impl Smart {
-    pub(crate) fn new() -> Self {
-        let cache: Cache = Default::default();
-        let writer = Arc::clone(&cache);
-        let (stop, closed) = mpsc::channel();
-        thread::spawn(move || {
-            loop {
-                let started = Instant::now();
-                let mut readings = collect();
-                readings.push(Metric::new(
-                    "storage.smart.observed_at",
-                    "SMART scan time",
-                    "storage",
-                    "s",
-                    OffsetDateTime::now_utc().unix_timestamp() as f64,
-                    SCOPE,
-                ));
-                *writer.lock().unwrap() = Some((Instant::now(), readings));
-                if !matches!(
-                    closed.recv_timeout(POLL_INTERVAL.saturating_sub(started.elapsed())),
-                    Err(mpsc::RecvTimeoutError::Timeout)
-                ) {
-                    break;
-                }
-            }
-        });
-        Self { cache, _stop: stop }
+/// The rows of one sample for a reading of the [`Smart`] provider.
+///
+/// A stale scan keeps its values, which carry their own `storage.smart.observed_at`, and gains an
+/// unavailable marker. A scan that never ran or aged out is only the marker.
+pub(crate) fn rows(reading: &Reading<Vec<Metric>>) -> Vec<Metric> {
+    let mut rows = vec![Metric::new(
+        "storage.smart.enabled",
+        "SMART collection",
+        "storage",
+        "bool",
+        1.,
+        SCOPE,
+    )];
+    if let Some(values) = &reading.value {
+        rows.extend(values.iter().cloned());
     }
-
-    pub(crate) fn readings(&self) -> Vec<Metric> {
-        let mut rows = vec![Metric::new(
-            "storage.smart.enabled",
-            "SMART collection",
-            "storage",
-            "bool",
-            1.,
-            SCOPE,
-        )];
-        let cache = self.cache.lock().unwrap();
-        match cache.as_ref() {
-            Some((at, values)) if at.elapsed() <= MAX_AGE => rows.extend(values.iter().cloned()),
-            Some(_) => rows.push(unavailable("The last SMART collection is stale.")),
-            None => rows.push(unavailable("Waiting for the first SMART collection.")),
-        }
-        rows
+    match reading.report.status {
+        Status::Ok => {}
+        Status::Stale => rows.push(unavailable("The last SMART collection is stale.")),
+        Status::Unknown => rows.push(unavailable("Waiting for the first SMART collection.")),
     }
+    rows
 }
 
 fn unavailable(reason: &'static str) -> Metric {
@@ -278,7 +257,72 @@ fn metrics(report: &Value) -> Option<Vec<Metric>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scheduler::{SectionReport, Tier};
     use serde_json::json;
+    use std::sync::Arc;
+
+    fn reading(status: Status, value: Option<Vec<Metric>>) -> Reading<Vec<Metric>> {
+        Reading {
+            value: value.map(Arc::new),
+            report: SectionReport {
+                tier: Tier::Slow,
+                status,
+                collected_at: None,
+                partial: false,
+                interval_ms: 300_000,
+            },
+        }
+    }
+
+    fn drive_metric() -> Metric {
+        Metric::new(
+            "storage.smart.abc.health",
+            "Drive health",
+            "storage",
+            "bool",
+            1.,
+            SCOPE,
+        )
+    }
+
+    fn keys(rows: &[Metric]) -> Vec<&str> {
+        rows.iter().map(|row| row.key.as_str()).collect()
+    }
+
+    #[test]
+    fn a_fresh_scan_is_reported_with_the_enabled_marker_only() {
+        let rows = rows(&reading(Status::Ok, Some(vec![drive_metric()])));
+        assert_eq!(
+            keys(&rows),
+            ["storage.smart.enabled", "storage.smart.abc.health"]
+        );
+    }
+
+    #[test]
+    fn a_stale_scan_keeps_its_values_and_says_it_is_stale() {
+        let rows = rows(&reading(Status::Stale, Some(vec![drive_metric()])));
+        assert_eq!(
+            keys(&rows),
+            [
+                "storage.smart.enabled",
+                "storage.smart.abc.health",
+                "storage.smart.status"
+            ]
+        );
+        assert_eq!(rows[2].reason, Some("The last SMART collection is stale."));
+    }
+
+    #[test]
+    fn an_aged_out_or_missing_scan_is_only_an_unavailable_marker() {
+        for reading in [reading(Status::Stale, None), reading(Status::Unknown, None)] {
+            let rows = rows(&reading);
+            assert_eq!(
+                keys(&rows),
+                ["storage.smart.enabled", "storage.smart.status"]
+            );
+            assert_eq!(rows[1].value, None);
+        }
+    }
 
     #[test]
     fn optional_command_failures_preserve_usable_health_data() {

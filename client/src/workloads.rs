@@ -1,13 +1,12 @@
-use crate::{disk_activity::Baselines, metrics::Metric, platform::probe};
+use crate::scheduler::{Context, Provider};
 use crate::workload_control::Engine;
+use crate::{disk_activity::Baselines, metrics::Metric, platform::probe};
 use serde_json::Value;
 
 mod storage;
 use std::{
     collections::HashMap,
     path::Path,
-    sync::{Arc, Condvar, Mutex},
-    thread,
     time::{Duration, Instant},
 };
 
@@ -355,90 +354,111 @@ fn docker_aggregates(
     rows
 }
 
-type Cache = Arc<Mutex<Option<(Instant, Vec<Metric>)>>>;
+/// Workload discovery as a medium tier provider.
+///
+/// Every collection lists Docker, Kubernetes, Multipass and libvirt workloads. The CLIs run on the
+/// provider thread, so a hung engine only delays this section.
 pub struct Discovery {
-    cache: Cache,
-    interval: Arc<(Mutex<Duration>, Condvar)>,
+    cpu: f64,
+    memory: f64,
+    docker_cli: Option<String>,
+    kube_cli: Option<String>,
+    multipass: Option<String>,
+    libvirt: Option<String>,
+    vm_cpu: HashMap<String, (Instant, u64)>,
+    docker_storage: storage::Cache<storage::Docker>,
+    kube_storage: storage::Cache<storage::Kubernetes>,
+    disk: Baselines,
+    kube_disk_io: bool,
+    kube_disk: Baselines,
 }
+
 impl Discovery {
-    pub fn new(cpu: f64, memory: f64, initial_interval: Duration) -> Self {
-        let cache = Cache::default();
-        let interval = Arc::new((Mutex::new(initial_interval), Condvar::new()));
-        let reader = Arc::downgrade(&cache);
-        let ticker = Arc::clone(&interval);
-        thread::spawn(move || {
-            let docker_cli = tool("docker");
-            let kube_cli = tool("kubectl");
-            let multipass = tool("multipass");
-            let libvirt = tool("virsh");
-            let mut vm_cpu = HashMap::new();
-            let mut docker_storage = storage::Cache::default();
-            let mut kube_storage = storage::Cache::default();
-            let mut disk = Baselines::default();
-            let kube_disk_io =
-                std::env::var("NODESTATS_KUBE_DISK_IO").is_ok_and(|value| value == "1");
-            let mut kube_disk = Baselines::default();
-            while reader.strong_count() > 0 {
-                let cadence = (*ticker.0.lock().unwrap())
-                    .clamp(Duration::from_secs(2), Duration::from_secs(60));
-                let max_gap = cadence * 3 + Duration::from_secs(10);
-                disk.retain(Instant::now(), max_gap);
-                kube_disk.retain(Instant::now(), max_gap);
-                let docker_state = Engine::configured("docker").and_then(Engine::running);
-                let kube_state = Engine::configured("kubernetes").and_then(Engine::running);
-                let mut docker_rows = docker_cli
-                    .as_deref()
-                    .filter(|_| docker_state != Some(false))
-                    .map(|cli| docker(cli, &mut disk, max_gap, &mut docker_storage))
-                    .unwrap_or_default();
-                let mut kube_rows = kube_cli
-                    .as_deref()
-                    .filter(|_| kube_state != Some(false))
-                    .map(|cli| kubernetes(cli, kube_disk_io, &mut kube_disk, max_gap, &mut kube_storage))
-                    .unwrap_or_default();
-                apply_engine_state(&mut docker_rows, "docker-runtime", docker_runtime_id, "Docker", docker_state);
-                apply_engine_state(&mut kube_rows, "kube-cluster", kube_cluster_id, "Kubernetes", kube_state);
-                let result = docker_rows
-                    .into_iter()
-                    .chain(kube_rows)
-                    .chain(multipass.as_deref().into_iter().flat_map(virtual_machines))
-                    .chain(
-                        libvirt
-                            .as_deref()
-                            .into_iter()
-                            .flat_map(|cli| libvirt_machines(cli, &mut vm_cpu)),
-                    )
-                    .flat_map(|workload| workload.readings(cpu, memory))
-                    .collect();
-                if let Some(cache) = reader.upgrade() {
-                    *cache.lock().unwrap() = Some((Instant::now(), result));
-                } else {
-                    break;
-                }
-                let (lock, condvar) = &*ticker;
-                let guard = lock.lock().unwrap();
-                let wait = (*guard).clamp(Duration::from_secs(2), Duration::from_secs(60));
-                let _ = condvar.wait_timeout(guard, wait);
-            }
-        });
-        Self { cache, interval }
+    /// Creates a discovery for a host with `cpu` logical cores and `memory` bytes of RAM.
+    pub fn new(cpu: f64, memory: f64) -> Self {
+        Self {
+            cpu,
+            memory,
+            docker_cli: tool("docker"),
+            kube_cli: tool("kubectl"),
+            multipass: tool("multipass"),
+            libvirt: tool("virsh"),
+            vm_cpu: HashMap::new(),
+            docker_storage: storage::Cache::default(),
+            kube_storage: storage::Cache::default(),
+            disk: Baselines::default(),
+            kube_disk_io: std::env::var("NODESTATS_KUBE_DISK_IO").is_ok_and(|value| value == "1"),
+            kube_disk: Baselines::default(),
+        }
     }
 
-    pub fn set_interval(&self, interval: Duration) {
-        let (lock, condvar) = &*self.interval;
-        *lock.lock().unwrap() = interval;
-        condvar.notify_all();
+    fn engine_rows(&mut self, max_gap: Duration) -> Vec<Workload> {
+        let docker_state = Engine::configured("docker").and_then(Engine::running);
+        let kube_state = Engine::configured("kubernetes").and_then(Engine::running);
+        let mut docker_rows = self
+            .docker_cli
+            .as_deref()
+            .filter(|_| docker_state != Some(false))
+            .map(|cli| docker(cli, &mut self.disk, max_gap, &mut self.docker_storage))
+            .unwrap_or_default();
+        let mut kube_rows = self
+            .kube_cli
+            .as_deref()
+            .filter(|_| kube_state != Some(false))
+            .map(|cli| {
+                kubernetes(
+                    cli,
+                    self.kube_disk_io,
+                    &mut self.kube_disk,
+                    max_gap,
+                    &mut self.kube_storage,
+                )
+            })
+            .unwrap_or_default();
+        apply_engine_state(
+            &mut docker_rows,
+            "docker-runtime",
+            docker_runtime_id,
+            "Docker",
+            docker_state,
+        );
+        apply_engine_state(
+            &mut kube_rows,
+            "kube-cluster",
+            kube_cluster_id,
+            "Kubernetes",
+            kube_state,
+        );
+        docker_rows.into_iter().chain(kube_rows).collect()
     }
+}
 
-    pub fn read(&self) -> Vec<Metric> {
-        let max_age = (*self.interval.0.lock().unwrap() * 3).max(Duration::from_secs(60));
-        self.cache
-            .lock()
-            .unwrap()
-            .as_ref()
-            .filter(|(at, _)| at.elapsed() < max_age)
-            .map(|(_, rows)| rows.clone())
-            .unwrap_or_default()
+impl Provider for Discovery {
+    type Output = Vec<Metric>;
+
+    fn collect(&mut self, context: &Context) -> Vec<Metric> {
+        let max_gap = context.interval * 3 + Duration::from_secs(10);
+        self.disk.retain(Instant::now(), max_gap);
+        self.kube_disk.retain(Instant::now(), max_gap);
+        let engines = self.engine_rows(max_gap);
+        let machines = self
+            .multipass
+            .as_deref()
+            .into_iter()
+            .flat_map(virtual_machines);
+        let domains = self
+            .libvirt
+            .as_deref()
+            .into_iter()
+            .flat_map(|cli| libvirt_machines(cli, &mut self.vm_cpu))
+            .collect::<Vec<_>>();
+        let (cpu, memory) = (self.cpu, self.memory);
+        engines
+            .into_iter()
+            .chain(machines)
+            .chain(domains)
+            .flat_map(|workload| workload.readings(cpu, memory))
+            .collect()
     }
 }
 
@@ -484,7 +504,7 @@ fn valid_id(id: &str) -> bool {
 fn local_docker_endpoint(value: &str) -> bool {
     value.starts_with("unix:///") || value.starts_with("npipe:////./pipe/")
 }
-fn docker_endpoint(cli: &str) -> Option<String> {
+pub(crate) fn docker_endpoint(cli: &str) -> Option<String> {
     let endpoint = if std::env::var_os("DOCKER_CONTEXT").is_none() {
         std::env::var("DOCKER_HOST").ok()
     } else {
@@ -831,13 +851,18 @@ fn kubernetes(
 pub(crate) fn restartable_pod(pod: &Value) -> bool {
     pod["metadata"]["deletionTimestamp"].is_null()
         && pod["metadata"]["annotations"]["kubernetes.io/config.mirror"].is_null()
-        && pod["metadata"]["ownerReferences"].as_array().is_some_and(|owners| {
-            owners.iter().any(|owner| {
-                owner["controller"] == true
-                    && owner["apiVersion"] == "apps/v1"
-                    && matches!(owner["kind"].as_str(), Some("ReplicaSet" | "StatefulSet" | "DaemonSet"))
+        && pod["metadata"]["ownerReferences"]
+            .as_array()
+            .is_some_and(|owners| {
+                owners.iter().any(|owner| {
+                    owner["controller"] == true
+                        && owner["apiVersion"] == "apps/v1"
+                        && matches!(
+                            owner["kind"].as_str(),
+                            Some("ReplicaSet" | "StatefulSet" | "DaemonSet")
+                        )
+                })
             })
-        })
 }
 
 fn kube_owner(object: &Value) -> Option<&str> {
@@ -1199,10 +1224,19 @@ mod tests {
     #[test]
     fn stopped_engine_remains_in_inventory_with_controls() {
         let mut rows = Vec::new();
-        apply_engine_state(&mut rows, "docker-runtime", docker_runtime_id, "Docker", Some(false));
+        apply_engine_state(
+            &mut rows,
+            "docker-runtime",
+            docker_runtime_id,
+            "Docker",
+            Some(false),
+        );
         let metrics = rows.pop().unwrap().readings(1., 1.);
         assert_eq!(metrics[0].value, Some(0.));
-        assert_eq!(metrics[1].key, format!("workload.docker.{}.control", docker_runtime_id()));
+        assert_eq!(
+            metrics[1].key,
+            format!("workload.docker.{}.control", docker_runtime_id())
+        );
     }
 
     #[test]
