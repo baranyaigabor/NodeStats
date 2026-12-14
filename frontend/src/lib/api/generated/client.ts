@@ -40,6 +40,9 @@ import type {
     GetHealth200,
     GetLiveNode200,
     GetLiveness200,
+    GetMemoryGrowthConfig200,
+    GetMemoryGrowthSuspects200,
+    GetMemoryGrowthSuspectsParams,
     GetNodeCommand200,
     GetNodeControl200,
     GetNodeEnergy200,
@@ -63,6 +66,7 @@ import type {
     ListAlertMutes200,
     ListEnergyTariffs200,
     ListNotificationChannels200,
+    ListProcessWatches200,
     ListPrometheusAlerts200Item,
     PollNodePairing201,
     PollNodePairingBody,
@@ -90,12 +94,15 @@ import type {
     SubmitNodeCommand201,
     SubmitNodeCommandBody,
     TestNotificationChannel200,
+    UnwatchProcessMemory200,
     UpdateAlertSettings200,
     UpdateAlertSettingsBody,
     UpdateCurrentUserProfile200,
     UpdateCurrentUserProfileBody,
     UpdateEnergyTariff200,
     UpdateEnergyTariffBody,
+    UpdateMemoryGrowthConfig200,
+    UpdateMemoryGrowthConfigBody,
     UpdateNode200,
     UpdateNodeBody,
     UpdateNodeFolder200,
@@ -104,6 +111,8 @@ import type {
     UpdatePrometheusAlertBody,
     UploadProfileImage201,
     UploadProfileImageBody,
+    WatchProcessMemory201,
+    WatchProcessMemoryBody,
 } from './models'
 
 import { generatedApiRequest } from '../generated-mutator'
@@ -1442,6 +1451,150 @@ export const clearAlertMute = async (
     options?: Parameters<typeof generatedApiRequest>[1],
 ): Promise<ClearAlertMute200> => {
     return generatedApiRequest<ClearAlertMute200>(getClearAlertMuteUrl(id), {
+        ...options,
+        method: 'DELETE',
+    })
+}
+
+export const getGetMemoryGrowthConfigUrl = () => {
+    return `/api/monitor/anomaly/config`
+}
+
+/**
+ * @summary Read the sustained memory growth rule of this account
+ */
+export const getMemoryGrowthConfig = async (
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetMemoryGrowthConfig200> => {
+    return generatedApiRequest<GetMemoryGrowthConfig200>(getGetMemoryGrowthConfigUrl(), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getUpdateMemoryGrowthConfigUrl = () => {
+    return `/api/monitor/anomaly/config`
+}
+
+/**
+ * @summary Enable, disable or tune the sustained memory growth rule
+ */
+export const updateMemoryGrowthConfig = async (
+    updateMemoryGrowthConfigBody: UpdateMemoryGrowthConfigBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<UpdateMemoryGrowthConfig200> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<UpdateMemoryGrowthConfig200>(getUpdateMemoryGrowthConfigUrl(), {
+        ...options,
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(updateMemoryGrowthConfigBody),
+    })
+}
+
+export const getGetMemoryGrowthSuspectsUrl = (params?: GetMemoryGrowthSuspectsParams) => {
+    const normalizedParams = new URLSearchParams()
+
+    Object.entries(params || {}).forEach(([key, value]) => {
+        if (value !== undefined) {
+            normalizedParams.append(key, value === null ? 'null' : String(value))
+        }
+    })
+
+    const stringifiedParams = normalizedParams.toString()
+
+    return stringifiedParams.length > 0
+        ? `/api/monitor/anomaly/suspects?${stringifiedParams}`
+        : `/api/monitor/anomaly/suspects`
+}
+
+/**
+ * @summary List the workloads and processes that show sustained memory growth
+ */
+export const getMemoryGrowthSuspects = async (
+    params?: GetMemoryGrowthSuspectsParams,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetMemoryGrowthSuspects200> => {
+    return generatedApiRequest<GetMemoryGrowthSuspects200>(getGetMemoryGrowthSuspectsUrl(params), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getListProcessWatchesUrl = () => {
+    return `/api/monitor/anomaly/watches`
+}
+
+/**
+ * @summary List the processes this account watches for memory growth
+ */
+export const listProcessWatches = async (
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<ListProcessWatches200> => {
+    return generatedApiRequest<ListProcessWatches200>(getListProcessWatchesUrl(), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getWatchProcessMemoryUrl = () => {
+    return `/api/monitor/anomaly/watches`
+}
+
+/**
+ * @summary Watch the memory of a process by name on a node
+ */
+export const watchProcessMemory = async (
+    watchProcessMemoryBody: WatchProcessMemoryBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<WatchProcessMemory201> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<WatchProcessMemory201>(getWatchProcessMemoryUrl(), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(watchProcessMemoryBody),
+    })
+}
+
+export const getUnwatchProcessMemoryUrl = (id: string) => {
+    return `/api/monitor/anomaly/watches/${id}`
+}
+
+/**
+ * @summary Stop watching a process
+ */
+export const unwatchProcessMemory = async (
+    id: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<UnwatchProcessMemory200> => {
+    return generatedApiRequest<UnwatchProcessMemory200>(getUnwatchProcessMemoryUrl(id), {
         ...options,
         method: 'DELETE',
     })

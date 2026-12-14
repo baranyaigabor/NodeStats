@@ -16,5 +16,15 @@ export type GetAlertOverview200MutesItemScope =
       }
     | {
           kind: 'rule'
-          rule: 'offline' | 'cpu' | 'gpu' | 'memory' | 'disk' | 'upload' | 'download' | string | 'restarts'
+          rule:
+              | 'offline'
+              | 'cpu'
+              | 'gpu'
+              | 'memory'
+              | 'disk'
+              | 'upload'
+              | 'download'
+              | string
+              | 'restarts'
+              | 'memory_growth'
       }

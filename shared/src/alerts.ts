@@ -22,8 +22,18 @@ const prometheusRuleKey = /^prometheus:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{1
 /** Rule family used for restart incidents, which are evaluated only by the local evaluator. */
 export const RESTART_ALERT_RULE_FAMILY = 'restarts'
 
+/** Prefix of rule keys of memory growth incidents, evaluated only by the server from its own memory history. */
+export const MEMORY_GROWTH_ALERT_RULE_PREFIX = 'memory_growth:'
+
+/** Rule family a rule-scoped mute uses to cover every memory growth incident. */
+export const MEMORY_GROWTH_ALERT_RULE_FAMILY = 'memory_growth'
+
 export const alertRuleKeySchema = z.union([serverHostAlertRuleSchema, z.string().regex(prometheusRuleKey)])
-export const alertMuteRuleSchema = z.union([alertRuleKeySchema, z.literal(RESTART_ALERT_RULE_FAMILY)])
+export const alertMuteRuleSchema = z.union([
+    alertRuleKeySchema,
+    z.literal(RESTART_ALERT_RULE_FAMILY),
+    z.literal(MEMORY_GROWTH_ALERT_RULE_FAMILY),
+])
 export type AlertRuleKey = z.infer<typeof alertRuleKeySchema>
 
 /** Default no-data behavior per server host rule. Offline resolves because a node that never reported is not offline. */
@@ -51,7 +61,16 @@ export const ALERT_MUTE_LIMIT = 64
  * @param rule Rule key such as `cpu`, `prometheus:<id>` or `restart:workload.docker.abc`.
  */
 export function alertRuleFamily(rule: string): string {
-    return rule.startsWith('restart:') ? RESTART_ALERT_RULE_FAMILY : rule
+    if (rule.startsWith('restart:')) return RESTART_ALERT_RULE_FAMILY
+    return isServerOnlyRule(rule) ? MEMORY_GROWTH_ALERT_RULE_FAMILY : rule
+}
+
+/**
+ * Tells whether a rule exists only on the server because it needs history the devices do not keep.
+ * @param rule Rule key of an incident.
+ */
+export function isServerOnlyRule(rule: string): boolean {
+    return rule.startsWith(MEMORY_GROWTH_ALERT_RULE_PREFIX)
 }
 
 /**
@@ -66,8 +85,9 @@ export type AlertDeliverySource = 'server' | 'local'
 
 /**
  * Decides which side delivers an incident to external channels so that exactly one source ever does.
- * An account-less client always delivers locally. A connected account delivers server-evaluated rules from the
- * server only when server evaluation is enabled, and every other rule from the local evaluator.
+ * An account-less client always delivers locally. A connected account delivers server-only rules from the server
+ * always, other server-evaluated rules from the server only when server evaluation is enabled, and every other rule
+ * from the local evaluator.
  * @param input Account identity, the server evaluation flag and the rule key of the incident.
  */
 export function alertDeliverySource(input: {
@@ -75,7 +95,9 @@ export function alertDeliverySource(input: {
     serverEvaluation: boolean
     rule: string
 }): AlertDeliverySource {
-    if (!input.account || !input.serverEvaluation) return 'local'
+    if (!input.account) return 'local'
+    if (isServerOnlyRule(input.rule)) return 'server'
+    if (!input.serverEvaluation) return 'local'
     return isServerEvaluatedRule(input.rule) ? 'server' : 'local'
 }
 
@@ -205,6 +227,7 @@ export const alertEventSchema = z.object({
     title: z.string(),
     body: z.string(),
     suppressedReason: z.enum(ALERT_SUPPRESSION_REASONS).nullable(),
+    data: z.record(z.string(), z.unknown()).optional(),
 })
 export type AlertEvent = z.infer<typeof alertEventSchema>
 
@@ -261,6 +284,7 @@ export const alertWebhookPayloadSchema = z.object({
     node: z.object({ id: z.uuid(), name: z.string() }).nullable(),
     title: z.string(),
     body: z.string(),
+    data: z.record(z.string(), z.unknown()).optional(),
 })
 export type AlertWebhookPayload = z.infer<typeof alertWebhookPayloadSchema>
 
@@ -275,6 +299,7 @@ export type NotificationMessage = {
     at: number
     rule: string | null
     node: { id: string; name: string } | null
+    data?: Record<string, unknown>
 }
 
 /** Secret-free description of a saved destination that may be shown in the UI. */
