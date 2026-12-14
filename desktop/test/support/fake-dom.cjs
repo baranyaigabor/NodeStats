@@ -156,10 +156,12 @@ class FakeElement {
         return true
     }
 
+    lineage() {
+        return this.parentNode instanceof FakeElement ? [this, ...this.parentNode.lineage()] : [this]
+    }
+
     closest(selector) {
-        for (let current = this; current instanceof FakeElement; current = current.parentNode)
-            if (current.matches(selector)) return current
-        return null
+        return this.lineage().find((item) => item.matches(selector)) ?? null
     }
 
     descendants() {
@@ -180,8 +182,7 @@ class FakeElement {
 
     dispatch(type, init = {}) {
         const event = { type, target: this, ...init }
-        for (let current = this; current instanceof FakeElement; current = current.parentNode)
-            for (const listener of current.listeners.get(type) ?? []) listener(event)
+        for (const current of this.lineage()) for (const listener of current.listeners.get(type) ?? []) listener(event)
         return event
     }
 
