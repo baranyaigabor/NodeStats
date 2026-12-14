@@ -4,6 +4,8 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+#[cfg(windows)]
+use std::fmt::Write;
 use std::{
     env,
     ffi::OsString,
@@ -94,6 +96,29 @@ pub struct TaskResult {
     pub status: &'static str,
 }
 
+/// The operating system's identifier of a process owner: the numeric user id on Unix.
+#[cfg(unix)]
+type Owner = u32;
+
+/// The operating system's identifier of a process owner: the security identifier text on Windows.
+#[cfg(windows)]
+type Owner = String;
+
+#[cfg(unix)]
+fn owner_of(uid: &sysinfo::Uid) -> Option<Owner> {
+    Some(**uid)
+}
+
+#[cfg(windows)]
+fn owner_of(uid: &sysinfo::Uid) -> Option<Owner> {
+    let mut sid = String::new();
+    write!(sid, "{}", **uid).ok()?;
+    Some(sid)
+}
+
+/// The most process owners whose names stay cached.
+const MAX_CACHED_USERS: usize = 1024;
+
 pub struct Tasks {
     system: System,
     own_pid: Pid,
@@ -108,6 +133,8 @@ pub struct Tasks {
     gpu: crate::windows::process_gpu::ProcessGpu,
     #[cfg(unix)]
     users: HashMap<u32, String>,
+    #[cfg(windows)]
+    accounts: HashMap<String, String>,
 }
 
 #[derive(Default)]
@@ -361,6 +388,8 @@ impl Tasks {
             gpu: Default::default(),
             #[cfg(unix)]
             users: HashMap::new(),
+            #[cfg(windows)]
+            accounts: HashMap::new(),
         }
     }
 
@@ -381,7 +410,7 @@ impl Tasks {
         let own_pid = self.own_pid;
         let total_memory = self.total_memory;
 
-        let mut sorted_entries: Vec<(TaskProcess, Option<u32>, Option<String>)> = self
+        let mut sorted_entries: Vec<(TaskProcess, Option<Owner>)> = self
             .system
             .processes()
             .values()
@@ -404,16 +433,7 @@ impl Tasks {
                 let app_name = extract_app_name(exe_path);
                 let exe = exe_path.and_then(|path| sanitize_text(&path.to_string_lossy(), 240));
                 let command = redact_command(process.cmd());
-                #[cfg(unix)]
-                let uid_num = process.user_id().map(|uid| **uid);
-                #[cfg(not(unix))]
-                let uid_num: Option<u32> = None;
-                #[cfg(unix)]
-                let uid_raw: Option<String> = None;
-                #[cfg(not(unix))]
-                let uid_raw = process
-                    .user_id()
-                    .and_then(|uid| sanitize_text(&format!("{uid:?}"), 64));
+                let owner = process.user_id().and_then(owner_of);
                 let entry = TaskProcess {
                     pid,
                     can_quit: identity.is_some(),
@@ -441,11 +461,11 @@ impl Tasks {
                     exe,
                     command,
                 };
-                (entry, uid_num, uid_raw)
+                (entry, owner)
             })
             .collect();
 
-        sorted_entries.sort_unstable_by(|(a, _, _), (b, _, _)| {
+        sorted_entries.sort_unstable_by(|(a, _), (b, _)| {
             b.cpu
                 .total_cmp(&a.cpu)
                 .then(b.memory.cmp(&a.memory))
@@ -455,7 +475,7 @@ impl Tasks {
 
         let identities: Vec<_> = sorted_entries
             .iter()
-            .filter_map(|(entry, _, _)| {
+            .filter_map(|(entry, _)| {
                 let start = if entry.can_quit {
                     entry.started.parse().ok()
                 } else {
@@ -475,7 +495,7 @@ impl Tasks {
 
         sorted_entries
             .into_iter()
-            .map(|(mut entry, uid_num, uid_raw)| {
+            .map(|(mut entry, owner)| {
                 if let Some(io) = identities_by_pid
                     .get(&entry.pid)
                     .and_then(|&started| self.io.get(entry.pid, started))
@@ -503,33 +523,40 @@ impl Tasks {
                 {
                     entry.gpu_percent = gpu.usage(entry.pid, process.start_time()).map(f64::from);
                 }
-                #[cfg(unix)]
-                {
-                    let _ = uid_raw;
-                    if let Some(numeric) = uid_num {
-                        let resolved = if let Some(cached) = self.users.get(&numeric) {
-                            Some(cached.clone())
-                        } else if let Some(name) =
-                            lookup_username(numeric).or_else(|| Some(numeric.to_string()))
-                        {
-                            if self.users.len() < 1024 {
-                                self.users.insert(numeric, name.clone());
-                            }
-                            Some(name)
-                        } else {
-                            None
-                        };
-                        entry.user = resolved;
-                    }
-                }
-                #[cfg(not(unix))]
-                {
-                    let _ = uid_num;
-                    entry.user = uid_raw;
-                }
+                entry.user = owner.and_then(|owner| self.owner_name(owner));
                 entry
             })
             .collect()
+    }
+
+    /// The name of the account that owns a process, cached so a process list resolves every
+    /// owner once. An owner without a known name is reported by its raw identifier.
+    #[cfg(unix)]
+    fn owner_name(&mut self, uid: Owner) -> Option<String> {
+        if let Some(known) = self.users.get(&uid) {
+            return Some(known.clone());
+        }
+        let name = lookup_username(uid).unwrap_or_else(|| uid.to_string());
+        if self.users.len() < MAX_CACHED_USERS {
+            self.users.insert(uid, name.clone());
+        }
+        Some(name)
+    }
+
+    /// The `DOMAIN\name` of the account that owns a process, cached so a process list resolves
+    /// every owner once. An owner without a known account is reported by its security identifier.
+    #[cfg(windows)]
+    fn owner_name(&mut self, sid: Owner) -> Option<String> {
+        if let Some(known) = self.accounts.get(&sid) {
+            return Some(known.clone());
+        }
+        let name = crate::windows::account::account_name(&sid)
+            .and_then(|name| sanitize_text(&name, 64))
+            .unwrap_or_else(|| sid.clone());
+        if self.accounts.len() < MAX_CACHED_USERS {
+            self.accounts.insert(sid, name.clone());
+        }
+        Some(name)
     }
 
     /// Force quits the reported process after authorizing the command again.
@@ -1101,5 +1128,48 @@ mod tests {
         assert_ne!(thread_id, process::id());
         assert!(snapshot.iter().any(|item| item.pid == process::id()));
         assert!(snapshot.iter().all(|item| item.pid != thread_id));
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    fn own_process(tasks: &Tasks) -> &Process {
+        tasks
+            .system
+            .process(Pid::from_u32(process::id()))
+            .expect("the test process is listed")
+    }
+
+    #[test]
+    fn the_owner_of_a_process_is_the_text_of_its_security_identifier() {
+        let mut tasks = Tasks::new();
+        tasks.snapshot();
+        let owner = own_process(&tasks)
+            .user_id()
+            .and_then(owner_of)
+            .expect("the test process has an owner");
+        assert!(owner.starts_with("S-1-"), "{owner}");
+    }
+
+    #[test]
+    fn the_owner_of_a_process_is_listed_by_account_name() {
+        let mut tasks = Tasks::new();
+        let user = tasks
+            .snapshot()
+            .into_iter()
+            .find(|item| item.pid == process::id())
+            .and_then(|item| item.user)
+            .expect("the test process is listed with an owner");
+        assert!(user.contains('\\'), "{user}");
+        assert!(!user.contains("Uid(") && !user.contains("Sid {"), "{user}");
+    }
+
+    #[test]
+    fn an_owner_without_an_account_is_listed_by_its_security_identifier() {
+        let mut tasks = Tasks::new();
+        let sid = String::from("S-1-5-21-1-2-3-999999");
+        assert_eq!(tasks.owner_name(sid.clone()), Some(sid));
     }
 }
