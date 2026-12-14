@@ -24,13 +24,14 @@ const {
 } = electron
 
 const { createCollector, collectorExecutable } = require('./collector.cjs')
+const { createAccountSession, createSessionVerifier } = require('./account-session.cjs')
 const { createLocalCollector } = require('./local-collector.cjs')
 const { createOverlayController } = require('./overlay-controller.cjs')
 const { createOverlayManager } = require('./overlay-manager.cjs')
 const { createOverlayPreferences } = require('./overlay-preferences.cjs')
 const { createThrottleMonitor } = require('./throttle-monitor.cjs')
 const { installApplicationMenu } = require('./tray/app-menu.cjs')
-const { createTray, normalizeSnapshot } = require('./tray.cjs')
+const { createTray, normalizeSnapshot, trayConnection } = require('./tray.cjs')
 const { createNotificationChannels } = require('./notification-channels.cjs')
 const { createDeepLinks } = require('./deep-links.cjs')
 const { createSnapshotSaver } = require('./binary-export.cjs')
@@ -369,53 +370,29 @@ function authorize(event, { allowTaskWindow = false } = {}) {
 }
 
 const sessionKey = `${config.appId}:${config.apiUrl}:session`
-let sessionCheck
-let sessionTimer
 let localWorkloadSettingRevision = 0
 
 function clearAccount() {
     localWorkloadSettingRevision++
     localCollector.setWorkloadManagement(false)
-    sessionCheck = undefined
-    clearTimeout(sessionTimer)
+    accountSession.reset()
     void collector.sync(null, false)
     tray?.update()
 }
 
-async function verifyAccount() {
-    const encrypted = await readFile(storagePath(sessionKey))
-    await requireSecureStorage()
-    const { result: token } = await safeStorage.decryptStringAsync(encrypted)
-    const response = await net.fetch(config.apiUrl.replace(/\/$/, '') + '/auth/get-session', {
-        headers: { Authorization: 'Bearer ' + token },
-        credentials: 'omit',
-        redirect: 'error',
-        signal: AbortSignal.timeout(10000),
-    })
-    if (!response.ok) throw new Error('Log in to connect to your NodeStats account')
-    const data = await response.json()
-    const expires = Date.parse(data?.session?.expiresAt)
-    if (!data?.user?.id || !(expires > Date.now())) throw new Error('Log in to connect to your NodeStats account')
-    return { id: data.user.id, until: Math.min(expires, Date.now() + 60000) }
-}
-
-async function requireAccount() {
-    const check = (sessionCheck ??= verifyAccount())
-    try {
-        const account = await check
-        if (sessionCheck !== check || account.until <= Date.now())
-            throw new Error('Log in to connect to your NodeStats account')
-        clearTimeout(sessionTimer)
-        sessionTimer = setTimeout(() => {
-            sessionCheck = undefined
-            void requireAccount().catch(() => undefined)
-        }, account.until - Date.now())
-        return account.id
-    } catch {
-        if (sessionCheck === check) clearAccount()
-        throw new Error('Log in to connect to your NodeStats account')
-    }
-}
+const accountSession = createAccountSession({
+    verify: createSessionVerifier({
+        apiUrl: config.apiUrl,
+        readToken: async () => {
+            const encrypted = await readFile(storagePath(sessionKey))
+            await requireSecureStorage()
+            return (await safeStorage.decryptStringAsync(encrypted)).result
+        },
+        fetch: (url, init) => net.fetch(url, init),
+    }),
+    onSignedOut: clearAccount,
+})
+const requireAccount = accountSession.require
 
 ipcMain.handle('native:storage:get', async (event, key) => {
     authorize(event, { allowTaskWindow: true })
@@ -438,7 +415,7 @@ ipcMain.handle('native:storage:set', async (event, key, value) => {
     try {
         await writeFile(temporary, await safeStorage.encryptStringAsync(value), { mode: 0o600 })
         await rename(temporary, file)
-        if (key === sessionKey) sessionCheck = undefined
+        if (key === sessionKey) accountSession.invalidate()
     } finally {
         await unlink(temporary).catch(() => undefined)
     }
@@ -633,10 +610,9 @@ ipcMain.handle('desktop:install-update', (event) => {
 
 ipcMain.handle('desktop:tray', async (event, input) => {
     authorize(event)
-    if (input?.signedIn) {
-        if ((await requireAccount()) !== input.account) throw new Error('Invalid account')
-    }
-    tray?.update(normalizeSnapshot(input))
+    const verified = input?.signedIn ? await requireAccount().catch(() => null) : null
+    if (verified !== null && verified !== input.account) throw new Error('Invalid account')
+    tray?.update(normalizeSnapshot(input, trayConnection(input, verified, accountSession.status())))
 })
 
 async function authorizeNotificationAccount(event, account) {
