@@ -1,26 +1,35 @@
+#[cfg(unix)]
+use super::disks::{IdSource, linux};
 use super::{
     containers::{
         Engine, EngineName, VersionSource, parse_containerd, parse_docker_client, parse_podman,
     },
-    disks::{DiskRecord, Disks, IdSource, MAX_DISKS, finish, linux, macos, windows},
+    disks::{DiskRecord, Disks, MAX_DISKS, finish, macos, windows},
     *,
 };
+#[cfg(unix)]
 use crate::section_wire::short_hash;
 use serde_json::json;
-use std::{fs, os::unix::fs::symlink, path::Path};
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
+#[cfg(unix)]
+use std::{fs, path::Path};
 
+#[cfg(unix)]
 fn write(root: &Path, relative: &str, text: &str) {
     let path = root.join(relative);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, text).unwrap();
 }
 
+#[cfg(unix)]
 fn link(root: &Path, name: &str, target: &str) {
     let path = root.join("dev/disk/by-id").join(name);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     symlink(target, path).unwrap();
 }
 
+#[cfg(unix)]
 fn block(root: &Path, name: &str, sectors: u64) {
     write(
         root,
@@ -29,6 +38,7 @@ fn block(root: &Path, name: &str, sectors: u64) {
     );
 }
 
+#[cfg(unix)]
 fn linux_tree() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -61,6 +71,7 @@ fn linux_tree() -> tempfile::TempDir {
     dir
 }
 
+#[cfg(unix)]
 #[test]
 fn physical_disks_are_read_from_a_sysfs_tree_and_virtual_devices_are_skipped() {
     let tree = linux_tree();
@@ -103,6 +114,7 @@ fn physical_disks_are_read_from_a_sysfs_tree_and_virtual_devices_are_skipped() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn disk_identities_are_hashes_and_device_names_never_appear() {
     let tree = linux_tree();

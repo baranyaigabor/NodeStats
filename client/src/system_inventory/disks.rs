@@ -5,7 +5,7 @@
 //! a hash, computed like the drive key of the SMART metrics so the two can be matched. A disk that
 //! shows no serial or WWN is still listed with its model and size, but without an identity.
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(test, unix)))]
 pub(super) mod linux;
 #[cfg(any(target_os = "macos", test))]
 pub(super) mod macos;

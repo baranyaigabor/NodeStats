@@ -80,6 +80,7 @@ impl Ledger {
     }
 
     /// Whether anything is waiting to be written.
+    #[cfg(test)]
     pub(crate) fn is_dirty(&self) -> bool {
         self.dirty
     }

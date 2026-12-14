@@ -46,6 +46,7 @@ pub(crate) struct Batch {
 
 impl Batch {
     /// The position to continue from: the end of the file the log path points to now.
+    #[cfg(test)]
     pub(crate) fn resume_at(&self) -> Option<Mark> {
         self.marks.last().copied()
     }
