@@ -19,10 +19,10 @@ import {
  * the visible node, nothing is read while the workspace is hidden, a failed refresh keeps the last answer, and
  * a different account or node starts from an empty state.
  * @param nodeId Node whose sections are read.
- * @param options Polling options.
+ * @param options Polling options. `local` reads the local desktop machine instead of a paired node.
  */
 export function useNodeSections(nodeId: string, options: SectionHookOptions = {}): SectionsResource {
-    const transport = useSectionTransport()
+    const transport = useSectionTransport(options.local)
     const account = useAccountScope()
     const { settings, enabled } = usePollSettings(options)
     const poller = useScopedPoller([transport, account, nodeId], () =>
@@ -44,7 +44,7 @@ export function useNodeSections(nodeId: string, options: SectionHookOptions = {}
  * @param options Polling options.
  */
 export function useNodeSection(nodeId: string, name: string, options: SectionHookOptions = {}): SectionResource {
-    const transport = useSectionTransport()
+    const transport = useSectionTransport(options.local)
     const account = useAccountScope()
     const { settings, enabled } = usePollSettings(options)
     const poller = useScopedPoller([transport, account, nodeId, name], () =>
