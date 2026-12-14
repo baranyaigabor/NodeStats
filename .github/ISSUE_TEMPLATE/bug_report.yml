@@ -14,7 +14,7 @@ body:
     id: version
     attributes:
       label: NodeStats version (`nodestats --version`)
-      placeholder: "0.2.5"
+      placeholder: "0.3.0"
     validations:
       required: true
   - type: input
