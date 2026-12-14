@@ -16,6 +16,8 @@ const dateTime = new Intl.DateTimeFormat(undefined, {
     hour12: false,
 })
 
+const timeOnly = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })
+
 const dateOnly = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
 
 /**
@@ -47,6 +49,15 @@ export function formatSince(iso: string | null | undefined, nowMs: number): stri
 export function formatDateTime(iso: string | null | undefined): string {
     const at = timestampMs(iso)
     return at === undefined ? MISSING_VALUE : dateTime.format(at)
+}
+
+/**
+ * Time of day of a timestamp in the locale of the viewer.
+ * @param iso Timestamp, or `undefined` when none was reported.
+ */
+export function formatTime(iso: string | null | undefined): string {
+    const at = timestampMs(iso)
+    return at === undefined ? MISSING_VALUE : timeOnly.format(at)
 }
 
 /**
