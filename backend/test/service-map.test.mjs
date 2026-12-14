@@ -5,7 +5,14 @@ import {
     ServiceMapGraphSchema,
     ServiceMapSectionSchema,
 } from '@fullstack-starter/shared'
-import { buildGraph, edgeKey, topologyGraph, topologyHash } from '../dist/monitor/service-map/service-map-build.js'
+import {
+    buildGraph,
+    carriesTraffic,
+    edgeKey,
+    topologyGraph,
+    topologyHash,
+    withoutTraffic,
+} from '../dist/monitor/service-map/service-map-build.js'
 import { compareGraphs } from '../dist/monitor/service-map/service-map-compare.js'
 import { stateOfEngines } from '../dist/monitor/service-map/service-map-engines.js'
 import { planDelivery } from '../dist/monitor/service-map/service-map-plan.js'
@@ -442,6 +449,62 @@ test('a delivery with other observed edges replaces the graph without changing t
     )
     assert.deepEqual([denied.replacement.graph.trafficAccess, denied.replacement.graph.traffic], ['denied', null])
     assert.equal(denied.partial, false)
+})
+
+const trafficSection = () =>
+    section(
+        [service('web'), service('api'), externalNode],
+        [
+            edge('web', 'api', { relation: 'dependsOn' }),
+            edge('web', 'api', { ...OBSERVED, port: 80 }),
+            toExternal('web'),
+        ],
+        { trafficAccess: 'available', trafficWindow: WINDOW, traffic: TRAFFIC },
+    )
+
+test('the graph without traffic keeps the configured topology and reads as not granted', () => {
+    const busy = planDelivery(null, trafficSection(), RECEIVED_AT).replacement.graph
+    assert.equal(carriesTraffic(busy), true)
+    const quiet = withoutTraffic(busy)
+    assert.deepEqual(
+        quiet.nodes.map((node) => node.name),
+        ['api', 'web'],
+    )
+    assert.deepEqual(
+        quiet.edges.map((entry) => [entry.type, entry.relation]),
+        [['configured', 'dependsOn']],
+    )
+    assert.deepEqual([quiet.trafficAccess, quiet.trafficWindow, quiet.traffic], ['unsupported', null, null])
+    assert.equal(carriesTraffic(quiet), false)
+    assert.equal(topologyHash(quiet), topologyHash(busy))
+    assert.deepEqual(withoutTraffic(quiet), quiet)
+    assert.equal(carriesTraffic(build([service('web')], []).graph), true, 'an unreported access is not yet withdrawn')
+})
+
+test('a delivery while the traffic summary is switched off stores no observed edge and no traffic', () => {
+    const allowed = planDelivery(null, trafficSection(), RECEIVED_AT)
+    const withheld = planDelivery(null, trafficSection(), RECEIVED_AT, false)
+    assert.equal(allowed.replacement.graph.edges.length, 3)
+    assert.deepEqual(
+        withheld.replacement.graph.edges.map((entry) => entry.type),
+        ['configured'],
+    )
+    assert.deepEqual(
+        withheld.replacement.graph.nodes.map((node) => node.kind),
+        ['container', 'container'],
+    )
+    assert.deepEqual(
+        [withheld.replacement.graph.trafficAccess, withheld.replacement.graph.traffic],
+        ['unsupported', null],
+    )
+    assert.equal(withheld.replacement.hash, allowed.replacement.hash)
+    const denied = planDelivery(
+        stored(allowed.replacement.graph),
+        section(undefined, undefined, { status: 'denied' }),
+        RECEIVED_AT,
+        false,
+    )
+    assert.equal(denied.replacement, null)
 })
 
 test('a delivery that is not current keeps the graph with the traffic fields it was stored with', () => {

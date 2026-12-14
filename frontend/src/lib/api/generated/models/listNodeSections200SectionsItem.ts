@@ -4,7 +4,9 @@
  * Fullstack application API
  * OpenAPI spec version: 1.0.0
  */
+import type { ListNodeSections200SectionsItemCapability } from './listNodeSections200SectionsItemCapability'
 import type { ListNodeSections200SectionsItemPayload } from './listNodeSections200SectionsItemPayload'
+import type { ListNodeSections200SectionsItemReason } from './listNodeSections200SectionsItemReason'
 import type { ListNodeSections200SectionsItemReportedStatus } from './listNodeSections200SectionsItemReportedStatus'
 import type { ListNodeSections200SectionsItemState } from './listNodeSections200SectionsItemState'
 import type { ListNodeSections200SectionsItemTier } from './listNodeSections200SectionsItemTier'
@@ -33,4 +35,6 @@ export type ListNodeSections200SectionsItem = {
      * @maximum 9007199254740991
      */
     sectionVersion: number
+    reason?: ListNodeSections200SectionsItemReason
+    capability?: ListNodeSections200SectionsItemCapability
 }

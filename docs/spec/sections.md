@@ -67,7 +67,25 @@ The state is computed on every read, never stored.
 | `denied`      | The agent has no permission to read the source. No payload. A permission problem is never shown as a zero.                               |
 | `unsupported` | The machine does not have the source. No payload.                                                                                        |
 
+A section that an opt-in capability gates (see below) and that the policy switched off is `denied` with `reason: capabilityMissing` and the gating `capability` set, whatever the last delivery said. The `reason` and `capability` fields are set only then, so an agent that was refused by its host operating system still reads as plain `denied`.
+
 The cadence is `intervalMs`, the longest time between two deliveries of the section that the agent promises (see "Sample tier metadata" in `contracts.md`: a section delivered on change advertises its refresh period, not the sampling interval of its tier), or the default of the tier (`fast` 2 s, `medium` 10 s, `slow` 300 s) when only a tier is known. A value without any cadence information is not called stale by age, because it cannot be judged. `payload` is only returned for `current` and `stale`. A missing section is never turned into a zero or an empty list.
+
+## Switching an opt-in capability off
+
+An opt-in section is stale-proof: when the policy of the node switches the capability that governs it off, the server must not keep serving the last value as current, and nothing derived from it may keep evaluating. The capability view of the node (the stored `capabilities` report and its freshness) decides, and only an explicit switch-off counts: a `false` flag in a report that is `current`. An absent flag (an older agent, `notSupported`), a stale report and a node that never reported revoke nothing. The mapping lives in `SECTION_CAPABILITY_SECTIONS` in `shared/src/monitor-capabilities.ts`:
+
+| Section      | Capability         | Withheld                                                                                          |
+| ------------ | ------------------ | ------------------------------------------------------------------------------------------------- |
+| `listeners`  | `networkInventory` | The whole section.                                                                                |
+| `meshVpn`    | `vpnInventory`     | The whole section.                                                                                |
+| `authEvents` | `auditEvents`      | The whole section, with its counters and state.                                                   |
+| `serviceMap` | `trafficSummary`   | Only the observed edges, the `external` nodes, `traffic` and `trafficWindow`. The topology stays. |
+
+- **Read.** The section reader replaces such a section with `state: denied`, `reportedStatus: denied`, `reason: capabilityMissing`, `capability` and no payload, from the first read after the report, also for data stored before this rule existed. The agent's own `denied` delivery is stored and read as it was.
+- **Switch.** The `capabilities` section is handled first in every sample. When it stores a report that switches a capability off, the registry withdraws the section in the same transaction: the generic row keeps no payload (`payload NULL`, `size_bytes 0`, `status denied`) and the sink of the section clears what it derived (`SectionSink.withdraw`, idempotent, in its own savepoint). `authEvents` deletes its counters and its state, so the rule worker finds no source and resolves open incidents with the no-data reason. `serviceMap` removes the traffic from the latest map and sets `trafficAccess: unsupported`.
+- **Delivery.** A current delivery of a withheld section is stored without payload, as `denied`, and its sink is skipped. The sink of `serviceMap` still runs with the revoked capabilities, stores the configured topology and strips the traffic. Switching the capability on again lets the next delivery store as usual.
+- **Not covered.** A capability that is not in the table (for example `uptimeChecks` and `processSample`) is not withdrawn this way.
 
 ## Limits and retention
 

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { CapabilityDenialReasonSchema, SectionCapabilitySchema } from './monitor-capabilities.js'
 import { MonitorTaskProcessSchema } from './monitor-tasks.js'
 
 /** Pattern of a section name: a camelCase ASCII identifier of at most 32 characters. */
@@ -145,7 +146,11 @@ export function computeSectionState(input: SectionFreshnessInput, now: number): 
     return now - input.collectedAt.getTime() > cadence * SECTION_FRESHNESS_FACTOR ? 'stale' : 'current'
 }
 
-/** One stored section of a node as the read API returns it. `payload` is absent while no value was ever reported. */
+/**
+ * One stored section of a node as the read API returns it. `payload` is absent while no value was ever reported.
+ * `reason` and `capability` appear only on a section the server withholds because the policy of the host switched
+ * its opt-in capability off: it is `denied` with the reason `capabilityMissing`, and carries no payload.
+ */
 export const NodeSectionSchema = z.object({
     name: z.string().regex(SECTION_NAME_PATTERN),
     state: SectionStateSchema,
@@ -158,6 +163,8 @@ export const NodeSectionSchema = z.object({
     partial: z.boolean(),
     receivedAt: z.iso.datetime({ offset: true }).optional(),
     sectionVersion: z.number().int().min(1),
+    reason: CapabilityDenialReasonSchema.optional(),
+    capability: SectionCapabilitySchema.optional(),
 })
 export type NodeSection = z.infer<typeof NodeSectionSchema>
 

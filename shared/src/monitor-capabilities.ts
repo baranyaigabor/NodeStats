@@ -47,6 +47,27 @@ export const SECTION_CAPABILITIES = ['networkInventory', 'vpnInventory', 'auditE
 export const SectionCapabilitySchema = z.enum(SECTION_CAPABILITIES)
 export type SectionCapability = z.infer<typeof SectionCapabilitySchema>
 
+/**
+ * The section each section capability switches on. `networkInventory`, `vpnInventory` and `auditEvents` gate their
+ * section as a whole, so a section the policy switched off carries nothing. `trafficSummary` gates only the observed
+ * edges and the traffic summary of `serviceMap`, whose configured part is never opt-in.
+ */
+export const SECTION_CAPABILITY_SECTIONS = {
+    networkInventory: 'listeners',
+    vpnInventory: 'meshVpn',
+    auditEvents: 'authEvents',
+    trafficSummary: 'serviceMap',
+} as const satisfies Record<SectionCapability, string>
+
+/** The section capabilities that gate their section as a whole. */
+export const WHOLE_SECTION_CAPABILITIES = [
+    'networkInventory',
+    'vpnInventory',
+    'auditEvents',
+] as const satisfies readonly SectionCapability[]
+
+export type WholeSectionCapability = (typeof WHOLE_SECTION_CAPABILITIES)[number]
+
 /** Everything the server can gate: the control capabilities followed by the section capabilities. */
 export const GATED_CAPABILITIES = [...CONTROL_CAPABILITIES, ...SECTION_CAPABILITIES] as const
 export type GatedCapability = ControlCapability | SectionCapability
@@ -192,6 +213,26 @@ export function isWriteCapability(capability: GatedCapability): boolean {
     return (WRITE_CAPABILITIES as readonly string[]).includes(capability)
 }
 
+/**
+ * The section capabilities that gate a section, as a whole or in part.
+ *
+ * @param section The section name.
+ * @returns The capabilities that gate the section, none for a section that is not opt-in.
+ */
+export function capabilitiesGatingSection(section: string): SectionCapability[] {
+    return SECTION_CAPABILITIES.filter((capability) => SECTION_CAPABILITY_SECTIONS[capability] === section)
+}
+
+/**
+ * The capability that gates a section as a whole.
+ *
+ * @param section The section name.
+ * @returns The capability, or `undefined` when the section is not gated as a whole.
+ */
+export function wholeSectionCapabilityOf(section: string): WholeSectionCapability | undefined {
+    return WHOLE_SECTION_CAPABILITIES.find((capability) => SECTION_CAPABILITY_SECTIONS[capability] === section)
+}
+
 /** True for the read capabilities that switch an inventory section on. */
 export function isSectionCapability(capability: GatedCapability): capability is SectionCapability {
     return (SECTION_CAPABILITIES as readonly string[]).includes(capability)
@@ -224,6 +265,31 @@ function sectionCapabilityDenial(
     if (allowed === undefined) return 'notSupported'
     if (!allowed) return 'capabilityMissing'
     return report.effective?.[capability] === false ? 'capabilityMissing' : undefined
+}
+
+/**
+ * The section capabilities that a capability report switches off. Only a policy that says so counts: a capability the
+ * report does not mention is an older agent, which is not the same as a revoked one.
+ *
+ * @param report A capability report.
+ * @returns The section capabilities whose denial is `capabilityMissing`.
+ */
+export function revokedByReport(report: AgentCapabilities): SectionCapability[] {
+    return SECTION_CAPABILITIES.filter((capability) => capabilityDenial(report, capability) === 'capabilityMissing')
+}
+
+/**
+ * The section capabilities that the capability view of a node switches off. Only a current view counts, so a node that
+ * has not reported lately, a legacy node and an agent that does not know the flag revoke nothing.
+ *
+ * @param status The capability view of a node.
+ * @returns The section capabilities whose reason is `capabilityMissing`.
+ */
+export function revokedByStatus(
+    status: Pick<NodeCapabilityStatus, 'state' | 'reasons'> | undefined,
+): SectionCapability[] {
+    if (status?.state !== 'current') return []
+    return SECTION_CAPABILITIES.filter((capability) => status.reasons[capability] === 'capabilityMissing')
 }
 
 /** Recomputes the effective capabilities from policy, engines and read-only, never trusting the reported flags alone. */

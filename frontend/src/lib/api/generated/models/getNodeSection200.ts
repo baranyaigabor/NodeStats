@@ -4,7 +4,9 @@
  * Fullstack application API
  * OpenAPI spec version: 1.0.0
  */
+import type { GetNodeSection200Capability } from './getNodeSection200Capability'
 import type { GetNodeSection200Payload } from './getNodeSection200Payload'
+import type { GetNodeSection200Reason } from './getNodeSection200Reason'
 import type { GetNodeSection200ReportedStatus } from './getNodeSection200ReportedStatus'
 import type { GetNodeSection200State } from './getNodeSection200State'
 import type { GetNodeSection200Tier } from './getNodeSection200Tier'
@@ -33,4 +35,6 @@ export type GetNodeSection200 = {
      * @maximum 9007199254740991
      */
     sectionVersion: number
+    reason?: GetNodeSection200Reason
+    capability?: GetNodeSection200Capability
 }

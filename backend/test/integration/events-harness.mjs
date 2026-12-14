@@ -4,10 +4,14 @@ import { randomUUID } from 'node:crypto'
 import { Logger } from '@nestjs/common'
 import { Pool } from 'pg'
 import { runMigrations } from '../../dist/database/migrations.js'
+import { NodeControlStore } from '../../dist/monitor/control/node-control-store.js'
+import { CapabilitiesSink } from '../../dist/monitor/sections/capabilities-sink.js'
+import { OptInGate } from '../../dist/monitor/sections/opt-in-gate.js'
 import { SectionDrops } from '../../dist/monitor/sections/section-drops.js'
 import { sectionPolicyFromEnvironment } from '../../dist/monitor/sections/section-policy.js'
 import { SampleSectionRegistry } from '../../dist/monitor/sections/section-sink.js'
 import { SectionStore } from '../../dist/monitor/sections/section-store.js'
+import { capabilityReport } from '../support/control-client.mjs'
 
 export const SECOND = 1000
 export const MINUTE = 60 * SECOND
@@ -67,7 +71,9 @@ const INGEST_ONLY_DATABASE = {
 /** Builds a registry with the given sinks. The section store only writes through the client of the ingest. */
 export function createRegistry(...sinks) {
     const store = new SectionStore(INGEST_ONLY_DATABASE, sectionPolicyFromEnvironment({}))
-    const registry = new SampleSectionRegistry(store, new SectionDrops())
+    const gate = new OptInGate(new NodeControlStore(INGEST_ONLY_DATABASE), INGEST_ONLY_DATABASE)
+    const registry = new SampleSectionRegistry(store, new SectionDrops(), gate)
+    registry.register(new CapabilitiesSink(new NodeControlStore(INGEST_ONLY_DATABASE), registry))
     for (const sink of sinks) registry.register(sink)
     return registry
 }
@@ -96,6 +102,15 @@ export async function ingest(pool, registry, nodeId, sections, receivedAt = new 
     } finally {
         client.release()
     }
+}
+
+/**
+ * Builds the `capabilities` section of a sample that reports the given opt-in policy flags.
+ * @param policy The policy flags, such as `{ auditEvents: false }`.
+ * @param reportedAt When the agent built the report, which a newer report must follow.
+ */
+export function capabilitiesSection(policy, reportedAt) {
+    return { capabilities: capabilityReport({ policy, reportedAt: reportedAt.toISOString() }) }
 }
 
 /** Fails when a sink logged a warning, which means that it threw and was rolled back. */

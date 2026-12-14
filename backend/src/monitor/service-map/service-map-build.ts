@@ -267,6 +267,36 @@ export function topologyGraph(graph: ServiceMapGraph): ServiceMapGraph {
 }
 
 /**
+ * The graph without what the `trafficSummary` capability adds: the observed edges, the `external` nodes that exist for
+ * them, the traffic summary and its window. The access state becomes `unsupported`, the answer while the capability is
+ * not granted, so a missing observed edge is never read as no traffic. The configured nodes and edges stay as they are.
+ * @param graph Canonical graph.
+ */
+export function withoutTraffic(graph: ServiceMapGraph): ServiceMapGraph {
+    return {
+        nodes: graph.nodes.filter(isTopologyNode),
+        edges: graph.edges.filter(isTopologyEdge),
+        trafficAccess: 'unsupported',
+        trafficWindow: null,
+        traffic: null,
+    }
+}
+
+/**
+ * Whether a graph holds anything {@link withoutTraffic} would remove or change.
+ * @param graph Canonical graph.
+ */
+export function carriesTraffic(graph: ServiceMapGraph): boolean {
+    return (
+        graph.trafficAccess !== 'unsupported' ||
+        graph.trafficWindow !== null ||
+        graph.traffic !== null ||
+        !graph.nodes.every(isTopologyNode) ||
+        !graph.edges.every(isTopologyEdge)
+    )
+}
+
+/**
  * Hash of the topology of a graph: which services exist, how they are attributed and which configured edges connect
  * them. Measured traffic is not part of it.
  * @param graph Canonical graph.

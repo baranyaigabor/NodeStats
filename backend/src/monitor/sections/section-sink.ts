@@ -3,12 +3,16 @@ import { DiscoveryService, Reflector } from '@nestjs/core'
 import {
     RESERVED_SECTION_NAMES,
     SAMPLE_SECTION_SCHEMAS,
+    SECTION_CAPABILITY_SECTIONS,
     SECTION_MAX_BYTES,
     SECTION_NAME_PATTERN,
     SectionMetaSchema,
+    capabilitiesGatingSection,
     omitSectionMeta,
     sectionIsCurrent,
+    wholeSectionCapabilityOf,
     type MonitorSample,
+    type SectionCapability,
     type SectionMeta,
     type SectionStatus,
     type SectionValidation,
@@ -16,6 +20,7 @@ import {
 import type { PoolClient } from 'pg'
 import type { z } from 'zod'
 import type { SampleNode } from '../control/command-service.js'
+import { NO_REVOKED_CAPABILITIES, OptInGate } from './opt-in-gate.js'
 import { SectionDrops, type SectionDropReason } from './section-drops.js'
 import { SectionStore, type SectionUpsert } from './section-store.js'
 
@@ -44,11 +49,33 @@ export type SampleIngest = {
     receivedAt: Date
 }
 
-/** What a sink receives for one section: the ingest context plus the validated payload and metadata. */
+/**
+ * What a sink receives for one section: the ingest context plus the validated payload and metadata. `revoked` holds the
+ * capabilities the policy of the node switched off, so a sink of a section that is opt-in in part can leave that part out.
+ */
 export type SampleSectionContext<Payload = unknown> = SampleIngest & {
     payload: Payload
     meta: SectionMeta
     previousStatus?: SectionStatus
+    revoked: ReadonlySet<SectionCapability>
+}
+
+/** What the registry hands a sink when the policy of a node switched off the capability that gates its section. */
+export type SectionWithdrawal = {
+    client: PoolClient
+    nodeId: string
+    userId: string
+    capability: SectionCapability
+    receivedAt: Date
+}
+
+/** What the capability view of a node revokes, and where the registry clears what is stored. */
+export type SectionWithdrawalInput = {
+    client: PoolClient
+    nodeId: string
+    userId: string
+    capabilities: readonly SectionCapability[]
+    receivedAt: Date
 }
 
 /** A change of the reported status of a section, including its first report (`from` is then absent). */
@@ -83,6 +110,12 @@ export interface SampleSectionSink<Payload = unknown> {
     ingest?(context: SampleSectionContext<Payload>): Promise<void>
     /** Event hook: called when the reported status differs from the stored one, for example `ok` to `denied`. */
     stateChanged?(change: SectionStateChange): Promise<void>
+    /**
+     * Withdrawal hook: called when the policy of the node switches off the capability that gates this section, as a
+     * whole or in part. The sink deletes what it kept of that section, as the generic store already did for the
+     * section values. It runs again with every capability report that keeps the capability off, so it must be idempotent.
+     */
+    withdraw?(withdrawal: SectionWithdrawal): Promise<void>
 }
 
 /** Marks a provider as a sample section sink. The registry collects every marked provider of the application. */
@@ -103,6 +136,12 @@ type AdmittedSection = {
     version: number
 }
 
+/** The section that carries the capability report of the agent. */
+const CAPABILITIES_SECTION = 'capabilities'
+
+/** What a savepoint guards: its name, the section it belongs to and how a failure is worded in the log. */
+type GuardScope = { savepoint: string; name: string; subject: string }
+
 const isSectionValue = (value: unknown): value is Record<string, unknown> =>
     typeof value === 'object' && value !== null && !Array.isArray(value)
 
@@ -115,6 +154,17 @@ function versionOf(raw: Record<string, unknown>): number {
     return typeof version === 'number' && Number.isInteger(version) && version >= 1 && version <= MAX_SECTION_VERSION
         ? version
         : 1
+}
+
+/**
+ * A delivery of an opt-in section whose capability the policy of the node switched off keeps no value and is stored as
+ * `denied`, so a late or misbehaving agent cannot bring back what the policy withdrew. A delivery that already carries no
+ * value, for example the `denied` an agent sends when it switches the section off, is handled as it always was.
+ */
+function withheldWhenRevoked(section: AdmittedSection, revoked: ReadonlySet<SectionCapability>): AdmittedSection {
+    const capability = wholeSectionCapabilityOf(section.name)
+    if (!capability || !revoked.has(capability) || !sectionIsCurrent(section.meta)) return section
+    return { ...section, payload: undefined, stored: undefined, meta: { ...section.meta, status: 'denied' } }
 }
 
 /**
@@ -136,6 +186,7 @@ export class SampleSectionRegistry {
     constructor(
         private readonly store: SectionStore,
         private readonly drops: SectionDrops,
+        private readonly gate?: OptInGate,
     ) {}
 
     /**
@@ -172,12 +223,50 @@ export class SampleSectionRegistry {
      * too large, refused by a limit or rejected by its sink is skipped for that sample. A hook that throws is
      * rolled back to its own savepoint, so the metrics and the other sections of the sample still commit.
      *
+     * The `capabilities` section is handled first, so the policy of a sample is known before its opt-in sections. A
+     * section whose capability the policy switched off is stored as `denied` without a value, whatever the sample says.
+     *
      * @param input The ingest context of the accepted sample.
      */
     async ingest(input: SampleIngest): Promise<void> {
-        for (const [name, raw] of this.candidates(input.sample)) {
+        const revoked = this.revokedLoader(input)
+        for (const [name, raw] of this.capabilitiesFirst(this.candidates(input.sample))) {
             const section = this.admit(name, raw)
-            if (section) await this.run(section, input)
+            if (section) await this.run(section, input, revoked)
+        }
+    }
+
+    /**
+     * Clears what the opt-in sections of a node hold after the policy of the node switched their capabilities off: the
+     * stored value of a section that is gated as a whole, and whatever the sink of the section kept. A failing
+     * withdrawal is rolled back to its own savepoint and counted, so the capability report itself still commits.
+     *
+     * @param input The node and the capabilities that its policy switched off.
+     */
+    async withdraw(input: SectionWithdrawalInput): Promise<void> {
+        const { client, nodeId, userId, receivedAt } = input
+        for (const capability of input.capabilities) {
+            const name = SECTION_CAPABILITY_SECTIONS[capability]
+            const scope = { savepoint: `withdraw_${name}`, name, subject: `withdrawal of the "${name}" section` }
+            await this.guarded(client, scope, async () => {
+                if (wholeSectionCapabilityOf(name)) await this.store.withdraw(client, nodeId, [name])
+                await this.sinks.get(name)?.withdraw?.({ client, nodeId, userId, capability, receivedAt })
+            })
+        }
+    }
+
+    private capabilitiesFirst(entries: [string, Record<string, unknown>][]): [string, Record<string, unknown>][] {
+        const first = (name: string) => (name === CAPABILITIES_SECTION ? 0 : 1)
+        return entries.sort(([left], [right]) => first(left) - first(right))
+    }
+
+    private revokedLoader(input: SampleIngest): () => Promise<ReadonlySet<SectionCapability>> {
+        let loaded: ReadonlySet<SectionCapability> | undefined
+        return async () => {
+            loaded ??= this.gate
+                ? await this.gate.revoked(input.node.id, input.receivedAt.getTime(), input.client)
+                : NO_REVOKED_CAPABILITIES
+            return loaded
         }
     }
 
@@ -224,23 +313,43 @@ export class SampleSectionRegistry {
         return undefined
     }
 
-    private async run(section: AdmittedSection, input: SampleIngest): Promise<void> {
-        const savepoint = `ingest_section_${section.name}`
-        await input.client.query(`SAVEPOINT ${savepoint}`)
+    private async run(
+        section: AdmittedSection,
+        input: SampleIngest,
+        loadRevoked: () => Promise<ReadonlySet<SectionCapability>>,
+    ): Promise<void> {
+        const scope = {
+            savepoint: `ingest_section_${section.name}`,
+            name: section.name,
+            subject: `"${section.name}" section`,
+        }
+        await this.guarded(input.client, scope, async () => {
+            const gated = capabilitiesGatingSection(section.name).length > 0
+            const revoked = gated ? await loadRevoked() : NO_REVOKED_CAPABILITIES
+            await this.handle(withheldWhenRevoked(section, revoked), input, revoked)
+        })
+    }
+
+    private async guarded(client: PoolClient, scope: GuardScope, work: () => Promise<void>): Promise<void> {
+        await client.query(`SAVEPOINT ${scope.savepoint}`)
         try {
-            await this.handle(section, input)
-            await input.client.query(`RELEASE SAVEPOINT ${savepoint}`)
+            await work()
+            await client.query(`RELEASE SAVEPOINT ${scope.savepoint}`)
         } catch (error) {
-            await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`)
-            this.drops.record(section.name, 'failed')
+            await client.query(`ROLLBACK TO SAVEPOINT ${scope.savepoint}`)
+            this.drops.record(scope.name, 'failed')
             this.logOnce(
-                `failed:${section.name}`,
-                `The "${section.name}" section failed: ${error instanceof Error ? error.message : 'unknown error'}`,
+                `failed:${scope.name}`,
+                `The ${scope.subject} failed: ${error instanceof Error ? error.message : 'unknown error'}`,
             )
         }
     }
 
-    private async handle(section: AdmittedSection, input: SampleIngest): Promise<void> {
+    private async handle(
+        section: AdmittedSection,
+        input: SampleIngest,
+        revoked: ReadonlySet<SectionCapability>,
+    ): Promise<void> {
         const { sink, meta } = section
         const result = sink?.persist === false ? undefined : await this.persist(section, input)
         if (result && result.outcome !== 'stored') {
@@ -253,6 +362,7 @@ export class SampleSectionRegistry {
                 ...input,
                 payload: section.payload,
                 meta,
+                revoked,
                 ...(previousStatus ? { previousStatus } : {}),
             })
         }

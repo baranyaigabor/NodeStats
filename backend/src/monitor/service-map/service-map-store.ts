@@ -9,7 +9,7 @@ import {
 } from '@fullstack-starter/shared'
 import type { PoolClient } from 'pg'
 import { z } from 'zod'
-import { topologyGraph } from './service-map-build.js'
+import { carriesTraffic, topologyGraph, withoutTraffic } from './service-map-build.js'
 import { planDelivery, type DeliveryPlan, type GraphReplacement, type StoredServiceMap } from './service-map-plan.js'
 
 const MS_PER_DAY = 86_400_000
@@ -57,14 +57,37 @@ export class ServiceMapStore {
      * @param nodeId Reporting node.
      * @param section Validated section.
      * @param receivedAt Server receive time.
+     * @param trafficAllowed False while the policy of the node has the `trafficSummary` capability switched off.
      */
-    async record(client: PoolClient, nodeId: string, section: ServiceMapSection, receivedAt: Date): Promise<void> {
+    async record(
+        client: PoolClient,
+        nodeId: string,
+        section: ServiceMapSection,
+        receivedAt: Date,
+        trafficAllowed = true,
+    ): Promise<void> {
         const previous = await this.load(client, nodeId)
-        const plan = planDelivery(previous, section, receivedAt)
+        const plan = planDelivery(previous, section, receivedAt, trafficAllowed)
         const snapshotId = plan.replacement
             ? await this.snapshot(client, nodeId, previous, plan, plan.replacement, receivedAt)
             : (previous?.snapshotId ?? null)
         await this.save(client, nodeId, previous, plan, snapshotId, receivedAt)
+    }
+
+    /**
+     * Removes the observed edges, the external nodes and the traffic summary from the latest map of a node, because
+     * its policy switched the `trafficSummary` capability off. The configured topology and the earlier topologies stay,
+     * as those never hold traffic.
+     * @param client Client of the transaction that stores the capability report.
+     * @param nodeId Node whose map is withdrawn.
+     */
+    async withdrawTraffic(client: PoolClient, nodeId: string): Promise<void> {
+        const previous = await this.load(client, nodeId)
+        if (previous?.graph == null || !carriesTraffic(previous.graph)) return
+        await client.query('UPDATE monitor_service_map SET graph = $2::jsonb WHERE node_id = $1', [
+            nodeId,
+            JSON.stringify(withoutTraffic(previous.graph)),
+        ])
     }
 
     private async load(client: PoolClient, nodeId: string): Promise<StoredServiceMap | null> {

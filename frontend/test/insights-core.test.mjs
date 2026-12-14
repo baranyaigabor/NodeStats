@@ -146,11 +146,23 @@ test('a missing opt-in section names the config key when the policy is off or un
     assert.doesNotMatch(waiting.detail, /config\.toml/)
 })
 
-test('denied and unsupported sections keep their own explanation whatever the policy says', () => {
+test('a denied section while the policy is switched off is explained as switched off', () => {
+    const withheld = optIn.explainMissingSection(
+        gap({ flag: 'off', section: section({ freshness: 'denied', payload: undefined }) }),
+    )
+    assert.equal(withheld.state, 'off')
+    assert.match(withheld.detail, /allow_network_inventory = true/)
+})
+
+test('denied and unsupported sections keep their own explanation unless the policy is off', () => {
     const denied = optIn.explainMissingSection(
         gap({ flag: 'on', section: section({ freshness: 'denied', payload: undefined }) }),
     )
     assert.deepEqual([denied.state, denied.detail], ['denied', 'Denied hint.'])
+    const unreported = optIn.explainMissingSection(
+        gap({ flag: 'unreported', section: section({ freshness: 'denied', payload: undefined }) }),
+    )
+    assert.equal(unreported.state, 'denied')
     const unsupported = optIn.explainMissingSection(
         gap({ flag: 'off', section: section({ freshness: 'unsupported', payload: undefined }) }),
     )

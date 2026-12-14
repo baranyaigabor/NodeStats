@@ -71,6 +71,17 @@ export class AuditStore {
         await this.prune(client, nodeId, receivedAt)
     }
 
+    /**
+     * Deletes the audit state and every counter of a node. The policy of the node switched the audit events off, so
+     * nothing that was read under it is kept, listed or evaluated by a rule.
+     * @param client Client of the transaction that stores the capability report.
+     * @param nodeId Node whose audit data is withdrawn.
+     */
+    async withdraw(client: PoolClient, nodeId: string): Promise<void> {
+        await client.query('DELETE FROM monitor_audit_bucket WHERE node_id = $1', [nodeId])
+        await client.query('DELETE FROM monitor_audit_state WHERE node_id = $1', [nodeId])
+    }
+
     private async loadState(client: PoolClient, nodeId: string): Promise<AuditStateRow | null> {
         const { rows } = await client.query<StateRecord>(
             `SELECT coverage, events_status, events_reason, journal_status, authlog_status, eventlog_status,

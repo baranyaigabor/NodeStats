@@ -89,7 +89,9 @@ function missingExplanation({ capability, flag, subject }: GapInput): GapExplana
 }
 
 /**
- * Explains a section that has no data. A section that has data needs no explanation.
+ * Explains a section that has no data. A section that has data needs no explanation. A section the server withholds
+ * because the policy switched its capability off reads `denied`, and the policy flag says why, so it is explained as
+ * switched off rather than as unreadable.
  * @param input The section, the policy flag and the wording of the data.
  * @returns The explanation, or `undefined` when the section has data.
  */
@@ -99,6 +101,7 @@ export function explainMissingSection(input: GapInput): GapExplanation | undefin
     const freshness = section?.freshness
     switch (freshness) {
         case 'denied':
+            if (input.flag === 'off') return missingExplanation(input)
             return { state: 'denied', title: `${subject} is not readable`, detail: input.deniedHint }
         case 'unsupported':
             return { state: 'unsupported', title: `${subject} is not available here`, detail: input.unsupportedHint }
