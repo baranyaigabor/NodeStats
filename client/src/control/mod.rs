@@ -47,6 +47,8 @@ use self::{
     executor::ExecutorRegistry,
     executors::{
         Gate,
+        benchmark::{LocalMeasure, Measure, RunBenchmark},
+        cleanup::{Cleanup, DockerCleaner},
         process::ProcessForceQuit,
         update::{BuildJob, SelfUpdate, UpdateJob},
         workload::{WorkloadAction, WorkloadLogs},
@@ -144,6 +146,7 @@ impl ControlChannel {
                 settings.managed,
                 settings.desktop,
             ),
+            LocalMeasure::new(settings.state_dir.clone()),
         );
         let state_dir = settings.state_dir;
         let parts = Parts {
@@ -239,19 +242,21 @@ fn spawn(parts: Parts) -> io::Result<ControlChannel> {
 
 /// The executors of this agent.
 ///
-/// A later work package adds its executor here with one `register` call, for example the
-/// benchmark, the cleanup or a log stream.
+/// A later work package adds its executor here with one `register` call.
 fn standard_registry(
     gate: Gate,
     inventory: &Arc<WorkloadInventory>,
     update: impl UpdateJob,
+    measure: impl Measure,
 ) -> ExecutorRegistry {
     let mut registry = ExecutorRegistry::new();
-    let executors: [Arc<dyn executor::CommandExecutor>; 4] = [
+    let executors: [Arc<dyn executor::CommandExecutor>; 6] = [
         Arc::new(ProcessForceQuit::new(gate.clone())),
         Arc::new(WorkloadAction::new(gate.clone(), Arc::clone(inventory))),
         Arc::new(WorkloadLogs::new(gate.clone(), Arc::clone(inventory))),
-        Arc::new(SelfUpdate::new(gate, update)),
+        Arc::new(SelfUpdate::new(gate.clone(), update)),
+        Arc::new(RunBenchmark::new(gate.clone(), measure)),
+        Arc::new(Cleanup::new(gate, DockerCleaner)),
     ];
     for executor in executors {
         if let Err(error) = registry.register(executor) {
