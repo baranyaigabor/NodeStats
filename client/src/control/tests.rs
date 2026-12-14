@@ -1337,7 +1337,7 @@ fn cleanup_args(dry_run: bool) -> Value {
 #[test]
 fn a_cleanup_reports_what_it_removed_over_the_channel() {
     let server = FakeServer::start();
-    let (_dir, gate) = granted_gate("allow_cleanup = true\nallow_docker_control = true\n");
+    let (_dir, gate) = granted_gate("allow_cleanup = true\nallow_workload_management = true\n");
     let executor = Arc::new(Cleanup::new(gate, LocalEngine));
     let _running = start_channel(&server, vec![executor]);
     server.connected();

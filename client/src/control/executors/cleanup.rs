@@ -386,7 +386,7 @@ mod tests {
         (dir, Cleanup::new(gate, cleaner))
     }
 
-    const GRANT: &str = "allow_cleanup = true\nallow_docker_control = true\n";
+    const GRANT: &str = "allow_cleanup = true\nallow_workload_management = true\n";
 
     fn run(executor: &Cleanup, args: &Value) -> Outcome {
         executor.execute(&ExecutionRequest {
@@ -597,9 +597,13 @@ mod tests {
         let cases = [
             ("", "capabilityMissing"),
             ("allow_cleanup = true\n", "capabilityMissing"),
-            ("allow_docker_control = true\n", "capabilityMissing"),
+            ("allow_workload_management = true\n", "capabilityMissing"),
             (
-                "allow_cleanup = true\nallow_docker_control = true\nread_only = true\n",
+                "allow_cleanup = true\nallow_workload_management = true\nallow_docker_control = false\n",
+                "capabilityMissing",
+            ),
+            (
+                "allow_cleanup = true\nallow_workload_management = true\nread_only = true\n",
                 "readOnly",
             ),
         ];
