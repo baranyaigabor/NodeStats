@@ -26,14 +26,13 @@ const registryOf = () => {
     const recorder = new DriftRecorder()
     return createRegistry(new InventorySink(recorder), new WorkloadInventorySink(recorder))
 }
-const inventory = (overrides = {}) => ({
+const inventory = ({ kernel = '6.1.0-18', ...overrides } = {}) => ({
     complete: true,
-    os: { name: 'Debian', version: '12' },
-    kernel: { version: '6.1.0-18' },
+    os: { name: 'Debian', version: '12', kernel, architecture: 'x86_64' },
     cpu: { model: 'AMD EPYC 7302', logicalCount: 32 },
-    memory: { physicalBytes: 68_719_476_736 },
+    memory: { totalBytes: 68_719_476_736 },
     disks: [{ id: 'S1', model: 'Samsung SSD 980', sizeBytes: 500_107_862_016 }, { id: 'S2' }],
-    engines: [{ name: 'docker', version: '26.1.0' }],
+    containerEngines: [{ name: 'docker', version: '26.1.0', source: 'server' }],
     status: 'ok',
     ...overrides,
 })
@@ -79,7 +78,7 @@ try {
     assert.equal((await events(node)).length, 0)
     console.log('PASS a reordered and a duplicated snapshot records nothing')
 
-    await ingest(pool, registry, node, { inventory: inventory({ kernel: { version: '6.1.0-21' } }) }, at(1))
+    await ingest(pool, registry, node, { inventory: inventory({ kernel: '6.1.0-21' }) }, at(1))
     let rows = await events(node)
     assert.equal(rows.length, 1)
     assert.deepEqual(
@@ -95,9 +94,9 @@ try {
         node,
         {
             inventory: inventory({
-                kernel: { version: '6.1.0-21' },
+                kernel: '6.1.0-21',
                 complete: false,
-                unavailable: ['disks'],
+                uncollected: ['disks'],
                 disks: [{ id: 'S2' }],
             }),
         },
@@ -109,10 +108,10 @@ try {
         node,
         {
             inventory: inventory({
-                kernel: { version: '6.1.0-21' },
+                kernel: '6.1.0-21',
                 complete: false,
                 disks: undefined,
-                engines: undefined,
+                containerEngines: undefined,
             }),
         },
         at(1.2),
@@ -127,32 +126,20 @@ try {
     )
     console.log('PASS a partial sample marks no deletion')
 
-    await ingest(
-        pool,
-        registry,
-        node,
-        { inventory: inventory({ kernel: { version: '6.6.0' }, status: 'denied' }) },
-        at(1.3),
-    )
-    await ingest(
-        pool,
-        registry,
-        node,
-        { inventory: inventory({ kernel: { version: '6.6.0' }, status: 'stale' }) },
-        at(1.4),
-    )
+    await ingest(pool, registry, node, { inventory: inventory({ kernel: '6.6.0', status: 'denied' }) }, at(1.3))
+    await ingest(pool, registry, node, { inventory: inventory({ kernel: '6.6.0', status: 'stale' }) }, at(1.4))
     assert.equal((await events(node)).length, 1)
     console.log('PASS a denied or stale section changes nothing')
 
     const restartedPool = new Pool({ connectionString: process.env.DATABASE_URL, options: '-c search_path=public' })
     const restarted = registryOf()
-    await ingest(restartedPool, restarted, node, { inventory: inventory({ kernel: { version: '6.1.0-21' } }) }, at(1.5))
+    await ingest(restartedPool, restarted, node, { inventory: inventory({ kernel: '6.1.0-21' }) }, at(1.5))
     assert.equal((await events(node)).length, 1)
     await ingest(
         restartedPool,
         restarted,
         node,
-        { inventory: inventory({ kernel: { version: '6.1.0-21' }, disks: [{ id: 'S2' }, { id: 'S3' }] }) },
+        { inventory: inventory({ kernel: '6.1.0-21', disks: [{ id: 'S2' }, { id: 'S3' }] }) },
         at(2),
     )
     await restartedPool.end()
@@ -195,7 +182,7 @@ try {
         pool,
         registry,
         node,
-        { inventory: inventory({ kernel: { version: '6.1.0-30' }, disks: [{ id: 'S2' }, { id: 'S3' }] }) },
+        { inventory: inventory({ kernel: '6.1.0-30', disks: [{ id: 'S2' }, { id: 'S3' }] }) },
         at(2.3),
     )
     assert.equal(
@@ -215,7 +202,7 @@ try {
                 pool,
                 racing,
                 node,
-                { inventory: inventory({ kernel: { version: '7.0.0' }, disks: [{ id: 'S2' }, { id: 'S3' }] }) },
+                { inventory: inventory({ kernel: '7.0.0', disks: [{ id: 'S2' }, { id: 'S3' }] }) },
                 time,
             ),
         ),
@@ -262,7 +249,7 @@ try {
     await assert.rejects(() => reader.nodeDrift(stranger, node, { limit: 10 }, now), NotFoundException)
     const strangerNode = await createNode(pool, stranger, 'other-node')
     await ingest(pool, registry, strangerNode, { inventory: inventory() }, at(0))
-    await ingest(pool, registry, strangerNode, { inventory: inventory({ kernel: { version: '5.15.0' } }) }, at(1))
+    await ingest(pool, registry, strangerNode, { inventory: inventory({ kernel: '5.15.0' }) }, at(1))
     const account = await reader.accountDrift(owner, { limit: 500 }, now)
     assert.ok(account.events.length > 0 && account.events.every((event) => event.nodeId === node))
     const theirs = await reader.accountDrift(stranger, { limit: 500 }, now)

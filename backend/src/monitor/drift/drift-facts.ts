@@ -34,6 +34,8 @@ const REMOVABLE_ATTRIBUTES: Readonly<Partial<Record<DriftCategory, string>>> = {
     kubernetes: IMAGE_ATTRIBUTE,
     docker: IMAGE_ATTRIBUTE,
 }
+const COLLECTION_FIELDS = ['disks', 'containerEngines'] as const
+const FIELD_PATH_SEPARATOR = '.'
 const INVISIBLE_CHARACTERS = /[\p{Cc}\p{Cf}]/gu
 const WHITESPACE_RUN = /\s+/gu
 const IMAGE_TAG_SUFFIX = /:[^/:]+$/u
@@ -126,35 +128,50 @@ function scalar(category: DriftCategory, attribute: string, value: string | numb
     return value === undefined ? [] : [{ category, subject: null, attribute, value: String(value) }]
 }
 
-function diskValue(disk: NonNullable<InventorySection['disks']>[number]): string {
+type InventoryDisk = NonNullable<NonNullable<InventorySection['disks']>[number]>
+type InventoryEngine = NonNullable<NonNullable<InventorySection['containerEngines']>[number]>
+
+const PRESENT_VALUE = 'present'
+
+function diskValue(disk: InventoryDisk): string {
     const parts = [disk.model, disk.sizeBytes === undefined ? undefined : `${disk.sizeBytes} B`]
-    return parts.filter((part) => part !== undefined).join(' | ') || 'present'
+    return parts.filter((part) => part !== undefined).join(' | ') || PRESENT_VALUE
+}
+
+function identifiedDisks(section: InventorySection): Array<InventoryDisk & { id: string }> {
+    return (section.disks ?? []).flatMap((disk) => (disk?.id === undefined ? [] : [{ ...disk, id: disk.id }]))
+}
+
+function namedEngines(section: InventorySection): InventoryEngine[] {
+    return (section.containerEngines ?? []).flatMap((engine) => (engine === null ? [] : [engine]))
 }
 
 /**
- * Lists the facts of a host inventory.
+ * Lists the facts of a host inventory. The kernel, the architecture and the installed memory are facts of the host, a
+ * disk is followed by its identifier and an engine by its name.
  * @param section The validated `inventory` section.
  */
 export function inventoryEntries(section: InventorySection): FactEntry[] {
     return [
         ...scalar('os', 'name', section.os?.name),
         ...scalar('os', 'version', section.os?.version),
-        ...scalar('kernel', 'version', section.kernel?.version),
+        ...scalar('os', 'architecture', section.os?.architecture),
+        ...scalar('kernel', 'version', section.os?.kernel),
         ...scalar('cpu', 'model', section.cpu?.model),
         ...scalar('cpu', 'logicalCount', section.cpu?.logicalCount),
         ...scalar('cpu', 'physicalCount', section.cpu?.physicalCount),
-        ...scalar('memory', 'physicalBytes', section.memory?.physicalBytes),
-        ...(section.disks ?? []).map((disk) => ({
+        ...scalar('memory', 'physicalBytes', section.memory?.totalBytes),
+        ...identifiedDisks(section).map((disk) => ({
             category: 'disk' as const,
             subject: disk.id,
             attribute: 'device',
             value: diskValue(disk),
         })),
-        ...(section.engines ?? []).map((engine) => ({
+        ...namedEngines(section).map((engine) => ({
             category: 'engine' as const,
             subject: engine.name,
             attribute: 'version',
-            value: engine.version,
+            value: engine.version ?? PRESENT_VALUE,
         })),
     ]
 }
@@ -162,8 +179,32 @@ export function inventoryEntries(section: InventorySection): FactEntry[] {
 function inventoryAuthority(section: InventorySection): Set<DriftCategory> {
     const authoritative = new Set<DriftCategory>()
     if (section.disks !== undefined) authoritative.add('disk')
-    if (section.engines !== undefined) authoritative.add('engine')
+    if (section.containerEngines !== undefined) authoritative.add('engine')
     return authoritative
+}
+
+function isCollectionField(field: string): boolean {
+    return COLLECTION_FIELDS.some(
+        (collection) => field === collection || field.startsWith(collection + FIELD_PATH_SEPARATOR),
+    )
+}
+
+function collectionsAreWhole(section: InventorySection): boolean {
+    const everyDiskKnown = (section.disks ?? []).every((disk) => disk !== null && disk.id !== undefined)
+    const everyEngineKnown = (section.containerEngines ?? []).every((engine) => engine !== null)
+    return everyDiskKnown && everyEngineKnown && !(section.uncollected ?? []).some(isCollectionField)
+}
+
+/**
+ * Tells whether the collections an inventory can remove items from (disks and engines) were read whole. Scalars are never
+ * removed or added as events, so a field such as the CPU model that the agent could not collect does not matter. Without
+ * a list of the fields that were not collected, only the flag of the agent can vouch for a whole inventory.
+ */
+function inventoryIsWhole(section: InventorySection): boolean {
+    if (section.partial === true) return false
+    if (section.complete === true) return collectionsAreWhole(section)
+    const explained = (section.uncollected ?? []).length > 0
+    return explained && collectionsAreWhole(section)
 }
 
 function imageReference(image: string, tag: string | undefined): string {
@@ -218,41 +259,28 @@ function workloadAuthority(section: WorkloadInventorySection): Set<DriftCategory
 
 function snapshotOf(
     entries: readonly FactEntry[],
-    declaredComplete: boolean | undefined,
-    unavailable: readonly string[] | undefined,
+    whole: boolean,
     authoritative: ReadonlySet<DriftCategory>,
-    partial: boolean | undefined,
 ): FactSnapshot {
     const { facts, truncated } = toFactMap(entries)
-    const complete = declaredComplete === true && !truncated && partial !== true && (unavailable ?? []).length === 0
-    return { facts, complete, authoritative }
+    return { facts, complete: whole && !truncated, authoritative }
 }
 
 /**
- * Reduces a host inventory section to a snapshot. A snapshot is complete only when the agent said so, nothing was
- * cut and no field is listed as unavailable.
+ * Reduces a host inventory section to a snapshot. A snapshot is complete only when its disks and engines were read whole
+ * and nothing was cut. Fields named in `uncollected` that are not collections stay unknown and change nothing.
  * @param section The validated section.
  */
 export function inventorySnapshot(section: InventorySection): FactSnapshot {
-    return snapshotOf(
-        inventoryEntries(section),
-        section.complete,
-        section.unavailable,
-        inventoryAuthority(section),
-        section.partial,
-    )
+    return snapshotOf(inventoryEntries(section), inventoryIsWhole(section), inventoryAuthority(section))
 }
 
 /**
- * Reduces a workload inventory section to a snapshot under the same completeness rules as the host inventory.
+ * Reduces a workload inventory section to a snapshot. It is complete only when the agent said so, nothing was cut and no
+ * field is listed as unavailable.
  * @param section The validated section.
  */
 export function workloadSnapshot(section: WorkloadInventorySection): FactSnapshot {
-    return snapshotOf(
-        workloadEntries(section),
-        section.complete,
-        section.unavailable,
-        workloadAuthority(section),
-        section.partial,
-    )
+    const whole = section.complete === true && section.partial !== true && (section.unavailable ?? []).length === 0
+    return snapshotOf(workloadEntries(section), whole, workloadAuthority(section))
 }
