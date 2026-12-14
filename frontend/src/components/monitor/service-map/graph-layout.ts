@@ -10,7 +10,7 @@ import type { ServiceMapEdge, ServiceMapNode } from '@fullstack-starter/shared'
 /** Size of a node box and the gaps between boxes, in layout units. */
 export const NODE_WIDTH = 176
 export const NODE_HEIGHT = 44
-export const COLUMN_GAP = 104
+export const COLUMN_GAP = 192
 export const ROW_GAP = 16
 const SWEEP_COUNT = 4
 const LANE_SPACING = 7
