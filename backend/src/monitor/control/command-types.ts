@@ -26,16 +26,30 @@ export const FailureCode = {
 } as const
 
 /** Command families that may not run twice at once on the same host, as in the original HTTP flow. */
-export type CommandFamily = 'process' | 'workload'
+export type CommandFamily = 'process' | 'workload' | 'benchmark'
 
 export const COMMAND_FAMILY_KINDS: Record<CommandFamily, readonly SupportedCommandKind[]> = {
     process: ['processForceQuit'],
     workload: ['workloadAction', 'workloadLogs'],
+    benchmark: ['runBenchmark'],
 }
 
-/** The family a command kind belongs to. */
-export function commandFamily(kind: SupportedCommandKind): CommandFamily {
-    return COMMAND_FAMILY_KINDS.process.includes(kind) ? 'process' : 'workload'
+/** The family a command kind belongs to, or `undefined` for kinds that may run next to anything. */
+export function commandFamily(kind: SupportedCommandKind): CommandFamily | undefined {
+    return (Object.keys(COMMAND_FAMILY_KINDS) as CommandFamily[]).find((family) =>
+        COMMAND_FAMILY_KINDS[family].includes(kind),
+    )
+}
+
+/** Kinds the original HTTP exchange can carry. Every other kind needs the control channel. */
+export const HTTP_COMMAND_KINDS: readonly SupportedCommandKind[] = [
+    ...COMMAND_FAMILY_KINDS.process,
+    ...COMMAND_FAMILY_KINDS.workload,
+]
+
+/** True when the kind is only delivered over a connected control channel. */
+export function needsControlChannel(kind: SupportedCommandKind): boolean {
+    return !HTTP_COMMAND_KINDS.includes(kind)
 }
 
 type CommandBase = {

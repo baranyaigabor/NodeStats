@@ -104,6 +104,14 @@ export function reservedKindRefusal(kind: string): HttpException {
     })
 }
 
+/** The command kind has its own endpoint and is not accepted by the generic command endpoint. */
+export function dedicatedKindRefusal(kind: string): HttpException {
+    return new UnprocessableEntityException({
+        message: `The command kind ${kind} is started through its own endpoint`,
+        code: 'COMMAND_KIND_DEDICATED',
+    })
+}
+
 /** The node or command does not exist for this account. */
 export function missingRefusal(message: string): HttpException {
     return new NotFoundException(message)

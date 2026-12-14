@@ -128,6 +128,11 @@ The newest `reportedAt` wins; older reports are ignored. Queued commands are re-
 `stored` confirmation. One exception: a command the server timed out (`failed` / `timeout`) accepts exactly one late result,
 which replaces the timeout.
 
+`output` may also carry `benchmark` (the report of a `runBenchmark` command) or `cleanup` (the outcome of a `cleanup`
+command). The server does not interpret them here: the domain of the command kind validates and stores its part inside the
+transaction that stores the result, and a malformed part never loses the command result. The whole frame still has to fit
+65 536 bytes.
+
 ### `error`
 
 `{ "v": 1, "type": "error", "code": "...", "message": "...", "commandId": "<uuid, optional>" }`. With a `commandId` it is treated
@@ -169,14 +174,19 @@ as a failed result with that code. Without it the report is only logged.
 }
 ```
 
-| `kind`             | `args`                                                  | Capability                                             | `timeoutMs` |
-| ------------------ | ------------------------------------------------------- | ------------------------------------------------------ | ----------- |
-| `processForceQuit` | `{ pid, started }` as in the Task Manager snapshot      | `processKill`                                          | 30 000      |
-| `workloadAction`   | `{ target, operation: "start" \| "stop" \| "restart" }` | `dockerControl` or `kubernetesControl` (by the target) | 60 000      |
-| `workloadLogs`     | `{ target, maxChars? }` (at most 12 000 characters)     | `logRead`                                              | 30 000      |
+| `kind`             | `args`                                                  | Capability                                             | `timeoutMs`              |
+| ------------------ | ------------------------------------------------------- | ------------------------------------------------------ | ------------------------ |
+| `processForceQuit` | `{ pid, started }` as in the Task Manager snapshot      | `processKill`                                          | 30 000                   |
+| `workloadAction`   | `{ target, operation: "start" \| "stop" \| "restart" }` | `dockerControl` or `kubernetesControl` (by the target) | 60 000                   |
+| `workloadLogs`     | `{ target, maxChars? }` (at most 12 000 characters)     | `logRead`                                              | 30 000                   |
+| `runBenchmark`     | `{ runId, maxDurationMs, settings? }`                   | `benchmark`                                            | `maxDurationMs` + 60 000 |
+| `cancelBenchmark`  | `{ runId }`                                             | `benchmark`                                            | 15 000                   |
 
-`runBenchmark`, `selfUpdate` and `cleanup` are reserved in the schema and rejected by the server until their own work
-packages enable them. There is **no exec, shell or arbitrary command kind**, and `policy.remoteExec` must stay `false`.
+`runBenchmark` and `cancelBenchmark` are queued only by the benchmark endpoints (`docs/spec/benchmark.md`), which apply
+their own limits; the generic command endpoint refuses them with `COMMAND_KIND_DEDICATED`. Both are delivered over the
+control channel only: a node without a connected channel is refused with `AGENT_OFFLINE`, the HTTP exchange never carries
+them. `selfUpdate` and `cleanup` are reserved in the schema and rejected by the server until their own work packages
+enable them. There is **no exec, shell or arbitrary command kind**, and `policy.remoteExec` must stay `false`.
 
 The agent must:
 
@@ -291,7 +301,8 @@ Refusals carry a stable `code` next to the `message`:
 | 403    | `CAPABILITY_READ_ONLY`, `CAPABILITY_MISSING`, `ENGINE_DENIED`, `NOT_SUPPORTED`   | The host does not allow the action                           |
 | 409    | `CAPABILITY_UNKNOWN`, `CAPABILITY_STALE`, `ENGINE_UNAVAILABLE`, `ENGINE_UNKNOWN` | The state of the host is unknown or temporarily unusable     |
 | 409    | `AGENT_OFFLINE`, `TARGET_UNAVAILABLE`, `COMMAND_IN_PROGRESS`                     | Offline host, vanished target, another command of the family |
-| 422    | `COMMAND_KIND_RESERVED`                                                          | `runBenchmark`, `selfUpdate` or `cleanup`                    |
+| 422    | `COMMAND_KIND_RESERVED`                                                          | `selfUpdate` or `cleanup`                                    |
+| 422    | `COMMAND_KIND_DEDICATED`                                                         | `runBenchmark` or `cancelBenchmark` on the generic endpoint  |
 | 429    | `RATE_LIMITED`                                                                   | More than 8 active commands on the node                      |
 
 ## Limits and abuse protection

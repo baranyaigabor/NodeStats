@@ -1,6 +1,7 @@
 import { capabilityForCommand, type ControlCommandRequest } from '@fullstack-starter/shared'
 import { eligibleWorkload } from '../workload-actions.js'
 import { capabilityRefusal, missingRefusal, offlineRefusal, targetRefusal } from './capability-errors.js'
+import { needsControlChannel } from './command-types.js'
 import {
     buildNodeControlState,
     nodeCapabilityStatus,
@@ -11,10 +12,24 @@ import {
 
 const TASK_OFFLINE = 'Task Manager is offline or disabled'
 const WORKLOAD_OFFLINE = 'Workload controls are disabled or the host is offline'
+const CHANNEL_OFFLINE = 'The agent is not connected over the control channel'
 
 /** Message for a node that cannot take this kind of command at all, matching the original endpoints. */
 export function unsupportedNodeMessage(request: Pick<ControlCommandRequest, 'kind'>): string {
-    return request.kind === 'processForceQuit' ? 'Task Manager is unavailable for this node' : 'Workload host not found'
+    switch (request.kind) {
+        case 'processForceQuit':
+            return 'Task Manager is unavailable for this node'
+        case 'workloadAction':
+        case 'workloadLogs':
+            return 'Workload host not found'
+        case 'runBenchmark':
+        case 'cancelBenchmark':
+            return 'Benchmarks are unavailable for this node'
+        default: {
+            const unreachable: never = request.kind
+            return unreachable
+        }
+    }
 }
 
 function labelOf(row: NodeControlRow, state: NodeControlState, request: ControlCommandRequest): string {
@@ -35,6 +50,10 @@ function labelOf(row: NodeControlRow, state: NodeControlState, request: ControlC
             }
             return ''
         }
+        case 'runBenchmark':
+            return 'Benchmark'
+        case 'cancelBenchmark':
+            return 'Benchmark cancellation'
         default: {
             const unreachable: never = request
             return unreachable
@@ -52,6 +71,7 @@ export function admitCommand(row: NodeControlRow | undefined, request: ControlCo
     const status = nodeCapabilityStatus(state, now)
     const capability = capabilityForCommand(request)
     if (!status.effective[capability]) throw capabilityRefusal(status.reasons[capability] ?? 'unknown', capability)
+    if (needsControlChannel(request.kind) && !state.connected) throw offlineRefusal(CHANNEL_OFFLINE)
     if (!state.connected && !state.lastSeenFresh) {
         throw offlineRefusal(request.kind === 'processForceQuit' ? TASK_OFFLINE : WORKLOAD_OFFLINE)
     }

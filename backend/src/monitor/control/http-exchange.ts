@@ -8,7 +8,7 @@ import type {
     WorkloadOperation,
 } from '@fullstack-starter/shared'
 import { CommandStore } from './command-store.js'
-import { FailureCode, type CommandRecord } from './command-types.js'
+import { FailureCode, HTTP_COMMAND_KINDS, type CommandRecord } from './command-types.js'
 import {
     HTTP_FALLBACK_AFTER_MS,
     MAX_ACTIVE_COMMANDS_PER_NODE,
@@ -17,6 +17,12 @@ import {
 } from './control.constants.js'
 import { deliveryDenial } from './delivery-policy.js'
 import { eligibleWorkload } from '../workload-actions.js'
+
+type HttpCommand = Extract<CommandRecord, { kind: 'processForceQuit' | 'workloadAction' | 'workloadLogs' }>
+
+function isHttpCommand(command: CommandRecord): command is HttpCommand {
+    return HTTP_COMMAND_KINDS.includes(command.kind)
+}
 
 type TaskReport = NonNullable<MonitorSample['tasks']>
 type WorkloadReport = NonNullable<MonitorSample['workloadControl']>
@@ -77,7 +83,7 @@ export function planWorkloadDelivery(
     return eligibleWorkload(metrics, { target: command.args.target, operation }) ? 'deliver' : 'reject'
 }
 
-function planFor(command: CommandRecord, input: ExchangeInput): DeliveryPlan {
+function planFor(command: HttpCommand, input: ExchangeInput): DeliveryPlan {
     switch (command.kind) {
         case 'processForceQuit':
             return planProcessDelivery(command, input.taskReport)
@@ -91,11 +97,11 @@ function planFor(command: CommandRecord, input: ExchangeInput): DeliveryPlan {
     }
 }
 
-function slotTaken(command: CommandRecord, output: ExchangeOutput): boolean {
+function slotTaken(command: HttpCommand, output: ExchangeOutput): boolean {
     return command.kind === 'processForceQuit' ? output.task !== undefined : output.workloadCommand !== undefined
 }
 
-function offered(command: CommandRecord): Pick<ExchangeOutput, 'task' | 'workloadCommand'> {
+function offered(command: HttpCommand): Pick<ExchangeOutput, 'task' | 'workloadCommand'> {
     switch (command.kind) {
         case 'processForceQuit':
             return { task: { id: command.id, pid: command.args.pid, started: command.args.started } }
@@ -153,8 +159,14 @@ export class HttpExchange {
 
     private async deliver(client: PoolClient, input: ExchangeInput, output: ExchangeOutput): Promise<void> {
         const { nodeId, now } = input
-        const queued = await this.store.queuedForNode(client, nodeId, now, undefined, MAX_ACTIVE_COMMANDS_PER_NODE)
-        for (const command of queued) {
+        const queued = await this.store.queuedForNode(
+            client,
+            nodeId,
+            now,
+            HTTP_COMMAND_KINDS,
+            MAX_ACTIVE_COMMANDS_PER_NODE,
+        )
+        for (const command of queued.filter(isHttpCommand)) {
             if (this.leftToWebSocket(command, input) || slotTaken(command, output)) continue
             const denial = deliveryDenial(input.capability, command)
             if (denial) {

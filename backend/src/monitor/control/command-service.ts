@@ -19,7 +19,13 @@ import { settleAt } from './command-lifecycle.js'
 import { CommandStore } from './command-store.js'
 import { COMMAND_FAMILY_KINDS, commandFamily, type CommandRecord } from './command-types.js'
 import { MAX_ACTIVE_COMMANDS_PER_NODE, SWEEP_BATCH, commandTtlMs } from './control.constants.js'
-import { inProgressRefusal, missingRefusal, queueFullRefusal, reservedKindRefusal } from './capability-errors.js'
+import {
+    dedicatedKindRefusal,
+    inProgressRefusal,
+    missingRefusal,
+    queueFullRefusal,
+    reservedKindRefusal,
+} from './capability-errors.js'
 import { HttpExchange, type ExchangeOutput } from './http-exchange.js'
 import { legacyTaskJob, legacyWorkloadJob, logExcerptVisible } from './legacy-projection.js'
 import { buildNodeControlState, nodeCapabilityStatus, type NodeControlRow } from './node-control-state.js'
@@ -28,6 +34,7 @@ import { NodeControlStore } from './node-control-store.js'
 const IN_PROGRESS_MESSAGES = {
     process: 'A force quit is already in progress',
     workload: 'Another workload action is in progress on this host',
+    benchmark: 'A benchmark is already queued or running on this host',
 } as const
 
 /** The slice of a node row the ingest hands over together with a sample. */
@@ -60,6 +67,8 @@ function supportedRequest(input: ControlCommandSubmit): ControlCommandRequest {
         case 'workloadLogs':
             return { kind: input.kind, args: input.args }
         case 'runBenchmark':
+        case 'cancelBenchmark':
+            throw dedicatedKindRefusal(input.kind)
         case 'selfUpdate':
         case 'cleanup':
             throw reservedKindRefusal(input.kind)
@@ -99,7 +108,7 @@ export class CommandService {
      * Queues one command for a node of the account. Idempotent per `requestId`: a repeated request returns the
      * stored command, whatever state it reached, instead of queueing a second one.
      */
-    submit(userId: string, nodeId: string, input: ControlCommandSubmit): Promise<ControlCommandStatus> {
+    async submit(userId: string, nodeId: string, input: ControlCommandSubmit): Promise<ControlCommandStatus> {
         return this.dispatch(userId, nodeId, supportedRequest(input), input.requestId)
     }
 
@@ -164,7 +173,7 @@ export class CommandService {
 
     private async assertRoom(client: PoolClient, nodeId: string, request: ControlCommandRequest): Promise<void> {
         const family = commandFamily(request.kind)
-        if (await this.store.hasActive(client, nodeId, COMMAND_FAMILY_KINDS[family])) {
+        if (family && (await this.store.hasActive(client, nodeId, COMMAND_FAMILY_KINDS[family]))) {
             throw inProgressRefusal(IN_PROGRESS_MESSAGES[family])
         }
         if ((await this.store.activeCount(client, nodeId)) >= MAX_ACTIVE_COMMANDS_PER_NODE) throw queueFullRefusal()
