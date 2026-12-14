@@ -20,6 +20,7 @@ type ClaimedDelivery = {
     occurred_at: Date
     title: string
     body: string
+    data: Record<string, unknown> | null
 }
 
 export const DISPATCH_INTERVAL_MS = 2_000
@@ -99,7 +100,7 @@ export class AlertDispatcher implements OnModuleInit, OnModuleDestroy {
                  RETURNING d.id, d.user_id, d.channel, d.destination_fingerprint, d.attempts, d.event_id
              )
              SELECT c.id, c.user_id, c.channel, c.destination_fingerprint, c.attempts, c.event_id,
-                    e.node_id, e.node_name, e.rule_key, e.transition, e.occurred_at, e.title, e.body
+                    e.node_id, e.node_name, e.rule_key, e.transition, e.occurred_at, e.title, e.body, e.data
              FROM claimed c JOIN monitor_alert_event e ON e.id = c.event_id
              ORDER BY e.occurred_at, c.id`,
             [now, DISPATCH_BATCH_SIZE, DELIVERY_LEASE_MS],
@@ -165,5 +166,6 @@ function toMessage(delivery: ClaimedDelivery): NotificationMessage {
         at: delivery.occurred_at.getTime(),
         rule: delivery.rule_key,
         node: delivery.node_id ? { id: delivery.node_id, name: delivery.node_name } : null,
+        ...(delivery.data ? { data: delivery.data } : {}),
     }
 }

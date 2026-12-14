@@ -4,6 +4,7 @@
  * Fullstack application API
  * OpenAPI spec version: 1.0.0
  */
+import type { GetAlertOverview200EventsItemData } from './getAlertOverview200EventsItemData'
 import type { GetAlertOverview200EventsItemReason } from './getAlertOverview200EventsItemReason'
 import type { GetAlertOverview200EventsItemSuppressedReason } from './getAlertOverview200EventsItemSuppressedReason'
 import type { GetAlertOverview200EventsItemTransition } from './getAlertOverview200EventsItemTransition'
@@ -31,4 +32,5 @@ export type GetAlertOverview200EventsItem = {
     body: string
     /** @nullable */
     suppressedReason: GetAlertOverview200EventsItemSuppressedReason
+    data?: GetAlertOverview200EventsItemData
 }
