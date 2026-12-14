@@ -1,39 +1,32 @@
 import { BadRequestException, Body, Controller, Get, Header, HttpCode, Param, Post, Put } from '@nestjs/common'
+import { ntfyDestinationSchema, notificationChannelIdSchema, webhookDestinationSchema } from '@fullstack-starter/shared'
 import { Session, type UserSession } from '@thallesp/nestjs-better-auth'
 import { z } from 'zod'
-import { NotificationChannelsService, type Channel, type ChannelDestination } from './notification-channels.service.js'
+import {
+    discordDestinationSchema,
+    emailDestinationSchema,
+    slackDestinationSchema,
+    telegramDestinationSchema,
+} from './alerts/providers/chat-providers.js'
+import { ChannelConfigurationError } from './alerts/providers/contract.js'
+import { channelProvider } from './alerts/providers/registry.js'
+import { NotificationChannelsService, type Channel } from './notification-channels.service.js'
 
-const discordWebhook =
-    /^https:\/\/(?:discord\.com|discordapp\.com)(\/api\/(?:v\d{1,2}\/)?webhooks\/\d{17,20}\/[A-Za-z0-9_-]{1,200})$/i
-const slackWebhook =
-    /^https:\/\/hooks\.slack(?:-gov)?\.com\/services\/[A-Za-z0-9_-]{1,200}\/[A-Za-z0-9_-]{1,200}\/[A-Za-z0-9_-]{1,200}$/i
-export const notificationChannel = z.enum(['discord', 'telegram', 'slack', 'email'])
-const destinations = {
-    discord: z.strictObject({
-        url: z.string().trim().regex(discordWebhook, 'Enter a valid Discord webhook URL.'),
-    }),
-    telegram: z.strictObject({
-        token: z
-            .string()
-            .trim()
-            .regex(/^\d{5,20}:[A-Za-z0-9_-]{20,100}$/, 'Enter a valid Telegram bot token.'),
-        chatId: z
-            .string()
-            .trim()
-            .regex(/^-?[1-9]\d{0,19}$|^@[A-Za-z0-9_]{5,32}$/, 'Enter a valid Telegram chat ID or channel username.'),
-    }),
-    slack: z.strictObject({
-        url: z.string().trim().regex(slackWebhook, 'Enter a valid Slack incoming webhook URL.'),
-    }),
-    email: z.strictObject({}),
-}
+export const notificationChannel = notificationChannelIdSchema
 const saveOptions = z.object({
     enabled: z.boolean(),
     excludedNodeIds: z.array(z.uuid()).max(10_000).optional(),
 })
 export const notificationChannelInput = saveOptions.extend({
     destination: z
-        .union([destinations.discord, destinations.telegram, destinations.slack, destinations.email])
+        .union([
+            discordDestinationSchema,
+            telegramDestinationSchema,
+            slackDestinationSchema,
+            emailDestinationSchema,
+            ntfyDestinationSchema,
+            webhookDestinationSchema,
+        ])
         .nullable()
         .optional(),
 })
@@ -98,20 +91,12 @@ function parse<T>(schema: z.ZodType<T>, input: unknown): T {
     return result.data
 }
 
-function parseDestination(channel: Channel, raw: unknown): ChannelDestination | null | undefined {
+function parseDestination(channel: Channel, raw: unknown): object | null | undefined {
     if (raw === undefined || raw === null) return raw
-    switch (channel) {
-        case 'discord': {
-            const { url } = parse(destinations.discord, raw)
-            const path = new URL(url).pathname
-            return { channel, url: 'https://discord.com' + path }
-        }
-        case 'telegram':
-            return { channel, ...parse(destinations.telegram, raw) }
-        case 'slack':
-            return { channel, url: new URL(parse(destinations.slack, raw).url).href }
-        case 'email':
-            parse(destinations.email, raw)
-            return { channel }
+    try {
+        return channelProvider(channel).validateConfiguration(raw) as object
+    } catch (error) {
+        if (error instanceof ChannelConfigurationError) throw new BadRequestException(error.message)
+        throw error
     }
 }

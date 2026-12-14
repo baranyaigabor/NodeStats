@@ -2,14 +2,18 @@
 //!
 //! The report follows the `capabilities` object of `docs/spec/contracts.md`. It is sent on startup,
 //! whenever the policy or engine reachability changes and at least once per hour, so the server can
-//! hide or reject commands the agent would refuse anyway.
+//! hide or reject commands the agent would refuse anyway. [`CapabilitiesSection`] is the first
+//! section provider of the sample registry in [`crate::sections`].
 
 use crate::{
-    engines::{EngineKind, EngineState, Engines},
-    policy::{Capability, Grants, Policy},
+    engines::{self, EngineKind, EngineState, Engines},
+    policy::{Capability, Grants, Policy, PolicyHandle},
+    scheduler::{Context, Handle, Tier},
+    sections::{Delivery, SectionProvider},
 };
 use serde::Serialize;
-use std::time::{Duration, Instant};
+use serde_json::Value;
+use std::{sync::Arc, time::Duration};
 use time::OffsetDateTime;
 
 /// Version of the report schema.
@@ -79,55 +83,49 @@ impl Capabilities {
             reported_at,
         }
     }
-
-    /// What the UI may enable.
-    #[cfg(test)]
-    pub(crate) fn effective(&self) -> &Effective {
-        &self.effective
-    }
 }
 
-struct Sent {
-    policy_revision: String,
-    engines: Engines,
-    at: Instant,
-}
+/// The section name used in the sample.
+pub(crate) const SECTION: &str = "capabilities";
 
-/// Decides when a capabilities report has to go out.
+/// Reports the capabilities as the `capabilities` section of a sample.
 ///
-/// A report counts as sent only after [`Reporter::confirm`], so a failed upload is retried with
-/// the next sample.
-#[derive(Default)]
-pub(crate) struct Reporter {
-    sent: Option<Sent>,
+/// The section is sent with the first sample, whenever the policy or the engine reachability
+/// changes and at least once per [`REPORT_INTERVAL`]. A report counts as sent only after the
+/// registry confirmed an upload with it, so a failed upload is retried with the next sample. It runs
+/// on the fast tier because it is cheap, and a change then reaches the server with the next sample.
+pub(crate) struct CapabilitiesSection {
+    policy: Arc<PolicyHandle>,
+    engines: Handle<Engines>,
 }
 
-impl Reporter {
-    /// Returns a report when none was confirmed yet, the policy or engines changed, or the last
-    /// confirmed report is older than [`REPORT_INTERVAL`].
-    pub(crate) fn due(
-        &self,
-        policy: &Policy,
-        engines: &Engines,
-        now: Instant,
-        reported_at: OffsetDateTime,
-    ) -> Option<Capabilities> {
-        let report = Capabilities::new(policy, engines, reported_at);
-        let unchanged = self.sent.as_ref().is_some_and(|sent| {
-            sent.policy_revision == report.policy_revision
-                && sent.engines == report.engines
-                && now.saturating_duration_since(sent.at) < REPORT_INTERVAL
-        });
-        (!unchanged).then_some(report)
+impl CapabilitiesSection {
+    /// Reports the live `policy` against the reachability read from `engines`.
+    pub(crate) fn new(policy: Arc<PolicyHandle>, engines: Handle<Engines>) -> Self {
+        Self { policy, engines }
+    }
+}
+
+impl SectionProvider for CapabilitiesSection {
+    fn name(&self) -> &'static str {
+        SECTION
     }
 
-    /// Records that `report` reached its destination.
-    pub(crate) fn confirm(&mut self, report: &Capabilities, now: Instant) {
-        self.sent = Some(Sent {
-            policy_revision: report.policy_revision.clone(),
-            engines: report.engines,
-            at: now,
-        });
+    fn tier(&self) -> Tier {
+        Tier::Fast
+    }
+
+    fn delivery(&self) -> Delivery {
+        Delivery::OnChange {
+            ignore: &["reportedAt"],
+            refresh: REPORT_INTERVAL,
+        }
+    }
+
+    fn collect(&mut self, _context: &Context) -> Option<Value> {
+        let engines = engines::current(&self.engines.read());
+        let report = Capabilities::new(&self.policy.current(), &engines, OffsetDateTime::now_utc());
+        serde_json::to_value(report).ok()
     }
 }
 

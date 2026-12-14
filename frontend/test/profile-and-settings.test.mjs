@@ -201,6 +201,7 @@ function renderSettings({
                     metrics: ['cpu'],
                     favorites: [],
                     pinnedNode: '',
+                    pinnedNodes: [],
                     shortcut: true,
                     alerts: { offline: true, overload: true, threshold: 90 },
                     hudSize: 'Standard',
@@ -221,8 +222,13 @@ function renderSettings({
             sonner: { toast: { error() {}, success() {} } },
             './ExternalLinks': externalLinks,
             './AlertSettings': { AlertSettings: () => null },
+            './AlertSnooze': { AlertSnooze: () => null },
+            './AlertDeliverySource': { AlertDeliverySource: () => null },
             './NotificationChannels': { NotificationChannels: (props) => jsx('NotificationChannels', props) },
             './TrayControls': { TrayControls: () => null },
+            './EnergyTariffs': { EnergyTariffs: () => jsx('EnergyTariffs', {}) },
+            './panel-pins': { withPins: (preferences, pins) => ({ ...preferences, pinnedNodes: pins }) },
+            '@fullstack-starter/shared/workspace-panel': { featurePin: () => [] },
         },
         sharedEnv,
     ).default
@@ -317,6 +323,17 @@ test('notifications show a sign-in placeholder only after the desktop guest sess
         assert.equal(textContent(pendingSection), 'NotificationsChecking sign-in status…')
         assert.equal(findElements(pendingSection, (element) => element.type === 'NotificationChannels').length, 0)
     }
+})
+
+test('the energy cost section shows the tariff form to signed-in users and asks guests to log in', () => {
+    const [section] = findElements(
+        renderSettings({ desktopRuntime: false }),
+        (element) => element.props.id === 'energy',
+    )
+    assert.equal(findElements(section, (element) => element.type === 'EnergyTariffs').length, 1)
+    const guest = renderSettings({ desktopRuntime: true, sessionUser: null })
+    const [guestSection] = findElements(guest, (element) => element.props.id === 'energy')
+    assert.equal(textContent(guestSection), 'Energy costLog in to use this feature')
 })
 
 test('desktop notification settings represent the paired collector as the local machine', () => {
@@ -458,6 +475,35 @@ test('optional channels manage and test saved destinations independently', () =>
         ['save', 'u1', 'telegram', true, undefined, ['existing', 'paired-local', 'new']],
         ['save', 'u1', 'telegram', true, undefined, ['existing']],
         ['save', 'u1', 'telegram', false, null, undefined],
+    ])
+})
+
+test('ntfy and webhook channels show only a host label and use the same validated test path', () => {
+    const states = {
+        ntfy: { configured: true, enabled: true, excludedNodeIds: [], destination: { label: 'ntfy.example.com' } },
+        webhook: { configured: true, enabled: false, excludedNodeIds: [], destination: { label: 'hooks.example.com' } },
+        discord: { configured: false, enabled: false, excludedNodeIds: [] },
+    }
+    const calls = []
+    const platform = {
+        async testNotificationChannel(user, channel) {
+            calls.push(['test', user, channel])
+        },
+        onNotificationChannelStatus() {},
+    }
+    const tree = renderChannelSettings({ states, platform, nodes: [] })
+    const row = (id) => findElements(tree, (element) => element.props.id === 'delivery-' + id)[0]
+    const control = (target, label) =>
+        findElements(target, (element) => element.type === 'button' && textContent(element) === label)[0]
+    assert.match(textContent(row('ntfy')), /ntfy\s*On.*ntfy\.example\.com/)
+    assert.match(textContent(row('webhook')), /Webhook\s*Off.*hooks\.example\.com/)
+    assert.doesNotMatch(textContent(row('discord')), /example\.com/)
+    assert.equal(control(row('discord'), 'Send test to Discord'), undefined)
+    control(row('ntfy'), 'Send test to ntfy').props.onClick()
+    control(row('webhook'), 'Send test to Webhook').props.onClick()
+    assert.deepEqual(calls, [
+        ['test', 'u1', 'ntfy'],
+        ['test', 'u1', 'webhook'],
     ])
 })
 

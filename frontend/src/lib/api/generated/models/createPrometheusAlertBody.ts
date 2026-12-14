@@ -5,6 +5,7 @@
  * OpenAPI spec version: 1.0.0
  */
 import type { CreatePrometheusAlertBodyComparison } from './createPrometheusAlertBodyComparison'
+import type { CreatePrometheusAlertBodyNoData } from './createPrometheusAlertBodyNoData'
 
 export type CreatePrometheusAlertBody = {
     /**
@@ -24,4 +25,5 @@ export type CreatePrometheusAlertBody = {
      * @maximum 86400
      */
     durationSeconds: number
+    noData?: CreatePrometheusAlertBodyNoData
 }

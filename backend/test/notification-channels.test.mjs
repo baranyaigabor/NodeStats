@@ -27,6 +27,8 @@ function setup(context, { onClaim, allow = () => true, respond = () => Response.
         bob: [nodeFixture(foreign, 'Another account')],
     }
     const addresses = { alice: 'alice@example.com' }
+    const serverEvaluation = { alice: false }
+    const publicPosts = []
     context.mock.method(globalThis, 'fetch', async (url, options) => {
         requests.push({ url, options })
         return respond()
@@ -53,38 +55,44 @@ function setup(context, { onClaim, allow = () => true, respond = () => Response.
         if (sql.startsWith('SELECT email')) {
             return { rows: addresses[user] ? [{ email: addresses[user] }] : [] }
         }
+        if (sql.includes('FROM monitor_alert_settings')) {
+            return { rows: serverEvaluation.alice ? [{ server_evaluation: true }] : [] }
+        }
         if (/^(BEGIN|COMMIT|ROLLBACK|SELECT pg_advisory_xact_lock)/.test(sql)) return {}
         assert.fail('Unexpected SQL: ' + sql)
     }
-    const controller = new NotificationChannelsController(
-        new NotificationChannelsService(
-            { pool: { query, connect: async () => ({ query, release() {} }) } },
-            {
-                get: async (key) => cacheStore.get(key),
-                set: async (key, value) => cacheStore.set(key, value),
-                del: async (key) => cacheStore.delete(key),
-                client: {
-                    async set(key, value, _ex, _seconds, nx) {
-                        await onClaim?.()
-                        assert.equal(nx, 'NX')
-                        if (cacheStore.has(key)) return null
-                        cacheStore.set(key, value)
-                        return 'OK'
-                    },
+    const service = new NotificationChannelsService(
+        { pool: { query, connect: async () => ({ query, release() {} }) } },
+        {
+            get: async (key) => cacheStore.get(key),
+            set: async (key, value) => cacheStore.set(key, value),
+            del: async (key) => cacheStore.delete(key),
+            client: {
+                async set(key, value, _ex, _seconds, nx) {
+                    await onClaim?.()
+                    assert.equal(nx, 'NX')
+                    if (cacheStore.has(key)) return null
+                    cacheStore.set(key, value)
+                    return 'OK'
                 },
             },
-            {
-                consume: async (key) => {
-                    quotas.push(key)
-                    return { allowed: allow(key) }
-                },
+        },
+        {
+            consume: async (key) => {
+                quotas.push(key)
+                return { allowed: allow(key) }
             },
-            { send: async (message) => mail.push(message) },
-        ),
+        },
+        { send: async (message) => mail.push(message) },
     )
+    service.transport.postPublic = async (request) => {
+        publicPosts.push(request)
+        return { status: 200, body: '' }
+    }
+    const controller = new NotificationChannelsController(service)
     process.env.BETTER_AUTH_SECRET = 'notification-test-encryption-secret-test-only'
     process.env.MAIL_PROVIDER = 'smtp'
-    return { controller, rows, requests, mail, quotas, nodes, addresses }
+    return { controller, rows, requests, mail, quotas, nodes, addresses, serverEvaluation, publicPosts }
 }
 
 test('web delivery stores account credentials privately and enables new nodes by default', async (context) => {
@@ -262,4 +270,70 @@ test('web pending alerts stay away from a changed channel destination', async (c
     }
     await batch
     assert.equal(requests.length, 0)
+})
+
+test('web ntfy and webhook channels validate targets, hide secrets and deliver through the guarded transport', async (context) => {
+    const { controller, rows, publicPosts } = setup(context)
+    const webhook = {
+        url: 'https://hooks.example.com/nodestats',
+        secret: 'webhook-signing-secret-value',
+        headers: [{ name: 'X-Team', value: 'ops' }],
+    }
+    for (const destination of [
+        { url: 'https://127.0.0.1/hook' },
+        { url: 'http://hooks.example.com/hook' },
+        { url: webhook.url, token: 'x' },
+    ])
+        assert.throws(
+            () => controller.save(session, 'webhook', { enabled: true, destination }),
+            /URL|HTTPS|address|Unrecognized/i,
+        )
+    assert.throws(() => controller.save(session, 'ntfy', { enabled: true, destination: { topic: 'bad topic' } }))
+    assert.throws(() =>
+        controller.save(session, 'ntfy', {
+            enabled: true,
+            destination: { topic: 'alerts', server: 'https://10.0.0.1' },
+        }),
+    )
+
+    const saved = await controller.save(session, 'webhook', { enabled: true, destination: webhook })
+    assert.deepEqual(saved, {
+        configured: true,
+        enabled: true,
+        excludedNodeIds: [],
+        destination: { label: 'hooks.example.com' },
+    })
+    const ntfy = await controller.save(session, 'ntfy', {
+        enabled: true,
+        destination: { topic: 'node_alerts', token: 'tk_abcdefghij0123456789' },
+    })
+    assert.equal(ntfy.destination.label, 'ntfy.sh')
+    const stored = JSON.stringify([...rows.values()])
+    for (const secret of ['webhook-signing-secret-value', 'tk_abcdefghij', 'node_alerts', 'hooks.example.com'])
+        assert.equal(stored.includes(secret), false, secret)
+
+    await controller.test(session, 'webhook')
+    await controller.test(session, 'ntfy')
+    assert.equal(publicPosts.length, 2)
+    assert.equal(publicPosts[0].url, webhook.url)
+    assert.match(publicPosts[0].headers['X-NodeStats-Signature'], /^t=\d+,v1=[0-9a-f]{64}$/)
+    assert.equal(JSON.parse(publicPosts[0].body).type, 'test')
+    assert.equal(publicPosts[1].url, 'https://ntfy.sh/')
+    assert.equal(JSON.parse(publicPosts[1].body).topic, 'node_alerts')
+    assert.equal(JSON.stringify(await controller.list(session)).includes('webhook-signing-secret-value'), false)
+})
+
+test('web publish drops server evaluated rules once server evaluation is enabled', async (context) => {
+    const { controller, requests, serverEvaluation, nodes } = setup(context)
+    await controller.save(session, 'discord', { enabled: true, destination: discord })
+    serverEvaluation.alice = true
+    const at = Date.now()
+    await controller.publish(session, { alerts: [{ id: owned, rule: 'offline', status: 'firing', at }] })
+    assert.equal(requests.length, 0)
+    nodes.alice[0].sample_at = new Date(at + 1000)
+    await controller.publish(session, {
+        alerts: [{ id: owned, rule: 'restart:workload.docker.abc', status: 'firing', at }],
+    })
+    assert.equal(requests.length, 1)
+    assert.match(JSON.parse(requests[0].options.body).content, /Workload stop\/start rate alert/)
 })

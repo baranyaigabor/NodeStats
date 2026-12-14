@@ -1,101 +1,257 @@
-function element(tag, className, text) {
-    const item = document.createElement(tag)
-    item.className = className
-    if (text) item.textContent = text
-    return item
+const hudUnsupported = 'The Mini HUD is not available on this system.'
+const snoozeUnavailable = 'Snoozing alerts from the quick panel is not available yet.'
+const snoozeTitle = 'Pause alerts for 1 hour'
+const focusFields = ['action', 'id', 'pid', 'started', 'target', 'sort']
+
+/**
+ * Identifies a control across re-renders so that keyboard focus can be restored on the rebuilt element.
+ *
+ * @param {Record<string, string | undefined>} data The `data-*` values of a control.
+ * @returns {string} A key that is stable for the same logical control.
+ */
+function focusKey(data) {
+    return focusFields.map((field) => data[field] ?? '').join('|')
 }
 
-function row(node, groups) {
-    const entry = element('li', '')
-    entry.dataset.id = node.id
-    const button = element('button', '')
-    button.dataset.action = 'node'
-    button.dataset.id = node.id
-    const header = element('span', 'node-heading')
-    if (node.favorite) {
-        const star = element('span', 'favorite', '★')
-        star.setAttribute('aria-label', 'Favorite')
-        header.append(star)
-    }
-    header.append(
-        element('strong', 'node-name', node.name),
-        element('span', 'state' + (node.status === 'Live' ? ' live' : ''), node.status),
-    )
-    button.append(header)
-    if (groups.length) {
-        const metrics = element('span', 'metrics')
-        for (const { id, label } of groups) {
-            const { text, percent } = node.readings[id]
-            const metric = element('span', 'metric')
-            metric.dataset.metric = id
-            const heading = element('span', 'metric-label')
-            heading.append(element('span', '', label), element('strong', '', text))
-            metric.append(heading)
-            if (percent != null) {
-                const bar = document.createElement('progress')
-                bar.setAttribute('aria-hidden', 'true')
-                bar.max = 100
-                bar.value = percent
-                metric.append(bar)
-            }
-            metrics.append(metric)
-        }
-        button.append(metrics)
-    }
-    entry.append(button)
-    return entry
+/**
+ * Tells whether the pending confirmation still refers to something the latest details list.
+ *
+ * @param {object | null} details Presented details of the open card.
+ * @param {{ kind: string, pid?: number, started?: string, target?: string } | null} confirm Pending confirmation.
+ * @returns {boolean} Whether the confirmation can stay open.
+ */
+function confirmationHolds(details, confirm) {
+    if (!confirm || !details || details.status !== 'ready') return false
+    if (confirm.kind === 'restart') return Boolean(details.workloads?.failed.some(({ id }) => id === confirm.target))
+    const lists = [details.processes?.byCpu ?? [], details.processes?.byMemory ?? []].flat()
+    return lists.some(({ pid, started }) => pid === confirm.pid && started === confirm.started)
 }
 
+/**
+ * Builds the static frame of the quick panel: header, node list and footer.
+ *
+ * @returns {{ root: HTMLElement, parts: Record<string, HTMLElement> }} The root element and the parts that change.
+ */
+function buildFrame() {
+    const { element, actionButton } = window.nodeStatsPanelRows
+    const logo = document.createElement('img')
+    logo.src = '/logo.svg'
+    logo.width = 32
+    logo.height = 32
+    logo.alt = ''
+    const alert = element('span', 'alert-dot header-alert')
+    alert.setAttribute('role', 'img')
+    alert.setAttribute('aria-label', 'Active alerts')
+    alert.title = 'Active alerts'
+    alert.hidden = true
+    const arrow = element('span', '', '↗')
+    arrow.setAttribute('aria-hidden', 'true')
+    const open = actionButton('open', 'Open Dashboard ', 'workspace')
+    open.append(arrow)
+    const header = element('header', '')
+    header.append(logo, element('h1', '', 'NodeStats'), alert, open)
+
+    const hint = element('p', '', 'Loading nodes…')
+    hint.id = 'hint'
+    hint.setAttribute('role', 'status')
+    const nodes = element('ul', '')
+    nodes.id = 'nodes'
+    const list = element('div', 'panel-list')
+    list.append(hint, nodes)
+    const main = element('main', '')
+    main.setAttribute('aria-label', 'Nodes')
+    main.append(list)
+
+    const hud = actionButton('hud-switch', '', 'hud')
+    hud.setAttribute('role', 'switch')
+    hud.append(element('span', 'switch-track'), element('span', 'switch-text', 'Mini HUD'))
+    const view = actionButton('view-toggle', '', 'view')
+    const snooze = actionButton('snooze', 'Snooze 1h', 'snooze')
+    const footer = element('footer', 'panel-footer')
+    footer.append(hud, view, snooze)
+
+    const root = element('div', 'quick-view')
+    root.append(header, main, footer)
+    return { root, parts: { alert, hint, nodes, hud, view, snooze } }
+}
+
+/**
+ * Mounts the quick panel into a host element.
+ *
+ * @param {HTMLElement} host Element that receives the panel.
+ * @param {{
+ *   action(action: string, id?: string): void,
+ *   intent(intent: object): void,
+ *   close(): void,
+ * }} bridge Calls into the Electron main process.
+ * @returns {{
+ *   render(state: object): void,
+ *   showDetails(details: object | null): void,
+ *   reset(): void,
+ *   refresh(): void,
+ * }} Renderer. `reset` drops the local view state while the panel is hidden and `refresh` redraws once on reopen.
+ */
 window.mountNodeStatsPanel = function mountNodeStatsPanel(host, bridge) {
-    host.innerHTML = `
-        <div class="quick-view">
-            <header>
-                <img src="/logo.svg" width="32" height="32" alt="" />
-                <h1>NodeStats</h1>
-                <button class="open" data-action="workspace">Open Dashboard <span aria-hidden="true">↗</span></button>
-            </header>
-            <main aria-label="Nodes">
-                <div class="panel-list">
-                <p id="hint" role="status">Loading nodes…</p>
-                <ul id="nodes"></ul>
-                </div>
-            </main>
-        </div>
-    `
-    const root = host.firstElementChild
-    const nodes = root.querySelector('#nodes')
-    const hint = root.querySelector('#hint')
+    const rows = window.nodeStatsPanelRows
+    const { root, parts } = buildFrame()
+    host.replaceChildren(root)
+    const view = { expanded: null, details: null, sort: 'cpu', confirm: null, showAll: false, trigger: '', focus: '' }
+    let state = null
+    let stale = false
+
+    function collapse() {
+        view.expanded = null
+        view.details = null
+        view.confirm = null
+    }
+
+    function findNode(id) {
+        return state?.nodes.find((node) => node.id === id)
+    }
+
+    function renderFooter(next) {
+        parts.alert.hidden = !next.alertActive
+        const { supported, running } = next.hud ?? { supported: false, running: false }
+        parts.hud.setAttribute('aria-checked', String(running))
+        parts.hud.disabled = !supported
+        parts.hud.title = supported ? 'Show or hide the Mini HUD' : hudUnsupported
+        const filtered = next.pins.length > 0 && next.nodes.length > next.pins.length
+        parts.view.hidden = !filtered
+        parts.view.textContent = view.showAll ? 'Show pinned' : `Show all (${next.nodes.length})`
+        parts.view.setAttribute('aria-pressed', String(view.showAll))
+        parts.snooze.disabled = !next.snoozeAvailable
+        parts.snooze.title = next.snoozeAvailable ? snoozeTitle : snoozeUnavailable
+    }
+
+    function hintText({ phase }, visibleCount, total) {
+        if (phase === 'loading') return 'Loading nodes…'
+        if (phase === 'error') return 'Could not refresh nodes.'
+        if (visibleCount) return ''
+        return total ? 'No pinned nodes.' : 'No monitored nodes.'
+    }
+
+    function restoreFocus(key) {
+        if (!key) return
+        const target = [...parts.nodes.querySelectorAll('button')].find((button) => focusKey(button.dataset) === key)
+        target?.focus({ preventScroll: true })
+    }
+
+    function render(next) {
+        state = next
+        stale = false
+        root.style.fontSize = next.hudFontSize + 'px'
+        const items = rows.visibleNodes(next, view.showAll)
+        if (view.expanded && !items.some(({ id }) => id === view.expanded)) {
+            collapse()
+            bridge.intent({ kind: 'details', nodeId: null })
+        }
+        const active = document.activeElement
+        const keep = view.focus || (active && parts.nodes.contains(active) ? focusKey(active.dataset) : '')
+        view.focus = ''
+        parts.nodes.replaceChildren(...items.map((node) => rows.row(node, next, view)))
+        restoreFocus(keep)
+        const message = hintText(next, items.length, next.nodes.length)
+        if (parts.hint.textContent !== message) parts.hint.textContent = message
+        parts.hint.hidden = !message
+        renderFooter(next)
+    }
+
+    function redraw() {
+        if (state) render(state)
+    }
+
+    function toggleCard(id) {
+        const opening = view.expanded !== id
+        collapse()
+        if (opening) view.expanded = id
+        view.focus = focusKey({ action: 'toggle', id })
+        redraw()
+        bridge.intent({ kind: 'details', nodeId: opening ? id : null })
+    }
+
+    function ask(confirm, trigger) {
+        view.confirm = confirm
+        view.trigger = trigger
+        view.focus = focusKey({ action: 'cancel' })
+        redraw()
+    }
+
+    function dismiss() {
+        view.confirm = null
+        view.focus = view.trigger
+        redraw()
+    }
+
+    function accept() {
+        const { confirm, expanded } = view
+        if (!confirm || !expanded) return
+        if (confirm.kind === 'kill')
+            bridge.intent({ kind: 'kill', nodeId: expanded, pid: confirm.pid, started: confirm.started })
+        else bridge.intent({ kind: 'restart', nodeId: expanded, target: confirm.target })
+        dismiss()
+    }
+
+    function togglePin(id) {
+        const node = findNode(id)
+        if (node) bridge.intent({ kind: 'pin', nodeId: id, pinned: !node.pinned })
+    }
+
+    const handlers = {
+        toggle: ({ id }) => toggleCard(id),
+        node: ({ id }) => bridge.action('node', id),
+        pin: ({ id }) => togglePin(id),
+        sort: ({ sort }) => {
+            view.sort = sort === 'memory' ? 'memory' : 'cpu'
+            redraw()
+        },
+        kill: (data) => ask({ kind: 'kill', pid: Number(data.pid), started: data.started }, focusKey(data)),
+        restart: (data) => ask({ kind: 'restart', target: data.target }, focusKey(data)),
+        confirm: accept,
+        cancel: dismiss,
+        hud: () => bridge.intent({ kind: 'hud' }),
+        snooze: () => bridge.intent({ kind: 'snooze' }),
+        view: () => {
+            view.showAll = !view.showAll
+            redraw()
+        },
+    }
+
     root.addEventListener('click', (event) => {
-        const button = event.target.closest('button[data-action]')
-        if (button) bridge.action(button.dataset.action, button.dataset.id)
+        const control = event.target.closest('button[data-action]')
+        if (!control || control.disabled) return
+        const handler = handlers[control.dataset.action]
+        if (handler) handler(control.dataset)
+        else bridge.action(control.dataset.action, control.dataset.id)
     })
     root.addEventListener('keydown', (event) => {
-        if (event.key === 'Escape') bridge.close()
+        if (event.key !== 'Escape') return
+        if (view.confirm) dismiss()
+        else bridge.close()
     })
-    return ({ phase, nodes: items, metrics, hudFontSize }) => {
-        root.style.fontSize = hudFontSize + 'px'
-        const focused = document.activeElement?.dataset.id
-        nodes.replaceChildren(...items.map((node) => row(node, metrics)))
-        if (focused)
-            [...nodes.querySelectorAll('button')]
-                .find((button) => button.dataset.id === focused)
-                ?.focus({ preventScroll: true })
-        const message =
-            phase === 'loading'
-                ? 'Loading nodes…'
-                : phase === 'error'
-                  ? 'Could not refresh nodes.'
-                  : items.length
-                    ? ''
-                    : 'No monitored nodes.'
-        if (hint.textContent !== message) hint.textContent = message
-        hint.hidden = !message
+
+    return {
+        render,
+        showDetails(details) {
+            if (details && details.nodeId !== view.expanded) return
+            view.details = details
+            if (!confirmationHolds(details, view.confirm)) view.confirm = null
+            redraw()
+        },
+        reset() {
+            stale = view.expanded !== null || view.showAll || view.sort !== 'cpu'
+            collapse()
+            view.showAll = false
+            view.sort = 'cpu'
+        },
+        refresh() {
+            if (stale) redraw()
+        },
     }
 }
 
 if (window.nodeStatsPanel) {
-    const render = window.mountNodeStatsPanel(document.querySelector('#panel'), window.nodeStatsPanel)
-    const sections = document.querySelectorAll('.quick-view header, .panel-list')
+    const panel = window.mountNodeStatsPanel(document.querySelector('#panel'), window.nodeStatsPanel)
+    const sections = document.querySelectorAll('.quick-view header, .panel-list, .quick-view footer')
     function fitPanel() {
         const height = Array.from(sections).reduce(
             (total, section) => total + section.getBoundingClientRect().height,
@@ -106,7 +262,7 @@ if (window.nodeStatsPanel) {
     const observer = new ResizeObserver(fitPanel)
     const lifecycle = window.createPanelLifecycle({
         apply(state) {
-            render(state)
+            panel.render(state)
             fitPanel()
         },
         setSuspended: (suspended) => document.body.classList.toggle('panel-suspended', suspended),
@@ -114,9 +270,16 @@ if (window.nodeStatsPanel) {
     lifecycle.addEffect({
         start() {
             for (const section of sections) observer.observe(section)
+            panel.refresh()
         },
-        stop: () => observer.disconnect(),
+        stop() {
+            observer.disconnect()
+            panel.reset()
+        },
     })
     window.nodeStatsPanel.onState(lifecycle.receive)
+    window.nodeStatsPanel.onDetails((details) => {
+        if (lifecycle.isVisible()) panel.showDetails(details)
+    })
     window.nodeStatsPanel.onVisibility(lifecycle.setVisible)
 }

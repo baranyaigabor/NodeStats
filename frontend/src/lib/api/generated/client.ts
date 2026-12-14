@@ -9,15 +9,19 @@ import type {
     ApproveNodePairingBody,
     AuthorizeNativeAuth201,
     AuthorizeNativeAuthBody,
+    ClearAlertMute200,
     ConsumeNativeWebHandoff201,
     ConsumeNativeWebHandoffBody,
     CreateCheckoutSession201,
     CreateCheckoutSessionBody,
+    CreateEnergyTariff201,
+    CreateEnergyTariffBody,
     CreateNativeWebHandoff201,
     CreateNodeFolder201,
     CreateNodeFolderBody,
     CreatePrometheusAlert201,
     CreatePrometheusAlertBody,
+    DeleteEnergyTariff200,
     DeleteNode200,
     DeleteNodeFolder200,
     DeletePrometheusAlert200,
@@ -27,10 +31,19 @@ import type {
     ExchangeNativeAuthBody,
     ForceQuitNodeTask201,
     ForceQuitNodeTaskBody,
+    GetAccountEnergy200,
+    GetAccountEnergyParams,
+    GetAlertOverview200,
+    GetAlertOverviewParams,
+    GetAlertSettings200,
     GetCurrentUserProfile200,
     GetHealth200,
     GetLiveNode200,
     GetLiveness200,
+    GetNodeCommand200,
+    GetNodeControl200,
+    GetNodeEnergy200,
+    GetNodeEnergyParams,
     GetNodeHistory200,
     GetNodeHistoryParams,
     GetNodeSeries200,
@@ -47,6 +60,8 @@ import type {
     IngestNodeSample201,
     IngestNodeSampleBody,
     IssueMetricsToken201,
+    ListAlertMutes200,
+    ListEnergyTariffs200,
     ListNotificationChannels200,
     ListPrometheusAlerts200Item,
     PollNodePairing201,
@@ -55,6 +70,8 @@ import type {
     PublishNotificationAlertsBody,
     QueryPrometheusSource200,
     QueryPrometheusSourceBody,
+    QuickMuteAlerts200,
+    QuickMuteAlertsBody,
     RequestWorkloadAction201,
     RequestWorkloadActionBody,
     ResetNativeAuth201,
@@ -62,13 +79,23 @@ import type {
     RevokeMetricsToken200,
     SaveNotificationChannel200,
     SaveNotificationChannelBody,
+    SetAlertMute200,
+    SetAlertMuteBody,
+    SetNodeEnergySource200,
+    SetNodeEnergySourceBody,
     StartNativeAuth201,
     StartNativeAuthBody,
     StartNodePairing201,
     StartNodePairingBody,
+    SubmitNodeCommand201,
+    SubmitNodeCommandBody,
     TestNotificationChannel200,
+    UpdateAlertSettings200,
+    UpdateAlertSettingsBody,
     UpdateCurrentUserProfile200,
     UpdateCurrentUserProfileBody,
+    UpdateEnergyTariff200,
+    UpdateEnergyTariffBody,
     UpdateNode200,
     UpdateNodeBody,
     UpdateNodeFolder200,
@@ -840,6 +867,75 @@ export const getNodeSeries = async (
     })
 }
 
+export const getSubmitNodeCommandUrl = (id: string) => {
+    return `/api/monitor/nodes/${id}/commands`
+}
+
+/**
+ * @summary Queue one command for the agent of a node
+ */
+export const submitNodeCommand = async (
+    id: string,
+    submitNodeCommandBody: SubmitNodeCommandBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<SubmitNodeCommand201> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<SubmitNodeCommand201>(getSubmitNodeCommandUrl(id), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(submitNodeCommandBody),
+    })
+}
+
+export const getGetNodeCommandUrl = (id: string, commandId: string) => {
+    return `/api/monitor/nodes/${id}/commands/${commandId}`
+}
+
+/**
+ * @summary Read the status of one command
+ */
+export const getNodeCommand = async (
+    id: string,
+    commandId: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetNodeCommand200> => {
+    return generatedApiRequest<GetNodeCommand200>(getGetNodeCommandUrl(id, commandId), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getGetNodeControlUrl = (id: string) => {
+    return `/api/monitor/nodes/${id}/control`
+}
+
+/**
+ * @summary Read the control channel connection and the capabilities of a node
+ */
+export const getNodeControl = async (
+    id: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetNodeControl200> => {
+    return generatedApiRequest<GetNodeControl200>(getGetNodeControlUrl(id), {
+        ...options,
+        method: 'GET',
+    })
+}
+
 export const getIssueMetricsTokenUrl = (id: string) => {
     return `/api/monitor/nodes/${id}/metrics-token`
 }
@@ -1086,7 +1182,9 @@ export const listNotificationChannels = async (
     })
 }
 
-export const getSaveNotificationChannelUrl = (channel: 'discord' | 'telegram' | 'slack' | 'email') => {
+export const getSaveNotificationChannelUrl = (
+    channel: 'discord' | 'telegram' | 'slack' | 'email' | 'ntfy' | 'webhook',
+) => {
     return `/api/monitor/notification-channels/${channel}`
 }
 
@@ -1094,7 +1192,7 @@ export const getSaveNotificationChannelUrl = (channel: 'discord' | 'telegram' | 
  * @summary Save a notification channel and its node selection
  */
 export const saveNotificationChannel = async (
-    channel: 'discord' | 'telegram' | 'slack' | 'email',
+    channel: 'discord' | 'telegram' | 'slack' | 'email' | 'ntfy' | 'webhook',
     saveNotificationChannelBody: SaveNotificationChannelBody,
     options?: Parameters<typeof generatedApiRequest>[1],
 ): Promise<SaveNotificationChannel200> => {
@@ -1120,7 +1218,9 @@ export const saveNotificationChannel = async (
     })
 }
 
-export const getTestNotificationChannelUrl = (channel: 'discord' | 'telegram' | 'slack' | 'email') => {
+export const getTestNotificationChannelUrl = (
+    channel: 'discord' | 'telegram' | 'slack' | 'email' | 'ntfy' | 'webhook',
+) => {
     return `/api/monitor/notification-channels/${channel}/test`
 }
 
@@ -1128,7 +1228,7 @@ export const getTestNotificationChannelUrl = (channel: 'discord' | 'telegram' | 
  * @summary Send a test notification
  */
 export const testNotificationChannel = async (
-    channel: 'discord' | 'telegram' | 'slack' | 'email',
+    channel: 'discord' | 'telegram' | 'slack' | 'email' | 'ntfy' | 'webhook',
     options?: Parameters<typeof generatedApiRequest>[1],
 ): Promise<TestNotificationChannel200> => {
     return generatedApiRequest<TestNotificationChannel200>(getTestNotificationChannelUrl(channel), {
@@ -1167,6 +1267,374 @@ export const publishNotificationAlerts = async (
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
         body: JSON.stringify(publishNotificationAlertsBody),
+    })
+}
+
+export const getGetAlertSettingsUrl = () => {
+    return `/api/monitor/alerts/settings`
+}
+
+/**
+ * @summary Read the alert settings of this account
+ */
+export const getAlertSettings = async (
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetAlertSettings200> => {
+    return generatedApiRequest<GetAlertSettings200>(getGetAlertSettingsUrl(), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getUpdateAlertSettingsUrl = () => {
+    return `/api/monitor/alerts/settings`
+}
+
+/**
+ * @summary Update where alerts are evaluated, the time zone and the no-data behavior
+ */
+export const updateAlertSettings = async (
+    updateAlertSettingsBody: UpdateAlertSettingsBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<UpdateAlertSettings200> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<UpdateAlertSettings200>(getUpdateAlertSettingsUrl(), {
+        ...options,
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(updateAlertSettingsBody),
+    })
+}
+
+export const getGetAlertOverviewUrl = (params?: GetAlertOverviewParams) => {
+    const normalizedParams = new URLSearchParams()
+
+    Object.entries(params || {}).forEach(([key, value]) => {
+        if (value !== undefined) {
+            normalizedParams.append(key, value === null ? 'null' : String(value))
+        }
+    })
+
+    const stringifiedParams = normalizedParams.toString()
+
+    return stringifiedParams.length > 0
+        ? `/api/monitor/alerts/overview?${stringifiedParams}`
+        : `/api/monitor/alerts/overview`
+}
+
+/**
+ * @summary List open incidents, recent alert events and active snoozes
+ */
+export const getAlertOverview = async (
+    params?: GetAlertOverviewParams,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetAlertOverview200> => {
+    return generatedApiRequest<GetAlertOverview200>(getGetAlertOverviewUrl(params), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getListAlertMutesUrl = () => {
+    return `/api/monitor/alerts/mutes`
+}
+
+/**
+ * @summary List the active alert snoozes of this account
+ */
+export const listAlertMutes = async (
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<ListAlertMutes200> => {
+    return generatedApiRequest<ListAlertMutes200>(getListAlertMutesUrl(), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getSetAlertMuteUrl = () => {
+    return `/api/monitor/alerts/mutes`
+}
+
+/**
+ * @summary Snooze alert delivery for an account, a node or a rule until a UTC instant
+ */
+export const setAlertMute = async (
+    setAlertMuteBody: SetAlertMuteBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<SetAlertMute200> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<SetAlertMute200>(getSetAlertMuteUrl(), {
+        ...options,
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(setAlertMuteBody),
+    })
+}
+
+export const getQuickMuteAlertsUrl = () => {
+    return `/api/monitor/alerts/mutes/quick`
+}
+
+/**
+ * @summary Snooze alert delivery for one hour or a custom number of minutes without shortening a longer snooze
+ */
+export const quickMuteAlerts = async (
+    quickMuteAlertsBody: QuickMuteAlertsBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<QuickMuteAlerts200> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<QuickMuteAlerts200>(getQuickMuteAlertsUrl(), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(quickMuteAlertsBody),
+    })
+}
+
+export const getClearAlertMuteUrl = (id: string) => {
+    return `/api/monitor/alerts/mutes/${id}`
+}
+
+/**
+ * @summary End an alert snooze now
+ */
+export const clearAlertMute = async (
+    id: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<ClearAlertMute200> => {
+    return generatedApiRequest<ClearAlertMute200>(getClearAlertMuteUrl(id), {
+        ...options,
+        method: 'DELETE',
+    })
+}
+
+export const getListEnergyTariffsUrl = () => {
+    return `/api/monitor/energy/tariffs`
+}
+
+/**
+ * @summary List the electricity tariff periods of your account
+ */
+export const listEnergyTariffs = async (
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<ListEnergyTariffs200> => {
+    return generatedApiRequest<ListEnergyTariffs200>(getListEnergyTariffsUrl(), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getCreateEnergyTariffUrl = () => {
+    return `/api/monitor/energy/tariffs`
+}
+
+/**
+ * @summary Add an electricity tariff period
+ */
+export const createEnergyTariff = async (
+    createEnergyTariffBody: CreateEnergyTariffBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<CreateEnergyTariff201> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<CreateEnergyTariff201>(getCreateEnergyTariffUrl(), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(createEnergyTariffBody),
+    })
+}
+
+export const getUpdateEnergyTariffUrl = (id: string) => {
+    return `/api/monitor/energy/tariffs/${id}`
+}
+
+/**
+ * @summary Replace an electricity tariff period
+ */
+export const updateEnergyTariff = async (
+    id: string,
+    updateEnergyTariffBody: UpdateEnergyTariffBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<UpdateEnergyTariff200> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<UpdateEnergyTariff200>(getUpdateEnergyTariffUrl(id), {
+        ...options,
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(updateEnergyTariffBody),
+    })
+}
+
+export const getDeleteEnergyTariffUrl = (id: string) => {
+    return `/api/monitor/energy/tariffs/${id}`
+}
+
+/**
+ * @summary Remove an electricity tariff period
+ */
+export const deleteEnergyTariff = async (
+    id: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<DeleteEnergyTariff200> => {
+    return generatedApiRequest<DeleteEnergyTariff200>(getDeleteEnergyTariffUrl(id), {
+        ...options,
+        method: 'DELETE',
+    })
+}
+
+export const getGetAccountEnergyUrl = (params?: GetAccountEnergyParams) => {
+    const normalizedParams = new URLSearchParams()
+
+    Object.entries(params || {}).forEach(([key, value]) => {
+        if (value !== undefined) {
+            normalizedParams.append(key, value === null ? 'null' : String(value))
+        }
+    })
+
+    const stringifiedParams = normalizedParams.toString()
+
+    return stringifiedParams.length > 0 ? `/api/monitor/energy?${stringifiedParams}` : `/api/monitor/energy`
+}
+
+/**
+ * @summary Read the energy, coverage and cost of all your nodes per billing day or month
+ */
+export const getAccountEnergy = async (
+    params?: GetAccountEnergyParams,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetAccountEnergy200> => {
+    return generatedApiRequest<GetAccountEnergy200>(getGetAccountEnergyUrl(params), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getGetNodeEnergyUrl = (id: string, params?: GetNodeEnergyParams) => {
+    const normalizedParams = new URLSearchParams()
+
+    Object.entries(params || {}).forEach(([key, value]) => {
+        if (value !== undefined) {
+            normalizedParams.append(key, value === null ? 'null' : String(value))
+        }
+    })
+
+    const stringifiedParams = normalizedParams.toString()
+
+    return stringifiedParams.length > 0
+        ? `/api/monitor/nodes/${id}/energy?${stringifiedParams}`
+        : `/api/monitor/nodes/${id}/energy`
+}
+
+/**
+ * @summary Read the energy, coverage and cost of one node per billing day or month
+ */
+export const getNodeEnergy = async (
+    id: string,
+    params?: GetNodeEnergyParams,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetNodeEnergy200> => {
+    return generatedApiRequest<GetNodeEnergy200>(getGetNodeEnergyUrl(id, params), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getSetNodeEnergySourceUrl = (id: string) => {
+    return `/api/monitor/nodes/${id}/energy/source`
+}
+
+/**
+ * @summary Designate the power reading a node is accounted from, or return to the automatic choice
+ */
+export const setNodeEnergySource = async (
+    id: string,
+    setNodeEnergySourceBody: SetNodeEnergySourceBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<SetNodeEnergySource200> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<SetNodeEnergySource200>(getSetNodeEnergySourceUrl(id), {
+        ...options,
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(setNodeEnergySourceBody),
     })
 }
 

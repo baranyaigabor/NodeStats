@@ -14,6 +14,7 @@ mod platform;
 mod policy;
 mod process_sample;
 mod scheduler;
+mod sections;
 mod service;
 mod smart;
 mod status;
@@ -30,10 +31,11 @@ use flate2::{Compression, write::GzEncoder};
 use fs2::FileExt;
 use metrics::{Collector, Options as CollectorOptions};
 use policy::{Authority, Capability, EntryPoint, Flags, PolicyHandle};
-use scheduler::{Registration, Scheduler, Tier};
+use scheduler::{Scheduler, Tier};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
+    collections::BTreeMap,
     env, fs,
     io::{self, BufRead, IsTerminal, Read, Write},
     path::{Path, PathBuf},
@@ -652,26 +654,19 @@ impl ReportingSample {
         }
     }
 
-    fn attach(
-        &mut self,
-        capabilities: Option<capabilities::Capabilities>,
-        process_sample: Option<process_sample::ProcessSection>,
-    ) -> Result<()> {
+    fn attach(&mut self, sections: BTreeMap<&'static str, serde_json::Value>) {
         match self {
-            Self::Native(sample) => {
-                sample.capabilities = capabilities;
-                sample.process_sample = process_sample;
-            }
+            Self::Native(sample) => sample.extensions.extend(sections),
             Self::Desktop(value) => {
-                if let Some(capabilities) = capabilities {
-                    value["capabilities"] = serde_json::to_value(capabilities)?;
-                }
-                if let Some(section) = process_sample {
-                    value["processSample"] = serde_json::to_value(section)?;
+                if let Some(object) = value.as_object_mut() {
+                    object.extend(
+                        sections
+                            .into_iter()
+                            .map(|(name, section)| (name.to_owned(), section)),
+                    );
                 }
             }
         }
-        Ok(())
     }
 }
 
@@ -843,19 +838,13 @@ fn run(options: RunOptions) -> Result<()> {
     });
     let host = matches!(platform_name(), "linux" | "macos" | "windows")
         && workload_name(workload_for_tasks).is_none();
-    let engine_probe = scheduler.register(
-        Registration::new(engines::SECTION, Tier::Medium),
-        engines::EngineProbe,
-    );
-    let process_sampler = host.then(|| {
-        scheduler.register(
-            Registration::new(process_sample::SECTION, Tier::Medium).partial(),
-            process_sample::ProcessSampler::new(Arc::clone(&policy)),
-        )
-    });
-    let mut capability_reports = capabilities::Reporter::default();
-    let mut process_delivery = process_sample::Delivery::default();
-    let mut status_cache = status::StatusWriter::new(dir.clone(), true);
+    let mut registry = sections::standard(&scheduler, &policy, host);
+    let status_cache = status::StatusWriter::new(dir.clone(), true);
+    let mut status_cache = if managed {
+        status_cache.with_system_copy(status::system_status_directory())
+    } else {
+        status_cache
+    };
     let mut tasks: Option<tasks::Tasks> = None;
     let mut workload_result: Option<workload_control::Result> = None;
     let mut task_result: Option<tasks::TaskResult> = None;
@@ -903,20 +892,8 @@ fn run(options: RunOptions) -> Result<()> {
             };
             ReportingSample::Desktop(sample)
         };
-        let engines = engines::current(&engine_probe.read());
-        let capabilities = capability_reports.due(
-            &policy.current(),
-            &engines,
-            Instant::now(),
-            OffsetDateTime::now_utc(),
-        );
-        let process_section = process_sampler
-            .as_ref()
-            .and_then(|handle| process_delivery.pending(process_sample::section(&handle.read())));
-        let process_collected_at = process_section
-            .as_ref()
-            .map(|section| section.report.collected_at);
-        sample.attach(capabilities.clone(), process_section)?;
+        let mut pending = registry.pending(Instant::now());
+        sample.attach(pending.take_sections());
         status_cache.publish(&sample.status_snapshot(interval));
         let manage_workloads = host && policy.allows(Capability::WorkloadManagement);
         sync_task_sharing(
@@ -956,12 +933,7 @@ fn run(options: RunOptions) -> Result<()> {
         match upload.send() {
             Ok(response) => {
                 check_monitor_response(&response)?;
-                if let Some(report) = &capabilities {
-                    capability_reports.confirm(report, Instant::now());
-                }
-                if let Some(collected_at) = process_collected_at {
-                    process_delivery.confirm(collected_at);
-                }
+                registry.confirm(&pending, Instant::now());
                 if let Ok(body) = serde_json::from_reader::<_, IngestResponse>(
                     response.into_reader().take(65_536),
                 ) {
@@ -1067,8 +1039,8 @@ enum LocalCommand {
 #[derive(Serialize)]
 struct LocalSample<'a> {
     sample: &'a metrics::Sample,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    capabilities: Option<&'a capabilities::Capabilities>,
+    #[serde(flatten)]
+    sections: &'a BTreeMap<&'static str, serde_json::Value>,
     #[cfg(target_os = "macos")]
     #[serde(rename = "metalFps", skip_serializing_if = "Option::is_none")]
     metal_fps: Option<macos::MetalFrameRate>,
@@ -1143,11 +1115,7 @@ fn desktop_local(
         },
         interval,
     );
-    let engine_probe = scheduler.register(
-        Registration::new(engines::SECTION, Tier::Medium),
-        engines::EngineProbe,
-    );
-    let mut capability_reports = capabilities::Reporter::default();
+    let mut registry = sections::standard(&scheduler, &policy, false);
     let (commands, requests) = mpsc::sync_channel(8);
     thread::spawn(move || {
         for line in io::stdin().lock().lines().map_while(Result::ok) {
@@ -1250,24 +1218,18 @@ fn desktop_local(
                     OffsetDateTime::now_utc(),
                 ));
             }
-            let report = capability_reports.due(
-                &policy.current(),
-                &engines::current(&engine_probe.read()),
-                Instant::now(),
-                OffsetDateTime::now_utc(),
-            );
+            let mut pending = registry.pending(Instant::now());
+            let extensions = pending.take_sections();
             write_json_line(
                 &mut output,
                 &LocalSample {
                     sample: &sample,
-                    capabilities: report.as_ref(),
+                    sections: &extensions,
                     #[cfg(target_os = "macos")]
                     metal_fps: sample.metal_fps,
                 },
             )?;
-            if let Some(report) = &report {
-                capability_reports.confirm(report, Instant::now());
-            }
+            registry.confirm(&pending, Instant::now());
             next_sample = started + interval;
         }
         io::stdout().flush()?;
@@ -1285,7 +1247,7 @@ fn main() -> Result<()> {
             json: true,
             state_dir,
             exit_zero,
-        } => match status::print(&resolve_state_dir(state_dir)?, exit_zero)? {
+        } => match status::print(resolve_state_dir(state_dir).ok().as_deref(), exit_zero)? {
             0 => Ok(()),
             code => std::process::exit(code.into()),
         },
@@ -1332,13 +1294,12 @@ mod tests {
             at: time::OffsetDateTime::UNIX_EPOCH,
             metrics: vec![],
             sections: Default::default(),
-            capabilities: None,
-            process_sample: None,
+            extensions: Default::default(),
             metal_fps: Some(source),
         };
         let wire = serde_json::to_value(super::LocalSample {
             sample: &sample,
-            capabilities: None,
+            sections: &Default::default(),
             metal_fps: sample.metal_fps,
         })
         .unwrap();

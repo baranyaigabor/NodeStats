@@ -16,9 +16,12 @@ import {
 } from '@fullstack-starter/shared'
 import {
     alertDefaults,
+    migratePins,
     normalizeAlertPreferences,
+    type ActiveAlert,
     type AlertNode,
     type AlertTransition,
+    type PanelDetails,
 } from '@fullstack-starter/shared/workspace-panel'
 import type { PrometheusAlert, PrometheusAlertRequest } from '@fullstack-starter/shared/prometheus-alerts'
 import { isDesktop } from './platform'
@@ -34,6 +37,10 @@ export type TrayNode = {
     refreshIntervalMs?: number | null
     sampleAt: string | null
     status: 'Live' | 'Offline' | 'Paired'
+    /** Last time the node reported, used for the `Offline · Xm ago` text of the quick panel. */
+    lastSeen?: string | null
+    /** Whether the Task Manager can list and quit processes on this node. */
+    taskManager?: boolean
     values: Record<(typeof utilizationMetrics)[number], number | null>
     readings?: AlertNode['readings']
 }
@@ -126,7 +133,21 @@ export type TrayState = {
     phase?: 'loading' | 'ready' | 'error'
     nodes?: TrayNode[]
     metrics?: readonly TrayMetric[]
+    /** Ordered ids of the pinned nodes, at most three. */
+    pins?: readonly string[]
+    /** Alerts that are firing right now, supplied by an `ActiveAlertsSource`. */
+    activeAlerts?: readonly ActiveAlert[]
+    /** Whether the footer can snooze alerts. */
+    snooze?: { available: boolean }
 }
+
+/** Request sent by the quick panel that the workspace window has to carry out. */
+export type PanelIntent =
+    | { kind: 'details'; nodeId: string | null }
+    | { kind: 'kill'; nodeId: string; pid: number; started: string }
+    | { kind: 'restart'; nodeId: string; target: string }
+    | { kind: 'pin'; nodeId: string; pinned: boolean }
+    | { kind: 'snooze' }
 export type CollectorStatus = { account: string | null; nodeId?: string } & (
     | { status: 'stopped' | 'starting' | 'reporting' }
     | { status: 'pairing'; code: string }
@@ -163,7 +184,7 @@ export type TaskManagerWindowTarget = {
     refreshIntervalMs?: number | null
 }
 
-export type AlertChannel = 'discord' | 'telegram' | 'slack' | 'email'
+export type AlertChannel = 'discord' | 'telegram' | 'slack' | 'email' | 'ntfy' | 'webhook'
 export type AlertDestinations = {
     discord: { url: string }
     telegram: { token: string; chatId: string }
@@ -177,8 +198,16 @@ export type AlertDestinations = {
         from: string
         to: string
     }
+    ntfy: { server?: string; topic: string; token?: string }
+    webhook: { url: string; secret?: string; headers?: { name: string; value: string }[] }
 }
-export type AlertChannelState = { configured: boolean; enabled: boolean; excludedNodeIds: string[]; lastError?: string }
+export type AlertChannelState = {
+    configured: boolean
+    enabled: boolean
+    excludedNodeIds: string[]
+    destination?: { label: string }
+    lastError?: string
+}
 export type AlertChannelStates = Record<AlertChannel, AlertChannelState>
 
 interface DesktopPlatform {
@@ -194,7 +223,11 @@ interface DesktopPlatform {
     onUpdateStatus?(listener: (status: DesktopUpdateStatus) => void): () => void
     updateTray(state: TrayState): Promise<void>
     setShortcut(enabled: boolean): Promise<boolean>
-    notifyAlerts?(account: string | undefined, alerts: AlertTransition[]): Promise<void>
+    notifyAlerts?(
+        account: string | undefined,
+        alerts: AlertTransition[],
+        options?: { channels?: boolean },
+    ): Promise<void>
     notificationChannels(account?: string): Promise<AlertChannelStates>
     onNotificationChannelStatus?(
         listener: (event: { account?: string; channel: AlertChannel; lastError?: string }) => void,
@@ -219,6 +252,8 @@ interface DesktopPlatform {
     workspaceVisible?(): Promise<boolean>
     onWorkspaceVisible?(listener: (visible: boolean) => void): () => void
     onTrayPanelVisible?(listener: (visible: boolean) => void): () => void
+    onPanelIntent?(listener: (intent: PanelIntent) => void): () => void
+    publishPanelDetails?(details: PanelDetails): Promise<boolean>
     openQuickPanel?(): Promise<void>
     trayStatus?(): Promise<TrayStatus>
     localSnapshot(): Promise<LocalSnapshot>
@@ -252,6 +287,7 @@ const defaults = {
     hudSize: 'Standard' as (typeof hudSizes)[number],
     hudFontSize: 13 as (typeof hudFontSizes)[number],
     pinnedNode: '',
+    pinnedNodes: [] as string[],
     favorites: [] as string[],
     collectorPaused: false,
     localRefreshIntervalMs: null as number | null,
@@ -298,6 +334,7 @@ export function useDesktopPreferences(user?: string) {
             hudSize: hudSizes.find((size) => size === saved.hudSize) ?? defaults.hudSize,
             hudFontSize: hudFontSizes.find((size) => size === saved.hudFontSize) ?? defaults.hudFontSize,
             pinnedNode: typeof saved.pinnedNode === 'string' ? saved.pinnedNode : '',
+            pinnedNodes: migratePins(saved),
             favorites: Array.isArray(saved.favorites)
                 ? [...new Set(saved.favorites.filter((id) => typeof id === 'string'))]
                 : [],

@@ -1,13 +1,6 @@
-import {
-    type MonitorMetric,
-    type MonitorSample,
-    type WorkloadActionInput,
-    type WorkloadActions,
-} from '@fullstack-starter/shared'
+import type { MonitorMetric, WorkloadActionInput } from '@fullstack-starter/shared'
 
-type Job = Omit<NonNullable<WorkloadActions['job']>, 'logs'> & { deadline: number }
-export type WorkloadControl = { at: number; job?: Job }
-
+/** True when the reported inventory offers the operation for the target, taking the collector's control flag into account. */
 export function eligibleWorkload(metrics: MonitorMetric[], { target, operation }: WorkloadActionInput) {
     const marker = metrics.find((metric) => metric.key === target + '.present')
     if (!marker) return false
@@ -36,40 +29,4 @@ export function eligibleWorkload(metrics: MonitorMetric[], { target, operation }
         default:
             return false
     }
-}
-
-export function workloadJobStatus(job: Job | undefined, now: number): Job | undefined {
-    if (!job || job.deadline >= now) return job
-    if (job.status === 'queued') return { ...job, status: 'expired' }
-    if (job.status === 'sent') return { ...job, status: 'unknown' }
-    return job
-}
-
-export function exchangeWorkloadAction(
-    previous: WorkloadControl | undefined,
-    report: MonitorSample['workloadControl'],
-    metrics: MonitorMetric[],
-    now: number,
-) {
-    let job = workloadJobStatus(previous?.job, now)
-    let command
-    let excerpt
-    if (report?.result && job && report.result.id === job.id && (job.status === 'sent' || job.status === 'unknown')) {
-        if (job.operation === 'logs' && report.result.status === 'done' && report.result.logs !== undefined) {
-            excerpt = { id: job.id, logs: report.result.logs }
-        }
-        job = {
-            ...job,
-            status: report.result.status,
-            deadline: now + 60_000,
-        }
-    } else if (job?.status === 'queued') {
-        if (report && eligibleWorkload(metrics, job)) {
-            command = { id: job.id, operation: job.operation, target: job.target }
-            job = { ...job, status: 'sent', deadline: now + 50_000 }
-        } else {
-            job.status = 'unavailable'
-        }
-    }
-    return { state: report || job ? { at: report ? now : 0, job } : undefined, command, excerpt }
 }

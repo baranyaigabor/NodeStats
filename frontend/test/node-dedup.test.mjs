@@ -188,7 +188,7 @@ test('readPanelNodes deduplicates nodes, excludes all local matches, and priorit
 
     // Desktop default: This machine is first and none of the matching remote IDs duplicate it.
     const defaultDesktop = await readPanelNodes({
-        pinnedNode: '',
+        pins: [],
         favoriteIds: new Set(),
         groups: ['cpu', 'gpu', 'memory'],
         alerts: {},
@@ -206,7 +206,7 @@ test('readPanelNodes deduplicates nodes, excludes all local matches, and priorit
 
     // Desktop when explicitly pinning another remote node: remote node first, This machine second.
     const pinnedRemote = await readPanelNodes({
-        pinnedNode: 'linux-prod',
+        pins: ['linux-prod'],
         favoriteIds: new Set(['old-mac-2']),
         groups: ['cpu', 'gpu', 'memory'],
         alerts: {},
@@ -225,7 +225,7 @@ test('readPanelNodes deduplicates nodes, excludes all local matches, and priorit
 
     // Web (no local desktop node): deduplicates matching server rows to a single live entry.
     const webNodes = await readPanelNodes({
-        pinnedNode: '',
+        pins: [],
         favoriteIds: new Set(),
         groups: ['cpu', 'gpu', 'memory'],
         alerts: {},
@@ -234,5 +234,72 @@ test('readPanelNodes deduplicates nodes, excludes all local matches, and priorit
     assert.deepEqual(
         Array.from(webNodes, (n) => n.id),
         ['active-mac', 'linux-prod'],
+    )
+})
+
+test('readPanelNodes reports last seen and Task Manager support and orders the pinned nodes first', async () => {
+    const stale = new Date(Date.now() - 3_600_000).toISOString()
+    const fresh = new Date().toISOString()
+    const tree = [
+        {
+            id: 'desk',
+            name: 'Desk',
+            hostname: 'desk',
+            platform: 'macos',
+            desktopApp: true,
+            lastSeen: stale,
+            position: 0,
+        },
+        {
+            id: 'srv',
+            name: 'Server',
+            hostname: 'srv',
+            platform: 'linux',
+            lastSeen: fresh,
+            sampleAt: fresh,
+            position: 1,
+        },
+        { id: 'new', name: 'New', hostname: 'new', platform: 'linux', position: 2 },
+    ]
+    const { readPanelNodes } = loadPanelData({
+        '@fullstack-starter/shared': shared,
+        '@/components/monitor/data': {
+            monitor: async () => ({ nodes: tree, folders: [] }),
+            online: (ts) => Boolean(ts && Date.now() - Date.parse(ts) < 60_000),
+            primary: () => undefined,
+        },
+        '@/lib/native/desktop': {
+            localNodeId: 'this-machine',
+            utilizationMetrics: ['cpu', 'gpu', 'memory'],
+            extraTrayMetrics: ['network', 'power', 'temperature', 'storage', 'system'],
+        },
+    })
+    const read = (pins) =>
+        readPanelNodes({
+            pins,
+            favoriteIds: new Set(),
+            groups: [],
+            alerts: {},
+            signal: new AbortController().signal,
+        })
+    const ordered = await read(['new', 'desk'])
+    assert.deepEqual(
+        Array.from(ordered, ({ id }) => id),
+        ['new', 'desk', 'srv'],
+    )
+    const byId = Object.fromEntries(ordered.map((node) => [node.id, node]))
+    assert.equal(byId.desk.status, 'Offline')
+    assert.equal(byId.desk.lastSeen, stale)
+    assert.equal(byId.desk.taskManager, true)
+    assert.equal(byId.srv.taskManager, false)
+    assert.equal(byId.new.status, 'Paired')
+    assert.equal(byId.new.lastSeen, null)
+    assert.deepEqual(
+        Array.from(await read([]), ({ id }) => id),
+        ['desk', 'srv', 'new'],
+    )
+    assert.deepEqual(
+        Array.from(await read(['ghost']), ({ id }) => id),
+        ['desk', 'srv', 'new'],
     )
 })

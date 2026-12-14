@@ -13,12 +13,26 @@ import {
     prometheusQuerySchema,
 } from './monitor/prometheus.controller.js'
 import { RateLimitService } from './rate-limit/rate-limit.service.js'
+import { AlertMutesService } from './monitor/alerts/alert-mutes.service.js'
+import { AlertOverviewService } from './monitor/alerts/alert-overview.service.js'
+import { AlertSettingsService } from './monitor/alerts/alert-settings.service.js'
+import { AlertsController } from './monitor/alerts/alerts.controller.js'
 import { MetricsExportController } from './monitor/metrics-export.controller.js'
 import { Module } from '@nestjs/common'
 import { NestFactory } from '@nestjs/core'
 import { DocumentBuilder, SwaggerModule, type OpenAPIObject } from '@nestjs/swagger'
 import {
+    alertMuteInputSchema,
+    alertMuteListSchema,
+    alertMuteSchema,
+    alertNoDataBehaviorSchema,
+    alertOverviewSchema,
+    alertQuickMuteInputSchema,
+    alertSettingsInputSchema,
+    alertSettingsSchema,
     CheckoutSessionSchema,
+    ControlCommandStatusSchema,
+    ControlCommandSubmitSchema,
     MonitorIdentitySchema,
     MonitorSampleSchema,
     MonitorIngestResultSchema,
@@ -36,6 +50,7 @@ import {
     MonitorSeriesSchema,
     MonitorRangeSchema,
     NativeExchangeSchema,
+    NodeControlStatusSchema,
     NativeExchangeResponseSchema,
     NativeCallbackResponseSchema,
     NativeStartResponseSchema,
@@ -62,6 +77,12 @@ import { ProfileImageService } from './profile-image/profile-image.service.js'
 import { SearchService } from './search/search.service.js'
 import { StorageController } from './storage/storage.controller.js'
 import { StorageService } from './storage/storage.service.js'
+import { EnergyController } from './monitor/energy/energy.controller.js'
+import { EnergyService } from './monitor/energy/energy.service.js'
+import { energyOperations } from './monitor/energy/energy-openapi.js'
+import { TariffService } from './monitor/energy/tariff.service.js'
+import { CommandService } from './monitor/control/command-service.js'
+import { ControlController } from './monitor/control/control.controller.js'
 import { MonitorController } from './monitor/monitor.controller.js'
 import { MonitorService } from './monitor/monitor.service.js'
 import { UserController } from './user/user.controller.js'
@@ -75,10 +96,13 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         NativeAuthController,
         UserController,
         MonitorController,
+        ControlController,
         MetricsExportController,
         PrometheusController,
         PrometheusAlertsController,
         NotificationChannelsController,
+        AlertsController,
+        EnergyController,
         ProfileImageController,
         PaymentController,
         StorageController,
@@ -92,9 +116,15 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         NativeAuthService,
         UserService,
         MonitorService,
+        CommandService,
         RateLimitService,
         PrometheusAlertsService,
         NotificationChannelsService,
+        AlertMutesService,
+        AlertOverviewService,
+        AlertSettingsService,
+        EnergyService,
+        TariffService,
         ProfileImageService,
         PaymentService,
         StorageService,
@@ -141,6 +171,11 @@ const monitorOperation = (
     ...(input ? { requestBody: { required: true, ...json(input, 'input') } } : {}),
     responses: { [status]: response(output), 400: problem, 401: problem, 404: problem, 409: problem, 410: problem },
 })
+const commandOperation = (...definition: Parameters<typeof monitorOperation>) => {
+    const operation = monitorOperation(...definition)
+    return { ...operation, responses: { ...operation.responses, 403: problem, 422: problem, 429: problem } }
+}
+const commandParam = { name: 'commandId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }
 const nodeParam = { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }
 const historyRangeParams = [
     {
@@ -173,6 +208,7 @@ const prometheusAlertInput = z.object({
     comparison: z.enum(['above', 'below']),
     threshold: z.number(),
     durationSeconds: z.number().int().min(0).max(86_400),
+    noData: alertNoDataBehaviorSchema.optional(),
 })
 const prometheusAlert = prometheusAlertInput.extend({
     id: z.uuid(),
@@ -187,6 +223,7 @@ const notificationChannelState = z.object({
     configured: z.boolean(),
     enabled: z.boolean(),
     excludedNodeIds: z.array(z.uuid()),
+    destination: z.object({ label: z.string() }).optional(),
     lastError: z.string().optional(),
 })
 const notificationChannelParam = {
@@ -289,6 +326,54 @@ const operations: Record<
         ),
         responses: { 200: response(ok), 400: problem, 401: problem, 429: problem },
     },
+    'get /api/monitor/alerts/settings': monitorOperation(
+        'getAlertSettings',
+        'Read the alert settings of this account',
+        alertSettingsSchema,
+    ),
+    'put /api/monitor/alerts/settings': monitorOperation(
+        'updateAlertSettings',
+        'Update where alerts are evaluated, the time zone and the no-data behavior',
+        alertSettingsSchema,
+        alertSettingsInputSchema,
+    ),
+    'get /api/monitor/alerts/overview': {
+        ...monitorOperation(
+            'getAlertOverview',
+            'List open incidents, recent alert events and active snoozes',
+            alertOverviewSchema,
+        ),
+        parameters: [
+            {
+                name: 'events',
+                in: 'query',
+                required: false,
+                schema: { type: 'integer', minimum: 1, maximum: 100 },
+                description: 'Number of recent events. Defaults to 50.',
+            },
+        ],
+    },
+    'get /api/monitor/alerts/mutes': monitorOperation(
+        'listAlertMutes',
+        'List the active alert snoozes of this account',
+        alertMuteListSchema,
+    ),
+    'put /api/monitor/alerts/mutes': monitorOperation(
+        'setAlertMute',
+        'Snooze alert delivery for an account, a node or a rule until a UTC instant',
+        alertMuteSchema,
+        alertMuteInputSchema,
+    ),
+    'post /api/monitor/alerts/mutes/quick': monitorOperation(
+        'quickMuteAlerts',
+        'Snooze alert delivery for one hour or a custom number of minutes without shortening a longer snooze',
+        alertMuteSchema,
+        alertQuickMuteInputSchema,
+    ),
+    'delete /api/monitor/alerts/mutes/{id}': {
+        ...monitorOperation('clearAlertMute', 'End an alert snooze now', ok),
+        parameters: [{ ...nodeParam, description: 'Snooze ID' }],
+    },
     'get /api/monitor/prometheus/alerts': monitorOperation(
         'listPrometheusAlerts',
         'List Prometheus alerts for this account',
@@ -387,7 +472,7 @@ const operations: Record<
         ok,
     ),
     'get /api/monitor/nodes/{id}/tasks': monitorOperation('getNodeTasks', 'Get node processes', MonitorTasksSchema),
-    'post /api/monitor/nodes/{id}/tasks/force-quit': monitorOperation(
+    'post /api/monitor/nodes/{id}/tasks/force-quit': commandOperation(
         'forceQuitNodeTask',
         'Request a force quit for one process',
         ok,
@@ -402,13 +487,30 @@ const operations: Record<
             { name: 'target', in: 'query', required: true, schema: schema(WorkloadTargetSchema, 'input') },
         ],
     },
-    'post /api/monitor/nodes/{id}/workload-actions': monitorOperation(
+    'post /api/monitor/nodes/{id}/workload-actions': commandOperation(
         'requestWorkloadAction',
         'Request one workload action',
         ok,
         WorkloadActionInputSchema,
         undefined,
         201,
+    ),
+    'post /api/monitor/nodes/{id}/commands': commandOperation(
+        'submitNodeCommand',
+        'Queue one command for the agent of a node',
+        ControlCommandStatusSchema,
+        ControlCommandSubmitSchema,
+        undefined,
+        201,
+    ),
+    'get /api/monitor/nodes/{id}/commands/{commandId}': {
+        ...monitorOperation('getNodeCommand', 'Read the status of one command', ControlCommandStatusSchema),
+        parameters: [nodeParam, commandParam],
+    },
+    'get /api/monitor/nodes/{id}/control': monitorOperation(
+        'getNodeControl',
+        'Read the control channel connection and the capabilities of a node',
+        NodeControlStatusSchema,
     ),
     'patch /api/monitor/nodes/{id}': monitorOperation(
         'updateNode',
@@ -448,6 +550,7 @@ const operations: Record<
             },
         ],
     },
+    ...energyOperations(monitorOperation, nodeParam, schema),
     'get /api/health': {
         operationId: 'getHealth',
         tags: ['health'],

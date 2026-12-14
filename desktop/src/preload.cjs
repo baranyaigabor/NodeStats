@@ -38,7 +38,7 @@ contextBridge.exposeInMainWorld('nodeStatsDesktop', {
     onUpdateStatus: (listener) => subscribe('desktop:update-status', listener),
     updateTray: (state) => ipcRenderer.invoke('desktop:tray', state),
     setShortcut: (enabled) => ipcRenderer.invoke('desktop:shortcut', enabled),
-    notifyAlerts: (account, alerts) => ipcRenderer.invoke('desktop:notify-alerts', account, alerts),
+    notifyAlerts: (account, alerts, options) => ipcRenderer.invoke('desktop:notify-alerts', account, alerts, options),
     notificationChannels: (account) => ipcRenderer.invoke('desktop:notification-channels', account),
     onNotificationChannelStatus: (listener) => subscribe('desktop:notification-channel-status', listener),
     saveNotificationChannel: (account, channel, input) =>
@@ -55,6 +55,8 @@ contextBridge.exposeInMainWorld('nodeStatsDesktop', {
     workspaceVisible: () => ipcRenderer.invoke('desktop:workspace-visible'),
     onWorkspaceVisible: (listener) => subscribe('desktop:workspace-visible', listener),
     onTrayPanelVisible: (listener) => subscribe('desktop:tray-panel-visible', listener),
+    onPanelIntent: (listener) => subscribe('desktop:panel-intent', listener),
+    publishPanelDetails: (details) => ipcRenderer.invoke('desktop:panel-details', details),
     openQuickPanel: () => ipcRenderer.invoke('desktop:open-quick-panel'),
     trayStatus: () => ipcRenderer.invoke('desktop:tray-status'),
     localSnapshot: () => ipcRenderer.invoke('desktop:local-snapshot'),

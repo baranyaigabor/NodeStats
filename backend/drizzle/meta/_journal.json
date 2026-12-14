@@ -64,6 +64,34 @@
       "when": 1797206630667,
       "tag": "0008_tsdb_rollup_tiers",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797208570918,
+      "tag": "0009_alert_engine",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797209016315,
+      "tag": "0010_control_channel",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797209650956,
+      "tag": "0011_process_sample",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797210338034,
+      "tag": "0012_energy_cost",
+      "breakpoints": true
     }
   ]
 }

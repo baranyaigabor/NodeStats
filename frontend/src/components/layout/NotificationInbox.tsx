@@ -4,9 +4,13 @@ import Link from 'next/link'
 import { Popover } from 'radix-ui'
 import { useEffect, useId, useRef, useState } from 'react'
 import { LuBell, LuServer, LuX } from 'react-icons/lu'
+import { toast } from 'sonner'
 import { acknowledge, acknowledgeAll, useAlertInbox, visibleNotifications } from '@/components/desktop/alert-inbox'
+import { useAlertSnoozes } from '@/components/desktop/alert-snooze'
 import { workspaceHref } from '@/lib/auth-redirect'
 
+const textButton =
+    'rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary'
 const iconButton =
     'grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary'
 
@@ -16,6 +20,13 @@ export default function NotificationInbox({ user }: { user?: string }) {
     const close = useRef<HTMLButtonElement>(null)
     const notifications = visibleNotifications(useAlertInbox(user))
     const count = notifications.length
+    const { entries, quickSnooze, resume } = useAlertSnoozes(user)
+    const everything = entries.find(({ scope }) => scope.kind === 'account')
+
+    function toggleSnooze() {
+        const change = everything ? resume([everything]) : quickSnooze([{ kind: 'account' }])
+        void change.catch(() => toast.error('Could not update the snooze.'))
+    }
 
     useEffect(() => {
         const show = () => setOpen(true)
@@ -61,10 +72,13 @@ export default function NotificationInbox({ user }: { user?: string }) {
                             Notifications
                         </h2>
                         <div className='flex shrink-0 items-center gap-1.5'>
+                            <button type='button' className={textButton} onClick={toggleSnooze}>
+                                {everything ? 'Resume alerts' : 'Snooze 1 h'}
+                            </button>
                             {count > 0 && (
                                 <button
                                     type='button'
-                                    className='rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary'
+                                    className={textButton}
                                     onClick={() => {
                                         close.current?.focus()
                                         void acknowledgeAll(user, notifications)
@@ -78,6 +92,15 @@ export default function NotificationInbox({ user }: { user?: string }) {
                             </Popover.Close>
                         </div>
                     </div>
+                    {everything && (
+                        <p className='border-b border-border px-3.5 py-2 text-xs text-muted-foreground'>
+                            Alerts are snoozed until{' '}
+                            <time dateTime={new Date(everything.mutedUntil).toISOString()}>
+                                {new Date(everything.mutedUntil).toLocaleTimeString()}
+                            </time>
+                            .
+                        </p>
+                    )}
                     {count === 0 ? (
                         <p className='px-3.5 py-5 text-sm text-muted-foreground'>No notifications.</p>
                     ) : (

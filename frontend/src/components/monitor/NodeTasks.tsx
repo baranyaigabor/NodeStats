@@ -23,6 +23,7 @@ import {
     LuX,
 } from 'react-icons/lu'
 import {
+    capabilityGate,
     formatRefreshInterval,
     type MonitorTaskProcess,
     type MonitorTasks,
@@ -175,6 +176,7 @@ export default function NodeTasks({
     const [hostSample, setHostSample] = useState<{ nodeId: string; sample: Sample }>()
     const job = snapshot?.job
     const busy = sending || job?.status === 'queued' || job?.status === 'sent'
+    const quitGate = capabilityGate(snapshot?.capabilities, 'processKill')
 
     const effectiveRefreshMs = TASK_MANAGER_REFRESH_MS
     const windows = node.platform === 'windows'
@@ -262,7 +264,7 @@ export default function NodeTasks({
     }
 
     async function forceQuit() {
-        if (!target || busy) return
+        if (!target || busy || !quitGate.enabled) return
         setSending(true)
         setActionError('')
         try {
@@ -955,12 +957,13 @@ export default function NodeTasks({
                                             className='whitespace-nowrap px-3 py-2 text-right'
                                             onClick={(event) => event.stopPropagation()}
                                         >
-                                            {item.canQuit && (
+                                            {item.canQuit && quitGate.visible && (
                                                 <Button
                                                     type='button'
                                                     variant='outline'
                                                     size='sm'
-                                                    disabled={Boolean(busy || error)}
+                                                    disabled={Boolean(busy || error || !quitGate.enabled)}
+                                                    title={quitGate.reason}
                                                     className='h-7 border-rose-500/35 bg-rose-500/10 px-2.5 text-[11px] text-rose-300 hover:border-rose-400/60 hover:bg-rose-500/20 hover:text-rose-200'
                                                     onClick={() =>
                                                         setTarget({
@@ -1019,12 +1022,13 @@ export default function NodeTasks({
                             )}
                         </div>
                         <div className='flex items-center gap-2'>
-                            {selectedItem.canQuit && (
+                            {selectedItem.canQuit && quitGate.visible && (
                                 <Button
                                     type='button'
                                     variant='outline'
                                     size='sm'
-                                    disabled={Boolean(busy || error)}
+                                    disabled={Boolean(busy || error || !quitGate.enabled)}
+                                    title={quitGate.reason}
                                     className='h-7 border-rose-500/35 bg-rose-500/10 px-2.5 text-[11px] text-rose-300 hover:border-rose-400/60 hover:bg-rose-500/20'
                                     onClick={() =>
                                         setTarget({
@@ -1152,7 +1156,7 @@ export default function NodeTasks({
                         <AlertDialogCancel>Cancel</AlertDialogCancel>
                         <AlertDialogAction
                             variant='destructive'
-                            disabled={Boolean(busy || error || !snapshot?.available)}
+                            disabled={Boolean(busy || error || !snapshot?.available || !quitGate.enabled)}
                             onClick={() => void forceQuit()}
                         >
                             Force quit
