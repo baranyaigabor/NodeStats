@@ -19,6 +19,8 @@ pub(crate) mod power_devices;
 
 #[cfg(test)]
 pub(crate) mod golden;
+#[cfg(test)]
+mod live;
 
 #[cfg(windows)]
 pub(crate) mod powershell;
