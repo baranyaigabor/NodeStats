@@ -11,6 +11,7 @@ import { AlertOverviewService } from '../../dist/monitor/alerts/alert-overview.s
 import { AlertSettingsService } from '../../dist/monitor/alerts/alert-settings.service.js'
 import { encryptDestination } from '../../dist/monitor/alerts/destination-crypto.js'
 import { NotificationChannelsService } from '../../dist/monitor/notification-channels.service.js'
+import { PrometheusAlertsService } from '../../dist/monitor/prometheus-alerts.service.js'
 
 const adminUrl = new URL(process.env.TEST_DATABASE_URL || 'invalid:')
 assert.ok(adminUrl.pathname.endsWith('_test'), 'TEST_DATABASE_URL must select a disposable database ending in _test')
@@ -444,6 +445,73 @@ try {
         await settings.update(user, { serverEvaluation: false })
         assert.equal(await count(pool, 'SELECT count(*) FROM monitor_alert_state WHERE user_id=$1', [user]), 0)
         await assert.rejects(settings.update(user, { timeZone: 'Mars/Base' }), (error) => error.getStatus() === 400)
+    })
+
+    await pass('Prometheus alerts feed the shared engine and honor their no-data behavior', async () => {
+        const user = 'prometheus'
+        await createAccount(pool, user)
+        await pool.query('UPDATE monitor_alert_settings SET server_evaluation=true WHERE user_id=$1', [user])
+        await saveChannel(pool, user, 'webhook', webhookDestination)
+        process.env.NODESTATS_PROMETHEUS_URL = 'http://prometheus.test:9090'
+        process.env.NODESTATS_PROMETHEUS_USER_ID = user
+        const originalFetch = globalThis.fetch
+        let result = [{ value: [0, '20'] }]
+        globalThis.fetch = async () => Response.json({ status: 'success', data: { resultType: 'vector', result } })
+        try {
+            const service = new PrometheusAlertsService({ pool }, new AlertEngine({ pool }))
+            const base = { expression: 'max(queue)', comparison: 'above', threshold: 10, durationSeconds: 0 }
+            const kept = await service.create(user, { ...base, name: 'Queue depth', noData: 'keep' })
+            const resolved = await service.create(user, { ...base, name: 'Backlog', noData: 'resolve' })
+            const evaluate = async () => {
+                await pool.query('UPDATE monitor_prometheus_alert SET next_at=now() WHERE user_id=$1', [user])
+                await service.evaluateDue()
+            }
+            await evaluate()
+            assert.equal(await events(pool, user, 'firing'), 2)
+            assert.equal(await deliveries(pool, user), 2)
+            const firing = (
+                await pool.query(
+                    "SELECT title, body FROM monitor_alert_event WHERE user_id=$1 AND title LIKE 'Queue depth%'",
+                    [user],
+                )
+            ).rows
+            assert.deepEqual(firing, [{ title: 'Queue depth alert', body: 'Value 20 is above 10.' }])
+
+            result = []
+            await evaluate()
+            await evaluate()
+            const states = Object.fromEntries(
+                (await pool.query('SELECT rule_key, state FROM monitor_alert_state WHERE user_id=$1', [user])).rows.map(
+                    (row) => [row.rule_key, row.state],
+                ),
+            )
+            assert.deepEqual(states, { ['prometheus:' + kept.id]: 'firing', ['prometheus:' + resolved.id]: 'resolved' })
+            const reason = (
+                await pool.query("SELECT reason FROM monitor_alert_event WHERE user_id=$1 AND transition='resolved'", [
+                    user,
+                ])
+            ).rows
+            assert.deepEqual(reason, [{ reason: 'no-data' }])
+
+            await service.update(user, kept.id, { ...base, name: 'Queue depth', noData: 'keep' })
+            assert.equal(await events(pool, user, 'resolved'), 2)
+            await service.remove(user, resolved.id)
+            assert.equal(
+                await count(pool, 'SELECT count(*) FROM monitor_alert_state WHERE user_id=$1 AND rule_key=$2', [
+                    user,
+                    'prometheus:' + resolved.id,
+                ]),
+                0,
+            )
+
+            await pool.query('UPDATE monitor_alert_settings SET server_evaluation=false WHERE user_id=$1', [user])
+            result = [{ value: [0, '50'] }]
+            const before = await count(pool, 'SELECT count(*) FROM monitor_alert_event WHERE user_id=$1', [user])
+            await evaluate()
+            assert.equal(await count(pool, 'SELECT count(*) FROM monitor_alert_event WHERE user_id=$1', [user]), before)
+        } finally {
+            globalThis.fetch = originalFetch
+        }
     })
 
     await pass('account data is isolated between users', async () => {

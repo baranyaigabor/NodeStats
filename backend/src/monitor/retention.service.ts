@@ -43,6 +43,13 @@ export class RetentionService implements OnModuleInit, OnModuleDestroy {
                 await client.query('DELETE FROM monitor_pair WHERE expires_at<=now()')
                 await client.query("DELETE FROM monitor_minute WHERE at < now()-interval '30 days'")
                 await client.query("DELETE FROM monitor_sample WHERE at < now()-interval '30 days'")
+                await client.query("DELETE FROM monitor_alert_mute WHERE muted_until < now()-interval '1 day'")
+                await client.query(
+                    `DELETE FROM monitor_alert_event WHERE id IN (
+                         SELECT id FROM monitor_alert_event WHERE occurred_at < now()-interval '30 days'
+                         ORDER BY occurred_at LIMIT 1000
+                     )`,
+                )
                 // Move complete UTC minutes atomically so a history query never double-counts a sample.
                 const result = await client.query(`
                     WITH oldest AS (

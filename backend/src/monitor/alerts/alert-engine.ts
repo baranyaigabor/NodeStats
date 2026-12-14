@@ -11,7 +11,14 @@ import {
 } from './alert-types.js'
 import { DatabaseService } from '../../database/database.service.js'
 import { enqueueDeliveries, insertEvent, loadContext } from './event-repository.js'
-import { lockStates, needsWrite, saveStates, type LockedState, type StateWrite } from './state-repository.js'
+import {
+    discardRuleStates,
+    lockStates,
+    needsWrite,
+    saveStates,
+    type LockedState,
+    type StateWrite,
+} from './state-repository.js'
 import { advanceAlert, type AlertEffect, type AlertObservation } from './state-machine.js'
 import { decideDelivery, type DeliveryDecision } from './suppression.js'
 
@@ -90,6 +97,15 @@ export class AlertEngine {
         )
         const targets = rows.map((row) => incidentTarget(row))
         return this.apply(userId, targets, now)
+    }
+
+    /**
+     * Removes the incident state of rules that no longer exist.
+     * @param userId Owner account.
+     * @param rule Rule key.
+     */
+    async discard(userId: string, rule: string): Promise<void> {
+        await discardRuleStates(this.database.pool, userId, rule)
     }
 
     /**

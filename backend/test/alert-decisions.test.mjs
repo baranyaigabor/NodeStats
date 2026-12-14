@@ -6,7 +6,9 @@ import {
     alertRuleFamily,
     isServerEvaluatedRule,
 } from '@fullstack-starter/shared'
+import { parsePrometheusAlertRule } from '@fullstack-starter/shared/prometheus-alerts'
 import { normalizeAlertPreferences } from '@fullstack-starter/shared/workspace-panel'
+import { prometheusRuleKey, prometheusTarget } from '../dist/monitor/alerts/prometheus-observations.js'
 import { formatAlertEvent, sanitizeText } from '../dist/monitor/alerts/alert-message.js'
 import { enabledHostRules, hostRuleParams, observeHostRule } from '../dist/monitor/alerts/host-observations.js'
 import { decideDelivery } from '../dist/monitor/alerts/suppression.js'
@@ -221,4 +223,32 @@ test('alert messages are sanitized and describe the cause', () => {
     })
     assert.equal(reminder.title, 'Queue depth alert still firing')
     assert.equal(sanitizeText('a\u0000b', 10), 'a b')
+})
+
+test('Prometheus rules validate the no-data behavior and map samples to observations', () => {
+    const base = { name: 'Queue', expression: 'max(queue)', comparison: 'above', threshold: 10, durationSeconds: 60 }
+    assert.equal('noData' in parsePrometheusAlertRule(base), false)
+    assert.equal(parsePrometheusAlertRule({ ...base, noData: 'fire' }).noData, 'fire')
+    assert.throws(() => parsePrometheusAlertRule({ ...base, noData: 'ignore' }), /keep, resolve or fire/)
+
+    const id = '0B1C0D1E-0405-4607-8809-0A0B0C0D0E01'
+    const alert = { ...base, id, state: 'waiting', value: null, checkedAt: null, since: null, lastFiredAt: null }
+    assert.equal(prometheusRuleKey(id), 'prometheus:' + id.toLowerCase())
+    const target = (sample, overrides = {}) => prometheusTarget({ ...alert, ...overrides }, sample)
+    assert.deepEqual(target({ kind: 'value', value: 12.3456 }).observe('ok', NOW), {
+        kind: 'breached',
+        at: NOW,
+        value: 12.3456,
+        detail: 'Value 12.35 is above 10.',
+    })
+    assert.equal(target({ kind: 'value', value: 3 }).observe('ok', NOW).kind, 'healthy')
+    assert.equal(target({ kind: 'value', value: 3 }, { comparison: 'below' }).observe('ok', NOW).kind, 'breached')
+    assert.equal(target({ kind: 'no-data' }).observe('ok', NOW).kind, 'unknown')
+    assert.equal(target({ kind: 'error' }).observe('ok', NOW).kind, 'unknown')
+    assert.deepEqual(target({ kind: 'error' }).params, {
+        forDurationMs: 60 * SECOND,
+        maxGapMs: 90 * SECOND,
+        noData: 'keep',
+    })
+    assert.equal(target({ kind: 'error' }, { noData: 'resolve' }).params.noData, 'resolve')
 })

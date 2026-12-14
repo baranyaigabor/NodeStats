@@ -83,6 +83,7 @@ ALTER TABLE "monitor_alert_state" ADD CONSTRAINT "monitor_alert_state_user_id_us
 ALTER TABLE "monitor_alert_state" ADD CONSTRAINT "monitor_alert_state_node_id_monitor_node_id_fk" FOREIGN KEY ("node_id") REFERENCES "public"."monitor_node"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "monitor_alert_delivery_queue_idx" ON "monitor_alert_delivery" USING btree ("status","next_attempt_at");--> statement-breakpoint
 CREATE INDEX "monitor_alert_event_account_time_idx" ON "monitor_alert_event" USING btree ("user_id","occurred_at");--> statement-breakpoint
+CREATE INDEX "monitor_alert_event_time_idx" ON "monitor_alert_event" USING btree ("occurred_at");--> statement-breakpoint
 CREATE INDEX "monitor_alert_mute_expiry_idx" ON "monitor_alert_mute" USING btree ("muted_until");--> statement-breakpoint
 CREATE INDEX "monitor_alert_settings_schedule_idx" ON "monitor_alert_settings" USING btree ("server_evaluation","next_evaluation_at");--> statement-breakpoint
 CREATE INDEX "monitor_alert_state_snooze_idx" ON "monitor_alert_state" USING btree ("snoozed_until");--> statement-breakpoint

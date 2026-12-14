@@ -1,5 +1,5 @@
 {
-  "id": "877f8c61-a486-47cb-8111-6e3be74a2b30",
+  "id": "e18cc96b-72c1-4b1a-9c64-532bbaaf81b0",
   "prevId": "023eb2ee-c6f9-4458-a3ae-0dae3dee3b83",
   "version": "7",
   "dialect": "postgresql",
@@ -398,6 +398,21 @@
               "asc": true,
               "nulls": "last"
             },
+            {
+              "expression": "occurred_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "monitor_alert_event_time_idx": {
+          "name": "monitor_alert_event_time_idx",
+          "columns": [
             {
               "expression": "occurred_at",
               "isExpression": false,
