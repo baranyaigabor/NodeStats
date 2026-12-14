@@ -471,7 +471,7 @@ pub(crate) fn standard(
     if process_sample {
         log_registration(sections.register(scheduler, ProcessSampler::new(Arc::clone(policy))));
     }
-    host::register(&mut sections, scheduler);
+    host::register(&mut sections, scheduler, policy);
     sections
 }
 

@@ -6,17 +6,24 @@
 //! `unsupported` status instead of an empty value.
 
 use crate::{
+    policy::PolicyHandle,
     scheduler::Scheduler,
     sections::{Sections, log_registration},
 };
+use std::sync::Arc;
 
 pub(crate) mod cpu_topology;
 pub(crate) mod failed_services;
+pub(crate) mod memory_breakdown;
 pub(crate) mod os_limits;
 
 /// Registers every host section. Each provider decides for itself whether the platform supports it.
-pub(crate) fn register(sections: &mut Sections, scheduler: &Scheduler) {
+pub(crate) fn register(sections: &mut Sections, scheduler: &Scheduler, policy: &Arc<PolicyHandle>) {
     log_registration(sections.register(scheduler, cpu_topology::CpuTopology));
     log_registration(sections.register(scheduler, os_limits::OsLimits));
     log_registration(sections.register(scheduler, failed_services::FailedServices::new()));
+    log_registration(sections.register(
+        scheduler,
+        memory_breakdown::MemoryBreakdown::new(Arc::clone(policy)),
+    ));
 }
