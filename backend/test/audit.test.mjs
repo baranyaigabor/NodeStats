@@ -102,6 +102,60 @@ test('the state reports the coverage, the sources and a denied journal', () => {
     )
 })
 
+test('the state keeps the Windows event log and the macOS unified log with their own statuses', () => {
+    const windows = readState(
+        section({ coverage: 'eventlog', eventsStatus: 'ok', sourceStatus: { eventlog: 'ok' }, events: [] }),
+    )
+    assert.deepEqual(
+        [windows.coverage, windows.eventlogStatus, windows.unifiedlogStatus, windows.journalStatus],
+        ['eventlog', 'ok', null, null],
+    )
+    const mac = readState(
+        section({ coverage: 'unifiedlog', eventsStatus: 'ok', sourceStatus: { unifiedlog: 'ok' }, events: [] }),
+    )
+    assert.deepEqual([mac.coverage, mac.unifiedlogStatus, mac.eventlogStatus], ['unifiedlog', 'ok', null])
+    const denied = readState(
+        section({ coverage: 'none', eventsStatus: 'denied', sourceStatus: { eventlog: 'denied' }, events: [] }),
+    )
+    assert.deepEqual([denied.coverage, denied.eventsStatus, denied.eventlogStatus], ['none', 'denied', 'denied'])
+})
+
+test('a coverage or source status the server does not know is dropped and never fails the section', () => {
+    const state = readState(
+        section({
+            coverage: 'syslog',
+            eventsStatus: 'ok',
+            sourceStatus: { eventlog: 'maybe', unifiedlog: 'ok', syslog: 'ok' },
+            events: [],
+        }),
+    )
+    assert.deepEqual([state.coverage, state.eventlogStatus, state.unifiedlogStatus], [null, null, 'ok'])
+})
+
+test('the kinds and services of Windows and macOS are aggregated like the ones of Linux', () => {
+    const { rows, rejected } = readBuckets(
+        section({
+            bucketSeconds: 300,
+            events: [
+                entry('2026-03-10T12:05:00Z', 4, 'logoff', 'console'),
+                entry('2026-03-10T12:05:00Z', 2, 'logoff', 'network'),
+                entry('2026-03-10T12:05:00Z', 1, 'logCleared', 'system'),
+                entry('2026-03-10T12:05:00Z', 3, 'loginFailure', 'rdp'),
+                entry('2026-03-10T12:05:00Z', 5, 'loginSuccess', 'other'),
+            ],
+        }),
+        NOW,
+    )
+    assert.equal(rejected, 0)
+    assert.deepEqual(rows.map((row) => [row.kind, row.service, row.count]).sort(), [
+        ['logCleared', 'system', 1],
+        ['loginFailure', 'rdp', 3],
+        ['loginSuccess', 'other', 5],
+        ['logoff', 'console', 4],
+        ['logoff', 'network', 2],
+    ])
+})
+
 test('a delivery that is not current changes only the statuses it names', () => {
     const stored = readState(
         section({
@@ -122,6 +176,17 @@ test('a delivery that is not current changes only the statuses it names', () => 
     assert.deepEqual(mergeState(null, denied, false), denied)
 })
 
+test('a delivery that is not current keeps the stored event log status and takes the one it names', () => {
+    const stored = readState(
+        section({ coverage: 'eventlog', eventsStatus: 'ok', sourceStatus: { eventlog: 'ok' }, events: [] }),
+    )
+    const silent = readState(section({ status: 'stale', events: undefined }))
+    assert.equal(mergeState(stored, silent, false).eventlogStatus, 'ok')
+    assert.equal(mergeState(stored, silent, false).coverage, 'eventlog')
+    const denied = readState(section({ eventsStatus: 'denied', sourceStatus: { eventlog: 'denied' }, events: [] }))
+    assert.equal(mergeState(stored, denied, false).eventlogStatus, 'denied')
+})
+
 const RULE_ID = '7b1f8a5e-3c4d-4e6f-8a9b-0c1d2e3f4a5b'
 const NODE_A = 'ae4cbd81-6f70-4192-9dce-3f4a5b6c7d8e'
 const NODE_B = 'bf5dce92-7081-4203-8edf-4a5b6c7d8e9f'
@@ -130,6 +195,7 @@ const rule = (overrides = {}) => ({
     threshold: 20,
     windowMinutes: 10,
     kinds: ['loginFailure'],
+    services: [],
     nodeId: null,
     noData: 'keep',
     ...overrides,
@@ -173,6 +239,21 @@ test('a source that cannot be read never fires or resolves a burst rule', () => 
     assert.equal(auditSourceIsReadable(node({ updatedAt: new Date(at - 1_800_000) }), at), true)
 })
 
+test('the Windows event log and the macOS unified log are readable sources of a burst rule', () => {
+    const at = NOW.getTime()
+    for (const coverage of ['journal', 'authlog', 'eventlog', 'unifiedlog']) {
+        assert.equal(auditSourceIsReadable(node({ coverage }), at), true, coverage)
+        assert.equal(observeFailedAuthBurst(node({ coverage }), rule(), 20, at).kind, 'breached', coverage)
+    }
+})
+
+test('the detail of a burst rule names the services it is limited to', () => {
+    const at = NOW.getTime()
+    const limited = observeFailedAuthBurst(node(), rule({ services: ['rdp', 'network'] }), 7, at)
+    assert.match(limited.detail, /7 failed authentication events on rdp, network in the last 10 minutes/)
+    assert.doesNotMatch(observeFailedAuthBurst(node(), rule(), 7, at).detail, / on /)
+})
+
 test('a burst rule is one engine target per covered node with the rule key and the no data policy', () => {
     const nodes = [node(), node({ nodeId: NODE_B, nodeName: 'beta' })]
     const counts = new Map([[auditRuleKey(RULE_ID, NODE_B), 25]])
@@ -208,11 +289,13 @@ test('a burst rule input has safe defaults and rejects values out of range', () 
         threshold: 20,
         windowMinutes: 10,
         kinds: ['loginFailure'],
+        services: [],
         nodeId: null,
         noData: 'keep',
         enabled: true,
     })
     assert.equal(AuditRuleInputSchema.parse({ kinds: ['loginFailure', 'invalidUser'] }).kinds.length, 2)
+    assert.deepEqual(AuditRuleInputSchema.parse({ services: ['rdp', 'network'] }).services, ['rdp', 'network'])
     for (const bad of [
         { threshold: 0 },
         { threshold: 100_001 },
@@ -221,7 +304,11 @@ test('a burst rule input has safe defaults and rejects values out of range', () 
         { windowMinutes: 1441 },
         { kinds: [] },
         { kinds: ['loginSuccess'] },
+        { kinds: ['logoff'] },
         { kinds: ['loginFailure', 'loginFailure'] },
+        { services: ['telnet'] },
+        { services: ['rdp', 'rdp'] },
+        { services: 'rdp' },
         { nodeId: 'not-a-uuid' },
         { noData: 'ignore' },
     ])

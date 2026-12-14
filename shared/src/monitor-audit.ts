@@ -1,9 +1,22 @@
 import { z } from 'zod'
 import { alertNoDataBehaviorSchema } from './alerts.js'
 import { SectionStatusSchema, withSectionMeta } from './monitor-sections.js'
+import { AUTH_COVERAGES, AUTH_EVENT_KINDS, AUTH_EVENT_SERVICES } from './sections/network.js'
 
-/** Where the authentication events of a node come from. `none` means that no source could be read. */
-export const AUDIT_COVERAGES = ['journal', 'authlog', 'none'] as const
+/**
+ * Where the authentication events of a node come from: the systemd journal or the auth log of Linux, the Windows
+ * event log or the macOS unified log. `none` means that no source could be read.
+ */
+export const AUDIT_COVERAGES = AUTH_COVERAGES
+
+/**
+ * Event kinds the agent aggregates. The server stores every other well-formed kind as it is, so a kind of a newer agent
+ * is kept and listed, but only these are named in the documentation and the filters of the server.
+ */
+export const AUDIT_EVENT_KINDS = AUTH_EVENT_KINDS
+
+/** Services the agent names on an event: the process on Linux and macOS, the logon type on Windows. */
+export const AUDIT_EVENT_SERVICES = AUTH_EVENT_SERVICES
 
 /** Time resolutions of an audit event list. */
 export const AUDIT_GRANULARITIES = ['bucket', 'hour', 'day'] as const
@@ -50,8 +63,10 @@ export const AUDIT_BURST_MIN_WINDOW_MINUTES = 5
 export const AUDIT_BURST_MAX_WINDOW_MINUTES = 1440
 
 export const AuditCoverageSchema = z.enum(AUDIT_COVERAGES)
+export const AuditEventServiceSchema = z.enum(AUDIT_EVENT_SERVICES)
 export const AuditGranularitySchema = z.enum(AUDIT_GRANULARITIES)
 export type AuditCoverage = z.infer<typeof AuditCoverageSchema>
+export type AuditEventService = z.infer<typeof AuditEventServiceSchema>
 export type AuditGranularity = z.infer<typeof AuditGranularitySchema>
 export const AuditBurstKindSchema = z.enum(AUDIT_BURST_KINDS)
 export type AuditBurstKind = z.infer<typeof AuditBurstKindSchema>
@@ -91,7 +106,12 @@ export const AuthEventsSectionSchema = withSectionMeta(
         coverage: lenient(AuditCoverageSchema),
         eventsStatus: lenient(SectionStatusSchema),
         sourceStatus: lenient(
-            z.object({ journal: lenient(SectionStatusSchema), authlog: lenient(SectionStatusSchema) }),
+            z.object({
+                journal: lenient(SectionStatusSchema),
+                authlog: lenient(SectionStatusSchema),
+                eventlog: lenient(SectionStatusSchema),
+                unifiedlog: lenient(SectionStatusSchema),
+            }),
         ),
         lastOkAt: lenient(timestamp),
         bucketSeconds: lenient(z.number().int().min(AUDIT_BUCKET_SECONDS_MIN).max(AUDIT_BUCKET_SECONDS_MAX)),
@@ -108,6 +128,8 @@ export const AuditStateSchema = z.object({
     eventsStatus: SectionStatusSchema,
     journalStatus: SectionStatusSchema.nullable(),
     authlogStatus: SectionStatusSchema.nullable(),
+    eventlogStatus: SectionStatusSchema.nullable(),
+    unifiedlogStatus: SectionStatusSchema.nullable(),
     lastOkAt: timestamp.nullable(),
     bucketSeconds: z.number().int().nullable(),
     eventsDropped: z.number().int().nonnegative(),
@@ -136,6 +158,7 @@ export const AuditQuerySchema = z.object({
     from: timestamp.optional(),
     to: timestamp.optional(),
     kind: token.optional(),
+    service: token.optional(),
     granularity: AuditGranularitySchema.default('hour'),
 })
 export type AuditQuery = z.infer<typeof AuditQuerySchema>
@@ -174,8 +197,9 @@ export type NodeAuditSummary = z.infer<typeof NodeAuditSummarySchema>
 /**
  * Input of a failed authentication burst rule. The rule fires for a node when the counted events of the node reach the
  * threshold inside the sliding window. A rule without a node covers every node that reports authentication events and
- * each covered node is its own incident. The counters come in buckets of the agent, so a bucket counts when any part of
- * it lies inside the window.
+ * each covered node is its own incident. A rule without services counts the events of every service, otherwise only
+ * those of the listed ones, for example the logon types `rdp` and `network` of a Windows host. The counters come in
+ * buckets of the agent, so a bucket counts when any part of it lies inside the window.
  */
 export const AuditRuleInputSchema = z.object({
     threshold: z
@@ -196,6 +220,11 @@ export const AuditRuleInputSchema = z.object({
         .max(AUDIT_BURST_KINDS.length)
         .refine((kinds) => new Set(kinds).size === kinds.length, 'Kinds must be unique.')
         .default([...AUDIT_BURST_DEFAULT_KINDS]),
+    services: z
+        .array(AuditEventServiceSchema)
+        .max(AUDIT_EVENT_SERVICES.length)
+        .refine((services) => new Set(services).size === services.length, 'Services must be unique.')
+        .default([]),
     nodeId: z.uuid().nullable().default(null),
     noData: alertNoDataBehaviorSchema.default('keep'),
     enabled: z.boolean().default(true),
@@ -208,6 +237,7 @@ export const AuditRuleSchema = z.object({
     threshold: z.number().int(),
     windowMinutes: z.number().int(),
     kinds: z.array(AuditBurstKindSchema),
+    services: z.array(AuditEventServiceSchema),
     nodeId: z.uuid().nullable(),
     noData: alertNoDataBehaviorSchema,
     enabled: z.boolean(),
