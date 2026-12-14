@@ -61,9 +61,9 @@ Reported by the agent in `MonitorSample.capabilities` on startup, on every polic
 Resolution order, highest priority first: global read-only, CLI flags, environment, `config.toml` in the agent state directory, defaults.
 New capabilities default to `false`.
 
-| Legacy flag | Maps to |
-| --- | --- |
-| `--allow-task-management` | `taskManagement`, `processKill` |
+| Legacy flag                   | Maps to                                                               |
+| ----------------------------- | --------------------------------------------------------------------- |
+| `--allow-task-management`     | `taskManagement`, `processKill`                                       |
 | `--allow-workload-management` | `workloadManagement`, `dockerControl`, `kubernetesControl`, `logRead` |
 
 `config.toml` keys: `read_only`, `allow_task_management`, `allow_workload_management`, `allow_docker_control`, `allow_k8s_control`, `allow_process_kill`, `allow_log_read`, `allow_benchmark`, `allow_updater`, `allow_cleanup`.
@@ -128,4 +128,9 @@ History responses (`GET /api/monitor/nodes/{id}/history` and `/history/batch`):
 
 ## Alerts
 
-Owned by the alert engine work package. Alert state is `ok`, `pending`, `firing`, `resolved`. Mutes are stored as UTC `mutedUntil` with node and rule scope. Snooze affects delivery only; the incident state is still recorded.
+Owned by the alert engine work package; the full specification is `docs/spec/alerts.md`.
+
+- Alert state is `ok`, `pending`, `firing`, `resolved` per account, rule and node. Missing data follows an explicit `keep`, `resolve` or `fire` policy per rule.
+- Mutes are stored as UTC `mutedUntil` with `account`, `node` and `rule` scope. Snooze affects delivery only; the incident state and the event are still recorded. An incident that fired during a snooze sends one reminder when the snooze ends and the incident is still firing.
+- Channels implement one provider contract: `discord`, `telegram`, `slack`, `email`, `ntfy`, `webhook` and a reserved `push` slot. The generic webhook body is versioned and signed with `X-NodeStats-Signature`.
+- Exactly one source delivers each incident: with server evaluation enabled the server delivers host and Prometheus rules, otherwise the device does. Restart rules stay on the device.

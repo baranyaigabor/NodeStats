@@ -29,6 +29,11 @@ try {
     assert.deepEqual(tables, [
         'account',
         'billing_customer',
+        'monitor_alert_delivery',
+        'monitor_alert_event',
+        'monitor_alert_mute',
+        'monitor_alert_settings',
+        'monitor_alert_state',
         'monitor_folder',
         'monitor_minute',
         'monitor_node',

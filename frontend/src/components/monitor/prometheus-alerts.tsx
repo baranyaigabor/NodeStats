@@ -45,6 +45,7 @@ type Draft = {
     comparison: PrometheusAlertRule['comparison']
     threshold: string
     duration: string
+    noData?: PrometheusAlertRule['noData']
 }
 
 const timeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
@@ -67,6 +68,7 @@ function editDraft(alert: PrometheusAlert): Draft {
         comparison: alert.comparison,
         threshold: String(alert.threshold),
         duration: String(alert.durationSeconds),
+        ...(alert.noData && { noData: alert.noData }),
     }
 }
 

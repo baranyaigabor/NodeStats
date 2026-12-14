@@ -11,6 +11,7 @@ import {
     primaryKey,
     text,
     timestamp,
+    unique,
     uuid,
 } from 'drizzle-orm/pg-core'
 
@@ -249,4 +250,121 @@ export const monitorNotificationChannel = pgTable(
         excludedNodeIds: uuid('excluded_node_ids').array().notNull(),
     },
     (table) => [primaryKey({ columns: [table.userId, table.channel] })],
+)
+
+export const monitorAlertSettings = pgTable(
+    'monitor_alert_settings',
+    {
+        userId: text('user_id')
+            .primaryKey()
+            .references(() => user.id, { onDelete: 'cascade' }),
+        serverEvaluation: boolean('server_evaluation').notNull().default(false),
+        timeZone: text('time_zone').notNull().default('UTC'),
+        preferences: jsonb('preferences').notNull().default({}),
+        noData: jsonb('no_data').notNull().default({}),
+        revision: integer('revision').notNull().default(0),
+        nextEvaluationAt: timestamp('next_evaluation_at', { withTimezone: true }).notNull().defaultNow(),
+        updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    },
+    (table) => [index('monitor_alert_settings_schedule_idx').on(table.serverEvaluation, table.nextEvaluationAt)],
+)
+
+export const monitorAlertState = pgTable(
+    'monitor_alert_state',
+    {
+        userId: text('user_id')
+            .notNull()
+            .references(() => user.id, { onDelete: 'cascade' }),
+        ruleKey: text('rule_key').notNull(),
+        nodeKey: text('node_key').notNull(),
+        nodeId: uuid('node_id').references(() => monitorNode.id, { onDelete: 'cascade' }),
+        state: text('state').notNull().default('ok'),
+        episode: integer('episode').notNull().default(0),
+        pendingMs: integer('pending_ms').notNull().default(0),
+        lastObservedAt: timestamp('last_observed_at', { withTimezone: true }),
+        lastKind: text('last_kind'),
+        lastKnownAt: timestamp('last_known_at', { withTimezone: true }),
+        since: timestamp('since', { withTimezone: true }),
+        lastValue: doublePrecision('last_value'),
+        detail: text('detail'),
+        announcedEpisode: integer('announced_episode').notNull().default(0),
+        lastNotifiedAt: timestamp('last_notified_at', { withTimezone: true }),
+        snoozedUntil: timestamp('snoozed_until', { withTimezone: true }),
+        updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    },
+    (table) => [
+        primaryKey({ columns: [table.userId, table.ruleKey, table.nodeKey] }),
+        index('monitor_alert_state_snooze_idx').on(table.snoozedUntil),
+        index('monitor_alert_state_node_idx').on(table.nodeId),
+    ],
+)
+
+export const monitorAlertEvent = pgTable(
+    'monitor_alert_event',
+    {
+        id: uuid('id').primaryKey().defaultRandom(),
+        userId: text('user_id')
+            .notNull()
+            .references(() => user.id, { onDelete: 'cascade' }),
+        nodeId: uuid('node_id').references(() => monitorNode.id, { onDelete: 'set null' }),
+        nodeName: text('node_name').notNull(),
+        ruleKey: text('rule_key').notNull(),
+        episode: integer('episode').notNull(),
+        transition: text('transition').notNull(),
+        reason: text('reason').notNull(),
+        idempotencyKey: text('idempotency_key').notNull(),
+        occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
+        title: text('title').notNull(),
+        body: text('body').notNull(),
+        suppressedReason: text('suppressed_reason'),
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    },
+    (table) => [
+        unique('monitor_alert_event_idempotency_unique').on(table.userId, table.idempotencyKey),
+        index('monitor_alert_event_account_time_idx').on(table.userId, table.occurredAt),
+        index('monitor_alert_event_time_idx').on(table.occurredAt),
+    ],
+)
+
+export const monitorAlertDelivery = pgTable(
+    'monitor_alert_delivery',
+    {
+        id: uuid('id').primaryKey().defaultRandom(),
+        eventId: uuid('event_id')
+            .notNull()
+            .references(() => monitorAlertEvent.id, { onDelete: 'cascade' }),
+        userId: text('user_id')
+            .notNull()
+            .references(() => user.id, { onDelete: 'cascade' }),
+        channel: text('channel').notNull(),
+        destinationFingerprint: text('destination_fingerprint').notNull(),
+        status: text('status').notNull().default('pending'),
+        attempts: integer('attempts').notNull().default(0),
+        nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }).notNull().defaultNow(),
+        leaseUntil: timestamp('lease_until', { withTimezone: true }),
+        deliveredAt: timestamp('delivered_at', { withTimezone: true }),
+        lastError: text('last_error'),
+    },
+    (table) => [
+        unique('monitor_alert_delivery_event_channel_unique').on(table.eventId, table.channel),
+        index('monitor_alert_delivery_queue_idx').on(table.status, table.nextAttemptAt),
+    ],
+)
+
+export const monitorAlertMute = pgTable(
+    'monitor_alert_mute',
+    {
+        id: uuid('id').primaryKey().defaultRandom(),
+        userId: text('user_id')
+            .notNull()
+            .references(() => user.id, { onDelete: 'cascade' }),
+        scopeKey: text('scope_key').notNull(),
+        scope: jsonb('scope').notNull(),
+        mutedUntil: timestamp('muted_until', { withTimezone: true }).notNull(),
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    },
+    (table) => [
+        unique('monitor_alert_mute_scope_unique').on(table.userId, table.scopeKey),
+        index('monitor_alert_mute_expiry_idx').on(table.mutedUntil),
+    ],
 )

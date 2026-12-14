@@ -21,4 +21,37 @@ export type SaveNotificationChannelBodyDestination =
           url: string
       }
     | { [key: string]: unknown }
+    | {
+          /** @maxLength 512 */
+          server?: string
+          /** @pattern ^[A-Za-z0-9_-]{1,64}$ */
+          topic: string
+          /** @pattern ^tk_[A-Za-z0-9]{10,64}$ */
+          token?: string
+      }
+    | {
+          /**
+           * @minLength 1
+           * @maxLength 2048
+           */
+          url: string
+          /**
+           * @minLength 16
+           * @maxLength 256
+           */
+          secret?: string
+          /** @maxItems 5 */
+          headers?: {
+              /**
+               * @minLength 1
+               * @maxLength 64
+               */
+              name: string
+              /**
+               * @minLength 1
+               * @maxLength 512
+               */
+              value: string
+          }[]
+      }
     | null

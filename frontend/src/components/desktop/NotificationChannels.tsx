@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { LuHash, LuMail } from 'react-icons/lu'
+import { LuBellRing, LuHash, LuMail, LuWebhook } from 'react-icons/lu'
 import { SiDiscord, SiTelegram } from 'react-icons/si'
 import { monitor } from '@/components/monitor/data'
 import { isDesktop } from '@/lib/native/platform'
@@ -37,6 +37,18 @@ const channels = [
         name: 'Email',
         Icon: LuMail,
         help: 'Use an SMTP account to send to one address. Check your mail provider for the correct encryption, port and password.',
+    },
+    {
+        id: 'ntfy',
+        name: 'ntfy',
+        Icon: LuBellRing,
+        help: 'Enter the topic to publish to. Leave the server empty to use ntfy.sh, or enter your own HTTPS server. Add an access token for protected topics.',
+    },
+    {
+        id: 'webhook',
+        name: 'Webhook',
+        Icon: LuWebhook,
+        help: 'NodeStats sends a JSON POST to a public HTTPS URL. Add a secret to receive a signed X-NodeStats-Signature header, and one optional header for your own authentication.',
     },
 ] as const
 
@@ -268,6 +280,9 @@ function ChannelSettings({
             {state.configured && accountEmail && email && (
                 <p className='break-words text-sm text-muted-foreground'>{email}</p>
             )}
+            {state.configured && state.destination && (
+                <p className='break-words text-sm text-muted-foreground'>{state.destination.label}</p>
+            )}
             {state.enabled && (
                 <fieldset className='grid min-w-0 gap-2'>
                     <legend className='text-xs font-medium text-muted-foreground'>Nodes for {name}</legend>
@@ -462,6 +477,26 @@ function DestinationForm({
                     to: read('to'),
                 })
                 break
+            case 'ntfy':
+                save({
+                    ...(read('server').trim() && { server: read('server') }),
+                    topic: read('topic'),
+                    ...(read('token').trim() && { token: read('token') }),
+                })
+                break
+            case 'webhook':
+                save({
+                    url: read('url'),
+                    ...(read('secret') && { secret: read('secret') }),
+                    ...(read('headerName').trim() && {
+                        headers: [{ name: read('headerName'), value: read('headerValue') }],
+                    }),
+                })
+                break
+            default: {
+                const unreachable: never = channel
+                void unreachable
+            }
         }
     }
 
@@ -472,6 +507,48 @@ function DestinationForm({
                     <Field label={channel === 'slack' ? 'Slack incoming webhook URL' : 'Discord webhook URL'}>
                         <Input name='url' type='password' autoComplete='new-password' maxLength={512} required />
                     </Field>
+                )}
+                {channel === 'ntfy' && (
+                    <div className='grid gap-3 sm:grid-cols-2'>
+                        <Field label='ntfy topic'>
+                            <Input name='topic' autoCapitalize='none' spellCheck={false} maxLength={64} required />
+                        </Field>
+                        <Field label='ntfy server (optional)'>
+                            <Input
+                                name='server'
+                                type='url'
+                                autoCapitalize='none'
+                                spellCheck={false}
+                                maxLength={512}
+                                placeholder='https://ntfy.sh'
+                            />
+                        </Field>
+                        <Field label='Access token (optional)'>
+                            <Input name='token' type='password' autoComplete='new-password' maxLength={128} />
+                        </Field>
+                    </div>
+                )}
+                {channel === 'webhook' && (
+                    <div className='grid gap-3 sm:grid-cols-2'>
+                        <Field label='Webhook URL'>
+                            <Input name='url' type='password' autoComplete='new-password' maxLength={2048} required />
+                        </Field>
+                        <Field label='Signing secret (optional, 16 or more characters)'>
+                            <Input
+                                name='secret'
+                                type='password'
+                                autoComplete='new-password'
+                                minLength={16}
+                                maxLength={256}
+                            />
+                        </Field>
+                        <Field label='Header name (optional)'>
+                            <Input name='headerName' autoCapitalize='none' spellCheck={false} maxLength={64} />
+                        </Field>
+                        <Field label='Header value'>
+                            <Input name='headerValue' type='password' autoComplete='new-password' maxLength={512} />
+                        </Field>
+                    </div>
                 )}
                 {channel === 'telegram' && (
                     <div className='grid gap-3 sm:grid-cols-2'>
