@@ -4,6 +4,7 @@ import test from 'node:test'
 import {
     AuthEventsSectionSchema,
     InventorySectionSchema,
+    MonitorSampleSchema,
     UptimeCheckResultSchema,
     UptimeChecksSectionSchema,
 } from '@fullstack-starter/shared'
@@ -113,3 +114,21 @@ test('a container engine without a version is a fact and an engine of an unknown
     assert.equal(snapshot.facts[factKey('engine', 'podman', 'version')], 'present')
     assert.equal(snapshot.complete, false)
 })
+
+const METRIC = { key: 'cpu.usage', label: 'CPU', unit: '%', value: 1, group: 'cpu' }
+const SINK_SCHEMAS = {
+    authEvents: AuthEventsSectionSchema,
+    inventory: InventorySectionSchema,
+    uptimeChecks: UptimeChecksSectionSchema,
+}
+
+for (const name of ['authEvents', 'inventory', 'listeners', 'meshVpn', 'uptimeChecks']) {
+    test(`the ${name} example of a real agent survives the sample parse and keeps what its sink reads`, () => {
+        const raw = example(`${name}.json`)
+        const section = MonitorSampleSchema.parse({ at: '2026-12-14T01:45:00Z', metrics: [METRIC], [name]: raw })[name]
+        assert.notEqual(section, undefined, 'a real payload is never dropped by the typed sample schema')
+        assert.equal(section.status, 'ok')
+        const sinkSchema = SINK_SCHEMAS[name]
+        if (sinkSchema) assert.deepEqual(sinkSchema.parse(section), sinkSchema.parse(raw))
+    })
+}
