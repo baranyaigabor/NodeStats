@@ -310,7 +310,7 @@ function createTray({
         resize(height) {
             if (!Number.isSafeInteger(height) || height < 1 || height === contentHeight) return
             contentHeight = height
-            layoutPanel()
+            if (panel && !panel.isDestroyed()) layoutPanel()
         },
         isPanelOpen: () => Boolean(loading || panelMotion?.isOpen()),
         owns(event) {
