@@ -70,6 +70,7 @@ function panelProps(definition: SectionPanelDefinition, { scope, resource, nowMs
         refreshIntervalMs: scope.refreshIntervalMs,
         active: scope.active,
         workload: scope.workload,
+        local: scope.local,
     }
 }
 

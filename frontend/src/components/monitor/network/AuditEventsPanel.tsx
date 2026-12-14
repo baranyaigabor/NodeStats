@@ -131,6 +131,14 @@ function RangePicker({ range, onChange }: { range: AuditRange; onChange: (range:
     )
 }
 
+function LocalHistoryNote() {
+    return (
+        <span className='insight-count'>
+            The server keeps no history of this machine. Showing the last report of the agent.
+        </span>
+    )
+}
+
 function ServicePicker({
     service,
     onChange,
@@ -332,12 +340,14 @@ function Events({
     range,
     service,
     nowMs,
+    awaitingHistory,
 }: {
     reading: AuthEventsReading
     history: NodeResource<NodeAuditEvents>
     range: AuditRange
     service: AuditServiceFilter
     nowMs: number
+    awaitingHistory: boolean
 }) {
     const set = chooseCounters(history, reading, service)
     const unconfirmed = isUnconfirmed(reading, history)
@@ -349,12 +359,12 @@ function Events({
     return (
         <>
             <HistoryNotes history={history} set={set} />
-            {set.counters.length === 0 && history.status === 'loading' && (
+            {set.counters.length === 0 && awaitingHistory && (
                 <p className='insight-muted' role='status'>
                     Loading the stored history…
                 </p>
             )}
-            {set.counters.length === 0 && history.status !== 'loading' && (
+            {set.counters.length === 0 && !awaitingHistory && (
                 <InsightNotice
                     tone='info'
                     title={
@@ -393,18 +403,20 @@ function AuditContent({
     reading,
     nowMs,
     active,
+    local,
 }: {
     nodeId: string
     reading: AuthEventsReading
     nowMs: number
     active: boolean
+    local: boolean
 }) {
     const [range, setRange] = useState<AuditRange>(DEFAULT_AUDIT_RANGE)
     const [service, setService] = useState<AuditServiceFilter>(EVERY_SERVICE)
     const history = useNodeResource(
         ['audit-events', nodeId, range.id, service],
         (signal) => readAuditHistory(nodeId, range, Date.now(), service, signal),
-        { enabled: active },
+        { enabled: active && !local },
     )
     const delivers = deliversCounters(agentSource(reading))
     const unconfirmed = isUnconfirmed(reading, history)
@@ -428,10 +440,17 @@ function AuditContent({
             {delivers && reading.coverage !== 'none' && (
                 <>
                     <div className='insight-toolbar'>
-                        <RangePicker range={range} onChange={setRange} />
+                        {local ? <LocalHistoryNote /> : <RangePicker range={range} onChange={setRange} />}
                         <ServicePicker service={service} onChange={setService} />
                     </div>
-                    <Events reading={reading} history={history} range={range} service={service} nowMs={nowMs} />
+                    <Events
+                        reading={reading}
+                        history={history}
+                        range={range}
+                        service={service}
+                        nowMs={nowMs}
+                        awaitingHistory={!local && history.status === 'loading'}
+                    />
                 </>
             )}
             {reading.sessions && <SessionsBlock sessions={reading.sessions} nowMs={nowMs} />}
@@ -441,6 +460,7 @@ function AuditContent({
                 source={agentSource(reading)}
                 coverage={reading.coverage}
                 active={active}
+                local={local}
             />
             {reading.skippedEvents > 0 && (
                 <InsightNotice tone='warn' title={`${reading.skippedEvents} counters could not be read`}>
@@ -462,8 +482,10 @@ function AuditContent({
  * @param props.nodeId Node the panel belongs to.
  * @param props.nowMs Time of this render, for the ages and the window.
  * @param props.active Whether the workspace is visible, the history and the rules are read only then.
+ * @param props.local Whether the node is the local desktop machine. The server keeps no history of it and holds no
+ * rules for it, so the panel shows the report of the agent and the rules block says what it requires.
  */
-export default function AuditEventsPanel({ sections, nodeId, nowMs, active }: SectionPanelProps) {
+export default function AuditEventsPanel({ sections, nodeId, nowMs, active, local }: SectionPanelProps) {
     const reading = readAuthEvents(sections.authEvents)
     const gap = explainMissingSection({
         section: sections.authEvents,
@@ -482,5 +504,5 @@ export default function AuditEventsPanel({ sections, nodeId, nowMs, active }: Se
             </InsightNotice>
         )
     }
-    return <AuditContent nodeId={nodeId} reading={reading} nowMs={nowMs} active={active} />
+    return <AuditContent nodeId={nodeId} reading={reading} nowMs={nowMs} active={active} local={Boolean(local)} />
 }

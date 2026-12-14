@@ -1,12 +1,13 @@
 'use client'
 
-import { useState } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import type { AuditRule, AuditRuleInput } from '@fullstack-starter/shared'
 import { Button } from '@/components/ui/button'
 import { NO_DATA_OPTIONS } from '../anomaly/NoDataSelect'
 import { InsightNotice, InsightPill } from '../insights/InsightParts'
 import { auditRuleLabel } from '../insights/rule-labels'
 import { useNodeResource } from '../insights/use-node-resource'
+import { SERVER_REQUIRED_DETAIL } from '../sections/section-status-model'
 import AuditRuleForm from './AuditRuleForm'
 import { createAuditRule, deleteAuditRule, readAuditRules, updateAuditRule } from './audit-client'
 import type { CounterSource } from './audit-model'
@@ -240,17 +241,36 @@ function Rules({
     )
 }
 
-/**
- * The failed authentication burst rules that cover a node: what each one counts, whether it is enabled, and the
- * controls to add, change, switch off and delete them. The rules belong to the account, so a rule that covers other
- * nodes only is counted but not listed. A node whose events the server cannot trust says so, because the rule then
- * treats the node as unknown instead of quiet.
- * @param props.nodeId Node whose panel is open.
- * @param props.source Status and reason of the latest delivery of the node.
- * @param props.coverage Coverage the agent reports.
- * @param props.active Whether the workspace is visible, the rules are read only then.
- */
-export default function AuditRulesBlock({
+function RulesFrame({ children }: { children: ReactNode }) {
+    return (
+        <div className='audit-rules'>
+            <h3 className='insight-subtitle'>Failed login alert rules</h3>
+            <p className='insight-muted'>
+                A rule fires once the failed events of a node reach the threshold inside the window. Each node is its
+                own incident.
+            </p>
+            {children}
+        </div>
+    )
+}
+
+function RulesNeedServer() {
+    const explanationId = useId()
+    return (
+        <>
+            <p id={explanationId} className='insight-muted'>
+                {SERVER_REQUIRED_DETAIL}
+            </p>
+            <div className='audit-rule-actions'>
+                <Button type='button' size='sm' variant='outline' disabled aria-describedby={explanationId}>
+                    Add failed login rule
+                </Button>
+            </div>
+        </>
+    )
+}
+
+function ServerRules({
     nodeId,
     source,
     coverage,
@@ -263,12 +283,7 @@ export default function AuditRulesBlock({
 }) {
     const resource = useNodeResource(['audit-rules'], (signal) => readAuditRules(signal), { enabled: active })
     return (
-        <div className='audit-rules'>
-            <h3 className='insight-subtitle'>Failed login alert rules</h3>
-            <p className='insight-muted'>
-                A rule fires once the failed events of a node reach the threshold inside the window. Each node is its
-                own incident.
-            </p>
+        <>
             {resource.status === 'loading' && (
                 <p className='insight-muted' role='status'>
                     Loading the rules…
@@ -288,6 +303,42 @@ export default function AuditRulesBlock({
                     coverage={coverage}
                 />
             )}
-        </div>
+        </>
+    )
+}
+
+/**
+ * The failed authentication burst rules that cover a node: what each one counts, whether it is enabled, and the
+ * controls to add, change, switch off and delete them. The rules belong to the account, so a rule that covers other
+ * nodes only is counted but not listed. A node whose events the server cannot trust says so, because the rule then
+ * treats the node as unknown instead of quiet. The local desktop machine is not a node of a server, so there the
+ * block is disabled, says what it requires and reads nothing.
+ * @param props.nodeId Node whose panel is open.
+ * @param props.source Status and reason of the latest delivery of the node.
+ * @param props.coverage Coverage the agent reports.
+ * @param props.active Whether the workspace is visible, the rules are read only then.
+ * @param props.local Whether the node is the local desktop machine.
+ */
+export default function AuditRulesBlock({
+    nodeId,
+    source,
+    coverage,
+    active,
+    local,
+}: {
+    nodeId: string
+    source: CounterSource
+    coverage: string | undefined
+    active: boolean
+    local: boolean
+}) {
+    return (
+        <RulesFrame>
+            {local ? (
+                <RulesNeedServer />
+            ) : (
+                <ServerRules nodeId={nodeId} source={source} coverage={coverage} active={active} />
+            )}
+        </RulesFrame>
     )
 }

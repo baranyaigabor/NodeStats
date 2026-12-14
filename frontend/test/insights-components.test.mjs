@@ -239,6 +239,44 @@ test('the audit panel offers the failed login rules and says it is reading them'
     assert.match(output, /Failed login alert rules/)
     assert.match(output, /Each node is its own incident/)
     assert.match(output, /Loading the rules/)
+    assert.doesNotMatch(output, /Requires a connected server/)
+})
+
+test('on the local machine the rules block is disabled and explained while the agent report stays', () => {
+    const html = render(
+        AuditEvents,
+        {
+            authEvents: section('authEvents', example('authEvents')),
+            capabilities: policy({}),
+        },
+        { local: true },
+    )
+    const output = text(html)
+    assert.match(output, /Failed login alert rules/)
+    assert.match(output, /Requires a connected server and a paired agent\./)
+    assert.match(html, /<button[^>]*disabled=""[^>]*aria-describedby="[^"]+"[^>]*>\s*Add failed login rule/)
+    assert.doesNotMatch(output, /Loading the rules/)
+    assert.doesNotMatch(output, /could not be read/)
+    assert.match(output, /Source: systemd journal/)
+    assert.match(output, /Sessions 8/)
+    assert.match(output, /Login succeeded 24 sshd 24/)
+    assert.match(output, /The server keeps no history of this machine/)
+    assert.doesNotMatch(output, /Loading the stored history/)
+    assert.doesNotMatch(output, /24 hours 7 days 30 days/)
+    assert.match(output, /Service Every service sshd/)
+})
+
+test('on the local machine a zero count is a real zero and not a history that never arrives', () => {
+    const output = rendered(
+        AuditEvents,
+        {
+            authEvents: section('authEvents', { ...example('authEvents'), events: [] }),
+            capabilities: policy({}),
+        },
+        { local: true },
+    )
+    assert.match(output, /No authentication events in this window/)
+    assert.doesNotMatch(output, /Loading the stored history/)
 })
 
 test('the rule form starts from its draft, names every kind and service and labels its fields', () => {
