@@ -67,23 +67,24 @@ only that flow, for example `... network --project=webkit`. The global setup bri
 was stopped from outside. Screenshots go to `<state>/evidence/screenshots/<browser>/`. A test that documents a known
 defect is marked `test.fail` with the reason, so it turns red as soon as the defect is fixed.
 
-| Spec           | Flow                                                                                              |
-| -------------- | ------------------------------------------------------------------------------------------------- |
-| `provision`    | install command per platform from the dashboard                                                   |
-| `enrollment`   | snippet per platform, second run keeps the identity, expired and revoked token                    |
-| `palette`      | command palette actions and their disabled states                                                 |
-| `compare`      | node comparison and the snapshot export                                                           |
-| `heatmap`      | per core heatmap                                                                                  |
-| `energy`       | energy and cost card, tariff                                                                      |
-| `alerts`       | rule, firing and resolution under real CPU load, snooze, noData selector, channel tests           |
-| `memory`       | memory growth detection with a leaking container                                                  |
-| `control`      | process force quit, workload restart, refusal by agent policy                                     |
-| `update`       | opt-in remote update from a signed local feed, rollback of a broken release                       |
-| `summary-feed` | summary feed snapshot, sequence numbers, live and offline frames, session and stream limit        |
-| `panels`       | host and hardware panels per platform                                                             |
-| `network`      | listening ports, audit events (failed ssh login on Debian), uptime with a short lived certificate |
-| `topology`     | Docker service map and the drift log of a changed image tag                                       |
-| `operations`   | benchmark and cleanup                                                                             |
+| Spec             | Flow                                                                                              |
+| ---------------- | ------------------------------------------------------------------------------------------------- |
+| `provision`      | install command per platform from the dashboard                                                   |
+| `enrollment`     | snippet per platform, second run keeps the identity, expired and revoked token                    |
+| `palette`        | command palette actions and their disabled states                                                 |
+| `compare`        | node comparison and the snapshot export                                                           |
+| `heatmap`        | per core heatmap                                                                                  |
+| `energy`         | energy and cost card, tariff                                                                      |
+| `alert-settings` | a fresh browser keeps the account alert preferences, two quick switches are both saved            |
+| `alerts`         | rule, firing and resolution under real CPU load, snooze, noData selector, channel tests           |
+| `memory`         | memory growth detection with a leaking container (waits up to 45 minutes for the history)         |
+| `control`        | process force quit, workload restart, refusal by agent policy                                     |
+| `update`         | opt-in remote update from a signed local feed, rollback of a broken release                       |
+| `summary-feed`   | summary feed snapshot, sequence numbers, live and offline frames, session and stream limit        |
+| `panels`         | host and hardware panels per platform                                                             |
+| `network`        | listening ports, audit events (failed ssh login on Debian), uptime with a short lived certificate |
+| `topology`       | Docker service map and the drift log of a changed image tag                                       |
+| `operations`     | benchmark with its numbers, benchmark cancel, benchmark comparison, cleanup of an unused image    |
 
 The `fleet.mjs` helpers (`agents stop|status|remove`, `workloads up|down`) and the modules next to it are used by the
 specs to change the agent policy (`config.toml`), start load generators and publish signed releases.

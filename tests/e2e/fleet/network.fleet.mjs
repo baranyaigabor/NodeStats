@@ -91,11 +91,20 @@ test('failed ssh logins on the Debian host show up as failures in the audit even
     await shootPanel(panelFrame(page, 'Audit events'), info, 'network-audit-failed-ssh-after')
 })
 
+async function deleteUptimeRules(page) {
+    const { body } = await api(page, '/monitor/uptime/rules')
+    for (const rule of body.rules ?? []) await api(page, `/monitor/uptime/rules/${rule.id}`, { method: 'DELETE' })
+}
+
 test('an https check with a short lived certificate is reported down and gets a certificate rule', async ({
     page,
 }, info) => {
     test.setTimeout(EVENT_TIMEOUT_MS + 120_000)
     await openHost(page, 'mac')
+    await deleteUptimeRules(page)
+    await page.reload()
+    await showFleet(page)
+    await openNode(page, 'fleet-mac')
     await openOverview(page)
     const frame = panelFrame(page, 'Uptime and TLS')
     const check = frame.getByRole('row').filter({ hasText: CERTIFICATE_CHECK })
@@ -117,8 +126,7 @@ test('an https check with a short lived certificate is reported down and gets a 
         }).toPass({ timeout: EVENT_TIMEOUT_MS, intervals: [15_000] })
         await shoot(page, info, 'uptime-certificate-alert')
     } finally {
-        const { body } = await api(page, '/monitor/uptime/rules')
-        for (const rule of body.rules ?? []) await api(page, `/monitor/uptime/rules/${rule.id}`, { method: 'DELETE' })
+        await deleteUptimeRules(page)
     }
 })
 

@@ -72,14 +72,19 @@ for (const member of BENCHMARK_MEMBERS) {
     })
 }
 
-test('a benchmark that was just started is cancelled from the dashboard and the agent confirms it', async ({ page }, info) => {
+test('a benchmark that was just started is cancelled from the dashboard and the agent confirms it', async ({
+    page,
+}, info) => {
     test.setTimeout(BENCHMARK_TIMEOUT_MS + 120_000)
     await openHost(page, 'ubuntu')
     const frame = panelFrame(page, 'Benchmark')
     await expect(frame).toBeVisible({ timeout: POLICY_TIMEOUT_MS })
     await expect(frame.getByRole('button', { name: /Run benchmark/ })).toBeEnabled({ timeout: POLICY_TIMEOUT_MS })
     await frame.getByRole('button', { name: /Run benchmark/ }).click()
-    await page.getByRole('alertdialog').getByRole('button', { name: /Start for up to/ }).click()
+    await page
+        .getByRole('alertdialog')
+        .getByRole('button', { name: /Start for up to/ })
+        .click()
     const cancel = frame.getByRole('button', { name: 'Cancel run' })
     await expect(cancel).toBeVisible({ timeout: POLICY_TIMEOUT_MS })
     await shootPanel(frame, info, 'operations-benchmark-running')

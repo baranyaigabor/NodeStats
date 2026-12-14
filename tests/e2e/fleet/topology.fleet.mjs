@@ -46,7 +46,10 @@ test('the service map of the Mac draws the Docker test set with the members of i
     await expect(finder.getByPlaceholder(/^Find one of \d+ nodes$/)).toBeVisible()
     await shootPanel(frame, info, 'service-map-large-initial')
     await finder.getByRole('searchbox').fill('e2e-fleet-api')
-    await finder.getByRole('button', { name: /e2e-fleet-api/ }).first().click()
+    await finder
+        .getByRole('button', { name: /e2e-fleet-api/ })
+        .first()
+        .click()
     const drawer = page.getByRole('region', { name: 'Addresses' })
     await expect(drawer).toContainText(NETWORK_ADDRESS)
     await shootPanel(frame, info, 'service-map-docker-test-set')
