@@ -33,7 +33,7 @@ Every provider collects on its own thread into a timestamped slot, so a slow too
 | Tier | Cadence | Providers |
 | --- | --- | --- |
 | Fast | The refresh interval the server sets, or the desktop local interval. The default is one to two seconds. | CPU and per-core load, RAM, network throughput, volumes and temperatures (`devices`), hardware sensors and power (`sensors`), NVIDIA boards (`gpu`) |
-| Medium | 10 seconds by default, 2 to 120 seconds | Workload discovery for Docker, Kubernetes, Multipass and libvirt (`workloads`), engine reachability for the capability report, the background process sample (`processSample` section), mesh VPN peers (`meshVpn`), login and audit events (`authEvents`, Linux), uptime checks (`uptimeChecks`) |
+| Medium | 10 seconds by default, 2 to 120 seconds | Workload discovery for Docker, Kubernetes, Multipass and libvirt (`workloads`), engine reachability for the capability report, the background process sample (`processSample` section), mesh VPN peers (`meshVpn`), login and audit events (`authEvents`), uptime checks (`uptimeChecks`) |
 | Slow | 5 minutes by default, 1 to 60 minutes | S.M.A.R.T. (`smart`), listening sockets (`listeners`), machine inventory (`inventory`) |
 
 - Ticks sit on a fixed grid. A provider that overruns skips the ticks it missed and never runs a burst of catch-up collections.
@@ -238,7 +238,7 @@ Five sections describe the network side of a machine. They are plain section pro
 | --- | --- | --- | --- |
 | `listeners` | Slow | Linux, macOS, Windows | `allow_network_inventory = true` |
 | `meshVpn` | Medium | Linux, macOS, Windows | `allow_vpn_inventory = true` |
-| `authEvents` | Medium | Linux | `allow_audit_events = true` |
+| `authEvents` | Medium | Linux, macOS, Windows | `allow_audit_events = true` |
 | `uptimeChecks` | Medium | Linux, macOS, Windows | at least one `[[uptime.check]]` |
 | `inventory` | Slow | Linux, macOS, Windows | always on, metadata only |
 
@@ -275,7 +275,7 @@ allow_private = true
 ```
 
 - `[vpn]` switches each adapter. `tailscale_ping` runs `tailscale ping` against online peers on its own cadence (`tailscale_ping_interval_secs`, 60 to 3600 seconds) and is off by default. WireGuard keys, pre-shared keys, endpoints, Tailscale login names, addresses and authentication URLs are never read into the report; a peer is identified by a hash.
-- `authEvents` reads the journal with a cursor, or `auth.log` and `secure` by inode and offset when the journal is not readable, and persists the position in the state directory, so a restart or a log rotation neither loses nor repeats events. It reports counts per kind, service and five minute bucket. User names and source addresses are sent only with `audit.include_sources = true`. A journal the account may not read is reported as `denied`, never as "no events". On a systemd host add the account to `systemd-journal` or `adm`.
+- `authEvents` reports counts per kind, service and five minute bucket, and the active login sessions. Linux reads the journal with a cursor, or `auth.log` and `secure` by inode and offset when the journal is not readable. Windows reads the Security event log through `wevtutil` (ids 4624, 4625, 4634, 4647 and 1102) and resumes from the highest record id it counted; a cleared or recreated log is detected and reported as `logCleared`. macOS reads the unified log through `log show` (`loginwindow`, `authd`, `sshd`, `su`, `sudo` and `login`) at most once a minute and resumes from a timestamp cursor. The position is persisted in the state directory (`auth-events.json`), so a restart or a log rotation neither loses nor repeats events. User names and source addresses are sent only with `audit.include_sources = true`. A source the account may not read is reported as `denied`, never as "no events". On a systemd host add the account to `systemd-journal` or `adm`. On Windows run the agent elevated, as the installed service, or add its account to the `Event Log Readers` group. On macOS run it as an administrator.
 - `[[uptime.check]]` entries are probed by at most four worker threads. `interval_s` is clamped to 10 seconds to 24 hours, `timeout_s` to 1 to 30 seconds, `failure_threshold` (default 2) to 1 to 10, and at most 32 checks run. A check turns `down` only after the threshold, so one lost probe does not flap it. Redirects are limited to three, and a redirect never leads to a private, loopback or link-local network unless the check's own target is private and `allow_private = true`. HTTPS checks validate the certificate chain against the public web roots and report `notAfter` and the days remaining even when validation fails. Credentials in a target are refused, and the query string is never reported. A check that cannot run is listed under `rejected` with the reason.
 - `inventory` is versioned (`inventoryVersion`), delivered at start and whenever it changes, and states `complete` and the list of `uncollected` fields. A partial inventory never means that something was removed. Disks are identified by a hash of the serial or WWN, never by a device node. Where the kernel gives no CPU brand string (ARM Linux, many virtual machines), the model comes from `lscpu`, then from the ARM core part numbers in `/proc/cpuinfo`, then from the firmware model and the device tree board name, and `cpu.model` is listed in `uncollected` only when all of them fail.
 

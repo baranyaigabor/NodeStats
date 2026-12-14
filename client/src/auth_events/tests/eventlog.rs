@@ -194,6 +194,52 @@ fn logons_of_the_system_and_of_machine_accounts_are_not_counted() {
 }
 
 #[test]
+fn virtual_service_accounts_are_noise_but_failed_batch_logons_are_not() {
+    let virtual_account = event(
+        4624,
+        1,
+        NOW_EPOCH,
+        &[
+            ("TargetUserSid", "S-1-5-111-3847866527-469524349-8248"),
+            ("TargetUserName", "sshd_8248"),
+            ("LogonType", "5"),
+        ],
+    );
+    let task_account = event(
+        4624,
+        2,
+        NOW_EPOCH,
+        &[
+            ("TargetUserSid", USER_SID),
+            ("TargetUserName", "deploy"),
+            ("LogonType", "4"),
+        ],
+    );
+    let failed_batch = event(
+        4625,
+        3,
+        NOW_EPOCH,
+        &[
+            ("TargetUserSid", "S-1-0-0"),
+            ("TargetUserName", "deploy"),
+            ("LogonType", "4"),
+            ("SubStatus", "0x0"),
+        ],
+    );
+    let events = classified(&format!("{virtual_account}{task_account}{failed_batch}"));
+    assert_eq!(
+        events
+            .iter()
+            .map(|event| (event.kind, event.service))
+            .collect::<Vec<_>>(),
+        [
+            (Kind::LoginSuccess, Service::System),
+            (Kind::LoginFailure, Service::System)
+        ]
+    );
+}
+
+#[test]
 fn a_logoff_announced_by_the_user_is_counted_once() {
     let started = event(
         4647,
@@ -340,7 +386,8 @@ mod scripted {
             failure(41, NOW_EPOCH - 390, "3", "0xc000006a", "203.0.113.9"),
             logon(42, NOW_EPOCH - 380, "2", "alice"),
         ];
-        answer(dir, 1, &history);
+        answer(dir, 1, &history[..2]);
+        answer(dir, 2, &history[2..]);
         let section = provider(&rig).collect_at(now()).unwrap();
         assert_eq!(section["coverage"], "eventlog");
         assert_eq!(section["eventsStatus"], "ok");
@@ -348,13 +395,15 @@ mod scripted {
         assert_eq!(total(&section, "loginFailure", "network"), 2);
         assert_eq!(total(&section, "loginSuccess", "console"), 1);
         assert!(arguments(dir)[0].contains("timediff(@SystemTime) <= 86400000"));
+        assert!(arguments(dir)[0].contains("EventID=4625 or EventID=1102"));
         assert!(arguments(dir)[0].contains("/rd:true"));
+        assert!(arguments(dir)[1].contains("EventID=4624 or EventID=4634 or EventID=4647"));
 
         log_info(dir, 100, 1);
-        answer(dir, 2, &history);
+        answer(dir, 3, &history);
         let again = provider(&rig).collect_at(now()).unwrap();
-        assert!(arguments(dir)[1].contains("EventRecordID>100"));
-        assert!(arguments(dir)[1].contains("/rd:false"));
+        assert!(arguments(dir)[2].contains("EventRecordID>100"));
+        assert!(arguments(dir)[2].contains("/rd:false"));
         assert_eq!(again["events"], section["events"]);
     }
 
@@ -374,7 +423,7 @@ mod scripted {
         log_info(dir, 52, 1);
         answer(
             dir,
-            2,
+            3,
             &[
                 failure(30, NOW_EPOCH - 600, "10", "0xc000006a", "-"),
                 failure(51, NOW_EPOCH - 100, "10", "0xc000006a", "-"),
@@ -405,14 +454,14 @@ mod scripted {
         log_info(dir, 3, 1);
         answer(
             dir,
-            2,
+            3,
             &[
                 event(1102, 1, NOW_EPOCH - 60, &[]),
                 failure(2, NOW_EPOCH - 50, "3", "0xc000006a", "-"),
             ],
         );
         let section = provider.collect_at(now()).unwrap();
-        assert!(arguments(dir)[1].contains("timediff"));
+        assert!(arguments(dir)[2].contains("timediff"));
         assert_eq!(total(&section, "logCleared", "other"), 1);
         assert_eq!(total(&section, "loginFailure", "network"), 2);
     }
@@ -433,14 +482,14 @@ mod scripted {
         log_info(dir, 2, 101);
         answer(
             dir,
-            2,
+            3,
             &[
                 event(1102, 101, NOW_EPOCH - 60, &[]),
                 failure(102, NOW_EPOCH - 50, "3", "0xc000006a", "-"),
             ],
         );
         let section = provider.collect_at(now()).unwrap();
-        assert!(arguments(dir)[1].contains("EventRecordID>100"));
+        assert!(arguments(dir)[2].contains("EventRecordID>100"));
         assert_eq!(total(&section, "logCleared", "other"), 1);
         assert_eq!(total(&section, "loginFailure", "network"), 2);
     }
@@ -461,17 +510,17 @@ mod scripted {
         let page: Vec<String> = (2..=501)
             .map(|record| failure(record, NOW_EPOCH - 2000, "3", "0xc000006a", "-"))
             .collect();
-        answer(dir, 2, &page);
+        answer(dir, 3, &page);
         answer(
             dir,
-            3,
+            4,
             &[failure(502, NOW_EPOCH - 100, "3", "0xc000006a", "-")],
         );
         log_info(dir, 502, 1);
         let section = provider.collect_at(now()).unwrap();
         let calls = arguments(dir);
-        assert_eq!(calls.len(), 3);
-        assert!(calls[2].contains("EventRecordID>501"));
+        assert_eq!(calls.len(), 4);
+        assert!(calls[3].contains("EventRecordID>501"));
         assert_eq!(total(&section, "loginFailure", "network"), 502);
     }
 

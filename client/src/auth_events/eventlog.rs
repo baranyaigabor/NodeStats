@@ -3,8 +3,9 @@
 //! Events 4624, 4625, 4634, 4647 and 1102 are queried by an XPath filter in bounded pages. The
 //! record id of the last event read is the bookmark, persisted in the ledger, so a restart resumes
 //! after it and never counts an event twice. The first read takes the newest events of the last
-//! day. A bookmark beyond the end of the log means the log was recreated, and the read starts over
-//! as a first read. Reading the Security log needs administrator rights or membership in the
+//! day: the failed logons and the clearing of the log first, because a day of ordinary logons must
+//! not crowd them out, then the logons and logoffs. A bookmark beyond the end of the log means the
+//! log was recreated, and the read starts over as a first read. Reading the Security log needs administrator rights or membership in the
 //! `Event Log Readers` group; without them the source is reported as denied.
 
 pub(super) mod events;
@@ -20,7 +21,7 @@ use crate::{
     section_command::{self, Limits, Outcome},
     section_wire::SourceStatus,
 };
-use events::{COUNTED_IDS, Counted, Initiated, count_worthy};
+use events::{ACTIVITY_IDS, ALERT_IDS, COUNTED_IDS, Counted, Initiated, count_worthy};
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
@@ -34,7 +35,8 @@ const MAX_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
 const LOG_NAME: &str = "Security";
 const PAGE_EVENTS: usize = 500;
 const MAX_PAGES: usize = 4;
-const FIRST_READ_EVENTS: usize = 2000;
+const FIRST_READ_ALERTS: usize = 1000;
+const FIRST_READ_ACTIVITY: usize = 2000;
 const ACCESS_DENIED_EXIT_CODE: i32 = 5;
 
 /// The record numbers a `wevtutil gli` call reports for the log.
@@ -66,8 +68,8 @@ fn parse_info(output: &str) -> Option<LogInfo> {
     })
 }
 
-fn filter(extra: &str) -> String {
-    let ids = COUNTED_IDS
+fn filter(ids: &[u32], extra: &str) -> String {
+    let ids = ids
         .iter()
         .map(|id| format!("EventID={id}"))
         .collect::<Vec<_>>()
@@ -164,15 +166,29 @@ impl EventLog {
         newest_in_log: Option<u64>,
         pass: Pass,
     ) -> Result<(), SourceStatus> {
-        let xpath = filter(&format!(
+        let window = format!(
             "TimeCreated[timediff(@SystemTime) <= {}]",
             WINDOW_SECS * 1000
-        ));
-        let mut page = Self::query(tool, &xpath, FIRST_READ_EVENTS, true)?;
-        page.records.reverse();
-        let newest = page.records.iter().map(|record| record.record_id).max();
-        let counted = count_worthy(&page.records, &mut self.initiated);
-        ledger.ingest_eventlog(counted, newest.max(newest_in_log), pass);
+        );
+        let mut alerts = Self::query(tool, &filter(&ALERT_IDS, &window), FIRST_READ_ALERTS, true)?;
+        let mut activity = Self::query(
+            tool,
+            &filter(&ACTIVITY_IDS, &window),
+            FIRST_READ_ACTIVITY,
+            true,
+        )?;
+        alerts.records.reverse();
+        activity.records.reverse();
+        let newest = alerts
+            .records
+            .iter()
+            .chain(&activity.records)
+            .map(|record| record.record_id)
+            .max();
+        let counted_alerts = count_worthy(&alerts.records, &mut self.initiated);
+        let counted_activity = count_worthy(&activity.records, &mut self.initiated);
+        ledger.ingest_eventlog(counted_alerts, None, pass);
+        ledger.ingest_eventlog(counted_activity, newest.max(newest_in_log), pass);
         Ok(())
     }
 
@@ -185,7 +201,7 @@ impl EventLog {
     ) -> Result<(), SourceStatus> {
         for _ in 0..MAX_PAGES {
             let bookmark = ledger.eventlog_bookmark().unwrap_or(0);
-            let xpath = filter(&format!("(EventRecordID>{bookmark})"));
+            let xpath = filter(&COUNTED_IDS, &format!("(EventRecordID>{bookmark})"));
             let page = Self::query(tool, &xpath, PAGE_EVENTS, false)?;
             let last = page.records.iter().map(|record| record.record_id).max();
             let next = if page.more {
