@@ -1,0 +1,379 @@
+'use client'
+
+import { useMemo, useState } from 'react'
+import type { NodeAuditEvents } from '@fullstack-starter/shared'
+import type { SectionPanelProps } from '../sections/section-types'
+import {
+    InsightFacts,
+    InsightNotice,
+    InsightPill,
+    SectionGapNotice,
+    SourceStatusNotice,
+} from '../insights/InsightParts'
+import { formatDateTime, formatSeconds, formatSince } from '../insights/insight-format'
+import { explainMissingSection, readPolicyFlag } from '../insights/opt-in'
+import { useNodeResource, type NodeResource } from '../insights/use-node-resource'
+import { MISSING_VALUE } from '../sections/section-status-model'
+import AuditTimeline from './AuditTimeline'
+import { readAuditHistory } from './audit-client'
+import {
+    AUDIT_RANGES,
+    DEFAULT_AUDIT_RANGE,
+    buildTimeline,
+    coverageView,
+    kindView,
+    remoteSessionCount,
+    topSources,
+    totalsByKind,
+    windowOf,
+    type AuditCounter,
+    type AuditRange,
+} from './audit-model'
+import {
+    readAuthEvents,
+    type AuthEventsReading,
+    type AuthSessionReading,
+    type AuthSessionsReading,
+} from './network-sections'
+import './network.css'
+
+const MS_PER_MINUTE = 60_000
+
+type CounterOrigin = 'server' | 'agent'
+
+interface CounterSet {
+    readonly origin: CounterOrigin
+    readonly counters: readonly AuditCounter[]
+    readonly truncated: boolean
+}
+
+function chooseCounters(history: NodeResource<NodeAuditEvents>, reading: AuthEventsReading): CounterSet {
+    const stored = history.value
+    if (stored !== undefined && stored.state !== null) {
+        return { origin: 'server', counters: stored.buckets, truncated: stored.truncated }
+    }
+    return { origin: 'agent', counters: reading.events, truncated: false }
+}
+
+function windowLabel(reading: AuthEventsReading): string {
+    return reading.windowSeconds === undefined ? 'the report' : formatSeconds(reading.windowSeconds)
+}
+
+function countedEvents(reading: AuthEventsReading): number {
+    return reading.events.reduce((sum, event) => sum + event.count, 0)
+}
+
+function SourceBar({ reading, nowMs }: { reading: AuthEventsReading; nowMs: number }) {
+    const coverage = coverageView(reading.coverage)
+    return (
+        <div className='insight-toolbar'>
+            <InsightPill tone={reading.coverage === 'none' ? 'danger' : 'ok'} title={coverage.detail}>
+                Source: {coverage.label}
+            </InsightPill>
+            {Object.entries(reading.sourceStatus).map(([source, status]) => (
+                <InsightPill
+                    key={source}
+                    tone={status === 'ok' ? 'ok' : 'warn'}
+                    title={`State of the ${source} source`}
+                >
+                    {source}: {status}
+                </InsightPill>
+            ))}
+            {reading.lastOkAt && (
+                <span className='insight-count'>last good read {formatSince(reading.lastOkAt, nowMs)}</span>
+            )}
+        </div>
+    )
+}
+
+function RangePicker({ range, onChange }: { range: AuditRange; onChange: (range: AuditRange) => void }) {
+    return (
+        <div className='insight-seg' role='group' aria-label='History window'>
+            {AUDIT_RANGES.map((option) => (
+                <button
+                    key={option.id}
+                    type='button'
+                    aria-pressed={option.id === range.id}
+                    onClick={() => onChange(option)}
+                >
+                    {option.label}
+                </button>
+            ))}
+        </div>
+    )
+}
+
+function Legend({ kinds }: { kinds: readonly string[] }) {
+    return (
+        <ul className='audit-legend' aria-label='Event kinds'>
+            {kinds.map((kind) => (
+                <li key={kind}>
+                    <span className='audit-swatch' style={{ background: kindView(kind).color }} aria-hidden='true' />
+                    {kindView(kind).label}
+                </li>
+            ))}
+        </ul>
+    )
+}
+
+function TotalsTable({ counters }: { counters: readonly AuditCounter[] }) {
+    const totals = useMemo(() => totalsByKind(counters), [counters])
+    if (totals.length === 0) return null
+    return (
+        <div className='insight-table-wrap'>
+            <table className='insight-table' aria-label='Events by kind'>
+                <thead>
+                    <tr>
+                        <th scope='col'>Event</th>
+                        <th scope='col'>Total</th>
+                        <th scope='col'>By service</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {totals.map(({ kind, total, services }) => {
+                        const view = kindView(kind)
+                        return (
+                            <tr
+                                key={kind}
+                                data-tone={view.tone === 'danger' || view.tone === 'warn' ? view.tone : undefined}
+                            >
+                                <td>{view.label}</td>
+                                <td className='insight-num'>{total}</td>
+                                <td className='insight-muted'>
+                                    {services.map(({ service, count }) => `${service} ${count}`).join(' · ')}
+                                </td>
+                            </tr>
+                        )
+                    })}
+                </tbody>
+            </table>
+        </div>
+    )
+}
+
+function SessionRow({ session, nowMs }: { session: AuthSessionReading; nowMs: number }) {
+    return (
+        <tr>
+            <td className='insight-num'>{session.id}</td>
+            <td>{session.user ?? <span className='insight-unknown'>not shared</span>}</td>
+            <td>{session.type ?? MISSING_VALUE}</td>
+            <td>
+                {session.remote === undefined ? MISSING_VALUE : session.remote ? 'Remote' : 'Local'}
+                {session.remoteHost && <span className='insight-muted'> {session.remoteHost}</span>}
+            </td>
+            <td>{session.service ?? MISSING_VALUE}</td>
+            <td>{session.state ?? MISSING_VALUE}</td>
+            <td title={formatDateTime(session.startedAt)}>{formatSince(session.startedAt, nowMs)}</td>
+        </tr>
+    )
+}
+
+function SessionsBlock({ sessions, nowMs }: { sessions: AuthSessionsReading; nowMs: number }) {
+    const listed = sessions.items.length
+    const unlisted = Math.max(0, (sessions.total ?? listed) - listed)
+    return (
+        <div className='insight-stack'>
+            <h3 className='insight-subtitle'>Active sessions</h3>
+            <SourceStatusNotice status={sessions.status} subject='Sessions' />
+            {listed > 0 && (
+                <div className='insight-table-wrap'>
+                    <table className='insight-table' aria-label='Active sessions'>
+                        <thead>
+                            <tr>
+                                <th scope='col'>Session</th>
+                                <th scope='col'>User</th>
+                                <th scope='col'>Type</th>
+                                <th scope='col'>From</th>
+                                <th scope='col'>Service</th>
+                                <th scope='col'>State</th>
+                                <th scope='col'>Since</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {sessions.items.map((session) => (
+                                <SessionRow key={session.id} session={session} nowMs={nowMs} />
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            )}
+            {listed === 0 && sessions.status === 'ok' && (
+                <InsightNotice tone='info' title='No active sessions'>
+                    The host reports no logged in session{sessions.source ? ` (${sessions.source})` : ''}.
+                </InsightNotice>
+            )}
+            {unlisted > 0 && (
+                <InsightNotice tone='info' title={`${unlisted} more sessions are not in this list`}>
+                    The agent bounds the list. The total it counted is {sessions.total}.
+                </InsightNotice>
+            )}
+        </div>
+    )
+}
+
+function TopSourcesBlock({ reading }: { reading: AuthEventsReading }) {
+    const { users, addresses } = useMemo(() => topSources(reading), [reading])
+    if (!reading.includeSources) {
+        return (
+            <InsightNotice tone='info' title='User names and addresses are not shared'>
+                By default only the kind, the service, the time and the count leave the host. The administrator of the
+                host can set include_sources in the audit table of config.toml to see who is behind failed logins.
+            </InsightNotice>
+        )
+    }
+    if (users.length === 0 && addresses.length === 0) return null
+    return (
+        <div className='insight-stack'>
+            <h3 className='insight-subtitle'>Behind failed logins (agent report)</h3>
+            <InsightFacts
+                facts={[
+                    ...users.map(({ name, count }) => ({ label: `user ${name}`, value: count })),
+                    ...addresses.map(({ name, count }) => ({ label: `from ${name}`, value: count })),
+                ]}
+            />
+        </div>
+    )
+}
+
+function HistoryNotes({ history, set }: { history: NodeResource<NodeAuditEvents>; set: CounterSet }) {
+    return (
+        <>
+            {history.status === 'error' && (
+                <InsightNotice tone='warn' title='The stored history could not be read'>
+                    {history.error} Showing the last 24 hours the agent reported.
+                </InsightNotice>
+            )}
+            {history.value?.state?.stale && (
+                <InsightNotice tone='warn' title='The stored history is stale'>
+                    The server has not received a report from this host for a while, so the newest hours are missing.
+                </InsightNotice>
+            )}
+            {set.truncated && (
+                <InsightNotice tone='info' title='The list is cut'>
+                    The server returns a bounded number of rows. Pick a shorter window to see every bar.
+                </InsightNotice>
+            )}
+        </>
+    )
+}
+
+function Events({
+    reading,
+    history,
+    range,
+    nowMs,
+}: {
+    reading: AuthEventsReading
+    history: NodeResource<NodeAuditEvents>
+    range: AuditRange
+    nowMs: number
+}) {
+    const set = chooseCounters(history, reading)
+    const minute = Math.floor(nowMs / MS_PER_MINUTE)
+    const timeline = useMemo(
+        () => buildTimeline(set.counters, range, windowOf(range, minute * MS_PER_MINUTE)),
+        [set.counters, range, minute],
+    )
+    return (
+        <>
+            <HistoryNotes history={history} set={set} />
+            {set.counters.length === 0 && history.status === 'loading' && (
+                <p className='insight-muted' role='status'>
+                    Loading the stored history…
+                </p>
+            )}
+            {set.counters.length === 0 && history.status !== 'loading' && (
+                <InsightNotice tone='info' title='No authentication events in this window'>
+                    The source is readable and counted nothing. This is a real zero.
+                </InsightNotice>
+            )}
+            {set.counters.length > 0 && (
+                <>
+                    <AuditTimeline timeline={timeline} />
+                    <Legend kinds={timeline.kinds} />
+                    <TotalsTable counters={set.counters} />
+                </>
+            )}
+        </>
+    )
+}
+
+function AuditContent({
+    nodeId,
+    reading,
+    nowMs,
+    active,
+}: {
+    nodeId: string
+    reading: AuthEventsReading
+    nowMs: number
+    active: boolean
+}) {
+    const [range, setRange] = useState<AuditRange>(DEFAULT_AUDIT_RANGE)
+    const history = useNodeResource(
+        ['audit-events', nodeId, range.id],
+        (signal) => readAuditHistory(nodeId, range, Date.now(), signal),
+        { enabled: active },
+    )
+    const delivers = reading.eventsStatus === 'ok' || reading.eventsStatus === 'stale'
+    const remote = remoteSessionCount(reading)
+    return (
+        <div className='insight-stack'>
+            <SourceBar reading={reading} nowMs={nowMs} />
+            <SourceStatusNotice status={reading.eventsStatus} subject='Login events' />
+            <InsightFacts
+                facts={[
+                    { label: 'Sessions', value: reading.sessions?.total ?? MISSING_VALUE },
+                    { label: 'Remote sessions', value: remote ?? MISSING_VALUE },
+                    { label: `Counted in ${windowLabel(reading)}`, value: countedEvents(reading) },
+                    { label: 'Older buckets dropped', value: reading.eventsDropped ?? MISSING_VALUE },
+                ]}
+            />
+            {delivers && reading.coverage !== 'none' && (
+                <>
+                    <RangePicker range={range} onChange={setRange} />
+                    <Events reading={reading} history={history} range={range} nowMs={nowMs} />
+                </>
+            )}
+            {reading.sessions && <SessionsBlock sessions={reading.sessions} nowMs={nowMs} />}
+            <TopSourcesBlock reading={reading} />
+            {reading.skippedEvents > 0 && (
+                <InsightNotice tone='warn' title={`${reading.skippedEvents} counters could not be read`}>
+                    These entries did not match the contract and are left out.
+                </InsightNotice>
+            )}
+        </div>
+    )
+}
+
+/**
+ * Login and audit events of a Linux node: where the events come from, the aggregated counters over time from the
+ * history the server keeps, and the active sessions. A journal the agent may not read is shown as not readable and
+ * never as an empty result. User names and addresses appear only when the host opted in to share them. The inventory
+ * is opt-in, so a host that has it switched off gets the setting to change.
+ * @param props.sections The `authEvents` and `capabilities` sections of the node.
+ * @param props.nodeId Node the panel belongs to.
+ * @param props.nowMs Time of this render, for the ages and the window.
+ * @param props.active Whether the workspace is visible, the history is read only then.
+ */
+export default function AuditEventsPanel({ sections, nodeId, nowMs, active }: SectionPanelProps) {
+    const reading = readAuthEvents(sections.authEvents)
+    const gap = explainMissingSection({
+        section: sections.authEvents,
+        capability: 'auditEvents',
+        flag: readPolicyFlag(sections.capabilities, 'auditEvents'),
+        subject: 'Audit events',
+        deniedHint:
+            'The agent is not allowed to read the login sources of this host. Run it with access to the journal.',
+        unsupportedHint: 'Audit events are collected on Linux only.',
+    })
+    if (gap) return <SectionGapNotice explanation={gap} />
+    if (reading === undefined) {
+        return (
+            <InsightNotice tone='warn' title='The audit report could not be read'>
+                The host sent data that does not match the contract of the section.
+            </InsightNotice>
+        )
+    }
+    return <AuditContent nodeId={nodeId} reading={reading} nowMs={nowMs} active={active} />
+}
