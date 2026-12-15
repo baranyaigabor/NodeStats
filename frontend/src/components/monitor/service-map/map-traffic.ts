@@ -63,6 +63,7 @@ function describeUnavailable(flag: PolicyFlag, hasConfiguredOnly: boolean): Traf
                 detail: 'The policy allows observed edges, but the agent has no source of established connections here, so every edge is configured.',
             }
         case 'unreported':
+        case 'legacy':
             return hasConfiguredOnly
                 ? {
                       tone: 'info',

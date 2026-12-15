@@ -10,6 +10,7 @@ import {
 } from '../insights/InsightParts'
 import { formatLatency, formatSince } from '../insights/insight-format'
 import { explainMissingSection, readPolicyFlag } from '../insights/opt-in'
+import { localAgentOf } from './local-agent'
 import { MISSING_VALUE } from '../sections/section-status-model'
 import {
     adapterName,
@@ -168,7 +169,7 @@ function AdapterView({ adapter, nowMs }: { adapter: MeshAdapterReading; nowMs: n
  * @param props.capabilities Capability view of the node, which tells the `allow_vpn_inventory` policy flag apart from a host that never reported.
  * @param props.nowMs Time of this render, for the ages.
  */
-export default function MeshVpnPanel({ sections, nowMs, capabilities }: SectionPanelProps) {
+export default function MeshVpnPanel({ sections, nowMs, capabilities, local }: SectionPanelProps) {
     const reading = readMeshVpn(sections.meshVpn)
     const gap = explainMissingSection({
         section: sections.meshVpn,
@@ -177,6 +178,7 @@ export default function MeshVpnPanel({ sections, nowMs, capabilities }: SectionP
         subject: 'VPN inventory',
         deniedHint: 'The agent is not allowed to read the VPN clients of this host. Run it with the access they need.',
         unsupportedHint: 'No supported VPN client (WireGuard or Tailscale) is available on this host.',
+        localAgent: localAgentOf(local),
     })
     if (gap) return <SectionGapNotice explanation={gap} />
     if (reading === undefined) {

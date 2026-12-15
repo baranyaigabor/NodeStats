@@ -12,6 +12,7 @@ import {
 } from '../insights/InsightParts'
 import { formatDateTime, formatSeconds, formatSince } from '../insights/insight-format'
 import { explainMissingSection, readPolicyFlag } from '../insights/opt-in'
+import { localAgentOf } from './local-agent'
 import { useNodeResource, type NodeResource } from '../insights/use-node-resource'
 import { MISSING_VALUE } from '../sections/section-status-model'
 import AuditRulesBlock from './AuditRulesBlock'
@@ -496,6 +497,7 @@ export default function AuditEventsPanel({ sections, nodeId, nowMs, active, loca
         deniedHint:
             'The agent is not allowed to read the login sources of this host. On Linux give it access to the journal, on Windows run nodestats setup --audit-log-access or add its account to Event Log Readers, on macOS run it as an administrator.',
         unsupportedHint: 'The agent has no event source it can use on this host.',
+        localAgent: localAgentOf(local),
     })
     if (gap) return <SectionGapNotice explanation={gap} />
     if (reading === undefined) {
