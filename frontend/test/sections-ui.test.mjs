@@ -444,6 +444,38 @@ test('a server backed panel of the local machine says what it requires and never
     assert.match(remote, /data-body="loading"/)
 })
 
+test('on the local machine a server backed panel reads the paired node and stays in the frame of the shown node', () => {
+    let loads = 0
+    const created = registry.createPanelRegistry([
+        panel({
+            id: 'server-panel',
+            title: 'Server panel',
+            requiresServer: true,
+            component: async () => {
+                loads += 1
+                return { default: () => null }
+            },
+        }),
+        panel({ id: 'memory-panel', title: 'Memory panel' }),
+    ])
+    const paired = { nodeId: 'paired-1' }
+    const local = host({
+        placement: 'node',
+        registry: created,
+        ...scope({ nodeId: 'this-machine', local: true, paired }),
+    })
+    assert.match(local, /Server panel/)
+    assert.doesNotMatch(local, /Requires a connected server/)
+    assert.match(local, /id="section-panel-this-machine-server-panel"/)
+    assert.doesNotMatch(local, /paired-1/)
+    assert.equal(local.match(/data-body="loading"/g).length, 2)
+    assert.equal(loads, 0)
+    const unpaired = host({ placement: 'node', registry: created, ...scope({ nodeId: 'this-machine', local: true }) })
+    assert.match(unpaired, /Requires a connected server and a paired agent\./)
+    const remote = host({ placement: 'node', registry: created, ...scope({ paired }) })
+    assert.doesNotMatch(remote, /Requires a connected server/)
+})
+
 test('a panel loads its code only once it has data, so a panel that is still reading never imports', () => {
     let loads = 0
     const created = registry.createPanelRegistry([

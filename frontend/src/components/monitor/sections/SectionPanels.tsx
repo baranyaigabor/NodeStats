@@ -2,12 +2,12 @@
 
 import { Suspense } from 'react'
 import type { NodeCapabilityStatus } from '@fullstack-starter/shared'
-import { sectionByName, type SectionsResource } from '@/lib/monitor/sections/section-resource'
-import { useNodeSections } from '@/lib/monitor/sections/use-node-sections'
+import { sectionByName } from '@/lib/monitor/sections/section-resource'
 import type { HostView } from '../monitor-queries'
 import type { WorkloadTarget } from '../workload-hierarchy'
 import PanelErrorBoundary from './PanelErrorBoundary'
 import { panelAccess } from './panel-access'
+import type { PairedHost } from './paired-host'
 import { readsCapabilityView, storedSectionNames } from './capability-view'
 import { panelElementId } from './panel-palette'
 import { lazyPanelComponent, resetLazyPanel } from './panel-lazy'
@@ -17,7 +17,8 @@ import { deniedSummary, serverRequiredSummary, summarizePanel } from './section-
 import { sectionViewPanelId } from './section-view'
 import type { SectionPanelDefinition, SectionPanelProps, SectionPlacement } from './section-types'
 import SectionPanelFrame, { PanelSkeleton } from './SectionPanelFrame'
-import { useNow } from './use-now'
+import type { PanelContext as ScopedPanelContext } from './panel-context'
+import { usePanelContexts } from './use-panel-contexts'
 import { usePanelPalette } from './use-panel-palette'
 
 /** What the host detail knows about the node and passes to every panel placement. */
@@ -31,6 +32,8 @@ export interface SectionHostScope {
     readonly platform?: string
     /** Capability view of the node, `undefined` for a node that never reported one. */
     readonly capabilities?: NodeCapabilityStatus
+    /** The server node that stands for the local machine. The panels that work through the server read it instead. */
+    readonly paired?: PairedHost
     /** Whether the workspace is visible. Nothing is read while it is not. */
     readonly active: boolean
     /** Refresh interval of the visible node. */
@@ -47,22 +50,21 @@ interface SectionPanelsProps extends SectionHostScope {
     readonly registry?: PanelRegistry
 }
 
-interface PanelContext {
-    readonly scope: SectionHostScope
-    readonly resource: SectionsResource
-    readonly nowMs: number
-}
+type PanelContext = ScopedPanelContext<SectionHostScope>
 
 function LoadedPanel({ definition, props }: { definition: SectionPanelDefinition; props: SectionPanelProps }) {
     const Panel = lazyPanelComponent(definition)
     return <Panel {...props} />
 }
 
-function panelProps(definition: SectionPanelDefinition, { scope, resource, nowMs }: PanelContext): SectionPanelProps {
+function panelProps(
+    definition: SectionPanelDefinition,
+    { scope, resource, capabilities, nowMs }: PanelContext,
+): SectionPanelProps {
     return {
         nodeId: scope.nodeId,
         nodeName: scope.nodeName,
-        capabilities: scope.capabilities,
+        capabilities,
         sections: Object.fromEntries(
             storedSectionNames(definition).map((name) => [name, sectionByName(resource.sections, name)]),
         ),
@@ -84,7 +86,7 @@ function appliesToNode(definition: SectionPanelDefinition, context: PanelContext
 
 function RegisteredPanel({ definition, context }: { definition: SectionPanelDefinition; context: PanelContext }) {
     const access = panelAccess(definition, context.scope.capabilities)
-    const elementId = panelElementId(context.scope.nodeId, definition.id)
+    const elementId = panelElementId(context.hostNodeId, definition.id)
     if (definition.requiresServer && context.scope.local) {
         return <SectionPanelFrame title={definition.title} summary={serverRequiredSummary()} elementId={elementId} />
     }
@@ -125,16 +127,8 @@ function SectionPanelList({
     placement: SectionPlacement
     registry: PanelRegistry
 }) {
-    const accessible = panels.filter((definition) => panelAccess(definition, scope.capabilities).kind !== 'hidden')
-    const needsData = accessible.some((definition) => panelAccess(definition, scope.capabilities).kind === 'allowed')
-    const resource = useNodeSections(scope.nodeId, {
-        enabled: scope.active && needsData,
-        refreshMs: scope.refreshIntervalMs,
-        local: scope.local,
-    })
-    const nowMs = useNow(scope.active)
-    const context: PanelContext = { scope, resource, nowMs: Math.max(nowMs, resource.observation?.fetchedAt ?? 0) }
-    const offered = accessible.filter((definition) => appliesToNode(definition, context))
+    const { accessible, contextOf } = usePanelContexts(panels, scope)
+    const offered = accessible.filter((definition) => appliesToNode(definition, contextOf(definition)))
     usePanelPalette({
         nodeId: scope.nodeId,
         nodeName: scope.nodeName,
@@ -144,7 +138,11 @@ function SectionPanelList({
         reveal: ({ id }) => revealPanel(scope.nodeId, id),
     })
     return offered.map((definition) => (
-        <RegisteredPanel key={`${scope.nodeId}:${definition.id}`} definition={definition} context={context} />
+        <RegisteredPanel
+            key={`${scope.nodeId}:${definition.id}`}
+            definition={definition}
+            context={contextOf(definition)}
+        />
     ))
 }
 

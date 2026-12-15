@@ -6,6 +6,7 @@ import MetricsExport from './MetricsExport'
 import { readViewRange, viewQuery, writeViewRange } from './saved-view'
 import { compareEntryHref } from './compare/compare-link'
 import CpuCoreHeatmap from './heatmap/CpuCoreHeatmap'
+import type { PairedHost } from './sections/paired-host'
 import { SectionPanels, SectionViewPanel } from './sections/SectionPanels'
 import SectionViewTabs from './sections/SectionViewTabs'
 import { resolveHostView } from './sections/section-view'
@@ -331,6 +332,7 @@ function NodeView({
     openWorkload,
     folderName,
     local,
+    paired,
     active,
     workload,
     quickWorkloadAction,
@@ -352,6 +354,7 @@ function NodeView({
     openWorkload: (item: WorkloadTarget) => void
     folderName?: string
     local?: LocalSnapshot
+    paired?: PairedHost
     active: boolean
     workload?: WorkloadTarget
     quickWorkloadAction?: { operation: WorkloadOperation }
@@ -421,6 +424,7 @@ function NodeView({
         local: isLocal,
         platform: node.platform,
         capabilities: node.capabilities,
+        paired,
         active,
         refreshIntervalMs: effectiveRefreshMs,
     }
@@ -1053,6 +1057,11 @@ export default function Dashboard() {
         if (localId) ids.push(localId)
         return new Set(ids)
     }, [arch, hostname, localId, platform, tree])
+    const pairedHost = useMemo((): PairedHost | undefined => {
+        const pairedId = localId ?? [...localNodeIds][0]
+        const paired = tree?.nodes.find(({ id }) => id === pairedId)
+        return paired && { nodeId: paired.id, capabilities: paired.capabilities }
+    }, [localId, localNodeIds, tree])
     const storageKey = 'nodestats:selected:' + user
     const receiveWorkspace = useEffectEvent((account: string, summary: boolean, result: Tree) => {
         if (account !== user || summary !== fleetOpen) return
@@ -1488,6 +1497,7 @@ export default function Dashboard() {
                         }
                         node={node}
                         local={viewingLocal ? local : undefined}
+                        paired={viewingLocal ? pairedHost : undefined}
                         active={polling}
                         workload={workload}
                         quickWorkloadAction={activeWorkload?.quickAction}
