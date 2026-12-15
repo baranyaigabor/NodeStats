@@ -18,8 +18,29 @@ export const OPT_IN_CONFIG_KEYS = {
 /** A policy capability that gates a network section. */
 export type OptInCapability = keyof typeof OPT_IN_CONFIG_KEYS
 
-/** What the agent policy says about one capability: allowed, switched off, or not reported at all. */
-export type PolicyFlag = 'on' | 'off' | 'unreported'
+/**
+ * What the agent policy says about one capability: allowed, switched off, not reported (yet or lately), or the host
+ * has no capability view at all, which only an agent that predates the capability report is.
+ */
+export type PolicyFlag = 'on' | 'off' | 'unreported' | 'legacy'
+
+/** First agent version that reports the opt-in inventories and the capability view. */
+export const MIN_INVENTORY_AGENT_VERSION = '0.3.0'
+
+/** Where the config file of the agent that reports for the local desktop machine lives, by platform of the shell. */
+export const LOCAL_CONFIG_PATHS: ReadonlyMap<string, string> = new Map([
+    ['darwin', '~/Library/Application Support/NodeStats/config.toml'],
+    ['win32', '%LOCALAPPDATA%\\NodeStats\\config.toml'],
+    ['linux', '~/.config/NodeStats/config.toml'],
+])
+
+const GENERIC_LOCAL_CONFIG_PATH = 'config.toml in the NodeStats folder of your user configuration directory'
+
+/** The agent behind the data of the local desktop machine, which reads its config file without a restart. */
+export interface LocalAgent {
+    /** Platform of the desktop shell as Node names it, `undefined` when the shell does not say. */
+    readonly platform: string | undefined
+}
 
 /** Title and sentence that explain a section without data. */
 export interface GapExplanation {
@@ -39,12 +60,15 @@ export interface GapInput {
     readonly deniedHint: string
     /** Why the section is missing on a platform that does not have it. */
     readonly unsupportedHint: string
+    /** Set for the local desktop machine, so the hint names its own config file instead of the config of a remote agent. */
+    readonly localAgent?: LocalAgent
 }
 
 /**
  * Reads one policy flag from the capability view of the node, the effective capabilities the control API reports.
- * A node that never reported, a report that went stale, a host older than the flag and a flag the report does not
- * name all read as `unreported`, never as off. The flag is off only where the agent policy switched it off.
+ * A report that went stale, a host older than the flag and a flag the report does not name all read as
+ * `unreported`, never as off. A host without any capability view reads as `legacy`, because every agent that
+ * supports the opt-in inventories reports one. The flag is off only where the agent policy switched it off.
  * @param capabilities Capability view of the node, `undefined` while nothing is known about it.
  * @param capability Flag to read.
  */
@@ -52,22 +76,40 @@ export function readPolicyFlag(
     capabilities: NodeCapabilityStatus | undefined,
     capability: OptInCapability,
 ): PolicyFlag {
-    if (capabilities?.state !== 'current') return 'unreported'
+    if (capabilities === undefined || capabilities.state === 'legacy') return 'legacy'
+    if (capabilities.state !== 'current') return 'unreported'
     if (capabilities.effective[capability]) return 'on'
     return capabilities.reasons[capability] === 'capabilityMissing' ? 'off' : 'unreported'
 }
 
-function configHint(capability: OptInCapability): string {
-    return `Set ${OPT_IN_CONFIG_KEYS[capability]} = true in the config.toml of the agent (policy capability ${capability}) and restart it.`
+/**
+ * The path of the config file of the local desktop agent.
+ * @param platform Platform of the desktop shell.
+ */
+export function localConfigPath(platform: string | undefined): string {
+    return (platform === undefined ? undefined : LOCAL_CONFIG_PATHS.get(platform)) ?? GENERIC_LOCAL_CONFIG_PATH
 }
 
-function missingExplanation({ capability, flag, subject }: GapInput): GapExplanation {
+function configHint(capability: OptInCapability, localAgent: LocalAgent | undefined): string {
+    const key = OPT_IN_CONFIG_KEYS[capability]
+    if (localAgent === undefined) {
+        return `Set ${key} = true in the config.toml of the agent (policy capability ${capability}) and restart it.`
+    }
+    return `Set ${key} = true in ${localConfigPath(localAgent.platform)} (policy capability ${capability}), and create the file if it does not exist. The desktop app reads it again within seconds, so nothing needs a restart.`
+}
+
+function legacyDetail(capability: OptInCapability, localAgent: LocalAgent | undefined): string {
+    const [reporter, updated] = localAgent === undefined ? ['An agent', 'the agent'] : ['A desktop app', 'the app']
+    return `This host reports no capability view. ${reporter} older than ${MIN_INVENTORY_AGENT_VERSION} never does, and it cannot report this inventory. Update ${updated} to ${MIN_INVENTORY_AGENT_VERSION} or newer first. Then, if it stays missing: ${configHint(capability, localAgent)}`
+}
+
+function missingExplanation({ capability, flag, subject, localAgent }: GapInput): GapExplanation {
     switch (flag) {
         case 'off':
             return {
                 state: 'off',
                 title: `${subject} is switched off`,
-                detail: `This inventory is opt-in and the policy of this host does not allow it. ${configHint(capability)}`,
+                detail: `This inventory is opt-in and the policy of this host does not allow it. ${configHint(capability, localAgent)}`,
             }
         case 'on':
             return {
@@ -79,7 +121,13 @@ function missingExplanation({ capability, flag, subject }: GapInput): GapExplana
             return {
                 state: 'unreported',
                 title: `${subject} has not been reported`,
-                detail: `This inventory is opt-in. If it is switched off on the host: ${configHint(capability)}`,
+                detail: `This inventory is opt-in. If it is switched off on the host: ${configHint(capability, localAgent)}`,
+            }
+        case 'legacy':
+            return {
+                state: 'unreported',
+                title: `${subject} has not been reported`,
+                detail: legacyDetail(capability, localAgent),
             }
         default: {
             const unreachable: never = flag

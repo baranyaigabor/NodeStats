@@ -12,6 +12,7 @@ import {
 } from '../insights/InsightParts'
 import { SortableHeader } from '../insights/SortableHeader'
 import { explainMissingSection, readPolicyFlag } from '../insights/opt-in'
+import { localAgentOf } from './local-agent'
 import { parseOption } from '../insights/options'
 import { nextSort } from '../insights/sorting'
 import {
@@ -310,7 +311,7 @@ function ListenersContent({ reading }: { reading: ListenersReading }) {
  * @param props.sections The `listeners` section of the node.
  * @param props.capabilities Capability view of the node, which tells the `allow_network_inventory` policy flag apart from a host that never reported.
  */
-export default function ListenersPanel({ sections, capabilities }: SectionPanelProps) {
+export default function ListenersPanel({ sections, capabilities, local }: SectionPanelProps) {
     const reading = readListeners(sections.listeners)
     const gap = explainMissingSection({
         section: sections.listeners,
@@ -319,6 +320,7 @@ export default function ListenersPanel({ sections, capabilities }: SectionPanelP
         subject: 'Listener inventory',
         deniedHint: 'The agent is not allowed to read the socket table of this host. Run it with the access it needs.',
         unsupportedHint: 'This platform has no socket table the agent can read.',
+        localAgent: localAgentOf(local),
     })
     if (gap) return <SectionGapNotice explanation={gap} />
     if (reading === undefined) {

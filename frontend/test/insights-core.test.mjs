@@ -98,21 +98,24 @@ const capabilities = (flags, overrides = {}) => ({
     ...overrides,
 })
 
-test('a policy flag is on, off or unreported, and a missing flag is never read as off', () => {
+test('a policy flag is on, off, unreported or legacy, and a missing flag is never read as off', () => {
     assert.equal(optIn.readPolicyFlag(capabilities({ networkInventory: true }), 'networkInventory'), 'on')
     assert.equal(optIn.readPolicyFlag(capabilities({ networkInventory: false }), 'networkInventory'), 'off')
     assert.equal(optIn.readPolicyFlag(capabilities({}), 'vpnInventory'), 'unreported')
-    assert.equal(optIn.readPolicyFlag(undefined, 'auditEvents'), 'unreported')
+    assert.equal(optIn.readPolicyFlag(undefined, 'auditEvents'), 'legacy')
     assert.equal(optIn.readPolicyFlag(capabilities({ trafficSummary: true }), 'trafficSummary'), 'on')
     assert.equal(optIn.readPolicyFlag(capabilities({ trafficSummary: false }), 'trafficSummary'), 'off')
 })
 
 test('a capability view that is not current says nothing about the policy, whatever it lists', () => {
-    for (const state of ['stale', 'legacy', 'unknown']) {
+    for (const state of ['stale', 'unknown']) {
         const view = capabilities({ networkInventory: false, auditEvents: true }, { state })
         assert.equal(optIn.readPolicyFlag(view, 'networkInventory'), 'unreported', state)
         assert.equal(optIn.readPolicyFlag(view, 'auditEvents'), 'unreported', state)
     }
+    const legacy = capabilities({ networkInventory: false, auditEvents: true }, { state: 'legacy' })
+    assert.equal(optIn.readPolicyFlag(legacy, 'networkInventory'), 'legacy')
+    assert.equal(optIn.readPolicyFlag(legacy, 'auditEvents'), 'legacy')
     const readOnly = capabilities({ networkInventory: false }, { reasons: { networkInventory: 'readOnly' } })
     assert.equal(optIn.readPolicyFlag(readOnly, 'networkInventory'), 'unreported')
 })
@@ -144,6 +147,39 @@ test('a missing opt-in section names the config key when the policy is off or un
     const waiting = optIn.explainMissingSection(gap({ flag: 'on' }))
     assert.equal(waiting.state, 'waiting')
     assert.doesNotMatch(waiting.detail, /config\.toml/)
+})
+
+test('a host without a capability view is told to update its agent before it is told to edit a config file', () => {
+    const legacy = optIn.explainMissingSection(gap({ flag: 'legacy' }))
+    assert.equal(legacy.state, 'unreported')
+    assert.match(legacy.detail, /An agent older than 0\.3\.0 never does/)
+    assert.match(legacy.detail, /Update the agent to 0\.3\.0 or newer first/)
+    assert.match(
+        legacy.detail.slice(legacy.detail.indexOf('Then')),
+        /allow_network_inventory = true in the config\.toml of the agent/,
+    )
+    const local = optIn.explainMissingSection(gap({ flag: 'legacy', localAgent: { platform: 'darwin' } }))
+    assert.match(local.detail, /A desktop app older than 0\.3\.0 never does/)
+    assert.match(local.detail, /Update the app to 0\.3\.0 or newer first/)
+})
+
+test('the local desktop machine is pointed at its own config file, which needs no restart', () => {
+    const off = (platform) => optIn.explainMissingSection(gap({ flag: 'off', localAgent: { platform } })).detail
+    assert.match(
+        off('darwin'),
+        /allow_network_inventory = true in ~\/Library\/Application Support\/NodeStats\/config\.toml/,
+    )
+    assert.match(off('win32'), /in %LOCALAPPDATA%\\NodeStats\\config\.toml/)
+    assert.match(off('linux'), /in ~\/\.config\/NodeStats\/config\.toml/)
+    assert.match(off(undefined), /config\.toml in the NodeStats folder of your user configuration directory/)
+    assert.match(off('freebsd'), /NodeStats folder of your user configuration directory/)
+    assert.match(off('darwin'), /nothing needs a restart/)
+    assert.doesNotMatch(off('darwin'), /restart it/)
+    const remote = optIn.explainMissingSection(gap({ flag: 'off' })).detail
+    assert.match(remote, /in the config\.toml of the agent \(policy capability networkInventory\) and restart it\./)
+    const unreported = optIn.explainMissingSection(gap({ flag: 'unreported', localAgent: { platform: 'darwin' } }))
+    assert.match(unreported.detail, /Library\/Application Support\/NodeStats\/config\.toml/)
+    assert.equal(optIn.localConfigPath('constructor'), optIn.localConfigPath(undefined))
 })
 
 test('a denied section while the policy is switched off is explained as switched off', () => {
