@@ -407,3 +407,28 @@ Cargo output goes to `~/.cache/nodestats-targets/desktop-release` (`NODESTATS_DE
 
 The installers are not code signed. The macOS bundle gets an ad hoc signature. Windows shows SmartScreen warnings. The
 Linux archive needs `chrome-sandbox` to be owned by root with mode `4755`, or unprivileged user namespaces.
+
+#### Architecture audit of the macOS installers
+
+macOS 26 and later warn about every app that runs through Rosetta 2 (`App Update Required`), and macOS 28 does not
+open such apps at all. The release therefore keeps each macOS installer of exactly one architecture, and the Apple
+silicon installer holds no Intel code.
+
+`node infrastructure/desktop-release.mjs` audits every macOS DMG right after electron-builder packs it and stops the
+release when a Mach-O file, a native module inside `app.asar` included, is not built for the architecture of the
+target. The audit reads the Mach-O headers and runs nothing. A universal binary in a single architecture package is
+rejected too. The same audit works on any package or installed app:
+
+```sh
+node infrastructure/macos-package-audit.mjs --arch arm64 installers/nodestats-desktop-<version>-macos-arm64.dmg
+node infrastructure/macos-package-audit.mjs --arch arm64 /Applications/NodeStats.app
+```
+
+Never run a binary of the Intel installer on an Apple silicon Mac to check it. Rosetta 2 translates the process and
+macOS raises the same notification for the bundle that contains it, even when the app is only mounted from a disk
+image. Inspect Intel packages with the audit, `lipo -archs` or `file`, or on an Intel machine.
+
+An Intel build that Rosetta 2 translates on an Apple silicon Mac (or Windows on Arm emulates) still checks the update
+feed for its native installer. `app.runningUnderARM64Translation` makes the updater offer the arm64 installer, also
+when the feed has the version that is already installed, so the installation moves to native code with one
+confirmation. The Downloads page lists the Apple silicon installer first.

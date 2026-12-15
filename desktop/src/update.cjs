@@ -21,7 +21,20 @@ function version(value) {
     return parts
 }
 
-function verifyFeed(bytes, publicKey, platform, arch, installed) {
+/**
+ * Verifies the signed update feed and selects the installer of the host.
+ *
+ * @param {Buffer} bytes Feed response body.
+ * @param {string} publicKey Ed25519 public key as 64 hexadecimal characters.
+ * @param {string} platform Node.js platform of the running app.
+ * @param {string} arch Architecture of the installer to offer.
+ * @param {string} installed Version of the installed app.
+ * @param {boolean} [sameVersion] Also offers the installer of the installed version, which moves a translated
+ *   build to its native installer.
+ * @returns {object | null} The installer entry, or `null` when the feed offers nothing to install.
+ * @throws {Error} When the signature, the schema or the installer metadata is invalid.
+ */
+function verifyFeed(bytes, publicKey, platform, arch, installed, sameVersion = false) {
     const envelope = JSON.parse(bytes.toString('utf8'))
     if (typeof envelope.payload !== 'string' || !/^[a-f0-9]{128}$/i.test(envelope.signature))
         throw new Error('Invalid update signature')
@@ -33,7 +46,7 @@ function verifyFeed(bytes, publicKey, platform, arch, installed) {
     const here = version(installed)
     const available = version(feed.desktop.version)
     const firstDifference = available.findIndex((part, index) => part !== here[index])
-    if (firstDifference === -1 || available[firstDifference] < here[firstDifference]) return null
+    if (firstDifference === -1 ? !sameVersion : available[firstDifference] < here[firstDifference]) return null
     const os = platforms[platform]
     const entry = feed.desktop.artifacts?.[os + '-' + arch]
     const versionedFile = `nodestats-desktop-${feed.desktop.version}-${os}-${arch}.${extensions[platform]}`
@@ -68,15 +81,40 @@ function checkIntegrity(size, hash, entry) {
         throw new Error('Installer integrity check failed')
 }
 
-function createUpdater({ config, app, dialog, shell, publish, request = fetch, install = installUpdate }) {
+/**
+ * Picks the installer architecture that runs natively on the host.
+ *
+ * An x64 build that Rosetta 2 translates on an Apple silicon Mac, or that Windows on Arm emulates, reports `x64` as
+ * its process architecture. The update must still move such an installation to the arm64 installer, because macOS
+ * 28 no longer runs translated apps.
+ *
+ * @param {string} arch Process architecture of the running build.
+ * @param {{ runningUnderARM64Translation?: boolean }} app Electron app that reports the translation state.
+ * @returns {string} `arm64` for a translated x64 build on an Arm host, otherwise `arch`.
+ */
+function nativeArchitecture(arch, app) {
+    return arch === 'x64' && app.runningUnderARM64Translation === true ? 'arm64' : arch
+}
+
+function createUpdater({
+    config,
+    app,
+    dialog,
+    shell,
+    publish,
+    request = fetch,
+    install = installUpdate,
+    arch = process.arch,
+}) {
     const origin = new URL(config.apiUrl ?? config.webUrl).origin
     const downloads = new URL('/downloads/', origin)
+    const architecture = nativeArchitecture(arch, app)
     const supported =
         app.isPackaged &&
         downloads.protocol === 'https:' &&
         /^[a-f0-9]{64}$/i.test(config.updatePublicKey ?? '') &&
         Boolean(platforms[process.platform]) &&
-        ['x64', 'arm64'].includes(process.arch)
+        ['x64', 'arm64'].includes(architecture)
     let state = { status: 'idle' }
     let entry,
         staged,
@@ -104,8 +142,9 @@ function createUpdater({ config, app, dialog, shell, publish, request = fetch, i
             Buffer.concat(chunks),
             config.updatePublicKey,
             process.platform,
-            process.arch,
+            architecture,
             app.getVersion(),
+            architecture !== arch,
         )
         lastChecked = Date.now()
         if (active || (staged && next?.sha256 === entry?.sha256 && next?.version === entry?.version)) return
@@ -214,4 +253,4 @@ function createUpdater({ config, app, dialog, shell, publish, request = fetch, i
     }
 }
 
-module.exports = { createUpdater, verifyFeed }
+module.exports = { createUpdater, nativeArchitecture, verifyFeed }

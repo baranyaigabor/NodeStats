@@ -25,6 +25,7 @@ import {
 } from './desktop-release-targets.mjs'
 import { stagePresentMon } from './electron-presentmon.mjs'
 import { prepareElectron, resolveClientCrate } from './electron.mjs'
+import { assertNativePackage } from './macos-package-audit.mjs'
 import { pnpmCommand } from './process.mjs'
 import { stageSmartmontoolsFor } from './smartmontools-targets.mjs'
 
@@ -144,6 +145,10 @@ async function releaseTarget(target, { source, version, output, cargoRoot }) {
     ])
     await execute(invocation.command, invocation.args, { env: environment })
     const file = artifactFile(version, target)
+    if (target.os === 'macos') {
+        const audited = await assertNativePackage(join(builderOutput, file), target.arch)
+        console.log(`${target.name}: ${audited.length} Mach-O files, all ${target.arch}`)
+    }
     copyFileSync(join(builderOutput, file), join(output, file))
     rmSync(builderOutput, { recursive: true, force: true })
     console.log(`${target.name} finished in ${Math.round((Date.now() - started) / 1000)} s: ${file}`)

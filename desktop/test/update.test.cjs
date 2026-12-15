@@ -4,7 +4,7 @@ const { mkdtemp, readFile, rm } = require('node:fs/promises')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 const { test } = require('node:test')
-const { createUpdater, verifyFeed } = require('../src/update.cjs')
+const { createUpdater, nativeArchitecture, verifyFeed } = require('../src/update.cjs')
 
 const { publicKey, privateKey } = generateKeyPairSync('ed25519')
 const publicHex = publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('hex')
@@ -34,6 +34,56 @@ test('desktop feed is signed and only offers a strictly newer installer', () => 
     assert.equal(verifyFeed(feed, publicHex, process.platform, process.arch, '2.0.0'), null)
     const tampered = Buffer.from(JSON.stringify({ payload: payload.replace('1.10.0', '9.10.0'), signature }))
     assert.throws(() => verifyFeed(tampered, publicHex, process.platform, process.arch, '1.9.0'), /signature/)
+})
+
+function feedFor(architecture) {
+    const entry = {
+        file: `nodestats-desktop-1.10.0-${os}-${architecture}.${extension}`,
+        size: installer.length,
+        sha256: createHash('sha256').update(installer).digest('hex'),
+    }
+    const body = JSON.stringify({
+        schema: 1,
+        desktop: { version: '1.10.0', artifacts: { [`${os}-${architecture}`]: entry } },
+    })
+    const bodySignature = sign(null, Buffer.from(body), privateKey).toString('hex')
+    return Buffer.from(JSON.stringify({ payload: body, signature: bodySignature }))
+}
+
+async function checkWith({ arch, translated, installed }) {
+    const updater = createUpdater({
+        config: { webUrl: 'https://nodestats.test', updatePublicKey: publicHex },
+        app: { isPackaged: true, getVersion: () => installed, runningUnderARM64Translation: translated },
+        publish() {},
+        arch,
+        request: async () =>
+            new Response(feedFor(nativeArchitecture(arch, { runningUnderARM64Translation: translated }))),
+    })
+    await updater.check()
+    return updater.status()
+}
+
+test('only a translated x64 build is mapped to the arm64 installer', () => {
+    assert.equal(nativeArchitecture('x64', { runningUnderARM64Translation: true }), 'arm64')
+    assert.equal(nativeArchitecture('x64', { runningUnderARM64Translation: false }), 'x64')
+    assert.equal(nativeArchitecture('x64', {}), 'x64')
+    assert.equal(nativeArchitecture('arm64', { runningUnderARM64Translation: true }), 'arm64')
+})
+
+test('a translated x64 build is offered the arm64 installer of its own version', async () => {
+    assert.deepEqual(await checkWith({ arch: 'x64', translated: true, installed: '1.10.0' }), {
+        status: 'available',
+        version: '1.10.0',
+    })
+    assert.deepEqual(await checkWith({ arch: 'x64', translated: true, installed: '1.9.0' }), {
+        status: 'available',
+        version: '1.10.0',
+    })
+})
+
+test('a native build is never offered the installer of its own version', async () => {
+    assert.deepEqual(await checkWith({ arch: 'x64', translated: false, installed: '1.10.0' }), { status: 'idle' })
+    assert.deepEqual(await checkWith({ arch: 'arm64', translated: false, installed: '1.10.0' }), { status: 'idle' })
 })
 
 test('check, bounded progress, and confirmation are separate and cancel preserves the downloaded update', async (t) => {
