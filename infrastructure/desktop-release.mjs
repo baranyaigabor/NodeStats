@@ -28,6 +28,7 @@ import { prepareElectron, resolveClientCrate } from './electron.mjs'
 import { assertNativePackage } from './macos-package-audit.mjs'
 import { pnpmCommand } from './process.mjs'
 import { stageSmartmontoolsFor } from './smartmontools-targets.mjs'
+import { assertInstallableInstaller } from './windows-installer-audit.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const desktop = resolve(root, 'desktop')
@@ -125,7 +126,28 @@ function writeChecksums(output, version) {
     return sums
 }
 
-async function releaseTarget(target, { source, version, output, cargoRoot }) {
+async function auditInstaller(target, path, appName) {
+    switch (target.os) {
+        case 'macos': {
+            const audited = await assertNativePackage(path, target.arch)
+            console.log(`${target.name}: ${audited.length} Mach-O files, all ${target.arch}`)
+            return
+        }
+        case 'windows': {
+            const [payload] = assertInstallableInstaller(path, { executable: `${appName}.exe` })
+            console.log(
+                `${target.name}: ${payload.files} payload files, ${payload.methods.join(' + ')}, installs completely`,
+            )
+            return
+        }
+        case 'linux':
+            return
+        default:
+            throw new Error(`Unknown release operating system ${target.os}`)
+    }
+}
+
+async function releaseTarget(target, { source, version, appName, output, cargoRoot }) {
     console.log(`\n== ${target.name}`)
     const started = Date.now()
     await stageCollector(target, await buildBinaries(target, source, cargoRoot))
@@ -145,10 +167,7 @@ async function releaseTarget(target, { source, version, output, cargoRoot }) {
     ])
     await execute(invocation.command, invocation.args, { env: environment })
     const file = artifactFile(version, target)
-    if (target.os === 'macos') {
-        const audited = await assertNativePackage(join(builderOutput, file), target.arch)
-        console.log(`${target.name}: ${audited.length} Mach-O files, all ${target.arch}`)
-    }
+    await auditInstaller(target, join(builderOutput, file), appName)
     copyFileSync(join(builderOutput, file), join(output, file))
     rmSync(builderOutput, { recursive: true, force: true })
     console.log(`${target.name} finished in ${Math.round((Date.now() - started) / 1000)} s: ${file}`)
@@ -178,9 +197,17 @@ export async function releaseMain(args = process.argv.slice(2), env = process.en
         resolve(homedir(), '.cache', 'nodestats-targets', 'desktop-release')
     mkdirSync(options.output, { recursive: true })
     rmSync(builderOutput, { recursive: true, force: true })
-    const settings = options.skipPrepare ? { appVersion: source.APP_VERSION } : await prepareElectron(source)
+    const settings = options.skipPrepare
+        ? { appVersion: source.APP_VERSION, appName: source.APP_NAME }
+        : await prepareElectron(source)
     for (const target of targets)
-        await releaseTarget(target, { source, version: settings.appVersion, output: options.output, cargoRoot })
+        await releaseTarget(target, {
+            source,
+            version: settings.appVersion,
+            appName: settings.appName,
+            output: options.output,
+            cargoRoot,
+        })
     const sums = writeChecksums(options.output, settings.appVersion)
     console.log(`\nWrote ${join(options.output, sums)}`)
     return targets.map((target) => join(options.output, artifactFile(settings.appVersion, target)))

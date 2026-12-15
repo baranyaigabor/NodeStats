@@ -3,6 +3,7 @@ const { execFileSync } = require('node:child_process')
 const { readFileSync, writeFileSync } = require('node:fs')
 const { resolve } = require('node:path')
 const { checkAuthPackage } = require('./check-auth-package.cjs')
+const { pinNsisArchiveFilter } = require('./nsis-archive.cjs')
 
 const config = JSON.parse(readFileSync(resolve(__dirname, '.generated/config.json'), 'utf8'))
 
@@ -70,6 +71,7 @@ module.exports = {
         const { packager, appOutDir } = context
         checkAuthPackage(resolve(packager.getResourcesDir(appOutDir), 'app.asar'), config)
         writePlasmaHudEntry(context)
+        if (context.electronPlatformName === 'win32') pinNsisArchiveFilter()
     },
     asar: true,
     protocols: [{ name: config.appName, schemes: [config.scheme] }],

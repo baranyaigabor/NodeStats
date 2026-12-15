@@ -410,6 +410,29 @@ Cargo output goes to `~/.cache/nodestats-targets/desktop-release` (`NODESTATS_DE
 The installers are not code signed. The macOS bundle gets an ad hoc signature. Windows shows SmartScreen warnings. The
 Linux archive needs `chrome-sandbox` to be owned by root with mode `4755`, or unprivileged user namespaces.
 
+#### Audit of the Windows installers
+
+The NSIS installer unpacks its application payload, a 7z archive, with an old extractor. It skips every file that is
+packed with a filter it does not know, and it still exits with zero. electron-builder 26.15.3 packs with 7-Zip 24,
+which applies the ARM64 filter to the ARM64 executables, so the `0.3.0` ARM64 installer installed 73 files (102 MiB)
+instead of 82 files (392 MiB) without `NodeStats.exe`, the Electron libraries and the collector.
+
+`desktop/nsis-archive.cjs` pins the filter of the payload to `BCJ` for every Windows build, whichever script starts
+electron-builder (electron-builder 26.15.6 pins the same filter by itself). `node infrastructure/desktop-release.mjs`
+then reads the 7z header inside every Windows installer it builds, with a small LZMA decoder and without extracting
+anything, and stops the release when the application executable, `resources/app.asar`, the collector, the overlay,
+`PresentMon.exe` or `smartctl.exe` is missing, when the payload unpacks to less than 250 MiB, or when a file uses a
+coder other than Copy, LZMA, LZMA2, BCJ and BCJ2. The same audit works on any installer:
+
+```sh
+node infrastructure/windows-installer-audit.mjs --executable NodeStats.exe installers/nodestats-desktop-<version>-windows-arm64.exe
+```
+
+The audit does not replace a real installation. Install the installer silently into a throwaway directory
+(`NodeStats.exe /S /D=C:\path\to\install`) with a throwaway `APP_ID` and `APP_NAME` before a release, compare the file
+list with the payload, and uninstall it again. A throwaway name matters: the installer closes a running app of the
+same executable name.
+
 #### Architecture audit of the macOS installers
 
 macOS 26 and later warn about every app that runs through Rosetta 2 (`App Update Required`), and macOS 28 does not
