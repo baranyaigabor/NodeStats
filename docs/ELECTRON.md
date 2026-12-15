@@ -369,7 +369,9 @@ and ARM64, and Linux x64 and ARM64. It separately archives the Linux collector
 for each architecture and copies the verified artifacts and SHA-256 checksums
 into the NextStack frontend image. Use that image's digest when deploying.
 For local builds, copy the named artifacts into `frontend/public/downloads/`
-and set `NEXT_PUBLIC_NODESTATS_DOWNLOADS=true` before building the frontend.
+and set `NEXT_PUBLIC_NODESTATS_DOWNLOADS=true` before building the frontend. Set
+`NEXT_PUBLIC_NODESTATS_CLI_VERSION` to the published agent version so the downloads
+page shows it.
 
 The CI installer workflow accepts optional signing secrets
 `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD`, `APPLE_ID`,

@@ -85,6 +85,7 @@ services:
                 NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${NEXT_PUBLIC_TURNSTILE_SITE_KEY:-}
                 NEXT_PUBLIC_PRIVATE_DEPLOYMENT: ${NEXT_PUBLIC_PRIVATE_DEPLOYMENT:-false}
                 NEXT_PUBLIC_NODESTATS_DOWNLOADS: ${NEXT_PUBLIC_NODESTATS_DOWNLOADS:-false}
+                NEXT_PUBLIC_NODESTATS_CLI_VERSION: ${NEXT_PUBLIC_NODESTATS_CLI_VERSION:-}
         restart: unless-stopped
         init: true
         read_only: true
