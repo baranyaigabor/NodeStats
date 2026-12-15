@@ -12,10 +12,9 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { checksummedGroups, downloadsManifest } from '../frontend/src/app/(main)/downloads/download-files.ts'
 import { collectorRelease, desktopRelease } from '../frontend/src/lib/collector-release.ts'
-import { parseChecksums, sha256Of } from './verify-downloads.mjs'
+import { DESKTOP_FEED_FILE, parseChecksums, sha256Of } from './verify-downloads.mjs'
 
 const DEFAULT_DIRECTORY = fileURLToPath(new URL('../frontend/public/downloads/', import.meta.url))
-const DEFAULT_FEED_FILE = 'nodestats-desktop-updates-v1.json'
 const MAX_FEED_BYTES = 32 * 1024
 const ED25519_SPKI_PREFIX = '302a300506032b6570032100'
 const PUBLIC_KEY_PATTERN = /^[0-9a-f]{64}$/i
@@ -95,7 +94,7 @@ async function verifyEntry({ directory, file, target, entry, listed, checksumFil
  *   installer the feed describes correctly and every problem found.
  */
 export async function verifyUpdateFeed(options) {
-    const { directory, publicKey, feedFile = DEFAULT_FEED_FILE } = options
+    const { directory, publicKey, feedFile = DESKTOP_FEED_FILE } = options
     const fail = (problem) => ({ checked: [], problems: [problem] })
     if (!PUBLIC_KEY_PATTERN.test(publicKey ?? '')) return fail('the public key must be 64 hexadecimal characters')
     const read = await readEnvelope(join(directory, feedFile))
@@ -141,7 +140,7 @@ function parseOptions(argv, environment) {
         args: argv,
         options: {
             dir: { type: 'string', default: DEFAULT_DIRECTORY },
-            feed: { type: 'string', default: DEFAULT_FEED_FILE },
+            feed: { type: 'string', default: DESKTOP_FEED_FILE },
             'public-key': { type: 'string', default: environment.NODESTATS_UPDATE_PUBLIC_KEY },
             'desktop-release': { type: 'string', default: desktopRelease },
         },

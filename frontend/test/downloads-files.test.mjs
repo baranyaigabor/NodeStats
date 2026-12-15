@@ -5,7 +5,7 @@ import { loadTsModule } from './ts-graph.mjs'
 const files = loadTsModule(new URL('../src/app/(main)/downloads/download-files.ts', import.meta.url))
 const release = loadTsModule(new URL('../src/lib/collector-release.ts', import.meta.url))
 
-const MANUAL = { collectorRelease: '0.3.0-0123456789ab', desktopRelease: '0.3.0' }
+const MANUAL = { collectorRelease: '0.3.0-0123456789ab', desktopRelease: '0.3.1' }
 const PUBLISHED = { ...MANUAL, publishedCliVersion: '0.3.0' }
 const namesOf = (list) => list.map(({ file }) => file)
 const labelsOf = (list) => list.map(({ label }) => label)
@@ -32,20 +32,20 @@ test('the manual release names every agent file after the release and its revisi
 test('the manual release names every desktop installer after the desktop version', () => {
     const manifest = files.downloadsManifest(MANUAL)
     assert.equal(manifest.manualDesktopRelease, true)
-    assert.equal(manifest.desktopVersion, '0.3.0')
+    assert.equal(manifest.desktopVersion, '0.3.1')
     assert.deepEqual(
         manifest.desktopPlatforms.map(({ id, files: platformFiles }) => [id, namesOf(platformFiles)]),
         [
-            ['macos', ['nodestats-desktop-0.3.0-macos-arm64.dmg', 'nodestats-desktop-0.3.0-macos-x64.dmg']],
-            ['windows', ['nodestats-desktop-0.3.0-windows-x64.exe', 'nodestats-desktop-0.3.0-windows-arm64.exe']],
-            ['linux', ['nodestats-desktop-0.3.0-linux-x64.tar.gz', 'nodestats-desktop-0.3.0-linux-arm64.tar.gz']],
+            ['macos', ['nodestats-desktop-0.3.1-macos-arm64.dmg', 'nodestats-desktop-0.3.1-macos-x64.dmg']],
+            ['windows', ['nodestats-desktop-0.3.1-windows-x64.exe', 'nodestats-desktop-0.3.1-windows-arm64.exe']],
+            ['linux', ['nodestats-desktop-0.3.1-linux-x64.tar.gz', 'nodestats-desktop-0.3.1-linux-arm64.tar.gz']],
         ],
     )
     assert.deepEqual(
         manifest.desktopPlatforms.map(({ name }) => name),
         ['macOS', 'Windows', 'Linux'],
     )
-    assert.equal(manifest.desktopChecksumFile, 'nodestats-desktop-0.3.0-SHA256SUMS.txt')
+    assert.equal(manifest.desktopChecksumFile, 'nodestats-desktop-0.3.1-SHA256SUMS.txt')
 })
 
 test('a published release keeps its GitHub asset names and shows no desktop version badge', () => {
@@ -88,7 +88,7 @@ test('the checksummed groups pair every offered file with the list that covers i
     assert.equal(manual.cli.files.length, 5)
     assert.equal(manual.cli.checksumFile, 'nodestats-0.3.0-0123456789ab-SHA256SUMS.txt')
     assert.equal(manual.desktop.files.length, 6)
-    assert.equal(manual.desktop.checksumFile, 'nodestats-desktop-0.3.0-SHA256SUMS.txt')
+    assert.equal(manual.desktop.checksumFile, 'nodestats-desktop-0.3.1-SHA256SUMS.txt')
     const published = files.checksummedGroups(files.downloadsManifest(PUBLISHED))
     assert.equal(published.cli.files.length, 6)
     assert.equal(published.desktop.checksumFile, published.cli.checksumFile)

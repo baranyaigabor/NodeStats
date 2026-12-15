@@ -9,7 +9,7 @@ export const collectorRelease = '0.3.0-4289ce7d54ec'
  * Version of the desktop installers the downloads page offers in the manual release mode. Every installer and
  * the checksum list of the release carry it in their names.
  */
-export const desktopRelease = '0.3.0'
+export const desktopRelease = '0.3.1'
 
 /** Version of the agent published as a release, set when the site is built for published downloads. */
 export const publishedCliVersion =
