@@ -38,7 +38,7 @@ export default tseslint.config(
         },
     },
     {
-        files: ['desktop/test/update.test.cjs'],
+        files: ['desktop/test/update.test.cjs', 'desktop/test/nsis-archive.test.cjs'],
         rules: { '@typescript-eslint/no-require-imports': 'off' },
     },
     {
