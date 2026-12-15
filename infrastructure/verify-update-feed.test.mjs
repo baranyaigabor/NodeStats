@@ -13,7 +13,7 @@ import { main, verifyUpdateFeed } from './verify-update-feed.mjs'
 const run = promisify(execFile)
 const NGINX_CONFIG = new URL('../proxy/nginx.conf', import.meta.url)
 const SIGN_SCRIPT = new URL('./sign-updates.mjs', import.meta.url).pathname
-const SOURCE = { collectorRelease: '0.3.0-0123456789ab', desktopRelease: '0.3.0' }
+const SOURCE = { collectorRelease: '0.3.0-0123456789ab', desktopRelease: '0.3.1' }
 const GROUP = checksummedGroups(downloadsManifest(SOURCE)).desktop
 const FEED = 'nodestats-desktop-updates-v1.json'
 const sha256 = (content) => createHash('sha256').update(content).digest('hex')
@@ -73,7 +73,7 @@ test('a payload edited after signing is refused', async () => {
     await withRelease(async (release) => {
         const path = join(release.directory, FEED)
         const envelope = JSON.parse(await readFile(path, 'utf8'))
-        envelope.payload = envelope.payload.replace('"0.3.0"', '"9.9.9"')
+        envelope.payload = envelope.payload.replace('"0.3.1"', '"9.9.9"')
         await writeFile(path, JSON.stringify(envelope))
         const { problems } = await verify(release)
         assert.deepEqual(problems, ['the signature does not verify with the given public key'])
@@ -120,7 +120,7 @@ test('a feed of another desktop version is refused', async () => {
     await withRelease(
         async (release) => {
             const { problems } = await verify(release)
-            assert.ok(problems.includes('the feed announces 0.2.9 instead of 0.3.0'))
+            assert.ok(problems.includes('the feed announces 0.2.9 instead of 0.3.1'))
             assert.ok(problems.some((problem) => problem.includes('the page links')))
         },
         { version: '0.2.9' },
@@ -142,7 +142,7 @@ test('the command line exits 0 for a good feed, 1 for a bad one and 2 for bad us
         const environment = { NODESTATS_UPDATE_PUBLIC_KEY: key.publicHex }
         const good = capture()
         assert.equal(await main(['--dir', directory], good.output, environment), 0)
-        assert.match(good.lines.log.at(-1), /is signed by the given key and describes 6 installer\(s\) of 0\.3\.0$/)
+        assert.match(good.lines.log.at(-1), /is signed by the given key and describes 6 installer\(s\) of 0\.3\.1$/)
 
         const bad = capture()
         const other = { NODESTATS_UPDATE_PUBLIC_KEY: generateSigningKey().publicHex }

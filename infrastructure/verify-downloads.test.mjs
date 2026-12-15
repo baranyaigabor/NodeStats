@@ -7,7 +7,7 @@ import test from 'node:test'
 import { checksummedGroups, downloadsManifest } from '../frontend/src/app/(main)/downloads/download-files.ts'
 import { main, parseChecksums, verifyDownloads } from './verify-downloads.mjs'
 
-const SOURCE = { collectorRelease: '0.3.0-0123456789ab', desktopRelease: '0.3.0' }
+const SOURCE = { collectorRelease: '0.3.0-0123456789ab', desktopRelease: '0.3.1' }
 const GROUPS = checksummedGroups(downloadsManifest(SOURCE))
 const KUBERNETES = 'nodestats-kubernetes.yaml'
 const sha256 = (content) => createHash('sha256').update(content).digest('hex')
@@ -86,6 +86,21 @@ test('a file that its checksum list does not name is a problem', async () => {
         await stageRelease(directory, { cli: { omitFromList: [unlisted] } })
         const { problems } = await run(directory)
         assert.deepEqual(problems, [`cli: ${unlisted} is not listed in ${GROUPS.cli.checksumFile}`])
+    })
+})
+
+test('the installers of an earlier desktop release left in the directory are a problem, the feed is not', async () => {
+    await withDirectory(async (directory) => {
+        await stageRelease(directory)
+        await writeFile(join(directory, 'nodestats-desktop-updates-v1.json'), '{}')
+        await writeFile(join(directory, 'nodestats-desktop-0.3.0-macos-arm64.dmg'), 'earlier release')
+        await writeFile(join(directory, 'nodestats-desktop-0.3.0-SHA256SUMS.txt'), 'earlier release')
+        const desktop = await run(directory, 'desktop')
+        assert.deepEqual(desktop.problems, [
+            `desktop: nodestats-desktop-0.3.0-SHA256SUMS.txt is not offered by the page and must be removed from ${directory}`,
+            `desktop: nodestats-desktop-0.3.0-macos-arm64.dmg is not offered by the page and must be removed from ${directory}`,
+        ])
+        assert.deepEqual((await run(directory, 'cli')).problems, [])
     })
 })
 

@@ -7,7 +7,7 @@
 
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { readFile, stat } from 'node:fs/promises'
+import { readdir, readFile, stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -18,6 +18,9 @@ import {
 } from '../frontend/src/app/(main)/downloads/download-files.ts'
 import { collectorRelease, desktopRelease } from '../frontend/src/lib/collector-release.ts'
 
+/** Name of the signed desktop update feed that sits next to the desktop installers. */
+export const DESKTOP_FEED_FILE = 'nodestats-desktop-updates-v1.json'
+const DESKTOP_FILE_PREFIX = 'nodestats-desktop-'
 const DEFAULT_DIRECTORY = fileURLToPath(new URL('../frontend/public/downloads/', import.meta.url))
 const SCOPES = ['all', 'cli', 'desktop']
 const COLLECTOR_RELEASE_PATTERN = /^\d+\.\d+\.\d+-[0-9a-f]{12}$/
@@ -125,6 +128,26 @@ export async function verifyGroup(directory, label, group) {
     return { checked, problems }
 }
 
+/**
+ * Finds desktop files in the downloads directory that the page does not offer, such as the installers of an
+ * earlier desktop release. They would be served and shipped in the production image although nothing links them.
+ * @param {string} directory Downloads directory.
+ * @param {{ files: readonly string[], checksumFile: string }} group The desktop files of the release and their
+ *   checksum list.
+ * @returns {Promise<string[]>} Sorted names of the stale files, empty when the directory does not exist.
+ */
+export async function findStaleDesktopFiles(directory, group) {
+    const offered = new Set([...group.files, group.checksumFile, DESKTOP_FEED_FILE])
+    let names
+    try {
+        names = await readdir(directory)
+    } catch (cause) {
+        if (cause.code === 'ENOENT') return []
+        throw cause
+    }
+    return names.filter((name) => name.startsWith(DESKTOP_FILE_PREFIX) && !offered.has(name)).sort()
+}
+
 async function verifyStaticFile(directory, file, label) {
     const size = await regularFileSize(join(directory, file))
     if (size === undefined) return { checked: [], problems: [`${label}: ${file} is missing in ${directory}`] }
@@ -150,7 +173,16 @@ export async function verifyDownloads({ directory, scope = 'all', source }) {
         results.push(await verifyGroup(directory, 'cli', groups.cli))
         results.push(await verifyStaticFile(directory, KUBERNETES_MANIFEST_FILE, 'cli'))
     }
-    if (scope !== 'cli') results.push(await verifyGroup(directory, 'desktop', groups.desktop))
+    if (scope !== 'cli') {
+        results.push(await verifyGroup(directory, 'desktop', groups.desktop))
+        const stale = await findStaleDesktopFiles(directory, groups.desktop)
+        results.push({
+            checked: [],
+            problems: stale.map(
+                (file) => `desktop: ${file} is not offered by the page and must be removed from ${directory}`,
+            ),
+        })
+    }
     return {
         checked: results.flatMap((result) => result.checked),
         problems: results.flatMap((result) => result.problems),

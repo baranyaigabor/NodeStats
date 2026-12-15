@@ -71,10 +71,14 @@ the first 12 characters of the commit the agent was built from) and `desktopRele
 
 1. Build the agent packages with `client/packaging/package.sh` and the desktop installers, then copy both sets
    with their `SHA256SUMS.txt` files into `frontend/public/downloads`.
-2. Set `collectorRelease` and `desktopRelease` to the versions of the files.
+2. Set `collectorRelease` and `desktopRelease` to the versions of the files. The two move independently: a desktop
+   patch release changes only `desktopRelease` and leaves the agent files and `collectorRelease` as they are.
+   Remove the installers of the previous desktop release from the directory, because the production image would
+   ship and serve them.
 3. Run `pnpm downloads:verify`. It derives the file list from the page code
    (`frontend/src/app/(main)/downloads/download-files.ts`), checks that every linked file exists and matches the
-   checksum list of its release, and exits non-zero with the name of the first problem otherwise. Use
+   checksum list of its release, reports `nodestats-desktop-*` files the page does not offer (leftovers of an
+   earlier desktop release), and exits non-zero with the name of the first problem otherwise. Use
    `--scope cli` or `--scope desktop` to check one product, and `--published-version <version>` to check the file
    names of a release published on GitHub.
 
@@ -96,9 +100,11 @@ Where the update feeds are served from:
 The agent feed needs the raw agent executables under their `nodestats-agent-*` names, so it cannot be derived from
 the packaged agent files of the manual release. Agents built without the update public key never request it.
 
-After signing, check the desktop feed with the public key the clients embed:
+Sign the desktop feed after the installers are in place and check it with the public key the clients embed:
 
 ```sh
+NODESTATS_UPDATE_PRIVATE_KEY_FILE=<path of the PKCS#8 PEM key> NODESTATS_UPDATE_PUBLIC_KEY=<64 hex characters> \
+    node infrastructure/sign-updates.mjs frontend/public/downloads <desktop version> --desktop-only
 NODESTATS_UPDATE_PUBLIC_KEY=<64 hex characters> pnpm downloads:verify-feed
 ```
 
