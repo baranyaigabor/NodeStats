@@ -1,13 +1,14 @@
 import { capabilityGate, type ControlCapability, type NodeCapabilityStatus } from '@fullstack-starter/shared'
 
 /** The operations that run on a host only after an explicit request and only where the host allows them. */
-export type OperationFeature = Extract<ControlCapability, 'benchmark' | 'cleanup'>
+export type OperationFeature = Extract<ControlCapability, 'benchmark' | 'stress' | 'cleanup'>
 
 /** Whether a control is usable and, when it is not, the sentence that explains why. */
 export type OperationGate = { enabled: boolean; reason: string | null }
 
 const FEATURE_NAMES: Record<OperationFeature, string> = {
     benchmark: 'benchmarks',
+    stress: 'stress tests',
     cleanup: 'cleanup',
 }
 

@@ -9,6 +9,7 @@ import {
     compareBenchmarkRuns,
     metricDirection,
 } from '@fullstack-starter/shared'
+import { executionTimeoutMs } from '../dist/monitor/control/control.constants.js'
 
 const RUN_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const RUN_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
@@ -265,4 +266,15 @@ test('the failure reason names the first case that did not finish', () => {
     })
     assert.equal(benchmarkFailureReason(failed), 'disk: not enough free space')
     assert.equal(benchmarkFailureReason(report(RUN_A, { status: 'cancelled', cases: [] })), 'The run was cancelled')
+})
+
+test('a load run gets the budget of its mode as its execution time', () => {
+    const run = (args) => ({ kind: 'runBenchmark', args: { runId: RUN_A, ...args } })
+    const standard = executionTimeoutMs(run({}))
+    const stress = executionTimeoutMs(run({ mode: 'stress', durationSeconds: 600 }))
+    const stability = executionTimeoutMs(run({ mode: 'stability', durationSeconds: 600 }))
+    assert.equal(executionTimeoutMs(run({ mode: 'standard' })), standard)
+    assert.equal(stress - stability, 300_000)
+    assert.equal(stability - standard, 600_000 + 30_000 - 120_000)
+    assert.equal(executionTimeoutMs({ kind: 'cancelBenchmark', args: { runId: RUN_A } }), 15_000)
 })

@@ -19,6 +19,7 @@ export const CONTROL_CAPABILITIES = [
     'kubernetesControl',
     'logRead',
     'benchmark',
+    'stress',
     'updater',
     'cleanup',
 ] as const
@@ -29,6 +30,7 @@ export const WRITE_CAPABILITIES = [
     'dockerControl',
     'kubernetesControl',
     'benchmark',
+    'stress',
     'updater',
     'cleanup',
 ] as const
@@ -89,6 +91,7 @@ export const AgentPolicySchema = z.object({
     processKill: flag,
     logRead: flag,
     benchmark: flag,
+    stress: flag,
     updater: flag,
     cleanup: flag,
     networkInventory: optionalFlag,
@@ -112,6 +115,7 @@ export const EffectiveCapabilitiesSchema = z.object({
     kubernetesControl: flag,
     logRead: flag,
     benchmark: flag,
+    stress: flag,
     updater: flag,
     cleanup: flag,
     networkInventory: optionalFlag,
@@ -157,6 +161,7 @@ const denialReasons = z.object({
     kubernetesControl: CapabilityDenialReasonSchema.optional(),
     logRead: CapabilityDenialReasonSchema.optional(),
     benchmark: CapabilityDenialReasonSchema.optional(),
+    stress: CapabilityDenialReasonSchema.optional(),
     updater: CapabilityDenialReasonSchema.optional(),
     cleanup: CapabilityDenialReasonSchema.optional(),
     networkInventory: CapabilityDenialReasonSchema.optional(),
@@ -188,6 +193,7 @@ const engineForCapability = (report: AgentCapabilities, capability: GatedCapabil
         case 'logRead':
             return report.engines.docker === 'available' ? 'available' : report.engines.kubernetes
         case 'benchmark':
+        case 'stress':
         case 'updater':
         case 'cleanup':
         case 'networkInventory':

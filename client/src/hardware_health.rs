@@ -16,7 +16,7 @@ mod log_checks;
 mod log_scan;
 mod memory_ecc;
 mod model;
-mod stability;
+pub(crate) mod stability;
 mod storage;
 mod thermal;
 pub(crate) mod thresholds;

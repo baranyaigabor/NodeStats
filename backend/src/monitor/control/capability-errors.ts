@@ -55,6 +55,7 @@ const UNKNOWN_MESSAGES: Record<ControlCapability, string> = {
     kubernetesControl: 'Workload controls are disabled or the host is offline',
     logRead: 'Workload controls are disabled or the host is offline',
     benchmark: 'Benchmarks are unavailable on this host',
+    stress: 'Stress and stability tests are unavailable on this host',
     updater: 'Updates are unavailable on this host',
     cleanup: 'Cleanup is unavailable on this host',
 }

@@ -32,6 +32,7 @@ const CAPABILITY_LABELS: Record<ControlCapability, string> = {
     kubernetesControl: 'Kubernetes control',
     logRead: 'log reading',
     benchmark: 'benchmarks',
+    stress: 'stress tests',
     updater: 'updates',
     cleanup: 'cleanup',
 }

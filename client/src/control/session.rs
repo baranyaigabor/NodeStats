@@ -24,6 +24,7 @@ use super::{
         ServerError, ServerMessage, Welcome, close_code, decode, encode,
     },
 };
+use crate::benchmark::ChannelLink;
 use std::{
     collections::HashMap,
     fmt,
@@ -81,6 +82,8 @@ pub(crate) struct Environment {
     pub(crate) enabled: EnabledSwitch,
     /// Opens the log sources of `logSubscribe`. Without it the agent does not offer log streams.
     pub(crate) logs: Option<Arc<dyn LogOpener>>,
+    /// Whether the channel is connected, which a long benchmark run watches.
+    pub(crate) link: ChannelLink,
 }
 
 /// Why a session ended.

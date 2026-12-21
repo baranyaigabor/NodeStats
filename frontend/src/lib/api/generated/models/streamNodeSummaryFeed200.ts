@@ -89,6 +89,7 @@ export type StreamNodeSummaryFeed200 =
                       kubernetesControl: boolean
                       logRead: boolean
                       benchmark: boolean
+                      stress: boolean
                       updater: boolean
                       cleanup: boolean
                       networkInventory?: boolean
@@ -134,6 +135,15 @@ export type StreamNodeSummaryFeed200 =
                           | 'engineUnknown'
                           | 'notSupported'
                       benchmark?:
+                          | 'unknown'
+                          | 'stale'
+                          | 'readOnly'
+                          | 'capabilityMissing'
+                          | 'engineUnavailable'
+                          | 'engineDenied'
+                          | 'engineUnknown'
+                          | 'notSupported'
+                      stress?:
                           | 'unknown'
                           | 'stale'
                           | 'readOnly'
@@ -388,6 +398,7 @@ export type StreamNodeSummaryFeed200 =
                       kubernetesControl: boolean
                       logRead: boolean
                       benchmark: boolean
+                      stress: boolean
                       updater: boolean
                       cleanup: boolean
                       networkInventory?: boolean
@@ -433,6 +444,15 @@ export type StreamNodeSummaryFeed200 =
                           | 'engineUnknown'
                           | 'notSupported'
                       benchmark?:
+                          | 'unknown'
+                          | 'stale'
+                          | 'readOnly'
+                          | 'capabilityMissing'
+                          | 'engineUnavailable'
+                          | 'engineDenied'
+                          | 'engineUnknown'
+                          | 'notSupported'
+                      stress?:
                           | 'unknown'
                           | 'stale'
                           | 'readOnly'

@@ -1,0 +1,250 @@
+{
+    "version": 1,
+    "runId": "local-1797851059-84537",
+    "testVersion": "stress-1",
+    "status": "completed",
+    "startedAt": "2026-12-21T11:04:19Z",
+    "finishedAt": "2026-12-21T11:04:50Z",
+    "host": {
+        "os": "macos",
+        "arch": "aarch64",
+        "logicalCores": 18
+    },
+    "settings": {
+        "mode": "stress",
+        "cases": ["cpu", "memory"],
+        "cpuIterations": 150000000,
+        "threads": 17,
+        "memoryBytes": 134217728,
+        "diskBytes": 134217728,
+        "blockBytes": 1048576,
+        "randomReads": 2048,
+        "durationSeconds": 30,
+        "workloads": ["combined"]
+    },
+    "cases": [
+        {
+            "case": "cpu",
+            "status": "ok",
+            "durationMs": 30123,
+            "metrics": [
+                {
+                    "name": "burst",
+                    "value": 1025.6,
+                    "unit": "Mops/s"
+                },
+                {
+                    "name": "sustained",
+                    "value": 883.2,
+                    "unit": "Mops/s"
+                },
+                {
+                    "name": "sustainedRatio",
+                    "value": 86.1,
+                    "unit": "%"
+                }
+            ]
+        },
+        {
+            "case": "memory",
+            "status": "ok",
+            "durationMs": 30123,
+            "metrics": [
+                {
+                    "name": "burst",
+                    "value": 27130.9,
+                    "unit": "MiB/s"
+                },
+                {
+                    "name": "sustained",
+                    "value": 25318.2,
+                    "unit": "MiB/s"
+                },
+                {
+                    "name": "sustainedRatio",
+                    "value": 93.3,
+                    "unit": "%"
+                }
+            ]
+        }
+    ],
+    "stress": {
+        "loadSeconds": 30,
+        "coolDownSeconds": 1,
+        "figures": {
+            "workloads": [
+                {
+                    "case": "cpu",
+                    "unit": "Mops/s",
+                    "burst": 1025.6,
+                    "sustained": 883.2,
+                    "sustainedRatioPercent": 86.1,
+                    "timeToThrottleSeconds": 22
+                },
+                {
+                    "case": "memory",
+                    "unit": "MiB/s",
+                    "burst": 27130.9,
+                    "sustained": 25318.2,
+                    "sustainedRatioPercent": 93.3,
+                    "timeToThrottleSeconds": 28
+                }
+            ],
+            "temperatures": [
+                {
+                    "group": "cpu",
+                    "peakCelsius": 90.9014,
+                    "steadyCelsius": 86.9
+                }
+            ],
+            "thermalStateReached": {
+                "source": "macosThermalState",
+                "level": 2
+            },
+            "recovery": {
+                "seconds": 1,
+                "recovered": true
+            },
+            "interference": {
+                "sharePercent": 100.0,
+                "averagePercent": 43.5,
+                "warning": true
+            }
+        },
+        "series": {
+            "intervalSeconds": 1,
+            "points": 31,
+            "loadPoints": 30,
+            "throughput": [
+                {
+                    "case": "cpu",
+                    "unit": "Mops/s",
+                    "values": [
+                        3547.35628690474,
+                        3025.291852944238,
+                        1422.881138547919,
+                        1146.1173762070437,
+                        1093.4151868194485,
+                        863.7466983787493,
+                        701.1645104217579,
+                        712.349546184516,
+                        845.6290415363663,
+                        957.7258899946056,
+                        930.4308410893944,
+                        1016.0248081680069,
+                        1093.052450801008,
+                        1026.5541695788816,
+                        1168.9571095000613,
+                        902.6772474048133,
+                        605.4068156942275,
+                        652.3951750011097,
+                        380.4671178430655,
+                        908.8004264675757,
+                        988.9612690795295,
+                        913.6968696784616,
+                        724.5374764740368,
+                        466.71596281215415,
+                        577.3978116920986,
+                        639.6043937948465,
+                        576.724335551214,
+                        496.2881979505825,
+                        714.1856254242794,
+                        718.301900256454,
+                        null
+                    ]
+                },
+                {
+                    "case": "memory",
+                    "unit": "MiB/s",
+                    "values": [
+                        90091.88137096596,
+                        76257.66373921144,
+                        43967.27352595355,
+                        32350.269079218546,
+                        28030.72052705425,
+                        25383.773550516427,
+                        24609.120768998906,
+                        19237.578421941984,
+                        20800.143451522923,
+                        26231.017563153473,
+                        27283.337400952787,
+                        25176.8600596295,
+                        29283.503716103383,
+                        25566.301066588705,
+                        34107.41979227278,
+                        23191.170878604084,
+                        25252.57258666986,
+                        28523.599646524523,
+                        11076.640594063601,
+                        24331.789485169247,
+                        31395.603963434834,
+                        30130.18950906912,
+                        31129.721777362727,
+                        16673.019111675716,
+                        23502.357530362093,
+                        25169.465152095974,
+                        20254.612475348695,
+                        19501.45348399964,
+                        21851.30624807032,
+                        22948.37346896287,
+                        null
+                    ]
+                }
+            ],
+            "temperatureCelsius": [
+                {
+                    "group": "cpu",
+                    "values": [
+                        90.9014, 88.66255, 87.30325, 87.30325, 88.26276, 87.54312, 86.343735, 86.58362, 87.70305,
+                        86.90346, 87.143326, 86.343735, 85.70407, 85.70407, 85.06441, 87.463165, 88.10283, 88.42267,
+                        89.38217, 87.38321, 85.70407, 85.54416, 87.38321, 85.22432, 85.304276, 86.90346, 85.38423,
+                        84.984436, 86.10387, 86.02391, 88.502625
+                    ]
+                }
+            ],
+            "thermalLevel": [
+                2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2
+            ],
+            "fanRpm": [
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null
+            ],
+            "otherCpuPercent": [
+                42.64338, 37.254974, 33.631645, 41.582195, 42.562695, 47.433094, 42.21979, 43.757183, 48.685787,
+                40.391014, 41.67705, 38.183594, 36.283157, 36.64176, 30.708633, 45.9003, 54.884274, 52.24107, 65.13159,
+                45.27874, 39.692505, 36.97673, 40.12954, 44.055023, 44.054405, 48.750633, 45.186844, 45.020554,
+                44.926098, 49.297234, 71.25949
+            ]
+        },
+        "verdict": "Throttles after 22 s, sustains 86% of burst, reached serious thermal state, other processes loaded the machine, so the result may be distorted"
+    }
+}

@@ -11,7 +11,7 @@ use super::{
     *,
 };
 use crate::{
-    benchmark::Store as BenchmarkStore,
+    benchmark::{ChannelLink, Store as BenchmarkStore},
     cleanup::{
         engine::{
             self, CleanupExecutor, ExecError, Outcome as Cleaned, Probe, Request as CleanupRequest,
@@ -451,6 +451,7 @@ fn start_channel_full(
         enabled: Arc::new(move || switch.load(Ordering::SeqCst)),
         logs,
         inventory: Arc::new(WorkloadInventory::new()),
+        link: ChannelLink::default(),
     };
     Running {
         channel: spawn(parts).unwrap(),

@@ -7,7 +7,9 @@
 import type { ListBenchmarkRuns200RunsItemReportCasesItem } from './listBenchmarkRuns200RunsItemReportCasesItem'
 import type { ListBenchmarkRuns200RunsItemReportHost } from './listBenchmarkRuns200RunsItemReportHost'
 import type { ListBenchmarkRuns200RunsItemReportSettings } from './listBenchmarkRuns200RunsItemReportSettings'
+import type { ListBenchmarkRuns200RunsItemReportStability } from './listBenchmarkRuns200RunsItemReportStability'
 import type { ListBenchmarkRuns200RunsItemReportStatus } from './listBenchmarkRuns200RunsItemReportStatus'
+import type { ListBenchmarkRuns200RunsItemReportStress } from './listBenchmarkRuns200RunsItemReportStress'
 
 /**
  * @nullable
@@ -34,4 +36,6 @@ export type ListBenchmarkRuns200RunsItemReport = {
     settings: ListBenchmarkRuns200RunsItemReportSettings
     /** @maxItems 3 */
     cases: ListBenchmarkRuns200RunsItemReportCasesItem[]
+    stress?: ListBenchmarkRuns200RunsItemReportStress
+    stability?: ListBenchmarkRuns200RunsItemReportStability
 } | null

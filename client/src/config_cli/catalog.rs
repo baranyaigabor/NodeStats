@@ -361,6 +361,12 @@ pub(super) static SPECS: &[Spec] = &[
         None,
     ),
     write_grant(
+        "allow_stress",
+        |layer| layer.allow_stress.map(Value::Bool),
+        Capability::Stress,
+        None,
+    ),
+    write_grant(
         "allow_docker_control",
         |layer| layer.allow_docker_control.map(Value::Bool),
         Capability::DockerControl,

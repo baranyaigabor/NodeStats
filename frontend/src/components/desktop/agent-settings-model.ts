@@ -145,6 +145,7 @@ export const SETTING_GROUPS: readonly SettingGroup[] = [
         fields: [
             { key: 'allow_cleanup', label: 'Clean up unused Docker data' },
             { key: 'allow_benchmark', label: 'Run the benchmark' },
+            { key: 'allow_stress', label: 'Run stress and stability tests' },
             { key: 'allow_docker_control', label: 'Start, stop and restart Docker containers' },
             { key: 'allow_k8s_control', label: 'Restart Kubernetes workloads' },
             { key: 'allow_process_kill', label: 'Force quit processes' },

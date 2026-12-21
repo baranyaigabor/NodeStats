@@ -25,10 +25,11 @@ use super::{
 };
 use crate::{
     benchmark::{
-        Cancel, Store, VolumeSpace,
+        Cancel, ChannelLink, Store, VolumeSpace,
         job::{self, Refusal},
-        model::{CaseKind, CaseStatus, Limits, Report, RunStatus, Settings},
+        model::{CaseKind, CaseStatus, Limits, Report, RunMode, RunStatus, Settings, Workload},
         runner::{Run, RunError, Runner, host_limits},
+        safety::StopReason,
     },
     policy::Authority,
 };
@@ -45,6 +46,10 @@ pub(crate) const BENCHMARK_CANCELLED: &str = "benchmarkCancelled";
 pub(crate) const BENCHMARK_BUSY: &str = "benchmarkBusy";
 /// The error code of a run that could not read or write its storage.
 pub(crate) const BENCHMARK_STORAGE: &str = "benchmarkStorage";
+/// The error code of a load run that found wrong results.
+pub(crate) const BENCHMARK_VERIFICATION_FAILED: &str = "benchmarkVerificationFailed";
+/// The error code of a load run that did not start because the previous one ended too recently.
+pub(crate) const BENCHMARK_RESTING: &str = "benchmarkResting";
 
 /// What a command may change of the standard test. Every field is optional and every value is
 /// checked against the limits of the machine, never clamped.
@@ -59,12 +64,22 @@ struct Arguments {
     disk_bytes: Option<u64>,
     block_bytes: Option<u64>,
     random_reads: Option<u32>,
+    mode: Option<RunMode>,
+    duration_seconds: Option<u32>,
+    workloads: Option<Vec<Workload>>,
+    verify_results: Option<bool>,
+    allow_on_battery: Option<bool>,
 }
 
 impl Arguments {
     fn settings(&self, limits: &Limits) -> Settings {
-        let mut settings = Settings::standard(limits);
-        if let Some(cases) = &self.cases {
+        let mode = self.mode.unwrap_or_default();
+        let mut settings = match mode {
+            RunMode::Standard => Settings::standard(limits),
+            RunMode::Stress => Settings::stress(limits),
+            RunMode::Stability => Settings::stability(limits),
+        };
+        if let Some(cases) = self.cases.as_ref().filter(|_| mode.is_standard()) {
             settings.cases.clone_from(cases);
         }
         settings.threads = self.threads.unwrap_or(settings.threads);
@@ -73,7 +88,13 @@ impl Arguments {
         settings.disk_bytes = self.disk_bytes.unwrap_or(settings.disk_bytes);
         settings.block_bytes = self.block_bytes.unwrap_or(settings.block_bytes);
         settings.random_reads = self.random_reads.unwrap_or(settings.random_reads);
-        settings
+        settings.duration_seconds = self.duration_seconds.unwrap_or(settings.duration_seconds);
+        if let Some(workloads) = &self.workloads {
+            settings.workloads.clone_from(workloads);
+        }
+        settings.verify_results = self.verify_results.unwrap_or(settings.verify_results);
+        settings.allow_on_battery = self.allow_on_battery.unwrap_or(settings.allow_on_battery);
+        settings.normalized()
     }
 }
 
@@ -95,12 +116,22 @@ pub(crate) trait Measure: Send + Sync + 'static {
 /// The benchmark of this machine, storing its results in the state directory of the agent.
 pub(crate) struct LocalMeasure {
     state_dir: PathBuf,
+    channel: Option<ChannelLink>,
 }
 
 impl LocalMeasure {
     /// A benchmark that keeps its results and scratch files in `state_dir`.
     pub(crate) fn new(state_dir: PathBuf) -> Self {
-        Self { state_dir }
+        Self {
+            state_dir,
+            channel: None,
+        }
+    }
+
+    /// The same benchmark stopping a load run when the control channel behind `channel` is lost.
+    pub(crate) fn with_channel(mut self, channel: ChannelLink) -> Self {
+        self.channel = Some(channel);
+        self
     }
 }
 
@@ -117,7 +148,10 @@ impl Measure for LocalMeasure {
         cancel: &Cancel,
     ) -> Result<Run, Refusal> {
         let store = Store::new(&self.state_dir);
-        let runner = Runner::new(&store, &VolumeSpace, self.limits());
+        let mut runner = Runner::new(&store, &VolumeSpace, self.limits());
+        if let Some(channel) = &self.channel {
+            runner = runner.with_channel(channel.clone());
+        }
         job::execute(authority, &runner, run_id, settings, None, cancel)
     }
 }
@@ -173,6 +207,10 @@ fn refused(refusal: Refusal) -> Outcome {
                 Outcome::failed(INVALID_ARGUMENTS, &error.to_string())
             }
             RunError::Busy => Outcome::unavailable(BENCHMARK_BUSY, &error.to_string()),
+            RunError::Resting { .. } => Outcome::unavailable(BENCHMARK_RESTING, &error.to_string()),
+            RunError::Refused(reason) => {
+                Outcome::unavailable(reason.failure_code(), &error.to_string())
+            }
             RunError::Storage(_) => Outcome::failed(BENCHMARK_STORAGE, &error.to_string()),
         },
     }
@@ -180,7 +218,7 @@ fn refused(refusal: Refusal) -> Outcome {
 
 fn outcome_of(report: &Report) -> Outcome {
     let outcome = ending(report);
-    match serde_json::to_value(report) {
+    match serde_json::to_value(report.for_frame()) {
         Ok(value) => outcome.with_benchmark(value),
         Err(_) => outcome,
     }
@@ -189,10 +227,31 @@ fn outcome_of(report: &Report) -> Outcome {
 fn ending(report: &Report) -> Outcome {
     match report.status {
         RunStatus::Completed => Outcome::succeeded(),
-        RunStatus::Cancelled => Outcome::failed(
-            BENCHMARK_CANCELLED,
+        RunStatus::Cancelled => {
+            let code = report
+                .stop_reason()
+                .map_or(BENCHMARK_CANCELLED, StopReason::failure_code);
+            let message = report.stop_reason().map_or_else(
+                || {
+                    format!(
+                        "The benchmark {} was stopped before it finished",
+                        report.run_id
+                    )
+                },
+                |reason| {
+                    format!(
+                        "The benchmark {} was stopped: {}",
+                        report.run_id,
+                        reason.message()
+                    )
+                },
+            );
+            Outcome::failed(code, &message)
+        }
+        RunStatus::Failed if report.failed_verification() => Outcome::failed(
+            BENCHMARK_VERIFICATION_FAILED,
             &format!(
-                "The benchmark {} was stopped before it finished",
+                "The benchmark {} found wrong results, see the report for their locations",
                 report.run_id
             ),
         ),
@@ -297,6 +356,8 @@ mod tests {
             },
             settings: Settings::standard(&Limits::for_host(4, 8 * GIB)),
             cases,
+            stress: None,
+            stability: None,
         }
     }
 

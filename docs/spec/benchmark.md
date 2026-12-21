@@ -12,7 +12,7 @@ command and report contract below; the control channel that carries it is specif
   a confirmation dialog that states the longest the run can take, the load of every selected test and what a cancel does. There
   is no schedule, no automatic run and no run on first connect.
 - **Capability gated.** The host decides. A run is dispatched only when the effective `benchmark` capability of the node is on
-  (default off in the local policy of the agent). A refusal carries the exact reason from the capability gate
+  (default off in the local policy of the agent). The stress and stability modes need the separate effective `stress` capability (`allow_stress`, default off). A refusal carries the exact reason from the capability gate
   (`CAPABILITY_MISSING`, `CAPABILITY_READ_ONLY`, `NOT_SUPPORTED`, `CAPABILITY_UNKNOWN`, `CAPABILITY_STALE`, `AGENT_OFFLINE`) and
   stores nothing. The UI keeps the start button visible but disabled, with the reason next to it.
 - **Bounded.** One run per node, a few per account, a fixed time budget that the agent enforces itself, a lease and a bounded history.
@@ -25,7 +25,12 @@ command and report contract below; the control channel that carries it is specif
 | --------------------------------------- | -------------------------------------- | ----------------------------------- |
 | Queued or running runs per node         | 1                                      | `BENCHMARK_IN_PROGRESS` (409)       |
 | Queued or running runs per account      | 2                                      | `BENCHMARK_ACTIVE_RUNS_PER_ACCOUNT` |
-| Time budget of a run                    | 120 s, enforced by the agent           | `BENCHMARK_RUN_BUDGET_MS`           |
+| Time budget of a standard run           | 120 s, enforced by the agent           | `BENCHMARK_RUN_BUDGET_MS`           |
+| Time budget of a stress run             | load phase + 5 min cool-down + 30 s    | `benchmarkBudgetMs`                 |
+| Time budget of a stability run          | load phase + 30 s                      | `benchmarkBudgetMs`                 |
+| Load phase of a stress or stability run | 10 s to 30 min (default 5 min)         | `BENCHMARK_MIN/MAX_LOAD_SECONDS`    |
+| Rest between two load runs of a node    | 10 min                                 | `BENCHMARK_MIN_REST_MS`             |
+| Lease of a running load run             | 90 s, renewed every 30 s               | `BENCHMARK_HEARTBEAT_LEASE_MS`      |
 | Time to confirm the result after budget | 60 s (the lease and the command)       | `BENCHMARK_LEASE_GRACE_MS`          |
 | Time to confirm a cancellation          | 30 s                                   | `BENCHMARK_CANCEL_GRACE_MS`         |
 | Time a queued run may wait for dispatch | 120 s                                  | `BENCHMARK_DISPATCH_GRACE_MS`       |
@@ -66,22 +71,31 @@ A final run that failed only changes again through a late report, and only when 
 
 ### Failure codes
 
-| Code                | Reason shown in the history                                                                             |
-| ------------------- | ------------------------------------------------------------------------------------------------------- |
-| `benchmarkFailed`   | The agent reported a failed run. The message is the reason of the failed test, for example a full disk. |
-| `timeBudget`        | The run used up its time budget without a cancellation.                                                 |
-| `cancelledByUser`   | The user cancelled the run.                                                                             |
-| `cancelUnconfirmed` | The cancellation was requested but the agent never confirmed it.                                        |
-| `leaseExpired`      | The run did not finish within its lease.                                                                |
-| `agentRestarted`    | The agent restarted and lost the run.                                                                   |
-| `timeout`           | The agent did not report a result in time.                                                              |
-| `commandExpired`    | The agent did not pick the run up in time (final status `expired`).                                     |
-| `dispatchLost`      | The run was never handed to the control channel.                                                        |
-| `policyDenied`      | The local policy of the agent refused the run.                                                          |
-| `targetUnavailable` | The agent could not run the benchmark.                                                                  |
-| `invalidReport`     | The agent finished without a valid report.                                                              |
-| `capabilityRevoked` | The benchmark capability was withdrawn before the run started.                                          |
-| `agentError`        | The agent reported an error.                                                                            |
+| Code                          | Reason shown in the history                                                                             |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `benchmarkFailed`             | The agent reported a failed run. The message is the reason of the failed test, for example a full disk. |
+| `timeBudget`                  | The run used up its time budget without a cancellation.                                                 |
+| `cancelledByUser`             | The user cancelled the run.                                                                             |
+| `cancelUnconfirmed`           | The cancellation was requested but the agent never confirmed it.                                        |
+| `leaseExpired`                | The run did not finish within its lease.                                                                |
+| `agentRestarted`              | The agent restarted and lost the run.                                                                   |
+| `timeout`                     | The agent did not report a result in time.                                                              |
+| `commandExpired`              | The agent did not pick the run up in time (final status `expired`).                                     |
+| `dispatchLost`                | The run was never handed to the control channel.                                                        |
+| `policyDenied`                | The local policy of the agent refused the run.                                                          |
+| `targetUnavailable`           | The agent could not run the benchmark.                                                                  |
+| `invalidReport`               | The agent finished without a valid report.                                                              |
+| `capabilityRevoked`           | The benchmark capability was withdrawn before the run started.                                          |
+| `agentError`                  | The agent reported an error.                                                                            |
+| `benchmarkVerificationFailed` | The machine computed or stored a result wrongly (stress with verification, stability).                  |
+| `benchmarkResting`            | The machine has not rested 10 minutes since its last load run (the agent refused it).                   |
+| `benchmarkTemperature`        | The agent stopped the run because the machine got too hot.                                              |
+| `benchmarkThermal`            | The agent stopped the run because the operating system reported a critical thermal state.               |
+| `benchmarkSpeedLimit`         | The agent stopped the run because the processor was held below 40 % of its speed for 30 s.              |
+| `benchmarkBattery`            | The agent stopped the run, or refused it, because the machine runs on battery power.                    |
+| `benchmarkMemory`             | The agent stopped the run, or refused it, because available memory fell under its reserve.              |
+| `benchmarkDisk`               | The agent stopped the run, or refused it, because free disk space fell under its reserve.               |
+| `benchmarkChannelLost`        | The agent stopped the run because it lost the control channel.                                          |
 
 A full disk is a normal failure, not a crash: the disk test reports the reason (`reason` of its case), the run ends `failed`
 with `benchmarkFailed` and the reason is shown in the history row.
@@ -165,10 +179,10 @@ The agent side is specified in `docs/spec/sections/workloads.md` (`benchmark`) a
 
 Commands (see `docs/spec/control-protocol.md` for the envelope, acknowledgement and result frames):
 
-| Kind              | `args`                                                                                             | Notes                                                                                                                                                                                                                                                                                                           |
-| ----------------- | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `runBenchmark`    | `{ runId, cases?, threads?, cpuIterations?, memoryBytes?, diskBytes?, blockBytes?, randomReads? }` | Flat, unknown keys are refused (`invalidArguments`). Runs only when the local policy allows `benchmark`. `timeoutMs` is 180 000.                                                                                                                                                                                |
-| `cancelBenchmark` | `{ runId }`                                                                                        | Needs no capability: not on the agent (read-only mode is fine) and not for the server dispatch, only a live channel. The agent answers `succeeded` once the run stopped, `failed` / `benchmarkStopPending` when it did not stop within 10 s, `unavailable` / `benchmarkNotRunning` when it is not measuring it. |
+| Kind              | `args`                                                                                                                                                                   | Notes                                                                                                                                                                                                                                                                                                           |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `runBenchmark`    | `{ runId, mode?, cases?, threads?, cpuIterations?, memoryBytes?, diskBytes?, blockBytes?, randomReads?, durationSeconds?, workloads?, verifyResults?, allowOnBattery? }` | Flat, unknown keys are refused (`invalidArguments`). Runs only when the local policy allows `benchmark` (standard) or `stress` (the two load modes). `timeoutMs` is the budget of the mode plus 60 s (180 000 for the standard test).                                                                           |
+| `cancelBenchmark` | `{ runId }`                                                                                                                                                              | Needs no capability: not on the agent (read-only mode is fine) and not for the server dispatch, only a live channel. The agent answers `succeeded` once the run stopped, `failed` / `benchmarkStopPending` when it did not stop within 10 s, `unavailable` / `benchmarkNotRunning` when it is not measuring it. |
 
 The agent answers a run with `succeeded` (the report in `output.benchmark`, delivered again by the `benchmark` section), `failed` with `benchmarkFailed`,
 `benchmarkCancelled` (a confirmed `cancelBenchmark`, its own 120 s ceiling or a shutdown) or `benchmarkStorage`, `unavailable` with `benchmarkBusy` (another
@@ -254,6 +268,71 @@ may measure memory speed, so the UI says so whenever runs with different I/O mod
 Every metric the agent reports is a throughput (`Mops/s`, `MiB/s`, `IOPS`), so a larger value is better. The server ranks a unit
 that ends in `/s` or is `IOPS`, `ops`, `score` or `points` as "higher is better", a time unit (`ns`, `us`, `ms`, `s`) as "lower
 is better" and shows every other unit without a ranking.
+
+## Stress and stability modes
+
+Two more modes hold a sustained load on the machine. They never touch the standard test: they use their own test versions
+(`stress-1`, `stability-1`), so a stress run is never compared with a standard run (the comparison reports `testVersion`).
+
+A request carries `mode` (`standard` by default, `stress` or `stability`) and, only in the two load modes, `durationSeconds`
+(10 to 1800), `workloads` (`cpu`, `memory`, `disk`, `combined`; unique), `verifyResults` and `allowOnBattery`. `cases` belongs to the
+standard mode only, and a load run may use up to 64 threads (the agent default is the logical cores minus one, at the lowest
+priority). The server refuses a load setting on a standard request and `cases` on a load request with `400`.
+
+**Gate.** `capabilityForCommand` returns `stress` for a `runBenchmark` whose mode is `stress` or `stability`, and `benchmark` for the
+standard test. The two grants are independent: `allow_benchmark` never allows a long load, `allow_stress` never allows the
+standard test. The desktop settings page asks for a native confirmation before `allow_stress` is switched on.
+
+**Budget and lease.** `benchmarkBudgetMs` gives the budget of a run: 120 s for the standard test, load phase + 5 min cool-down + 30 s
+for stress, load phase + 30 s for stability. It is stored as `max_duration_ms`, it is the execution timeout of the command (plus the
+60 s of grace) and it is the hard limit of the lease. A running load run does not get that whole lease at once. Its lease is 90 s
+and the settlement pass renews it to `now + 90 s`, at most once per 30 s, while the control channel of the node is alive
+(`control_seen_at` within the presence window) and the hard limit is not reached. A node that goes silent therefore frees the run
+after at most 90 s with `leaseExpired`, and a report that arrives later still corrects it.
+
+**Rest.** After a load run that measured, the node rests 10 minutes. The server refuses the next stress or stability start with
+`409 BENCHMARK_RESTING` and says how long to wait, and the agent refuses it itself (`benchmarkResting`, no run, nothing stored)
+whatever the source of the start.
+
+**Series.** A stress report carries per-second series (throughput per workload, temperature per sensor group, thermal level,
+fan speed, load of other processes) of at most 1800 points on one time axis (`intervalSeconds`, `loadPoints`); a signal the
+machine cannot read is `null`. The command result shrinks the series to fit 40 KiB, and the full report is delivered by the
+`benchmark` section.
+
+**Figures.** The stress part states for every workload the burst (first 10 s), the sustained value (last 60 s), their ratio, the
+time to throttle (the rolling average below 90 % of burst), the peak and steady temperatures, the thermal state reached, the fan
+response when a fan reader is available, the recovery time after the load and the interference of other processes, and one
+sentence as the verdict.
+
+**Auto-stop.** The agent ends a run on its own, keeps the report and names the reason (`stopReason`, mapped to a failure code):
+
+| `stopReason`      | Rule                                                                                   | `failure.code`         |
+| ----------------- | -------------------------------------------------------------------------------------- | ---------------------- |
+| `temperature`     | CPU or SoC sensor at 95 °C, or within 5 °C of its own critical temperature             | `benchmarkTemperature` |
+| `thermalCritical` | macOS reports the critical thermal state                                               | `benchmarkThermal`     |
+| `speedLimit`      | Windows processor speed limit under 40 % for 30 s                                      | `benchmarkSpeedLimit`  |
+| `onBattery`       | The machine switches to battery power (a start on battery is refused without override) | `benchmarkBattery`     |
+| `lowMemory`       | Available memory under the 512 MiB reserve                                             | `benchmarkMemory`      |
+| `lowDisk`         | Free disk space under the 1 GiB reserve                                                | `benchmarkDisk`        |
+| `channelLost`     | The control channel of the agent went down                                             | `benchmarkChannelLost` |
+| `timeBudget`      | The budget of the run ran out                                                          | `timeBudget`           |
+| `cancelled`       | The user asked to stop                                                                 | `cancelledByUser`      |
+
+A run that is refused before it starts (battery, resting, low memory or disk) ends `failed` with the same code and no report.
+A wrong result (`verification.passed` is `false`) ends the run `failed` with `benchmarkVerificationFailed` and keeps the report.
+
+**Stability.** The run verifies the machine instead of timing it: a checksum per processor worker (pinned to its own core where
+the system allows it: Linux and Windows, `pinning` says `pinned`, `partial` or `unsupported`), the memory with walking ones,
+alternating bits, address-in-address and a seeded random pattern over the smaller of a quarter of the available memory and the memory
+limit, and the disk with write, flush and a direct read-back compared with what was written. The report states pass or fail with the
+number of mismatches and the first 32 locations (worker, offset, pattern, expected and actual value). A finished run that verified its
+results (every stability run, a stress run with `verifyResults`) hands its outcome to the `stabilityFailure` check of the hardware
+health report: the number of mismatches and where the first one was found, or a clean outcome when a run that was not cut short
+found none.
+
+**CLI.** `nodestats benchmark run --mode stress --duration 30 --json` (and `--mode stability`, `--workloads`, `--verify`,
+`--allow-on-battery`, `--min-rest-seconds`). The command line allows a load phase of up to 6 hours (the control channel stays at 30 minutes); a run
+started there is bound by the same safety rules and the same rest between runs.
 
 ## Database
 
@@ -358,7 +437,7 @@ through the local path above; the server never dispatches a benchmark on a sched
 
 ## Tests
 
-- Unit: `backend/test/benchmark-model.test.mjs`, `backend/test/benchmark-lifecycle.test.mjs`, `frontend/test/benchmark-model.test.mjs`,
+- Unit: `backend/test/benchmark-model.test.mjs`, `backend/test/benchmark-lifecycle.test.mjs` (including the heartbeat lease and the stop codes), `shared/test/benchmark-load.test.mjs` (real stress and stability reports from `client/src/benchmark/golden/`), `frontend/test/benchmark-model.test.mjs`,
   `frontend/test/operation-gate.test.mjs`, `frontend/test/benchmark-cleanup-panels.test.mjs`.
 - Integration (native PostgreSQL, `ControlTestClient`): `backend/test/integration/benchmark.mjs` covers start, cancel, restart,
   a full disk, repeated dispatch, the capability refusals, the caps, two accounts and the same-version comparison.

@@ -5,8 +5,11 @@
  * OpenAPI spec version: 1.0.0
  */
 import type { CompareBenchmarkRuns200RunsItemSettingsCasesItem } from './compareBenchmarkRuns200RunsItemSettingsCasesItem'
+import type { CompareBenchmarkRuns200RunsItemSettingsMode } from './compareBenchmarkRuns200RunsItemSettingsMode'
+import type { CompareBenchmarkRuns200RunsItemSettingsWorkloadsItem } from './compareBenchmarkRuns200RunsItemSettingsWorkloadsItem'
 
 export type CompareBenchmarkRuns200RunsItemSettings = {
+    mode?: CompareBenchmarkRuns200RunsItemSettingsMode
     /**
      * @minItems 1
      * @maxItems 3
@@ -42,4 +45,13 @@ export type CompareBenchmarkRuns200RunsItemSettings = {
      * @maximum 9007199254740991
      */
     randomReads?: number
+    /**
+     * @minimum 0
+     * @maximum 9007199254740991
+     */
+    durationSeconds?: number
+    /** @maxItems 4 */
+    workloads?: CompareBenchmarkRuns200RunsItemSettingsWorkloadsItem[]
+    verifyResults?: boolean
+    allowOnBattery?: boolean
 }

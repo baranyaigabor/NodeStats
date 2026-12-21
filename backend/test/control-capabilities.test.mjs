@@ -344,3 +344,18 @@ test('stopping a benchmark needs a live control channel but no capability', () =
     assert.equal(deliveryDenial(statusOf(row({ ...readOnly, ...connected })), stop), undefined)
     assert.equal(deliveryDenial(statusOf(row({ ...readOnly, ...connected })), start), 'readOnly')
 })
+
+test('a stress or stability run is gated by the stress capability and never by the benchmark one', () => {
+    const runId = '00000000-0000-4000-8000-0000000000aa'
+    const stress = { kind: 'runBenchmark', args: { runId, mode: 'stress', durationSeconds: 30 } }
+    const standard = { kind: 'runBenchmark', args: { runId } }
+    const connected = { task_state: withTasks, control_seen_at: new Date(now - 1000) }
+    const benchmarkOnly = reported(capabilityReport({ policy: { benchmark: true } }))
+    const stressOnly = reported(capabilityReport({ policy: { stress: true } }))
+    assert.equal(admitCommand(row({ ...benchmarkOnly, ...connected }), standard, now), 'Benchmark')
+    assert.equal(refusal(() => admitCommand(row({ ...benchmarkOnly, ...connected }), stress, now)).status, 403)
+    assert.equal(admitCommand(row({ ...stressOnly, ...connected }), stress, now), 'Benchmark')
+    assert.equal(refusal(() => admitCommand(row({ ...stressOnly, ...connected }), standard, now)).status, 403)
+    assert.equal(statusOf({ ...stressOnly }).effective.stress, true)
+    assert.equal(statusOf({ ...benchmarkOnly }).effective.stress, false)
+})

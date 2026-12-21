@@ -69,6 +69,7 @@ use self::{
 };
 
 use crate::{
+    benchmark::ChannelLink,
     config::{self, ConfigState, FileConfig},
     engines::Engines,
     policy::PolicyHandle,
@@ -140,6 +141,7 @@ impl ControlChannel {
             }
         };
         let inventory = Arc::new(WorkloadInventory::new());
+        let link = ChannelLink::default();
         let gate = Gate::system(Arc::clone(&policy), settings.host);
         let logs: Arc<dyn LogOpener> =
             Arc::new(DockerLogs::new(gate.clone(), Arc::clone(&inventory)));
@@ -151,7 +153,7 @@ impl ControlChannel {
                 settings.managed,
                 settings.desktop,
             ),
-            LocalMeasure::new(settings.state_dir.clone()),
+            LocalMeasure::new(settings.state_dir.clone()).with_channel(link.clone()),
         );
         let state_dir = settings.state_dir;
         let parts = Parts {
@@ -163,6 +165,7 @@ impl ControlChannel {
             enabled: config_switch(state_dir),
             logs: Some(logs),
             inventory,
+            link,
         };
         match spawn(parts) {
             Ok(channel) => Some(channel),
@@ -213,6 +216,7 @@ struct Parts {
     enabled: EnabledSwitch,
     logs: Option<Arc<dyn LogOpener>>,
     inventory: Arc<WorkloadInventory>,
+    link: ChannelLink,
 }
 
 fn spawn(parts: Parts) -> io::Result<ControlChannel> {
@@ -226,6 +230,7 @@ fn spawn(parts: Parts) -> io::Result<ControlChannel> {
         stop: stop.clone(),
         enabled: parts.enabled,
         logs: parts.logs,
+        link: parts.link,
     };
     eprintln!(
         "Control channel starting for {} (commands: {}).",

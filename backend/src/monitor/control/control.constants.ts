@@ -2,6 +2,7 @@ import {
     BENCHMARK_LEASE_GRACE_MS,
     BENCHMARK_RUN_BUDGET_MS,
     CLEANUP_EXECUTION_TIMEOUT_MS,
+    benchmarkBudgetMs,
     CONTROL_HEARTBEAT_INTERVAL_MS,
     CONTROL_HEARTBEAT_TIMEOUT_FACTOR,
     MONITOR_REFRESH_DEFAULT_MS,
@@ -32,8 +33,14 @@ export const COMMAND_EXECUTION_TIMEOUT_MS: Record<SupportedCommandKind, number> 
     cleanup: CLEANUP_EXECUTION_TIMEOUT_MS,
 }
 
-/** Time an agent gets for one command after delivery. */
-export function executionTimeoutMs(request: Pick<ControlCommandRequest, 'kind'>): number {
+/**
+ * Time an agent gets for one command after delivery. A benchmark gets the budget of its mode, which for a stress
+ * or stability run is the load phase plus the cool-down and the slack.
+ */
+export function executionTimeoutMs(request: ControlCommandRequest): number {
+    if (request.kind === 'runBenchmark') {
+        return benchmarkBudgetMs(request.args) + BENCHMARK_LEASE_GRACE_MS
+    }
     return COMMAND_EXECUTION_TIMEOUT_MS[request.kind]
 }
 

@@ -1,21 +1,26 @@
 //! Runs the selected tests of one benchmark under the limits, the lock and the cancel request.
 
 use super::{
-    control::{Cancel, Control},
+    control::{Cancel, ChannelLink, Control},
     cpu, disk,
     disk::Environment,
-    memory,
+    health, memory,
     model::{
-        CaseKind, CaseResult, CaseStatus, Host, Limits, REPORT_VERSION, Report, RunStatus,
-        Settings, SettingsError, TEST_VERSION,
+        CaseKind, CaseResult, CaseStatus, Host, Limits, REPORT_VERSION, Report, RunMode, RunStatus,
+        Settings, SettingsError,
     },
+    safety::StopReason,
     scratch::{Scratch, SpaceProbe},
+    sensors::{SensorSource, Sensors, SystemSensorSource},
+    stability,
     store::{InvalidRunId, Store, validate_run_id},
+    stress,
 };
 use std::{fmt, io, thread};
 use sysinfo::System;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
+static SYSTEM_SENSORS: SystemSensorSource = SystemSensorSource::new();
 const NOT_STARTED: &str = "not started because the run was stopped";
 
 /// Why a run did not happen. A run that started always yields a report, even a failed one.
@@ -25,6 +30,12 @@ pub(crate) enum RunError {
     Settings(SettingsError),
     /// Another run holds the lock. Only one run exists at a time.
     Busy,
+    /// The previous load run ended too recently. A load run needs the machine to cool down.
+    Resting {
+        remaining_seconds: u64,
+    },
+    /// The machine is in a state a load run must not start in.
+    Refused(StopReason),
     Storage(io::Error),
 }
 
@@ -34,6 +45,13 @@ impl fmt::Display for RunError {
             Self::InvalidRunId(error) => error.fmt(formatter),
             Self::Settings(error) => error.fmt(formatter),
             Self::Busy => formatter.write_str("another benchmark run is in progress"),
+            Self::Resting { remaining_seconds } => write!(
+                formatter,
+                "the previous load run ended too recently, wait {remaining_seconds} more seconds"
+            ),
+            Self::Refused(reason) => {
+                write!(formatter, "a load run cannot start: {}", reason.message())
+            }
             Self::Storage(error) => write!(formatter, "the benchmark storage failed: {error}"),
         }
     }
@@ -77,6 +95,8 @@ pub(crate) struct Runner<'a> {
     store: &'a Store,
     space: &'a dyn SpaceProbe,
     limits: Limits,
+    sensors: &'a dyn SensorSource,
+    channel: Option<ChannelLink>,
 }
 
 impl<'a> Runner<'a> {
@@ -85,7 +105,22 @@ impl<'a> Runner<'a> {
             store,
             space,
             limits,
+            sensors: &SYSTEM_SENSORS,
+            channel: None,
         }
+    }
+
+    /// The same runner reading the machine through `sensors`.
+    #[cfg(test)]
+    pub(crate) fn with_sensors(mut self, sensors: &'a dyn SensorSource) -> Self {
+        self.sensors = sensors;
+        self
+    }
+
+    /// The same runner stopping a load run when the control channel behind `channel` is lost.
+    pub(crate) fn with_channel(mut self, channel: ChannelLink) -> Self {
+        self.channel = Some(channel);
+        self
     }
 
     /// Runs the benchmark `run_id`, or returns its stored result when the id was run before.
@@ -110,6 +145,7 @@ impl<'a> Runner<'a> {
         if let Some(report) = self.store.load(run_id) {
             return Ok(replay(report));
         }
+        self.check_rest(&settings)?;
         self.store.sweep(&lock);
         let report = self.execute(run_id, settings, cancel)?;
         self.store.save(&report)?;
@@ -117,6 +153,33 @@ impl<'a> Runner<'a> {
             report,
             replayed: false,
         })
+    }
+
+    /// Refuses a load run that starts within the rest time after the previous one.
+    fn check_rest(&self, settings: &Settings) -> Result<(), RunError> {
+        if settings.mode.is_standard() {
+            return Ok(());
+        }
+        let rest = self.limits.min_rest.as_secs();
+        let now = OffsetDateTime::now_utc();
+        let remaining = self
+            .store
+            .reports()
+            .iter()
+            .filter(|report| !report.settings.mode.is_standard())
+            .filter_map(|report| OffsetDateTime::parse(&report.finished_at, &Rfc3339).ok())
+            .map(|finished| {
+                let elapsed = (now - finished).whole_seconds().max(0);
+                rest.saturating_sub(u64::try_from(elapsed).unwrap_or(0))
+            })
+            .max()
+            .unwrap_or(0);
+        if remaining > 0 {
+            return Err(RunError::Resting {
+                remaining_seconds: remaining,
+            });
+        }
+        Ok(())
     }
 
     fn execute(
@@ -132,21 +195,93 @@ impl<'a> Runner<'a> {
             space: self.space,
             limits: &self.limits,
         };
-        let control = Control::new(cancel, self.limits.max_duration);
-        let cases = run_cases(&settings, &environment, &control);
+        let control = Control::new(cancel, self.limits.budget_for(&settings));
+        let mut sensors = self.sensors.open();
+        let outcome = self.measure(&settings, &environment, &control, sensors.as_mut());
         drop(scratch);
-        Ok(Report {
+        let outcome = outcome?;
+        let report = Report {
             version: REPORT_VERSION,
             run_id: run_id.to_owned(),
-            test_version: TEST_VERSION.to_owned(),
-            status: run_status(&cases),
+            test_version: settings.mode.test_version().to_owned(),
+            status: outcome.status,
             started_at,
             finished_at: now(),
             host: host(),
             settings,
-            cases,
-        })
+            cases: outcome.cases,
+            stress: outcome.stress,
+            stability: outcome.stability,
+        };
+        health::publish(&report);
+        Ok(report)
     }
+
+    fn measure(
+        &self,
+        settings: &Settings,
+        environment: &Environment<'_>,
+        control: &Control<'_>,
+        sensors: &mut dyn Sensors,
+    ) -> Result<Measured, RunError> {
+        let channel = self.channel.as_ref();
+        match settings.mode {
+            RunMode::Standard => {
+                let cases = run_cases(settings, environment, control);
+                Ok(Measured {
+                    status: run_status(&cases),
+                    cases,
+                    stress: None,
+                    stability: None,
+                })
+            }
+            RunMode::Stress => {
+                let mut setup = stress::Setup {
+                    settings,
+                    environment,
+                    control,
+                    sensors,
+                    channel,
+                };
+                if let Some(reason) = stress::refusal(&mut setup) {
+                    return Err(RunError::Refused(reason));
+                }
+                let outcome = stress::run(setup);
+                Ok(Measured {
+                    status: outcome.status,
+                    cases: outcome.cases,
+                    stress: Some(outcome.report),
+                    stability: None,
+                })
+            }
+            RunMode::Stability => {
+                let mut setup = stability::Setup {
+                    settings,
+                    environment,
+                    control,
+                    sensors,
+                    channel,
+                };
+                if let Some(reason) = stability::refusal(&mut setup) {
+                    return Err(RunError::Refused(reason));
+                }
+                let outcome = stability::run(setup);
+                Ok(Measured {
+                    status: outcome.status,
+                    cases: outcome.cases,
+                    stress: None,
+                    stability: Some(outcome.report),
+                })
+            }
+        }
+    }
+}
+
+struct Measured {
+    status: RunStatus,
+    cases: Vec<CaseResult>,
+    stress: Option<stress::StressReport>,
+    stability: Option<stability::StabilityReport>,
 }
 
 fn replay(report: Report) -> Run {

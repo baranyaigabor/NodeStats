@@ -8,6 +8,13 @@ import {
     type ServiceMapEdge,
     type ServiceMapSection,
 } from '../monitor-service-map.js'
+import {
+    BenchmarkModeSchema,
+    BenchmarkStabilityReportSchema,
+    BenchmarkStressReportSchema,
+    BenchmarkWorkloadSchema,
+    BENCHMARK_WORKLOADS,
+} from './benchmark-load.js'
 
 /** Wire version of every payload of the workload sections. A new vocabulary value is announced by a new version. */
 export const WORKLOAD_SECTION_VERSION = 1
@@ -274,8 +281,13 @@ export const BenchmarkCaseResultSchema = z.object({
 })
 export type BenchmarkCaseResult = z.infer<typeof BenchmarkCaseResultSchema>
 
-/** What a run did. Results are only comparable when the test version and these settings are equal. */
+/**
+ * What a run did. Results are only comparable when the test version and these settings are equal. The load
+ * settings (`mode`, `durationSeconds`, `workloads`, `verifyResults`, `allowOnBattery`) exist only in the stress and
+ * stability modes, so a standard report keeps the shape it always had.
+ */
 export const BenchmarkSettingsSchema = z.object({
+    mode: BenchmarkModeSchema.optional(),
     cases: z.array(BenchmarkCaseSchema).min(1).max(BENCHMARK_CASES.length),
     cpuIterations: unsignedInteger,
     threads: z.number().int().min(1).max(64),
@@ -283,6 +295,10 @@ export const BenchmarkSettingsSchema = z.object({
     diskBytes: unsignedInteger,
     blockBytes: unsignedInteger,
     randomReads: unsignedInteger,
+    durationSeconds: unsignedInteger.optional(),
+    workloads: z.array(BenchmarkWorkloadSchema).max(BENCHMARK_WORKLOADS.length).optional(),
+    verifyResults: z.boolean().optional(),
+    allowOnBattery: z.boolean().optional(),
 })
 export type BenchmarkSettings = z.infer<typeof BenchmarkSettingsSchema>
 
@@ -301,6 +317,8 @@ export const BenchmarkReportSchema = z.object({
     }),
     settings: BenchmarkSettingsSchema,
     cases: z.array(BenchmarkCaseResultSchema).max(BENCHMARK_CASES.length),
+    stress: BenchmarkStressReportSchema.optional(),
+    stability: BenchmarkStabilityReportSchema.optional(),
 })
 export type BenchmarkReport = z.infer<typeof BenchmarkReportSchema>
 

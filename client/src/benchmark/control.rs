@@ -24,6 +24,25 @@ impl Cancel {
     }
 }
 
+/// Whether the control channel to the server is connected.
+///
+/// The channel manager sets it, a run that was started over the channel watches it and stops when
+/// the channel is lost. A clone shares the state.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ChannelLink(Arc<AtomicBool>);
+
+impl ChannelLink {
+    /// Records that the channel is connected or lost.
+    pub(crate) fn set_up(&self, up: bool) {
+        self.0.store(up, Ordering::SeqCst);
+    }
+
+    /// Whether the channel is connected.
+    pub(crate) fn is_up(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
 /// Why a run stopped before it finished.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Stop {

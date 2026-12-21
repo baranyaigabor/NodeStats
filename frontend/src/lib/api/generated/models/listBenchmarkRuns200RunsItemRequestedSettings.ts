@@ -5,8 +5,11 @@
  * OpenAPI spec version: 1.0.0
  */
 import type { ListBenchmarkRuns200RunsItemRequestedSettingsCasesItem } from './listBenchmarkRuns200RunsItemRequestedSettingsCasesItem'
+import type { ListBenchmarkRuns200RunsItemRequestedSettingsMode } from './listBenchmarkRuns200RunsItemRequestedSettingsMode'
+import type { ListBenchmarkRuns200RunsItemRequestedSettingsWorkloadsItem } from './listBenchmarkRuns200RunsItemRequestedSettingsWorkloadsItem'
 
 export type ListBenchmarkRuns200RunsItemRequestedSettings = {
+    mode?: ListBenchmarkRuns200RunsItemRequestedSettingsMode
     /**
      * @minItems 1
      * @maxItems 3
@@ -19,7 +22,7 @@ export type ListBenchmarkRuns200RunsItemRequestedSettings = {
     cpuIterations?: number
     /**
      * @minimum 1
-     * @maximum 8
+     * @maximum 64
      */
     threads?: number
     /**
@@ -42,4 +45,16 @@ export type ListBenchmarkRuns200RunsItemRequestedSettings = {
      * @maximum 100000
      */
     randomReads?: number
+    /**
+     * @minimum 10
+     * @maximum 1800
+     */
+    durationSeconds?: number
+    /**
+     * @minItems 1
+     * @maxItems 4
+     */
+    workloads?: ListBenchmarkRuns200RunsItemRequestedSettingsWorkloadsItem[]
+    verifyResults?: boolean
+    allowOnBattery?: boolean
 }

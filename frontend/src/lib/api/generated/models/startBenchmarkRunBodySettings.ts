@@ -5,8 +5,11 @@
  * OpenAPI spec version: 1.0.0
  */
 import type { StartBenchmarkRunBodySettingsCasesItem } from './startBenchmarkRunBodySettingsCasesItem'
+import type { StartBenchmarkRunBodySettingsMode } from './startBenchmarkRunBodySettingsMode'
+import type { StartBenchmarkRunBodySettingsWorkloadsItem } from './startBenchmarkRunBodySettingsWorkloadsItem'
 
 export type StartBenchmarkRunBodySettings = {
+    mode?: StartBenchmarkRunBodySettingsMode
     /**
      * @minItems 1
      * @maxItems 3
@@ -19,7 +22,7 @@ export type StartBenchmarkRunBodySettings = {
     cpuIterations?: number
     /**
      * @minimum 1
-     * @maximum 8
+     * @maximum 64
      */
     threads?: number
     /**
@@ -42,4 +45,16 @@ export type StartBenchmarkRunBodySettings = {
      * @maximum 100000
      */
     randomReads?: number
+    /**
+     * @minimum 10
+     * @maximum 1800
+     */
+    durationSeconds?: number
+    /**
+     * @minItems 1
+     * @maxItems 4
+     */
+    workloads?: StartBenchmarkRunBodySettingsWorkloadsItem[]
+    verifyResults?: boolean
+    allowOnBattery?: boolean
 }

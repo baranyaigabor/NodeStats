@@ -15,6 +15,7 @@ const schemaVersion = 1
 const privilegeLabels = {
     allow_cleanup: 'Delete unused Docker images, volumes and build cache',
     allow_benchmark: 'Run the processor, memory and disk benchmark',
+    allow_stress: 'Run long stress and stability tests that load the processor, memory and disk for minutes',
     allow_docker_control: 'Start, stop and restart Docker containers',
     allow_k8s_control: 'Restart Kubernetes workloads',
     allow_process_kill: 'Force quit processes',
