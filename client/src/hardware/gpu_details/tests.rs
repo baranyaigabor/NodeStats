@@ -20,6 +20,7 @@ impl NvmlApi for MissingNvml {
 
 struct FakeSource {
     name: &'static str,
+    lists_processes: bool,
     reading: Option<Reading>,
     adapters_seen: Arc<Mutex<Vec<usize>>>,
 }
@@ -29,6 +30,15 @@ impl FakeSource {
         Self::watched(name, reading, Arc::default())
     }
 
+    fn without_processes(name: &'static str, reading: Reading) -> Box<dyn GpuSource> {
+        Box::new(Self {
+            name,
+            lists_processes: false,
+            reading: Some(reading),
+            adapters_seen: Arc::default(),
+        })
+    }
+
     fn watched(
         name: &'static str,
         reading: Reading,
@@ -36,6 +46,7 @@ impl FakeSource {
     ) -> Box<dyn GpuSource> {
         Box::new(Self {
             name,
+            lists_processes: true,
             reading: Some(reading),
             adapters_seen,
         })
@@ -45,6 +56,10 @@ impl FakeSource {
 impl GpuSource for FakeSource {
     fn name(&self) -> &'static str {
         self.name
+    }
+
+    fn lists_processes(&self) -> bool {
+        self.lists_processes
     }
 
     fn read(&mut self, found: &[GpuAdapter]) -> model::Reading {
@@ -81,12 +96,37 @@ fn payload_of(sources: Vec<Box<dyn GpuSource>>) -> Value {
 
 #[test]
 fn the_provider_is_a_medium_partial_section_that_is_always_delivered() {
-    let section = GpuDetailsSection::with_sources(Vec::new());
+    let section =
+        GpuDetailsSection::with_sources(vec![FakeSource::boxed("nvml", found(vec![], vec![]))]);
 
     assert_eq!(section.name(), "gpuDetails");
     assert_eq!(section.tier(), Tier::Medium);
     assert!(section.partial());
     assert!(matches!(section.delivery(), Delivery::Always));
+}
+
+#[test]
+fn a_platform_without_a_process_source_is_complete_and_says_so() {
+    let section = GpuDetailsSection::with_sources(vec![FakeSource::without_processes(
+        "ioregistry",
+        found(vec![adapter("0000:00:02.0", "ioregistry")], vec![]),
+    )]);
+    assert!(!section.partial());
+    let payload = payload_of(vec![FakeSource::without_processes(
+        "ioregistry",
+        found(vec![], vec![]),
+    )]);
+    assert_eq!(payload["processSource"], "unsupported");
+    assert!(payload["processes"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn a_platform_with_a_process_source_is_a_bounded_sample() {
+    let payload = payload_of(vec![
+        FakeSource::without_processes("sysfs", found(vec![], vec![])),
+        FakeSource::boxed("fdinfo", found(vec![], vec![])),
+    ]);
+    assert_eq!(payload["processSource"], "available");
 }
 
 #[test]

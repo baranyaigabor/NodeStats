@@ -3188,6 +3188,10 @@
                                                             "required": ["pid", "adapterId", "kind", "memoryStatus"]
                                                         }
                                                     },
+                                                    "processSource": {
+                                                        "type": "string",
+                                                        "enum": ["available", "unsupported"]
+                                                    },
                                                     "sources": {
                                                         "type": "object",
                                                         "additionalProperties": {

@@ -129,12 +129,12 @@ An Intel Mac sends `chip.appleSilicon: false`, no `energy` and `sources.ioreport
 
 ## `gpuDetails`
 
-|          |                                                                                                     |
-| -------- | --------------------------------------------------------------------------------------------------- |
-| Platform | Linux, Windows and macOS. Every platform reports the sources it has and `unsupported` for the rest. |
-| Tier     | `medium` (5 to 15 seconds).                                                                         |
-| Delivery | With every sample.                                                                                  |
-| Partial  | Yes. Adapters are bounded at 16 and processes at 64, ranked by memory.                              |
+|          |                                                                                                                                                                        |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Platform | Linux, Windows and macOS. Every platform reports the sources it has and `unsupported` for the rest.                                                                    |
+| Tier     | `medium` (5 to 15 seconds).                                                                                                                                            |
+| Delivery | With every sample.                                                                                                                                                     |
+| Partial  | Only where `processSource` is `available`: adapters are bounded at 16 and processes at 64, ranked by memory. Without a process source (macOS) the section is complete. |
 
 ### Sources
 
@@ -147,6 +147,8 @@ An Intel Mac sends `chip.appleSilicon: false`, no `energy` and `sources.ioreport
 | `ioregistry` | macOS          | `IOAccelerator` entries: model, core count, utilization from the driver statistics. Apple Silicon has one unified pool, which is reported as shared memory. Intel Macs with an AMD adapter also report its video memory.                                                                                                                                                                                                               |
 
 Each source has its own entry in `sources`. Entries a platform does not have are absent, not `unsupported`.
+
+`processSource` (optional) is `available` when at least one source of the platform lists processes (`nvml`, `fdinfo`, `windows`) and `unsupported` when none does (macOS: `ioregistry` only). With `unsupported` the `processes` list is empty by construction, not because nothing uses the adapter, and a viewer leaves out the sentence about the bounded process list. An agent that predates the field omits it; a viewer then treats an `ioregistry`-only `sources` object as `unsupported`. Apple Silicon reports no `memory.sharedTotalBytes` (one unified pool, no separate size), so a viewer shows the used amount only.
 
 ### Deduplication
 

@@ -275,6 +275,55 @@ test('the GPU panel lists the adapters, the process table and says a missing pro
     assert.match(unsupported, /NVIDIA library is not installed/)
 })
 
+const APPLE_GPU = {
+    adapters: [
+        {
+            id: 'macos:0',
+            vendor: 'apple',
+            status: 'ok',
+            name: 'Apple M5 Pro',
+            sources: ['ioregistry'],
+            coreCount: 20,
+            utilizationPercent: 12,
+            memory: { sharedUsedBytes: 1181116006 },
+        },
+    ],
+    processes: [],
+    processSource: 'unsupported',
+    sources: { ioregistry: { status: 'ok' } },
+}
+
+test('unified memory without a total says how much is in use and never "of —"', () => {
+    const [adapter] = gpu.buildGpuView(APPLE_GPU).adapters
+    assert.equal(adapter.memory.length, 1)
+    assert.equal(adapter.memory[0].label, 'Unified memory')
+    assert.equal(adapter.memory[0].percent, undefined)
+    assert.equal(adapter.memory[0].summary, '1.1 GiB in use')
+    const html = render(gpuPanel, 'gpuDetails', APPLE_GPU)
+    assert.match(html, /Unified memory: 1\.1 GiB in use/)
+    assert.doesNotMatch(html, /of —/)
+})
+
+test('a platform that cannot list processes does not show the process sentence', () => {
+    assert.equal(gpu.buildGpuView(APPLE_GPU).processesListed, false)
+    assert.doesNotMatch(render(gpuPanel, 'gpuDetails', APPLE_GPU), /not necessarily exited/)
+    assert.equal(gpu.buildGpuView({ ...APPLE_GPU, processSource: 'available' }).processesListed, true)
+    assert.match(render(gpuPanel, 'gpuDetails', { ...APPLE_GPU, processSource: 'available' }), /not necessarily exited/)
+})
+
+test('an old agent without processSource is judged by its sources', () => {
+    const { processSource, ...old } = APPLE_GPU
+    assert.equal(processSource, 'unsupported')
+    assert.equal(gpu.buildGpuView(old).processesListed, false)
+    assert.equal(gpu.buildGpuView(golden('gpu-details-two-adapters')).processesListed, true)
+    assert.equal(gpu.buildGpuView({ adapters: [] }).processesListed, true)
+})
+
+test('a pool with a known total still shows both figures and a bar', () => {
+    const [, amd] = gpu.buildGpuView(golden('gpu-details-two-adapters')).adapters
+    assert.equal(amd.memory[0].summary, '256 MiB of 512 MiB')
+})
+
 test('the sign of the charge rate decides between charging and discharging', () => {
     assert.deepEqual(power.describeChargeRate(12.5), { direction: 'charging', text: 'Charging at 12.5 W' })
     assert.deepEqual(power.describeChargeRate(-11.4), { direction: 'discharging', text: 'Discharging at 11.4 W' })
