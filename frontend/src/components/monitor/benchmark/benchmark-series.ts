@@ -1,7 +1,8 @@
-import type { MonitorSeries } from '@fullstack-starter/shared'
+import type { MonitorLive, MonitorSeries } from '@fullstack-starter/shared'
 import { desktopPlatform } from '@/lib/native/desktop'
 import { monitor } from '../data'
 import type { SeriesReader } from './benchmark-run-context'
+import { liveKeysOf, type LiveKeys } from './load-live'
 
 const MAX_TEMPERATURE_KEYS = 20
 
@@ -47,4 +48,21 @@ export async function temperatureKeysFor(local: boolean): Promise<string[]> {
         )
         .map(({ key }) => key)
         .slice(0, MAX_TEMPERATURE_KEYS)
+}
+
+/**
+ * The temperature and fan speed keys the host reports right now, for the live chart of a running load run. The local
+ * machine reads them from the last sample of its collector, a server node from its live sample.
+ * @param nodeId The node.
+ * @param local Whether the node is the local desktop machine.
+ * @param signal Cancels the read when the view goes away.
+ */
+export async function liveKeysFor(nodeId: string, local: boolean, signal?: AbortSignal): Promise<LiveKeys> {
+    if (local) {
+        const platform = desktopPlatform()
+        if (!platform) return { temperature: [], fan: [] }
+        return liveKeysOf((await platform.localSnapshot()).sample.metrics)
+    }
+    const sample = await monitor<MonitorLive>(`/nodes/${encodeURIComponent(nodeId)}/live`, 'GET', undefined, signal)
+    return liveKeysOf(sample.metrics)
 }
