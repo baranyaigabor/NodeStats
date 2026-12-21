@@ -152,7 +152,9 @@ different things.
   the platform cannot state is listed in `missing` and absent from `parts`. It is never reported as zero.
 - Linux: `used` is anonymous memory plus shared memory, `cache` is buffers, page cache and reclaimable slab minus shared memory,
   `kernel` is unreclaimable slab, kernel stacks and page tables. macOS follows the Activity Monitor rules through
-  `host_statistics64`, including `compressed`. Windows reports used and available only, with `cache`, `free` and `kernel` missing.
+  `host_statistics64`: `used` is application memory only (`internal_page_count` minus `purgeable_count`), the wired memory is `kernel`
+  and the compressor is `compressed`, so Activity Monitor's Memory Used is `used + kernel + compressed`. The panel names the macOS
+  `used` part "App memory". The `memory.used` metric is a different figure (`sysinfo`: active + wired + compressor + speculative pages). Windows reports used and available only, with `cache`, `free` and `kernel` missing.
 - `availableBytes` is what can be obtained without swapping. It overlaps `cache` and `free` and is not a part.
 - Per process memory is resident set size, which counts shared pages once in every process. `summable: false` tells consumers not
   to add the items up. Processes that belong to a container are excluded (`excludedContainerProcesses` counts them).
