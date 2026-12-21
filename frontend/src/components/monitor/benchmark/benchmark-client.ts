@@ -8,14 +8,16 @@ import {
     type BenchmarkStartInput,
 } from '@fullstack-starter/shared'
 import { z } from 'zod'
+import { desktopPlatform } from '@/lib/native/desktop'
 import { monitor } from '../data'
+import { createLocalBenchmarkTransport } from './benchmark-local'
+import type { BenchmarkPeer, BenchmarkTransport } from './benchmark-transport'
 
 const PeerListSchema = z.object({
     nodes: z.array(z.object({ id: z.uuid(), name: z.string() }).loose()),
 })
 
-/** A host of the account that a comparison may reach into. */
-export type BenchmarkPeer = { id: string; name: string }
+export type { BenchmarkPeer }
 
 const nodePath = (nodeId: string) => `/nodes/${encodeURIComponent(nodeId)}/benchmarks`
 
@@ -68,4 +70,38 @@ export async function compareBenchmarks(runIds: readonly string[], signal?: Abor
 export async function readBenchmarkPeers(nodeId: string, signal?: AbortSignal): Promise<BenchmarkPeer[]> {
     const tree = PeerListSchema.parse(await monitor<unknown>('/tree', 'GET', undefined, signal))
     return tree.nodes.filter((node) => node.id !== nodeId).map(({ id, name }) => ({ id, name }))
+}
+
+/**
+ * The benchmark of a node of the server: every request goes through the server API, which relays it to the agent.
+ * @param nodeId The node.
+ */
+export function serverBenchmarkTransport(nodeId: string): BenchmarkTransport {
+    return {
+        readHistory: (signal) => readBenchmarkHistory(nodeId, signal),
+        readPeerHistory: (peerId, signal) => readBenchmarkHistory(peerId, signal),
+        start: (input) => startBenchmark(nodeId, input),
+        cancel: (runId) => cancelBenchmark(nodeId, runId),
+        compare: (runIds, signal) => compareBenchmarks(runIds, signal),
+        readPeers: (signal) => readBenchmarkPeers(nodeId, signal),
+    }
+}
+
+/**
+ * The benchmark of the machine the desktop app runs on. It does not need the server, and signing in does not
+ * change it: the local collector and the desktop shell run it, ask the user in a native dialog and keep the
+ * history.
+ */
+export function localBenchmarkTransport(): BenchmarkTransport {
+    return createLocalBenchmarkTransport({ platform: desktopPlatform() })
+}
+
+/**
+ * Chooses how a node is benchmarked: through the desktop shell for the local machine, through the server for
+ * every other node.
+ * @param nodeId The node.
+ * @param local Whether the node is the local desktop machine.
+ */
+export function benchmarkTransportFor(nodeId: string, local: boolean): BenchmarkTransport {
+    return local ? localBenchmarkTransport() : serverBenchmarkTransport(nodeId)
 }

@@ -28,6 +28,7 @@ mod executor;
 mod executors;
 mod inventory;
 mod ledger;
+mod local_benchmark;
 mod log_stream;
 mod manager;
 mod outcome;
@@ -42,6 +43,7 @@ mod wire;
 
 pub(crate) use self::executors::cleanup::local as local_cleanup;
 pub(crate) use self::inventory::is_inventory_key;
+pub(crate) use self::local_benchmark::{LocalBenchmark, busy as local_benchmark_busy};
 use self::{
     backoff::SystemJitter,
     capability_feed::{CapabilitySource, LiveCapabilities},

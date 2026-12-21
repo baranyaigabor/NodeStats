@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { type BenchmarkComparison, type BenchmarkRun } from '@fullstack-starter/shared'
 import { canCompare, latestComparablePair, toggleRun } from './benchmark-model'
-import { compareBenchmarks, readBenchmarkHistory, readBenchmarkPeers, type BenchmarkPeer } from './benchmark-client'
+import { benchmarkTransportFor } from './benchmark-client'
+import type { BenchmarkPeer } from './benchmark-transport'
 
 /** What the comparison area can be showing. */
 export type ComparisonState =
@@ -35,12 +36,15 @@ function failure(cause: unknown, fallback: string): string {
  * @param nodeId The node whose history is shown.
  * @param runs The history of the node, if it was read.
  * @param active Whether the workspace is visible.
+ * @param local Whether the node is the local desktop machine, whose comparison is computed from its kept runs.
  */
 export function useBenchmarkComparison(
     nodeId: string,
     runs: readonly BenchmarkRun[] | undefined,
     active: boolean,
+    local = false,
 ): BenchmarkComparisonController {
+    const transport = useMemo(() => benchmarkTransportFor(nodeId, local), [nodeId, local])
     const [selection, setSelection] = useState<Keyed<readonly string[] | undefined>>({ nodeId, value: undefined })
     const [result, setResult] = useState<Keyed<ComparisonState>>({ nodeId, value: { status: 'idle' } })
     const [peers, setPeers] = useState<Keyed<readonly BenchmarkPeer[]>>({ nodeId, value: [] })
@@ -53,16 +57,18 @@ export function useBenchmarkComparison(
     useEffect(() => {
         if (!active) return
         const controller = new AbortController()
-        readBenchmarkPeers(nodeId, controller.signal)
+        transport
+            .readPeers(controller.signal)
             .then((list) => setPeers({ nodeId, value: list }))
             .catch(() => undefined)
         return () => controller.abort()
-    }, [nodeId, active])
+    }, [nodeId, active, transport])
 
     useEffect(() => {
         if (key === '') return
         const controller = new AbortController()
-        compareBenchmarks(key.split(','), controller.signal)
+        transport
+            .compare(key.split(','), controller.signal)
             .then((comparison) => setResult({ nodeId, value: { status: 'ready', comparison } }))
             .catch((cause) => {
                 if (!controller.signal.aborted) {
@@ -73,7 +79,7 @@ export function useBenchmarkComparison(
                 }
             })
         return () => controller.abort()
-    }, [nodeId, key])
+    }, [nodeId, key, transport])
 
     const change = (next: readonly string[]) => {
         setPeerMessage('')
@@ -85,7 +91,7 @@ export function useBenchmarkComparison(
     async function addPeerRun(peerId: string): Promise<void> {
         setPeerMessage('')
         try {
-            const history = await readBenchmarkHistory(peerId)
+            const history = await transport.readPeerHistory(peerId)
             const candidates = history.runs.filter(canCompare)
             const reference =
                 result.nodeId === nodeId && result.value.status === 'ready' ? result.value.comparison.testVersion : null

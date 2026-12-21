@@ -6,6 +6,7 @@ const day = 1440 * minute
 const resolutions = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600]
 const presets = { 900: 1, 3600: 10, 86400: 120, 604800: 600, 2592000: 1800 }
 const cleanupJobsKept = 50
+const benchmarkRunsKept = 100
 
 function workloadHistoryMetric({ key, scope, group, unit, value }) {
     return (
@@ -88,6 +89,7 @@ function openLocalHistory(path) {
         CREATE TABLE IF NOT EXISTS minutes (at INTEGER PRIMARY KEY, readings TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS latest (id INTEGER PRIMARY KEY, sample TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS cleanup_jobs (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, job TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS benchmark_runs (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, run TEXT NOT NULL);
     `)
     const insert = db.prepare('INSERT OR REPLACE INTO samples VALUES (?, ?)')
     const readLatest = db.prepare('SELECT sample FROM latest WHERE id = 1')
@@ -111,6 +113,11 @@ function openLocalHistory(path) {
         'DELETE FROM cleanup_jobs WHERE id NOT IN (SELECT id FROM cleanup_jobs ORDER BY created_at DESC, id DESC LIMIT ?)',
     )
     const selectCleanupJobs = db.prepare('SELECT job FROM cleanup_jobs ORDER BY created_at DESC, id DESC')
+    const insertBenchmarkRun = db.prepare('INSERT OR REPLACE INTO benchmark_runs VALUES (?, ?, ?)')
+    const trimBenchmarkRuns = db.prepare(
+        'DELETE FROM benchmark_runs WHERE id NOT IN (SELECT id FROM benchmark_runs ORDER BY created_at DESC, id DESC LIMIT ?)',
+    )
+    const selectBenchmarkRuns = db.prepare('SELECT run FROM benchmark_runs ORDER BY created_at DESC, id DESC')
     const series = prepareSeriesReader(db)
     let rolledThrough = (db.prepare('SELECT max(at) AS at FROM minutes').get().at ?? -minute) + minute
     let workloadSlot = Math.floor((db.prepare('SELECT max(at) AS at FROM samples').get().at ?? -10_000) / 10_000)
@@ -174,8 +181,37 @@ function openLocalHistory(path) {
          * @returns {object[]} The jobs, newest first.
          */
         cleanupJobs: () => selectCleanupJobs.all().map(({ job }) => JSON.parse(job)),
+        /**
+         * Keeps one local benchmark run, replacing an earlier version of the same run, and drops the oldest runs
+         * beyond the 100 that are kept.
+         *
+         * @param {{ id: string, createdAt: string }} run The run as the benchmark module describes it.
+         */
+        saveBenchmarkRun(run) {
+            const createdAt = Date.parse(run.createdAt)
+            db.exec('BEGIN')
+            try {
+                insertBenchmarkRun.run(run.id, Number.isFinite(createdAt) ? createdAt : Date.now(), JSON.stringify(run))
+                trimBenchmarkRuns.run(benchmarkRunsKept)
+                db.exec('COMMIT')
+            } catch (error) {
+                if (db.isTransaction) db.exec('ROLLBACK')
+                throw error
+            }
+        },
+        /**
+         * Reads the kept local benchmark runs.
+         *
+         * @returns {object[]} The runs, newest first.
+         */
+        benchmarkRuns: () => selectBenchmarkRuns.all().map(({ run }) => JSON.parse(run)),
         close: () => db.close(),
     }
 }
 
-module.exports = { openLocalHistory, openLocalHistoryReader, CLEANUP_JOBS_KEPT: cleanupJobsKept }
+module.exports = {
+    openLocalHistory,
+    openLocalHistoryReader,
+    CLEANUP_JOBS_KEPT: cleanupJobsKept,
+    BENCHMARK_RUNS_KEPT: benchmarkRunsKept,
+}

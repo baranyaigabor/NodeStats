@@ -13,6 +13,7 @@ const { accessiblePanels, buildPanelContext, needsSource, panelScopeOf } = load(
 const { cleanupPanel } = load('cleanup/cleanup-panel.ts')
 const { benchmarkPanel } = load('benchmark/benchmark-panel.ts')
 const { driftLogPanel } = load('drift/drift-panels.ts')
+const { processWatchPanel } = load('process-watch/process-watch-panel.ts')
 const { listeningPortsPanel, auditEventsPanel } = load('network/network-panels.ts')
 
 const resource = (name) => ({
@@ -34,7 +35,7 @@ const machine = (overrides = {}) => ({
 })
 
 test('on a paired local machine the server backed panels read the paired node with its capability view', () => {
-    for (const panel of [benchmarkPanel, driftLogPanel]) {
+    for (const panel of [driftLogPanel, processWatchPanel]) {
         const context = buildPanelContext(panel, machine(), sources)
         assert.equal(context.scope.nodeId, 'paired-1', panel.id)
         assert.equal(context.scope.local, false, panel.id)
@@ -45,8 +46,8 @@ test('on a paired local machine the server backed panels read the paired node wi
     }
 })
 
-test('on a paired local machine every other panel, the cleanup with its local transport included, keeps reading the local collector and its derived view', () => {
-    for (const panel of [cleanupPanel, listeningPortsPanel, auditEventsPanel]) {
+test('on a paired local machine every other panel, the cleanup and the benchmark with their local transport included, keeps reading the local collector and its derived view', () => {
+    for (const panel of [cleanupPanel, benchmarkPanel, listeningPortsPanel, auditEventsPanel]) {
         const context = buildPanelContext(panel, machine(), sources)
         assert.equal(context.scope.nodeId, 'this-machine', panel.id)
         assert.equal(context.scope.local, true, panel.id)
@@ -56,7 +57,7 @@ test('on a paired local machine every other panel, the cleanup with its local tr
 })
 
 test('without a paired node the server backed panels stay on the local machine, which explains what it needs', () => {
-    const context = buildPanelContext(benchmarkPanel, machine({ paired: undefined }), sources)
+    const context = buildPanelContext(driftLogPanel, machine({ paired: undefined }), sources)
     assert.equal(context.scope.nodeId, 'this-machine')
     assert.equal(context.scope.local, true)
     assert.equal(context.resource, own)
@@ -74,19 +75,19 @@ test('a server node reads itself and its own capability view for every panel', (
 
 test('each source is read only while a panel needs it', () => {
     const scope = machine()
-    const panels = [benchmarkPanel, listeningPortsPanel]
+    const panels = [driftLogPanel, listeningPortsPanel]
     assert.equal(needsSource(panels, scope, true), true)
     assert.equal(needsSource(panels, scope, false), true)
-    assert.equal(needsSource([benchmarkPanel], scope, false), false)
+    assert.equal(needsSource([driftLogPanel], scope, false), false)
     assert.equal(needsSource([listeningPortsPanel], scope, true), false)
-    assert.equal(needsSource([cleanupPanel], scope, true), false, 'the cleanup has its own local transport')
+    assert.equal(needsSource([cleanupPanel, benchmarkPanel], scope, true), false, 'they have their own local transport')
     assert.equal(needsSource([cleanupPanel], scope, false), true)
-    assert.equal(needsSource([benchmarkPanel], machine({ paired: undefined }), true), false)
-    assert.equal(needsSource([benchmarkPanel], machine({ paired: undefined }), false), true)
+    assert.equal(needsSource([driftLogPanel], machine({ paired: undefined }), true), false)
+    assert.equal(needsSource([driftLogPanel], machine({ paired: undefined }), false), true)
 })
 
 test('the capability gate of a server backed panel uses the paired node', () => {
-    const gated = { ...benchmarkPanel, requiresCapability: 'benchmark' }
+    const gated = { ...driftLogPanel, requiresCapability: 'benchmark' }
     const denied = {
         state: 'current',
         connected: true,
