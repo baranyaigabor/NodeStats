@@ -417,7 +417,7 @@ test('an empty check list on the local machine links to the uptime editor of the
         { local: true },
     )
     assert.match(text(html), /No checks configured/)
-    assert.match(html, /<a href="#agent-settings-uptime">Add a check in the agent settings<\/a>/)
+    assert.match(html, /<a href="\/desktop#agent-settings-uptime">Add a check in the agent settings<\/a>/)
     assert.doesNotMatch(text(html), /config\.toml/)
 })
 

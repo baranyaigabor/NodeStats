@@ -23,9 +23,13 @@ import {
 } from './uptime-model'
 import { readUptimeChecks, type UptimeChecksReading } from './uptime-section'
 import './uptime.css'
+import { agentSettingsHref } from '@/lib/native/agent-settings'
 
-/** Placeholder target of the link to the uptime editor of the desktop agent settings, wired by the settings page. */
-export const UPTIME_SETTINGS_HREF = '#agent-settings-uptime'
+/**
+ * Target of the link to the uptime editor of the desktop agent settings. The local machine is only shown by the desktop
+ * app, whose bundled renderer always ships with the settings page.
+ */
+export const UPTIME_SETTINGS_HREF = agentSettingsHref('uptime')
 
 const HISTORY_WINDOW_MS = 86_400_000
 const COLUMN_COUNT = 8
