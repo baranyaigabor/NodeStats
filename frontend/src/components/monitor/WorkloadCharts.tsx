@@ -31,7 +31,9 @@ import { isLiveRange, timeRangeBounds, zoomOutTimeRange } from './timeRange'
 import type { WorkloadTarget } from './workload-hierarchy'
 import { buildAxis, extentOf, type AxisSpec } from './chart-axis'
 import { topConsumerHeight, topConsumerRows } from './top-consumers'
-import { STOPPED_LABEL, isStopped, plottedValue, rankSeries } from './workload-series'
+import { STOPPED_LABEL, isStopped, rankSeries } from './workload-series'
+import { collectChildRows, firstValue, type ChartRow } from './child-rows'
+import { NETWORK_DIRECTIONS, childNetworkKeys, combineNetwork, type NetworkDirection } from './workload-network'
 
 export const WORKLOAD_SERIES_PALETTE = [
     '#ff8248',
@@ -116,15 +118,12 @@ export type SeriesDescriptor = {
     stopped?: boolean
 }
 
-export type ChartRow = {
-    at: string
-    t: number
-    [seriesId: string]: string | number | null
-}
-
 /** Axis of a CPU chart: the values are cores, the labels are percent of one core. */
 const CPU_AXIS: AxisSpec = { unit: '%', factor: 100 }
 const BYTES_AXIS: AxisSpec = { unit: 'B' }
+const NETWORK_AXIS: AxisSpec = { unit: 'B/s' }
+const NETWORK_EMPTY =
+    'No network rates yet. Stopped containers, host network containers and agents without network metrics report none.'
 /** Height of the hint line under the top consumers bars, and of the chart card when there is no bar. */
 const BAR_HINT_PX = 28
 const EMPTY_BAR_PX = 240
@@ -140,6 +139,10 @@ function formatCpuPercent(cores: number | null | undefined) {
 function formatMemoryValue(bytes: number | null | undefined) {
     if (bytes == null || !Number.isFinite(bytes)) return '—'
     return fmt(bytes, 'B')
+}
+
+function formatNetworkRate(rate: number | null | undefined) {
+    return fmt(rate, 'B/s')
 }
 
 export function buildGroupedSeries(
@@ -283,9 +286,15 @@ function GrafanaLegendPanel({
     openSeries,
     tooltipActive,
     activateTooltip,
+    controls,
+    emptyMessage = 'Waiting for child workload samples…',
 }: {
     title: string
     subtitle?: string
+    /** Extra controls shown before the layout switch. */
+    controls?: ReactNode
+    /** Words shown while no child has a value. */
+    emptyMessage?: string
     mode: 'stacked' | 'individual'
     onModeChange?: (mode: 'stacked' | 'individual') => void
     series: SeriesDescriptor[]
@@ -343,6 +352,7 @@ function GrafanaLegendPanel({
                     {subtitle && <p className='text-[11px] text-muted-foreground'>{subtitle}</p>}
                 </div>
                 <div className='ml-auto flex flex-wrap items-center justify-end gap-2'>
+                    {controls}
                     {onModeChange && (
                         <div className='chart-switch' role='group' aria-label='Chart layout'>
                             <button
@@ -491,7 +501,7 @@ function GrafanaLegendPanel({
                                 ? 'No series configured for this panel.'
                                 : visibleSeries.length === 0
                                   ? 'Select at least one series on the right to display.'
-                                  : 'Waiting for child workload samples…'}
+                                  : emptyMessage}
                         </div>
                     )}
                     {hasData && (
@@ -629,7 +639,11 @@ export default function WorkloadCharts({
 
     const [cpuMode, setCpuMode] = useState<'stacked' | 'individual'>('stacked')
     const [memStackMode, setMemStackMode] = useState<'stacked' | 'individual'>('stacked')
-    const [tooltipChart, setTooltipChart] = useState<'cpu' | 'memory-stack' | 'memory-individual' | 'custom'>()
+    const [networkMode, setNetworkMode] = useState<'stacked' | 'individual'>('stacked')
+    const [networkDirection, setNetworkDirection] = useState<NetworkDirection>('total')
+    const [tooltipChart, setTooltipChart] = useState<
+        'cpu' | 'memory-stack' | 'memory-individual' | 'network' | 'custom'
+    >()
     const [barMetric, setBarMetric] = useState<'cpu' | 'memory'>('cpu')
     const [barZoom, setBarZoom] = useState<[number, number]>()
 
@@ -656,7 +670,12 @@ export default function WorkloadCharts({
     const childIdsKey = useMemo(() => activeChildren.map((c) => c.id).join(','), [activeChildren])
 
     const requestedKeys = useMemo(
-        () => new Set(childIdsKey.split(',').flatMap((id) => [id + '.cpu.used', id + '.memory.used'])),
+        () =>
+            new Set(
+                childIdsKey
+                    .split(',')
+                    .flatMap((id) => [id + '.cpu.used', id + '.memory.used', ...childNetworkKeys(id)]),
+            ),
         [childIdsKey],
     )
     useEffect(() => {
@@ -674,7 +693,7 @@ export default function WorkloadCharts({
             previousHistoryScope.current = scope
             setHistoryMap({})
         }
-        const allKeys = ids.flatMap((id) => [`${id}.cpu.used`, `${id}.memory.used`])
+        const allKeys = ids.flatMap((id) => [`${id}.cpu.used`, `${id}.memory.used`, ...childNetworkKeys(id)])
         const controller = new AbortController()
         let timeout: ReturnType<typeof setTimeout>
         const chunks = historyKeyBatches(allKeys)
@@ -737,44 +756,24 @@ export default function WorkloadCharts({
         return timestamps
     }, [historyMap])
 
-    const { bounds, cpuSeries, cpuRows, memSeries, memRows } = useMemo(() => {
+    const { bounds, cpuSeries, cpuRows, memSeries, memRows, networkSeries, networkRows } = useMemo(() => {
         const bounds = timeRangeBounds(range)
-        const buildForResource = (suffix: '.cpu.used' | '.memory.used') => {
-            const byTime = new Map<number, ChartRow>()
+        const rowChildren = activeChildren.map((child) => ({ id: child.id, stopped: isStopped(child.item) }))
+        const buildForResource = (
+            keysOf: (childId: string) => readonly string[],
+            combine: Parameters<typeof collectChildRows>[0]['combine'],
+        ) => {
+            const byTime = collectChildRows({
+                children: rowChildren,
+                keysOf,
+                combine,
+                history: historyMap,
+                timestamps: historyTimestamps,
+                live: livePoints,
+                bounds,
+                moving,
+            })
             const lastByChild = new Map<string, number>()
-
-            for (const child of activeChildren) {
-                const key = `${child.id}${suffix}`
-                const hist = historyMap[key] ?? []
-                const stopped = isStopped(child.item)
-                for (const pt of hist) {
-                    const t = historyTimestamps.get(pt.at)
-                    if (t === undefined || !Number.isFinite(t) || t < bounds.start || t > bounds.end) continue
-                    let row = byTime.get(t)
-                    if (!row) {
-                        row = { at: pt.at, t }
-                        byTime.set(t, row)
-                    }
-                    const value = plottedValue(pt.value, stopped)
-                    if (value !== null) row[child.id] = value
-                }
-            }
-
-            if (moving) {
-                for (const lp of livePoints) {
-                    if (lp.t < bounds.start || lp.t > bounds.end) continue
-                    let row = byTime.get(lp.t)
-                    if (!row) {
-                        row = { at: lp.at, t: lp.t }
-                        byTime.set(lp.t, row)
-                    }
-                    for (const child of activeChildren) {
-                        const val = plottedValue(lp.values[`${child.id}${suffix}`], isStopped(child.item))
-                        if (val !== null) row[child.id] = val
-                    }
-                }
-            }
-
             const sortedRows = [...byTime.values()].sort((a, b) => a.t - b.t)
             // Derive legends and rankings from the same time-filtered rows as the plotted traces.
             for (const row of sortedRows) {
@@ -808,16 +807,30 @@ export default function WorkloadCharts({
             return { series, rows }
         }
 
-        const cpu = buildForResource('.cpu.used')
-        const mem = buildForResource('.memory.used')
+        const cpu = buildForResource((id) => [`${id}.cpu.used`], firstValue)
+        const mem = buildForResource((id) => [`${id}.memory.used`], firstValue)
+        const network = buildForResource(childNetworkKeys, ([rx, tx]) => combineNetwork(networkDirection, rx, tx))
         return {
             bounds,
             cpuSeries: cpu.series,
             cpuRows: cpu.rows,
             memSeries: mem.series,
             memRows: mem.rows,
+            networkSeries: network.series,
+            networkRows: network.rows,
         }
-    }, [activeChildren, historyMap, historyTimestamps, livePoints, moving, range, resolutionMs, effectiveMs])
+    }, [
+        activeChildren,
+        historyMap,
+        historyTimestamps,
+        livePoints,
+        moving,
+        networkDirection,
+        range,
+        resolutionMs,
+        effectiveMs,
+    ])
+    const showNetwork = activeChildren.some(({ item }) => item.kind === 'docker')
 
     const zoom = {
         ...bounds,
@@ -1011,6 +1024,41 @@ export default function WorkloadCharts({
                 dayAxis={dayAxis}
                 zoom={zoom}
             />
+
+            {/* 4. Network per child (receive, send or both) */}
+            {showNetwork && (
+                <GrafanaLegendPanel
+                    tooltipActive={active && tooltipChart === 'network'}
+                    activateTooltip={() => setTooltipChart('network')}
+                    title={`Network per ${scopeMode === 'leaves' ? 'Container' : 'Child'}`}
+                    subtitle='Bytes per second over every interface of the child'
+                    controls={
+                        <div className='chart-switch' role='group' aria-label='Network direction'>
+                            {NETWORK_DIRECTIONS.map(({ key, label }) => (
+                                <button
+                                    key={key}
+                                    type='button'
+                                    aria-pressed={networkDirection === key}
+                                    onClick={() => setNetworkDirection(key)}
+                                >
+                                    {label}
+                                </button>
+                            ))}
+                        </div>
+                    }
+                    emptyMessage={NETWORK_EMPTY}
+                    mode={networkMode}
+                    onModeChange={setNetworkMode}
+                    openSeries={openSeries}
+                    series={networkSeries}
+                    rows={networkRows}
+                    unit='B/s'
+                    formatValue={formatNetworkRate}
+                    axisSpec={NETWORK_AXIS}
+                    dayAxis={dayAxis}
+                    zoom={zoom}
+                />
+            )}
 
             {/* 4. Horizontal Bar Chart — Top Consumers */}
             <section className='chart-card'>

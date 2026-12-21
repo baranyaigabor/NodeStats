@@ -13,6 +13,7 @@ import { useNodeSection } from '@/lib/monitor/sections/use-node-sections'
 import { readWorkloadDeep } from './workload-deep/deep-sections'
 import { containerOfWorkload, workloadStatus } from './workload-status'
 import { storageDetails } from './workload-storage-card'
+import { describeNetworkCard, workloadNetwork } from './workload-network'
 import WorkloadControls from './WorkloadControls'
 import { MemoryGrowthBadge } from './anomaly/MemoryGrowthChip'
 import dynamic from 'next/dynamic'
@@ -81,7 +82,8 @@ export default function WorkloadView({
     onZoomOut?: () => void
 }) {
     const [scope, setScope] = useState<(typeof scopes)[number]['key']>('allocated')
-    const [resource, setResource] = useState<(typeof resources)[number]['group'] | 'storage'>('cpu')
+    const [resource, setResource] = useState<(typeof resources)[number]['group'] | 'storage' | 'network'>('cpu')
+    const [networkDirection, setNetworkDirection] = useState<'rx' | 'tx'>('rx')
     const [history, setHistory] = useState<Batch | null>(null)
     const aggregate = isWorkloadSummary(item)
     const byKey = new Map(metrics.map((metric) => [metric.key, metric]))
@@ -166,8 +168,24 @@ export default function WorkloadView({
     const capacityReading = byKey.get(item.id + '.storage.capacity')
     const storageCapacity = current ? (capacityReading ? capacityReading.value : item.storageCapacityBytes) : undefined
     const storageReading: Reading = { ...usage, value: current ? usage.value : null }
-    const chartReadings: Reading[] = [...readings.map(({ reading }) => reading), storageReading]
-    const plotted = chartReadings.find(({ group }) => group === resource) ?? chartReadings[0]
+    const network = workloadNetwork(byKey, item, current)
+    const chartReadings: Reading[] = [
+        ...readings.map(({ reading }) => reading),
+        storageReading,
+        ...(network ? [network.rx, network.tx] : []),
+    ]
+    const plotted =
+        resource === 'network' && network
+            ? network[networkDirection]
+            : (chartReadings.find(({ group }) => group === resource) ?? chartReadings[0])
+    const networkCards = network
+        ? [
+              { name: 'Receive', reading: network.rx },
+              { name: 'Send', reading: network.tx },
+          ]
+        : undefined
+    const networkLatest = (reading: Reading) =>
+        moving || legacy ? reading.value : history?.series[reading.key]?.at(-1)?.value
     const storageValue = moving || legacy ? storageReading.value : history?.series[storageReading.key]?.at(-1)?.value
     const showStorageCapacity = storage.capacity && (moving || legacy) && storageCapacity != null
     return (
@@ -313,6 +331,32 @@ export default function WorkloadView({
                                             (showStorageCapacity ? 'Current usage / capacity' : 'Current usage'))}
                                 </span>
                             </button>
+                            {network && (
+                                <button
+                                    type='button'
+                                    aria-pressed={plotted.group === 'network'}
+                                    className='grid gap-1 rounded-lg border border-border p-3 text-left hover:bg-accent aria-pressed:border-primary'
+                                    title={network.note}
+                                    onClick={() => setResource('network')}
+                                >
+                                    <span className='flex items-center gap-2 text-sm'>
+                                        <MetricIcon group='network' compact /> Network
+                                    </span>
+                                    <strong>
+                                        {describeNetworkCard(
+                                            networkLatest(network.rx),
+                                            networkLatest(network.tx),
+                                            (value) => fmt(value, 'B/s'),
+                                        )}
+                                    </strong>
+                                    <span className='text-xs text-muted-foreground'>
+                                        {network.note ??
+                                            (!moving && !legacy
+                                                ? 'Last reading in selected range'
+                                                : 'Receive and send rate')}
+                                    </span>
+                                </button>
+                            )}
                         </div>
                     </section>
                     {legacy ? (
@@ -333,8 +377,12 @@ export default function WorkloadView({
                             onRangeChange={onRangeChange}
                             onZoom={onZoom}
                             onZoomOut={onZoomOut}
+                            networkCards={networkCards}
                             onSeries={setHistory}
-                            onMetricChange={() => undefined}
+                            onMetricChange={(key) => {
+                                if (network?.rx.key === key) setNetworkDirection('rx')
+                                else if (network?.tx.key === key) setNetworkDirection('tx')
+                            }}
                         />
                     )}
                     {directChildren.length > 0 && (
