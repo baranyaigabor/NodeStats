@@ -32,7 +32,7 @@ const ListenersWireSchema = z.object({
     coverage: lenient(z.enum(['complete', 'partial'])),
     partialReasons: lenient(z.array(z.string().max(32)).max(16)),
     total: lenient(count),
-    uninspectable: lenient(count),
+    uninspectableProcesses: lenient(count),
     listeners: lenient(z.array(z.unknown()).max(NETWORK_SECTION_LIMITS.listeners)),
 })
 
@@ -68,7 +68,7 @@ export function readListeners(section: NodeSection | undefined): ListenersReadin
         partial: wire.coverage === 'partial' || reasons.length > 0,
         partialReasons: reasons,
         total: wire.total,
-        uninspectable: wire.uninspectable,
+        uninspectable: wire.uninspectableProcesses,
         listeners: entries,
         skipped,
     }

@@ -165,7 +165,7 @@ test('a permission gap says the sockets of uninspectable processes are left out,
     assert.match(plain, /not listed without an owner/)
     assert.doesNotMatch(plain, /no owner or are not listed/)
     const counted = sections.readListeners(
-        section('listeners', { ...example('listeners'), partialReasons: ['permission'], uninspectable: 3 }),
+        section('listeners', { ...example('listeners'), partialReasons: ['permission'], uninspectableProcesses: 3 }),
     )
     assert.equal(counted.uninspectable, 3)
     assert.match(listeners.describeCoverage(counted)[0], /^3 processes could not be inspected/)
