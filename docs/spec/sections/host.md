@@ -82,8 +82,11 @@ different things.
   no `limit` and no `percent`.
 - The top five processes are ranked by the share of their own limit, not by absolute count. A scan has a three second budget.
   `scanned`, `unreadable` and `truncated` say how complete the ranking is. A process that exits during the scan is skipped.
-- Descriptors are Linux only (`/proc`). Windows has no inode or descriptor model, so the whole section is `unsupported` there.
-  macOS reports inodes and marks the descriptor part `unsupported`.
+- Linux reads descriptors from `/proc`. macOS reads the system figure from `kern.num_files` against `kern.maxfiles` and the
+  processes from `proc_pidinfo(PROC_PIDLISTFDS)` inside the same three second budget. The kernel states no soft limit of another
+  process there, so a macOS process has a count but no `limit` and no `percent`, and the top five are ranked by count. A process of
+  another user is `unreadable` unless the agent is privileged. Windows has no inode or descriptor model, so the whole section is
+  `unsupported` there.
 
 ## Failed services (`failedServices`)
 
