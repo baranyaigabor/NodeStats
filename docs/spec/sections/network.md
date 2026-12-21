@@ -122,7 +122,7 @@ Privacy: by default the section carries only the kind, the program, the time buc
 
 ## `uptimeChecks`
 
-The state of the probes an administrator configured in `config.toml`. Medium tier. The section exists only while at least one `[[uptime.check]]` table is present, and one empty section is sent when the last one is removed.
+The state of the probes an administrator configured in `config.toml`. Medium tier. The section is reported whenever the agent can probe: with no `[[uptime.check]]` table the `checks` list is empty (a viewer shows "No checks configured"), and it stays empty after the last check is removed.
 
 | Field      | Type              | Notes                                                                                                                                        |
 | ---------- | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |

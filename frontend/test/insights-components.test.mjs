@@ -403,6 +403,24 @@ test('an empty check list says how to add one and an unreadable list is not show
     assert.match(rendered(Uptime, { uptimeChecks: section('uptimeChecks', { checks: 5 }) }), /Checks 0/)
 })
 
+test('an empty check list on a server node keeps the config.toml hint and has no settings link', () => {
+    const html = render(Uptime, { uptimeChecks: section('uptimeChecks', { version: 1, checks: [], rejected: [] }) })
+    assert.match(text(html), /No checks configured/)
+    assert.match(text(html), /uptime table of config\.toml/)
+    assert.doesNotMatch(html, /#agent-settings-uptime/)
+})
+
+test('an empty check list on the local machine links to the uptime editor of the agent settings', () => {
+    const html = render(
+        Uptime,
+        { uptimeChecks: section('uptimeChecks', { version: 1, checks: [], rejected: [] }) },
+        { local: true },
+    )
+    assert.match(text(html), /No checks configured/)
+    assert.match(html, /<a href="#agent-settings-uptime">Add a check in the agent settings<\/a>/)
+    assert.doesNotMatch(text(html), /config\.toml/)
+})
+
 test('the drift log shows the partial inventory as unknown fields and never as removals', () => {
     const output = rendered(Drift, {
         inventory: section('inventory', example('inventory')),
