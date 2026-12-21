@@ -52,6 +52,7 @@
             "vendor": "amd"
         }
     ],
+    "processSource": "available",
     "processes": [
         {
             "adapterId": "pci:0000:01:00.0",

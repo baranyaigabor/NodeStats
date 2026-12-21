@@ -64,6 +64,8 @@ export interface MemoryPoolView {
     readonly label: string
     readonly used: string
     readonly total: string
+    /** The figures of the pool in words. A pool without a known total says how much is in use and no more. */
+    readonly summary: string
     /** Share of the pool in use, `undefined` when the pool size or use is unknown. */
     readonly percent?: number
 }
@@ -105,6 +107,8 @@ export interface GpuSourceView {
 /** Everything the GPU panel shows. */
 export interface GpuView {
     readonly adapters: readonly GpuAdapterView[]
+    /** Whether the platform can list the processes that use an adapter. Without it no process sentence is shown. */
+    readonly processesListed: boolean
     /** Processes on an adapter the section does not list. */
     readonly otherProcesses: readonly GpuProcessView[]
     readonly sources: readonly GpuSourceView[]
@@ -147,10 +151,20 @@ export function dedupeAdapters(adapters: readonly GpuAdapter[]): GpuAdapter[] {
     return [...merged.values()]
 }
 
+function poolSummary(used: number | undefined, total: number | undefined): string {
+    if (used !== undefined && total !== undefined) return `${formatBytes(used)} of ${formatBytes(total)}`
+    if (used !== undefined) return `${formatBytes(used)} in use`
+    return `${formatBytes(total)} total`
+}
+
 function pool(label: string, used: number | undefined, total: number | undefined): MemoryPoolView | undefined {
     if (used === undefined && total === undefined) return undefined
     const percent = used !== undefined && total !== undefined && total > 0 ? (used / total) * 100 : undefined
-    return { label, used: formatBytes(used), total: formatBytes(total), percent }
+    return { label, used: formatBytes(used), total: formatBytes(total), summary: poolSummary(used, total), percent }
+}
+
+function sharedPoolLabel(adapter: GpuAdapter): string {
+    return adapter.vendor === 'apple' ? 'Unified memory' : 'Shared (system memory)'
 }
 
 function memoryPools(adapter: GpuAdapter): MemoryPoolView[] {
@@ -158,7 +172,7 @@ function memoryPools(adapter: GpuAdapter): MemoryPoolView[] {
     if (!memory) return []
     return [
         pool('Dedicated (VRAM)', memory.dedicatedUsedBytes, memory.dedicatedTotalBytes),
-        pool('Shared (system memory)', memory.sharedUsedBytes, memory.sharedTotalBytes),
+        pool(sharedPoolLabel(adapter), memory.sharedUsedBytes, memory.sharedTotalBytes),
     ].filter((entry): entry is MemoryPoolView => entry !== undefined)
 }
 
@@ -259,6 +273,19 @@ function adapterView(adapter: GpuAdapter, processes: readonly GpuProcess[]): Gpu
     }
 }
 
+/** Source of the macOS accelerator registry, which cannot attribute graphics memory to processes. */
+const REGISTRY_SOURCE = 'ioregistry'
+
+/**
+ * Whether the platform lists processes. An agent that predates `processSource` is judged by its sources: one that
+ * only has the macOS registry cannot list processes.
+ */
+function canListProcesses(payload: GpuDetailsPayload): boolean {
+    if (payload.processSource !== undefined) return payload.processSource === 'available'
+    const sources = Object.keys(payload.sources ?? {})
+    return !(sources.length > 0 && sources.every((source) => source === REGISTRY_SOURCE))
+}
+
 /**
  * Builds the view of the GPU section.
  * @param payload Payload of the section.
@@ -269,6 +296,7 @@ export function buildGpuView(payload: GpuDetailsPayload): GpuView {
     const known = new Set(adapters.map(({ id }) => id))
     return {
         adapters: adapters.map((adapter) => adapterView(adapter, processes)),
+        processesListed: canListProcesses(payload),
         otherProcesses: processes.filter(({ adapterId }) => !known.has(adapterId)).map(processView),
         sources: Object.entries(payload.sources ?? {}).map(([key, state]) => ({
             key,

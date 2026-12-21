@@ -250,6 +250,45 @@ test('a drill-down list the host did not send says what it takes to get it', () 
     )
 })
 
+test('an agent that states why a list is missing gets that reason worded', () => {
+    const base = { ...linuxMemoryBreakdown, containers: undefined, processes: undefined }
+    const denied = model.buildMemoryView({ ...base, containersStatus: 'denied', processesStatus: 'denied' })
+    assert.match(denied.drillUnavailable[0], /workload management/)
+    assert.match(denied.drillUnavailable[1], /task management/)
+    const unsupported = model.buildMemoryView({
+        ...base,
+        basis: 'macosVmStatistics',
+        containersStatus: 'unsupported',
+        processesStatus: 'denied',
+    })
+    assert.match(unsupported.drillUnavailable[0], /Docker virtual machine/)
+    assert.doesNotMatch(unsupported.drillUnavailable[0], /capability/)
+    assert.match(unsupported.drillUnavailable[1], /task management/)
+    const processesUnsupported = model.buildMemoryView({ ...base, processesStatus: 'unsupported' })
+    assert.match(processesUnsupported.drillUnavailable[1], /cannot list/)
+})
+
+test('an old agent without status fields gets the reason inferred from the platform', () => {
+    const mac = model.buildMemoryView({
+        basis: 'macosVmStatistics',
+        physicalBytes: 100,
+        parts: [{ key: 'used', bytes: 100 }],
+    })
+    assert.match(mac.drillUnavailable[0], /Docker virtual machine/)
+    assert.match(mac.drillUnavailable[1], /task management/)
+    const windows = model.buildMemoryView(windowsMemoryBreakdown)
+    assert.match(windows.drillUnavailable[0], /Docker virtual machine/)
+})
+
+test('a list that is present never produces a missing-list note', () => {
+    const view = model.buildMemoryView({
+        ...linuxMemoryBreakdown,
+        containersStatus: 'ok',
+        processesStatus: 'ok',
+    })
+    assert.deepEqual(view.drillUnavailable, [])
+})
+
 test('a drill-down list is bounded even when the host sends more', () => {
     const items = Array.from({ length: model.MAX_DRILL_ITEMS + 30 }, (_, index) => ({
         id: `container-${index}`,

@@ -432,6 +432,44 @@ fn the_live_partition_adds_up_and_the_drilldown_follows_the_policy() {
 }
 
 #[test]
+fn every_missing_list_states_its_reason() {
+    let closed = collect(Flags::default());
+    assert_eq!(closed["processesStatus"], "denied");
+    let expected_containers = if drilldown::Drilldown::containers_supported() {
+        "denied"
+    } else {
+        "unsupported"
+    };
+    assert_eq!(closed["containersStatus"], expected_containers);
+    let open = collect(Flags {
+        allow_task_management: true,
+        allow_workload_management: true,
+        ..Flags::default()
+    });
+    assert_eq!(open["processesStatus"], "ok");
+    if drilldown::Drilldown::containers_supported() {
+        assert_eq!(open["containersStatus"], "ok");
+        assert!(open["containers"]["items"].as_array().is_some());
+    } else {
+        assert_eq!(open["containersStatus"], "unsupported");
+        assert!(open.get("containers").is_none());
+    }
+}
+
+#[test]
+fn a_status_serialises_as_a_lower_camel_word() {
+    let words: Vec<Value> = [
+        drilldown::Status::Ok,
+        drilldown::Status::Denied,
+        drilldown::Status::Unsupported,
+    ]
+    .iter()
+    .map(|status| serde_json::to_value(status).unwrap())
+    .collect();
+    assert_eq!(words, [json!("ok"), json!("denied"), json!("unsupported")]);
+}
+
+#[test]
 fn the_provider_is_a_partial_medium_section() {
     let (_dir, handle) = policy::testing::handle(EntryPoint::Host, Flags::default());
     let provider = MemoryBreakdown::new(handle);

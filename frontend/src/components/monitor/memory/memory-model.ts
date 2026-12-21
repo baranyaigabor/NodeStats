@@ -5,7 +5,12 @@
  * @module
  */
 import type { z } from 'zod'
-import { MemoryBreakdownPayloadSchema, type MemoryBasis, type MemoryPartKey } from '@fullstack-starter/shared'
+import {
+    MemoryBreakdownPayloadSchema,
+    type MemoryBasis,
+    type MemoryDrillStatus,
+    type MemoryPartKey,
+} from '@fullstack-starter/shared'
 
 /** Name of the section the agent reports the breakdown in. */
 export const MEMORY_BREAKDOWN_SECTION = 'memoryBreakdown'
@@ -71,11 +76,15 @@ const PART_NOTES: Record<MemoryBasis, Partial<Record<MemoryTileKey, string>>> = 
     },
 }
 
-const CONTAINERS_UNAVAILABLE =
-    'Containers: not reported. The list needs the workload management capability of the policy.'
+const CONTAINERS_DENIED = 'Containers: not reported. The list needs the workload management capability of the policy.'
+const CONTAINERS_UNSUPPORTED =
+    'Containers: not broken out. On this platform containers run inside the Docker virtual machine, so the memory of the host cannot be split by container.'
+const CONTAINERS_MISSING = 'Containers: the host did not send a list with this sample.'
 const PARTIAL_NOTE =
     'The host marked this section as partial: the drill-down lists hold the largest entries only, the top level is not affected.'
-const PROCESSES_UNAVAILABLE = 'Processes: not reported. The list needs the task management capability of the policy.'
+const PROCESSES_DENIED = 'Processes: not reported. The list needs the task management capability of the policy.'
+const PROCESSES_UNSUPPORTED = 'Processes: this platform cannot list the memory of processes.'
+const PROCESSES_MISSING = 'Processes: the host did not send a list with this sample.'
 
 /** Whether the parts add up to the physical memory. */
 export type PartitionBalance = 'exact' | 'short' | 'over'
@@ -242,11 +251,33 @@ function drillGroups(payload: MemoryBreakdownPayload): DrillGroupView[] {
     return groups
 }
 
+/**
+ * Tells why a list is missing. Agents that predate the status fields send none, so the reason is inferred: only
+ * Linux attributes memory to containers, and every platform lists processes, so a missing list there is the policy.
+ */
+function listStatus(
+    reported: MemoryDrillStatus | undefined,
+    present: boolean,
+    inferUnsupported: boolean,
+): MemoryDrillStatus {
+    if (reported !== undefined) return reported
+    if (present) return 'ok'
+    return inferUnsupported ? 'unsupported' : 'denied'
+}
+
 function drillUnavailable(payload: MemoryBreakdownPayload): string[] {
-    return [
-        ...(payload.containers ? [] : [CONTAINERS_UNAVAILABLE]),
-        ...(payload.processes ? [] : [PROCESSES_UNAVAILABLE]),
-    ]
+    const reasons: string[] = []
+    if (!payload.containers) {
+        const status = listStatus(payload.containersStatus, false, payload.basis !== 'linuxMeminfo')
+        const words = { ok: CONTAINERS_MISSING, denied: CONTAINERS_DENIED, unsupported: CONTAINERS_UNSUPPORTED }
+        reasons.push(words[status])
+    }
+    if (!payload.processes) {
+        const status = listStatus(payload.processesStatus, false, false)
+        const words = { ok: PROCESSES_MISSING, denied: PROCESSES_DENIED, unsupported: PROCESSES_UNSUPPORTED }
+        reasons.push(words[status])
+    }
+    return reasons
 }
 
 /**

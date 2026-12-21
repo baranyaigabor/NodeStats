@@ -27,6 +27,12 @@ pub(crate) trait GpuSource: Send {
     /// The name of the source in the `sources` object of the section.
     fn name(&self) -> &'static str;
 
+    /// Whether this source can list the processes that use an adapter. Only the platforms with such
+    /// a source send a ranked, bounded process list; the others have no list at all.
+    fn lists_processes(&self) -> bool {
+        false
+    }
+
     /// Reads the source. `found` holds the adapters earlier sources already reported.
     fn read(&mut self, found: &[GpuAdapter]) -> Reading;
 }
@@ -49,6 +55,10 @@ impl NvmlSource {
 impl GpuSource for NvmlSource {
     fn name(&self) -> &'static str {
         nvml::SOURCE
+    }
+
+    fn lists_processes(&self) -> bool {
+        true
     }
 
     fn read(&mut self, _found: &[GpuAdapter]) -> Reading {
@@ -82,6 +92,10 @@ impl GpuSource for FdinfoSource {
         fdinfo::SOURCE
     }
 
+    fn lists_processes(&self) -> bool {
+        true
+    }
+
     fn read(&mut self, found: &[GpuAdapter]) -> Reading {
         let supported = found.iter().any(|adapter| {
             adapter
@@ -107,6 +121,10 @@ pub(crate) struct WindowsSource;
 impl GpuSource for WindowsSource {
     fn name(&self) -> &'static str {
         windows_counters::SOURCE
+    }
+
+    fn lists_processes(&self) -> bool {
+        true
     }
 
     fn read(&mut self, _found: &[GpuAdapter]) -> Reading {

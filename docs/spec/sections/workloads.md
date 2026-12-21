@@ -55,6 +55,26 @@ property and never an identity, so a reused address never merges two nodes.
 Every field except the `id` of a record is optional, unknown fields are ignored and `version` (currently `1`) is raised when
 a vocabulary changes. Numbers are bytes, milliseconds or plain counts unless a unit is named.
 
+## Docker network rates
+
+Every running Docker container reports two gauge metrics next to its disk throughput, and so do the Compose project, the Compose
+service and the Docker runtime rollups (`shared/src/monitor-workload-metrics.ts`):
+
+| Key                                                 | Unit | Meaning                                                                 |
+| --------------------------------------------------- | ---- | ----------------------------------------------------------------------- |
+| `workload.docker.<id>.network.rx` / `.tx`           | B/s  | Bytes received and sent over every interface of the workload.           |
+| `workload.docker.<id>.network.coverage.represented` | n    | Rollups only: running containers with a rate in this window.            |
+| `workload.docker.<id>.network.coverage.expected`    | n    | Rollups only: running containers the rollup expects (omitted ones too). |
+
+- The counters come from the `networks` object of the Docker stats API (`rx_bytes`, `tx_bytes` per interface), read once per
+  container through the engine socket, together with the block I/O counters. Windows named pipe engines expose none.
+- A rate is the difference of two consecutive samples of the same container generation divided by the real time between them.
+  The baseline is kept per interface: a counter that went down (container restart, interface recreated), an interface that appeared or
+  vanished and a gap longer than three intervals give no rate for that window and start a new baseline.
+- A container in host or none network mode, a stopped container and a window without a baseline have no value and a reason
+  (`Network counters are unavailable from this runtime.`, `Workload is stopped.`, `Waiting for consecutive network samples.`).
+  A missing rate is never zero. Rollups sum the rates of their running members; members without a rate lower `represented`.
+
 ## `workloadDeep` (medium tier, 3.7)
 
 Delivered on change, at the latest every 5 minutes.

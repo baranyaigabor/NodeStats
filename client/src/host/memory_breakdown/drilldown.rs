@@ -44,6 +44,19 @@ fn is_zero(value: &u32) -> bool {
     *value == 0
 }
 
+/// Whether a drill-down list is present, and if it is not, why. The frontend words the reason, an
+/// old agent that sends no status makes it infer the reason from the platform.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Status {
+    /// The list is part of the payload.
+    Ok,
+    /// The policy of the machine does not allow the list.
+    Denied,
+    /// The platform cannot produce the list, whatever the policy says.
+    Unsupported,
+}
+
 /// The container runtime a control group belongs to. Only systems with control groups construct it.
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -270,6 +283,11 @@ impl Drilldown {
     /// The largest processes outside containers.
     pub(super) fn processes(&mut self) -> Processes {
         select(self.listing(), process_in_container)
+    }
+
+    /// Whether the platform can attribute memory to containers: only systems with control groups.
+    pub(super) const fn containers_supported() -> bool {
+        cfg!(target_os = "linux")
     }
 
     /// The containers of this machine, or `None` where the platform has no control groups.

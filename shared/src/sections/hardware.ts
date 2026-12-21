@@ -215,13 +215,22 @@ export const GpuProcessSchema = z.object({
 export type GpuProcess = z.infer<typeof GpuProcessSchema>
 
 /**
- * Payload fields of the `gpuDetails` section (medium tier, partial). Sources: `nvml`, `sysfs`, `fdinfo`,
+ * Whether the platform has a source that attributes graphics memory to processes. `unsupported` means the
+ * `processes` list is empty by construction (macOS), not that nothing uses the adapter.
+ */
+export const GpuProcessSourceSchema = z.enum(['available', 'unsupported'])
+export type GpuProcessSource = z.infer<typeof GpuProcessSourceSchema>
+
+/**
+ * Payload fields of the `gpuDetails` section (medium tier, partial only where `processSource` is `available`). Sources: `nvml`, `sysfs`, `fdinfo`,
  * `windows`, `ioregistry`, depending on the platform. The process list is a bounded sample, so a process
  * missing from it has not exited.
  */
 export const GpuDetailsSectionSchema = z.object({
     adapters: tolerant(z.array(GpuAdapterSchema).max(GPU_MAX_ADAPTERS)),
     processes: tolerant(z.array(GpuProcessSchema).max(GPU_MAX_PROCESSES)),
+    /** Absent from agents that predate it, which listed processes wherever they could. */
+    processSource: tolerant(GpuProcessSourceSchema),
     sources: sourceStates,
 })
 export type GpuDetailsSection = z.infer<typeof GpuDetailsSectionSchema>

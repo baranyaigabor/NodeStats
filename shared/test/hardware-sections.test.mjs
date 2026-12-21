@@ -173,6 +173,16 @@ test('a missing vendor library is an unsupported source and the other sources st
     assert.equal(parsed.adapters.length, 1)
 })
 
+test('the process source is optional and an unknown value degrades to absent', () => {
+    const parse = (processSource) =>
+        HARDWARE_SECTION_PAYLOADS.gpuDetails.parse({ adapters: [], processes: [], processSource, sources: {} })
+
+    assert.equal(parse('unsupported').processSource, 'unsupported')
+    assert.equal(parse('available').processSource, 'available')
+    assert.equal(parse('sometimes').processSource, undefined)
+    assert.equal(HARDWARE_SECTION_PAYLOADS.gpuDetails.parse({ adapters: [] }).processSource, undefined)
+})
+
 test('unknown enum values degrade instead of failing the section', () => {
     const parsed = HARDWARE_SECTION_PAYLOADS.gpuDetails.parse({
         adapters: [{ id: 'pci:0000:01:00.0', vendor: 'matrox', status: 'sleeping' }],

@@ -1,7 +1,7 @@
 //! The `uptimeChecks` section: admin-configured HTTP and TCP probes run by the agent.
 //!
-//! Checks come from `[[uptime.check]]` tables in `config.toml`; without them the section does not
-//! exist. A bounded pool of worker threads probes every check at its own interval and the section
+//! Checks come from `[[uptime.check]]` tables in `config.toml`; without them the section is still
+//! reported, with an empty list, so a viewer can tell "nothing configured" from "never reported". A bounded pool of worker threads probes every check at its own interval and the section
 //! reports the latest state of each: whether it is up, the latency, the HTTP status, the
 //! consecutive failures, a short text for the last failure and, for HTTPS targets, the certificate
 //! expiry. A check turns `down` only after its failure threshold, so one lost probe does not flap
@@ -172,7 +172,6 @@ pub(crate) fn render(
 pub(crate) struct UptimeChecks {
     policy: Arc<PolicyHandle>,
     runner: Option<Runner>,
-    reporting: bool,
 }
 
 impl UptimeChecks {
@@ -181,7 +180,6 @@ impl UptimeChecks {
         Self {
             policy,
             runner: Prober::system().map(Runner::new),
-            reporting: false,
         }
     }
 
@@ -190,7 +188,6 @@ impl UptimeChecks {
         Self {
             policy,
             runner: Some(Runner::new(prober)),
-            reporting: false,
         }
     }
 }
@@ -211,16 +208,11 @@ impl SectionProvider for UptimeChecks {
         }
     }
 
-    /// Returns `None` while no check is configured. The section appears with the first check and
-    /// is sent once more, empty, when the last check is removed.
+    /// Reports the section whether or not a check is configured: without one the list is empty.
+    /// Only a machine that cannot probe at all, because it has no certificate roots, reports nothing.
     fn collect(&mut self, _context: &Context) -> Option<Value> {
         let settings = self.policy.network();
         let uptime = &settings.uptime;
-        let configured = !uptime.checks.is_empty() || !uptime.rejected.is_empty();
-        if !configured && !self.reporting {
-            return None;
-        }
-        self.reporting = configured;
         let runner = self.runner.as_mut()?;
         runner.sync(&uptime.checks);
         render(
