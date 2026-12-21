@@ -65,6 +65,7 @@ import { operationEvent, sampleEvents, workspaceHostEventHistory, type HostEvent
 import { timeRangeBounds } from './timeRange'
 import { useWorkspaceVisibility } from './useWorkspaceVisibility'
 import { readingsWithPing, showsPing } from './paired-ping'
+import { nextLocalSnapshot, recallLocalSnapshot, rememberLocalSnapshot } from './local-snapshot-cache'
 import { usePairedPing } from './use-paired-ping'
 import { notifyNodeRefreshChange, openTaskManagerWindow } from '@/lib/task-manager-window'
 import {
@@ -966,7 +967,9 @@ export default function Dashboard() {
     const collectorPaused = useLocalCollectionPaused(user)
     const snapshotInterval = localSnapshotIntervalMs(localRefreshIntervalMs)
     const polling = useWorkspaceVisibility()
-    const [localSnapshot, setLocalSnapshot] = useState<LocalSnapshot>()
+    const [localSnapshot, setLocalSnapshot] = useState<LocalSnapshot | undefined>(() =>
+        isDesktop ? recallLocalSnapshot(window.sessionStorage) : undefined,
+    )
     useEffect(() => {
         const platform = desktopPlatform()
         if (!platform || !polling) return
@@ -976,12 +979,8 @@ export default function Dashboard() {
             const started = Date.now()
             try {
                 const snapshot = await platform!.localSnapshot()
-                if (active)
-                    setLocalSnapshot((previous) =>
-                        snapshot.status === previous?.status && snapshot.sample.at === previous.sample.at
-                            ? previous
-                            : snapshot,
-                    )
+                rememberLocalSnapshot(window.sessionStorage, snapshot)
+                if (active) setLocalSnapshot((previous) => nextLocalSnapshot(previous, snapshot))
             } catch {
                 // Retry the local bridge after a renderer or collector restart.
             } finally {
