@@ -1,3 +1,4 @@
+import { FAN_COUNT_KEY, FAN_METRIC_UNIT, parseFanMetricKey, type FanMetricField } from './monitor-health.js'
 import type { MonitorMetric } from './monitor.js'
 
 // Export only fixed metric names and units. Collector metadata can contain hostnames,
@@ -17,6 +18,7 @@ const gauges = [
     ['gpu.usage', '%', 'gpu_utilization_percent'],
     ['gpu.metal.fps', 'FPS', 'metal_frames_per_second'],
     ['system.uptime', 's', 'uptime_seconds'],
+    [FAN_COUNT_KEY, 'fans', 'fan_count'],
 ] as const
 
 const deviceGauges = new Map<string, [string, string]>([
@@ -39,6 +41,28 @@ const deviceGauges = new Map<string, [string, string]>([
     ['network.rx_drops', ['events/s', 'interface_receive_drops_per_second']],
     ['network.tx_drops', ['events/s', 'interface_transmit_drops_per_second']],
 ])
+
+const fanGauges: Readonly<Record<FanMetricField, string>> = {
+    rpm: 'fan_speed_rpm',
+    min: 'fan_minimum_speed_rpm',
+    max: 'fan_maximum_speed_rpm',
+}
+
+function fanFamilies(
+    readings: ReadonlyMap<string, Pick<MonitorMetric, 'key' | 'unit' | 'value'>>,
+    timestamp: number,
+): string[] {
+    const families = new Map<string, string[]>()
+    for (const [key, metric] of readings) {
+        const fan = parseFanMetricKey(key)
+        if (fan === undefined || metric.unit !== FAN_METRIC_UNIT || !Number.isFinite(metric.value)) continue
+        const name = 'nodestats_' + fanGauges[fan.field]
+        const family = families.get(name) ?? ['# TYPE ' + name + ' gauge']
+        family.push(name + '{fan="' + fan.index + '"} ' + metric.value + ' ' + timestamp)
+        families.set(name, family)
+    }
+    return [...families.values()].flat()
+}
 
 export function prometheusSnapshot(
     metrics: Pick<MonitorMetric, 'key' | 'unit' | 'value'>[],
@@ -66,5 +90,6 @@ export function prometheusSnapshot(
         families.set(name, family)
     }
     for (const family of families.values()) lines.push(...family)
+    lines.push(...fanFamilies(readings, timestamp))
     return lines.join('\n') + '\n'
 }

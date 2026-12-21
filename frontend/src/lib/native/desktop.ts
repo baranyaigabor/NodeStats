@@ -50,6 +50,8 @@ export type TrayNode = {
     taskManager?: boolean
     values: Record<(typeof utilizationMetrics)[number], number | null>
     readings?: AlertNode['readings']
+    /** Alertable checks of the local `hardwareHealth` section, present on this machine only. */
+    health?: AlertNode['health']
 }
 export const hudSizes = ['Compact', 'Standard', 'Large'] as const
 export const hudFontSizes = [11, 13, 16, 18] as const

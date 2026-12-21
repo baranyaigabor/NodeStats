@@ -39,6 +39,11 @@
             "id": "fans",
             "reason": "No fan reading has been published yet.",
             "verdict": "unavailable"
+        },
+        {
+            "id": "stabilityFailure",
+            "reason": "No stability check has run on this machine yet.",
+            "verdict": "unavailable"
         }
     ],
     "observedAt": "2026-12-21T10:00:00Z",
@@ -46,7 +51,7 @@
     "summary": {
         "critical": 0,
         "ok": 0,
-        "unavailable": 8,
+        "unavailable": 9,
         "warning": 0
     }
 }

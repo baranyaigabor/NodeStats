@@ -17,6 +17,7 @@ const model = load('health-model.ts')
 const links = load('health-links.ts')
 const panels = load('health-panels.ts')
 const healthPanel = load('HardwareHealthPanel.tsx').default
+const { localHealthChecks } = load('health-alert-input.ts')
 
 const parse = (payload) => model.HEALTH_SCHEMA.parse(payload)
 const viewOf = (name) => model.buildHealthView(parse(golden(name)))
@@ -36,7 +37,17 @@ test('a warning report lists every check in the fixed order with its reason', ()
     assert.equal(view.headline, '3 warnings')
     assert.deepEqual(
         view.rows.map(({ id }) => id),
-        ['smart', 'ssdWear', 'battery', 'memoryEcc', 'machineChecks', 'diskIoErrors', 'thermalState', 'fans'],
+        [
+            'smart',
+            'ssdWear',
+            'battery',
+            'memoryEcc',
+            'machineChecks',
+            'diskIoErrors',
+            'thermalState',
+            'fans',
+            'stabilityFailure',
+        ],
     )
     const battery = view.rows.find(({ id }) => id === 'battery')
     assert.equal(battery.verdict, 'warning')
@@ -168,4 +179,18 @@ test('the storage link keeps the rest of the address and selects the node and th
     assert.equal(url.searchParams.get('workload'), null)
     assert.equal(url.searchParams.get('sensor'), 'cpu.usage')
     assert.equal(url.hash, '#top')
+})
+
+test('the local alert input keeps only the alertable checks with their reasons', () => {
+    const checks = localHealthChecks({ hardwareHealth: golden('hardware-health-critical') })
+    assert.ok(checks.length > 0)
+    for (const { id } of checks) assert.ok(['smart', 'memoryEcc', 'stabilityFailure'].includes(id))
+    assert.equal(checks.find(({ id }) => id === 'smart')?.verdict, 'critical')
+    assert.ok(checks.find(({ id }) => id === 'smart')?.reason)
+})
+
+test('the local alert input is absent without a readable health section', () => {
+    assert.equal(localHealthChecks(undefined), undefined)
+    assert.equal(localHealthChecks({}), undefined)
+    assert.equal(localHealthChecks({ hardwareHealth: 'broken' }), undefined)
 })

@@ -16,6 +16,7 @@ mod log_checks;
 mod log_scan;
 mod memory_ecc;
 mod model;
+mod stability;
 mod storage;
 mod thermal;
 pub(crate) mod thresholds;
@@ -95,6 +96,7 @@ impl HardwareHealthSection {
             log_checks::disk_io_check(&scan),
             self.thermal.check(now),
             fans_check::check(Some(&fans_snapshot)),
+            stability::check(stability::latest().as_ref()),
         ];
         Report::assemble(checks, observed_at.format(&Rfc3339).unwrap_or_default())
     }

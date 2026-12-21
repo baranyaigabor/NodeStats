@@ -219,6 +219,7 @@ export function observeForPreview(user: string | undefined, nodes: AlertNode[], 
                       sampleAt: node.sampleAt,
                       refreshIntervalMs: node.refreshIntervalMs,
                       readings: node.readings,
+                      health: node.health,
                   },
         })
         if (list.length > 300) list.shift()

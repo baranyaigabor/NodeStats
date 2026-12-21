@@ -38,7 +38,7 @@ export const notificationChannelPublishInput = z.object({
                 rule: z
                     .string()
                     .regex(
-                        /^(?:cpu|gpu|memory|disk|upload|download|offline|restart:workload\.(?:docker|kubernetes|vm)\.[a-f0-9]{1,132})$/,
+                        /^(?:cpu|gpu|memory|disk|upload|download|offline|hardware_health:(?:smart|memoryEcc|stabilityFailure)|restart:workload\.(?:docker|kubernetes|vm)\.[a-f0-9]{1,132})$/,
                     ),
                 status: z.enum(['firing', 'resolved']),
                 at: z.number().int().nonnegative(),

@@ -55,6 +55,7 @@ pub(crate) enum CheckId {
     DiskIoErrors,
     ThermalState,
     Fans,
+    StabilityFailure,
 }
 
 /// One drive, battery or fan inside a check.

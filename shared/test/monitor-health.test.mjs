@@ -168,12 +168,12 @@ test('an unavailable check does not turn a healthy report yellow', () => {
 })
 
 test('only critical SMART and memory error checks raise the default alert', () => {
-    assert.deepEqual([...HEALTH_ALERTABLE_CHECK_IDS], ['smart', 'memoryEcc'])
+    assert.deepEqual([...HEALTH_ALERTABLE_CHECK_IDS], ['smart', 'memoryEcc', 'stabilityFailure'])
     const critical = readGolden('hardware-health-critical.json')
 
     assert.deepEqual(
         alertableCriticalChecks(critical.checks).map((check) => check.id),
-        ['smart', 'memoryEcc'],
+        ['smart', 'memoryEcc', 'stabilityFailure'],
     )
     assert.deepEqual(alertableCriticalChecks(readGolden('hardware-health-warning.json').checks), [])
 })

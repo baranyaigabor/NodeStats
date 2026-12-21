@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { HEALTH_ALERTABLE_CHECK_IDS, type HealthAlertableCheckId } from './monitor-health.js'
 
 /** Lifecycle states of one incident for a rule on a node. `resolved` stays until the next breach opens a new episode. */
 export const ALERT_STATES = ['ok', 'pending', 'firing', 'resolved'] as const
@@ -34,6 +35,44 @@ export const UPTIME_ALERT_RULE_PREFIX = 'uptime:'
 /** Prefix of rule keys of the failed authentication rule templates. A key is `auth:<rule id>:<node id>`. */
 export const AUDIT_ALERT_RULE_PREFIX = 'auth:'
 
+/** Prefix of rule keys of the hardware health rules. A key is `hardware_health:<check id>` and the incident belongs to a node. */
+export const HARDWARE_HEALTH_ALERT_RULE_PREFIX = 'hardware_health:'
+
+/** Rule family a rule-scoped mute uses to cover every hardware health incident. */
+export const HARDWARE_HEALTH_ALERT_RULE_FAMILY = 'hardware_health'
+
+/**
+ * The alert preference that switches the rule of each alertable health check. All three are on by default (decision D5).
+ * The device evaluator reads the same names from `shared/src/workspace-panel.cts`.
+ */
+export const HARDWARE_HEALTH_ALERT_PREFERENCES = {
+    smart: 'smartFailure',
+    memoryEcc: 'memoryEcc',
+    stabilityFailure: 'stabilityFailure',
+} as const satisfies Record<HealthAlertableCheckId, string>
+
+/** Default no-data behavior of the health rules: a section that is old or a check that could not run changes nothing. */
+export const DEFAULT_HARDWARE_HEALTH_ALERT_NO_DATA: AlertNoDataBehavior = 'keep'
+
+/**
+ * Builds the rule key of a health check.
+ * @param checkId Alertable check of the `hardwareHealth` section.
+ */
+export function hardwareHealthRuleKey(checkId: HealthAlertableCheckId): string {
+    return HARDWARE_HEALTH_ALERT_RULE_PREFIX + checkId
+}
+
+/**
+ * Reads the check out of a health rule key.
+ * @param rule Rule key of an incident.
+ * @returns The alertable check, or null when the key is not a health rule key.
+ */
+export function hardwareHealthRuleCheck(rule: string): HealthAlertableCheckId | null {
+    if (!rule.startsWith(HARDWARE_HEALTH_ALERT_RULE_PREFIX)) return null
+    const checkId = rule.slice(HARDWARE_HEALTH_ALERT_RULE_PREFIX.length)
+    return HEALTH_ALERTABLE_CHECK_IDS.find((id) => id === checkId) ?? null
+}
+
 const UUID_PATTERN = '[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}'
 const TEMPLATE_RULE_PREFIXES = `(?:${UPTIME_ALERT_RULE_PREFIX}|${AUDIT_ALERT_RULE_PREFIX})`
 const templateRuleKey = new RegExp(`^(${TEMPLATE_RULE_PREFIXES}${UUID_PATTERN}):${UUID_PATTERN}$`)
@@ -44,6 +83,7 @@ export const alertMuteRuleSchema = z.union([
     alertRuleKeySchema,
     z.literal(RESTART_ALERT_RULE_FAMILY),
     z.literal(MEMORY_GROWTH_ALERT_RULE_FAMILY),
+    z.literal(HARDWARE_HEALTH_ALERT_RULE_FAMILY),
     z.string().regex(templateRuleFamilyKey),
 ])
 export type AlertRuleKey = z.infer<typeof alertRuleKeySchema>
@@ -80,10 +120,11 @@ export function ruleTemplateFamily(rule: string): string | null {
 
 /**
  * Maps any rule key to the family a rule-scoped mute targets.
- * @param rule Rule key such as `cpu`, `prometheus:<id>`, `restart:workload.docker.abc` or `uptime:<rule id>:<check id>`.
+ * @param rule Rule key such as `cpu`, `prometheus:<id>`, `restart:workload.docker.abc`, `hardware_health:smart` or `uptime:<rule id>:<check id>`.
  */
 export function alertRuleFamily(rule: string): string {
     if (rule.startsWith('restart:')) return RESTART_ALERT_RULE_FAMILY
+    if (rule.startsWith(HARDWARE_HEALTH_ALERT_RULE_PREFIX)) return HARDWARE_HEALTH_ALERT_RULE_FAMILY
     const template = ruleTemplateFamily(rule)
     if (template !== null) return template
     return isServerOnlyRule(rule) ? MEMORY_GROWTH_ALERT_RULE_FAMILY : rule
@@ -102,7 +143,11 @@ export function isServerOnlyRule(rule: string): boolean {
  * @param rule Rule key of an incident.
  */
 export function isServerEvaluatedRule(rule: string): boolean {
-    return (SERVER_HOST_ALERT_RULES as readonly string[]).includes(rule) || prometheusRuleKey.test(rule)
+    return (
+        (SERVER_HOST_ALERT_RULES as readonly string[]).includes(rule) ||
+        prometheusRuleKey.test(rule) ||
+        hardwareHealthRuleCheck(rule) !== null
+    )
 }
 
 export type AlertDeliverySource = 'server' | 'local'

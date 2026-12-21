@@ -13396,7 +13396,7 @@
                                                 },
                                                 "rule": {
                                                     "type": "string",
-                                                    "pattern": "^(?:cpu|gpu|memory|disk|upload|download|offline|restart:workload\\.(?:docker|kubernetes|vm)\\.[a-f0-9]{1,132})$"
+                                                    "pattern": "^(?:cpu|gpu|memory|disk|upload|download|offline|hardware_health:(?:smart|memoryEcc|stabilityFailure)|restart:workload\\.(?:docker|kubernetes|vm)\\.[a-f0-9]{1,132})$"
                                                 },
                                                 "status": { "type": "string", "enum": ["firing", "resolved"] },
                                                 "at": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
@@ -13974,6 +13974,10 @@
                                                                             },
                                                                             {
                                                                                 "type": "string",
+                                                                                "enum": ["hardware_health"]
+                                                                            },
+                                                                            {
+                                                                                "type": "string",
                                                                                 "pattern": "^(?:uptime:|auth:)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$"
                                                                             }
                                                                         ]
@@ -14210,6 +14214,10 @@
                                                                             },
                                                                             {
                                                                                 "type": "string",
+                                                                                "enum": ["hardware_health"]
+                                                                            },
+                                                                            {
+                                                                                "type": "string",
                                                                                 "pattern": "^(?:uptime:|auth:)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$"
                                                                             }
                                                                         ]
@@ -14432,6 +14440,7 @@
                                                                 },
                                                                 { "type": "string", "enum": ["restarts"] },
                                                                 { "type": "string", "enum": ["memory_growth"] },
+                                                                { "type": "string", "enum": ["hardware_health"] },
                                                                 {
                                                                     "type": "string",
                                                                     "pattern": "^(?:uptime:|auth:)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$"
@@ -14636,6 +14645,7 @@
                                                             },
                                                             { "type": "string", "enum": ["restarts"] },
                                                             { "type": "string", "enum": ["memory_growth"] },
+                                                            { "type": "string", "enum": ["hardware_health"] },
                                                             {
                                                                 "type": "string",
                                                                 "pattern": "^(?:uptime:|auth:)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$"
@@ -14727,6 +14737,7 @@
                                                                 },
                                                                 { "type": "string", "enum": ["restarts"] },
                                                                 { "type": "string", "enum": ["memory_growth"] },
+                                                                { "type": "string", "enum": ["hardware_health"] },
                                                                 {
                                                                     "type": "string",
                                                                     "pattern": "^(?:uptime:|auth:)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$"
@@ -14931,6 +14942,7 @@
                                                             },
                                                             { "type": "string", "enum": ["restarts"] },
                                                             { "type": "string", "enum": ["memory_growth"] },
+                                                            { "type": "string", "enum": ["hardware_health"] },
                                                             {
                                                                 "type": "string",
                                                                 "pattern": "^(?:uptime:|auth:)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$"
