@@ -3,6 +3,7 @@ mod benchmark;
 mod capabilities;
 mod cleanup;
 mod config;
+mod config_cli;
 mod control;
 mod devices;
 mod disk_activity;
@@ -123,6 +124,9 @@ enum Cmd {
     Snapshot,
     /// Run the fixed processor, memory and disk benchmark, or compare stored results.
     Benchmark(benchmark::cli::BenchmarkArgs),
+    /// Show or change the settings file of the desktop app, `desktop-settings.toml`.
+    #[command(hide = true)]
+    Config(config_cli::ConfigArgs),
     /// Stream local samples and respond to process requests over standard I/O.
     #[command(hide = true)]
     DesktopLocal {
@@ -1399,6 +1403,10 @@ fn main() -> Result<()> {
             read_only,
         } => desktop_local(server, interval_ms, state_dir, read_only),
         Cmd::Benchmark(args) => benchmark::cli::execute(args),
+        Cmd::Config(args) => match config_cli::run(args)? {
+            true => Ok(()),
+            false => std::process::exit(1),
+        },
         Cmd::Snapshot => {
             let interval = sample_interval(platform_name(), false, desktop_app_installed());
             let mut c = Collector::new(

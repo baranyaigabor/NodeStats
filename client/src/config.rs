@@ -16,7 +16,11 @@ use std::{
 
 /// File name of the agent configuration inside the state directory.
 pub(crate) const CONFIG_FILE: &str = "config.toml";
-const MAX_CONFIG_BYTES: u64 = 64 * 1024;
+/// File name of the settings the desktop app writes. It has the schema of [`CONFIG_FILE`] but ranks
+/// below it, so whatever an administrator wrote by hand always wins.
+pub(crate) const OVERLAY_FILE: &str = "desktop-settings.toml";
+/// The largest configuration file that is read, in bytes.
+pub(crate) const MAX_CONFIG_BYTES: u64 = 64 * 1024;
 const ENV_PREFIX: &str = "NODESTATS_";
 
 /// Bounds and defaults of the medium sampling tier.
@@ -73,6 +77,46 @@ pub(crate) enum ConfigState {
 }
 
 impl FileConfig {
+    /// This layer with `higher` laid on top: every key set in `higher` wins, the others stay.
+    ///
+    /// The `vpn` and `audit` tables merge key by key. The `uptime`, `nut` and `registry_check`
+    /// tables are one setting each and are taken whole from the higher layer.
+    pub(crate) fn overridden_by(&self, higher: &Self) -> Self {
+        macro_rules! pick {
+            ($($field:ident),* $(,)?) => {
+                Self {
+                    $($field: higher.$field.clone().or_else(|| self.$field.clone()),)*
+                    vpn: merge_vpn(self.vpn.as_ref(), higher.vpn.as_ref()),
+                    audit: merge_audit(self.audit.as_ref(), higher.audit.as_ref()),
+                }
+            };
+        }
+        pick!(
+            read_only,
+            allow_task_management,
+            allow_workload_management,
+            allow_docker_control,
+            allow_k8s_control,
+            allow_process_kill,
+            allow_log_read,
+            allow_benchmark,
+            allow_updater,
+            allow_cleanup,
+            allow_remote_exec,
+            medium_interval_secs,
+            slow_interval_secs,
+            enable_smart,
+            control_enabled,
+            allow_network_inventory,
+            allow_vpn_inventory,
+            allow_audit_events,
+            allow_traffic_summary,
+            uptime,
+            nut,
+            registry_check,
+        )
+    }
+
     /// Reads the environment twin of the file schema.
     ///
     /// `lookup` returns the raw value of a variable. The first malformed value aborts the read so
@@ -111,20 +155,54 @@ impl FileConfig {
 /// A missing file is normal. Anything else that prevents a clean parse is reported as
 /// [`ConfigState::Invalid`] so the policy can fail closed.
 pub(crate) fn load(state_dir: &Path) -> ConfigState {
-    let path = state_dir.join(CONFIG_FILE);
-    let file = match fs::File::open(&path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return ConfigState::Missing,
-        Err(error) => return ConfigState::Invalid(format!("{CONFIG_FILE} is unreadable: {error}")),
-    };
-    match read_regular_file(file) {
-        Ok(text) => parse(&text),
-        Err(reason) => ConfigState::Invalid(format!("{CONFIG_FILE} is unreadable: {reason}")),
-    }
+    load_named(state_dir, CONFIG_FILE)
 }
 
 /// Parses the text of a configuration file.
+#[cfg(test)]
 pub(crate) fn parse(text: &str) -> ConfigState {
+    parse_named(text, CONFIG_FILE)
+}
+
+/// Reads and validates the settings file the desktop app owns.
+///
+/// Besides the schema, the file must not carry a reserved key, because the app can never grant
+/// those. A file that fails is invalid on its own and never affects `config.toml`.
+pub(crate) fn load_overlay(state_dir: &Path) -> ConfigState {
+    match load_named(state_dir, OVERLAY_FILE) {
+        ConfigState::Loaded(layer) => match validate_overlay(&layer) {
+            Ok(()) => ConfigState::Loaded(layer),
+            Err(reason) => ConfigState::Invalid(format!("{OVERLAY_FILE}: {reason}")),
+        },
+        other => other,
+    }
+}
+
+/// Why `layer` may not be stored in the settings file of the desktop app, if it may not.
+pub(crate) fn validate_overlay(layer: &FileConfig) -> Result<(), String> {
+    if layer.allow_remote_exec == Some(true) {
+        return Err("allow_remote_exec is reserved and cannot be enabled".into());
+    }
+    if layer.allow_updater.is_some() {
+        return Err("allow_updater cannot be set from the desktop app".into());
+    }
+    Ok(())
+}
+
+fn load_named(state_dir: &Path, name: &str) -> ConfigState {
+    let path = state_dir.join(name);
+    let file = match fs::File::open(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return ConfigState::Missing,
+        Err(error) => return ConfigState::Invalid(format!("{name} is unreadable: {error}")),
+    };
+    match read_regular_file(file) {
+        Ok(text) => parse_named(&text, name),
+        Err(reason) => ConfigState::Invalid(format!("{name} is unreadable: {reason}")),
+    }
+}
+
+fn parse_named(text: &str, name: &str) -> ConfigState {
     match toml::from_str::<FileConfig>(text) {
         Ok(config) => ConfigState::Loaded(config),
         Err(error) => {
@@ -132,11 +210,87 @@ pub(crate) fn parse(text: &str) -> ConfigState {
                 .span()
                 .map(|span| text[..span.start.min(text.len())].matches('\n').count() + 1);
             ConfigState::Invalid(match line {
-                Some(line) => format!("{CONFIG_FILE} line {line}: {}", error.message()),
-                None => format!("{CONFIG_FILE}: {}", error.message()),
+                Some(line) => format!("{name} line {line}: {}", error.message()),
+                None => format!("{name}: {}", error.message()),
             })
         }
     }
+}
+
+/// The settings file of the desktop app and `config.toml`, read together.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Layers {
+    pub overlay: ConfigState,
+    pub file: ConfigState,
+}
+
+impl Layers {
+    /// Reads both files of `state_dir`.
+    pub(crate) fn load(state_dir: &Path) -> Self {
+        Self {
+            overlay: load_overlay(state_dir),
+            file: load(state_dir),
+        }
+    }
+
+    /// Both files as one layer, `config.toml` ahead of the settings file key by key.
+    ///
+    /// A broken `config.toml` stays broken so the policy fails closed. A broken settings file only
+    /// drops out.
+    pub(crate) fn merged(&self) -> ConfigState {
+        match (&self.overlay, &self.file) {
+            (_, ConfigState::Invalid(reason)) => ConfigState::Invalid(reason.clone()),
+            (ConfigState::Loaded(low), ConfigState::Loaded(high)) => {
+                ConfigState::Loaded(low.overridden_by(high))
+            }
+            (ConfigState::Loaded(layer), ConfigState::Missing)
+            | (ConfigState::Missing | ConfigState::Invalid(_), ConfigState::Loaded(layer)) => {
+                ConfigState::Loaded(layer.clone())
+            }
+            (ConfigState::Missing | ConfigState::Invalid(_), ConfigState::Missing) => {
+                ConfigState::Missing
+            }
+        }
+    }
+}
+
+/// Reads both files of `state_dir` and merges them. See [`Layers::merged`].
+pub(crate) fn load_merged(state_dir: &Path) -> ConfigState {
+    Layers::load(state_dir).merged()
+}
+
+fn merge_vpn(
+    lower: Option<&VpnFileConfig>,
+    higher: Option<&VpnFileConfig>,
+) -> Option<VpnFileConfig> {
+    if lower.is_none() && higher.is_none() {
+        return None;
+    }
+    let (lower, higher) = (
+        lower.cloned().unwrap_or_default(),
+        higher.cloned().unwrap_or_default(),
+    );
+    Some(VpnFileConfig {
+        wireguard: higher.wireguard.or(lower.wireguard),
+        tailscale: higher.tailscale.or(lower.tailscale),
+        tailscale_ping: higher.tailscale_ping.or(lower.tailscale_ping),
+        tailscale_ping_interval_secs: higher
+            .tailscale_ping_interval_secs
+            .or(lower.tailscale_ping_interval_secs),
+    })
+}
+
+fn merge_audit(
+    lower: Option<&AuditFileConfig>,
+    higher: Option<&AuditFileConfig>,
+) -> Option<AuditFileConfig> {
+    if lower.is_none() && higher.is_none() {
+        return None;
+    }
+    let include_sources = higher
+        .and_then(|table| table.include_sources)
+        .or_else(|| lower.and_then(|table| table.include_sources));
+    Some(AuditFileConfig { include_sources })
 }
 
 fn read_regular_file(file: fs::File) -> Result<String, String> {
@@ -232,6 +386,9 @@ impl Sampling {
         sampling
     }
 }
+
+#[cfg(test)]
+mod overlay_tests;
 
 #[cfg(test)]
 mod tests {

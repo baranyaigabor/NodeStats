@@ -276,13 +276,13 @@ fn config_switch(state_dir: PathBuf) -> EnabledSwitch {
 
 /// Whether the control channel is switched on.
 ///
-/// `NODESTATS_CONTROL_ENABLED` wins over `control_enabled` in `config.toml`. The channel is on
-/// unless one of them says `false`.
+/// `NODESTATS_CONTROL_ENABLED` wins over `control_enabled` in `config.toml`, which wins over the
+/// desktop settings file. The channel is on unless one of them says `false`.
 pub(crate) fn is_enabled(state_dir: &Path, lookup: &dyn Fn(&str) -> Option<String>) -> bool {
     let environment = FileConfig::from_env(lookup)
         .ok()
         .and_then(|layer| layer.control_enabled);
-    let file = match config::load(state_dir) {
+    let file = match config::load_merged(state_dir) {
         ConfigState::Loaded(layer) => layer.control_enabled,
         ConfigState::Missing | ConfigState::Invalid(_) => None,
     };

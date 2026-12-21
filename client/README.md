@@ -190,7 +190,8 @@ The policy sources, from the strongest to the weakest:
 2. Command-line switches (`--allow-task-management`, `--allow-workload-management`).
 3. Environment variables, the upper-case key name with the `NODESTATS_` prefix, for example `NODESTATS_ALLOW_DOCKER_CONTROL=true`. Booleans accept `1`, `true`, `yes`, `on` and their opposites.
 4. `config.toml` in the state directory, the same directory as `identity.json`.
-5. The defaults of the entry point.
+5. `desktop-settings.toml` in the same directory, the file the desktop app writes from its Settings menu (see [Desktop settings file](#desktop-settings-file)).
+6. The defaults of the entry point.
 
 ```toml
 read_only = false
@@ -214,6 +215,24 @@ allow_audit_events = false
 `allow_remote_exec` is reserved. It can never be enabled, and setting it to `true` fails closed like any other invalid configuration.
 
 A file that cannot be read, is larger than 64 KiB, is not valid TOML or contains an unknown key (a typo must not silently relax a safeguard) fails closed. The agent forces read-only, logs the reason and the line once, and applies the file again as soon as it is valid. A malformed environment variable behaves the same way.
+
+### Desktop settings file
+
+The desktop app changes the agent through `desktop-settings.toml`, a separate file with exactly the schema of `config.toml`. Your hand-written `config.toml` is never touched and always wins: a key that `config.toml`, the environment or a command-line switch sets is shown as locked in the app. `vpn` and `audit` merge key by key between the two files. `uptime`, `nut` and `registry_check` are taken whole from the stronger file.
+
+The settings file is read again every two seconds like `config.toml`, so a change applies without a restart. The one exception is `enable_smart` on a background agent, which is read when the collector starts. A broken settings file is ignored on its own, the reason is logged once, and `config.toml` stays valid. The file may not contain `allow_remote_exec = true` or `allow_updater`, otherwise it is ignored as broken.
+
+The app reads and writes it only through the collector binary:
+
+```sh
+nodestats config show --state-dir <dir> [--entry host|desktop-local] [--json]
+echo '{"vpn": {"wireguard": false}}' | nodestats config apply --state-dir <dir> [--entry host|desktop-local]
+```
+
+Both accept the switches the agent was started with (`--allow-task-management`, `--allow-workload-management`, `--read-only`) so the reported sources match the running agent, and print one JSON document.
+
+- `show` lists every key with its `group`, `kind`, `layers` (`overlay`, `file`, `env`, `flag`), `effective` value, `source` (a layer or `default`), `locked`, `editable`, `restartRequired`, `raisesPrivilegeWhen` and, for numbers, `bounds`. It also reports the state of both files, the policy `revision`, the limits of uptime checks and the checks the agent rejected. `allow_remote_exec` and `allow_updater` are never listed.
+- `apply` reads a JSON merge patch shaped like the file. A `null` removes a key or table. Every key is validated, numbers are clamped into the range the agent uses (listed under `clamped`) and nothing is written unless all keys pass. Rejections come back per key in `errors` with exit code 1, for example `uptime.check[2]` or `nut.port`. A successful write is atomic, mode 0600, and the response carries the new `state`.
 
 ### Legacy switches
 
