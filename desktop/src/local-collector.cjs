@@ -15,6 +15,7 @@ const minIntervalMs = 10
 const maxIntervalMs = 60_000
 const historyWriteIntervalMs = 1000
 const maxSampleMetrics = 4096
+const cleanupExecutionTimeoutMs = 300_000
 
 function clampIntervalMs(value) {
     if (typeof value !== 'number' || !Number.isFinite(value)) return defaultIntervalMs
@@ -54,6 +55,7 @@ function createLocalCollector({
     let job = null
     let workloadJob = null
     let workloadActionPending = false
+    let cleanupPending = false
     let workloadManagement = false
     const requests = new Map()
 
@@ -275,6 +277,44 @@ function createLocalCollector({
                 workloadActionPending = false
             }
         },
+        /**
+         * Latest `cleanupInventory` section the collector reported.
+         *
+         * @returns {object | undefined} The section, or `undefined` while none was reported.
+         */
+        cleanupInventory: () => localSections.snapshot()?.cleanupInventory,
+        /**
+         * Runs the selected cleanup items in the collector, or only checks them. The collector authorizes the
+         * job again and checks every object right before it removes it.
+         *
+         * @param {boolean} dryRun Whether nothing may be removed.
+         * @param {{ id: string, kind: string, name: string, instance: string }[]} items The selected objects.
+         * @returns {Promise<object>} The outcome the collector reported for the job.
+         */
+        async cleanup(dryRun, items) {
+            if (!enabled || !child) throw new Error('The local collector is not running.')
+            if (cleanupPending) throw new Error('Another cleanup is in progress.')
+            cleanupPending = true
+            try {
+                const result = await request('cleanup', { dryRun, items }, cleanupExecutionTimeoutMs)
+                if (!result) throw new Error('The local collector did not report the cleanup result.')
+                return result
+            } finally {
+                cleanupPending = false
+            }
+        },
+        /**
+         * Keeps a local cleanup job in the local history database.
+         *
+         * @param {object} job The job.
+         */
+        saveCleanupJob: (job) => storage().saveCleanupJob(job),
+        /**
+         * Reads the kept local cleanup jobs.
+         *
+         * @returns {object[]} The jobs, newest first.
+         */
+        cleanupJobs: () => storage().cleanupJobs(),
         async tasks() {
             const result = await request('processes')
             return result?.processes ? { available: true, processes: result.processes, job } : emptyTasks

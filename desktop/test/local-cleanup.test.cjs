@@ -1,0 +1,395 @@
+/* eslint-disable @typescript-eslint/no-require-imports -- Node test for the Electron main process. */
+const assert = require('node:assert/strict')
+const { EventEmitter } = require('node:events')
+const { mkdtempSync, rmSync } = require('node:fs')
+const { tmpdir } = require('node:os')
+const { join } = require('node:path')
+const { PassThrough, Writable } = require('node:stream')
+const { test } = require('node:test')
+const { createLocalCleanup, approvalWindowMs } = require('../src/local-cleanup.cjs')
+const { createLocalCollector } = require('../src/local-collector.cjs')
+const { openLocalHistory } = require('../src/local-history.cjs')
+
+const instance = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+const resource = (name, overrides = {}) => ({
+    id: `docker/local/-/image/${name}`,
+    kind: 'image',
+    engine: 'docker',
+    name,
+    instance,
+    estimatedBytes: 1000,
+    inUse: false,
+    executable: true,
+    ...overrides,
+})
+const refOf = ({ id, instance: seen }) => ({ id, instance: seen })
+
+function fakeCollector({ resources = [resource('a'), resource('b')], answer } = {}) {
+    const calls = []
+    const saved = new Map()
+    let release
+    return {
+        calls,
+        saved,
+        hold: () => new Promise((resolve) => (release = resolve)),
+        release: () => release?.(),
+        cleanupInventory: () => (resources ? { resources } : undefined),
+        cleanup: async (dryRun, items) => {
+            calls.push({ dryRun, items })
+            if (answer) return answer(dryRun, items)
+            return {
+                status: 'succeeded',
+                output: {
+                    cleanup: {
+                        dryRun,
+                        results: items.map(({ id }) => ({
+                            id,
+                            status: dryRun ? 'wouldRemove' : 'removed',
+                            attempts: 1,
+                            retryable: false,
+                            estimatedBytes: 1000,
+                            ...(dryRun ? {} : { reclaimedBytes: 900 }),
+                        })),
+                    },
+                },
+            }
+        },
+        saveCleanupJob: (job) => saved.set(job.id, JSON.parse(JSON.stringify(job))),
+        cleanupJobs: () => [...saved.values()].reverse(),
+    }
+}
+
+function setup(options = {}) {
+    let clock = 1_800_000_000_000
+    let counter = 0
+    const collector = options.collector ?? fakeCollector()
+    const dialogs = []
+    const local = createLocalCleanup({
+        collector,
+        confirm: async (request) => {
+            dialogs.push(request)
+            return options.confirmed ?? true
+        },
+        now: () => clock,
+        newId: () => `job-${++counter}`,
+    })
+    return { local, collector, dialogs, advance: (ms) => (clock += ms) }
+}
+
+test('a dry run resolves the selection against the inventory and removes nothing', async () => {
+    const { local, collector } = setup()
+    const answer = await local.dryRun([refOf(resource('a'))])
+    assert.equal(answer.status, 'job')
+    assert.equal(answer.job.mode, 'dryRun')
+    assert.equal(answer.job.status, 'succeeded')
+    assert.equal(answer.job.canApprove, true)
+    assert.equal(answer.job.items[0].status, 'wouldRemove')
+    assert.deepEqual(collector.calls, [
+        { dryRun: true, items: [{ id: resource('a').id, kind: 'image', name: 'a', instance }] },
+    ])
+    assert.equal(collector.saved.size, 1, 'the dry run is kept in the history')
+})
+
+test('a selection that moved is answered with the changes and never reaches the collector', async () => {
+    const { local, collector } = setup({
+        collector: fakeCollector({
+            resources: [
+                resource('recreated', { instance: 'other' }),
+                resource('used', { inUse: true }),
+                resource('log', { kind: 'systemLog', executable: false }),
+                resource('readonly', { executable: false }),
+            ],
+        }),
+    })
+    const refs = [
+        { id: resource('gone').id, instance },
+        { id: resource('recreated').id, instance },
+        refOf(resource('used')),
+        refOf(resource('log', { kind: 'systemLog' })),
+        refOf(resource('readonly')),
+    ]
+    const answer = await local.dryRun(refs)
+    assert.equal(answer.status, 'changed')
+    assert.deepEqual(
+        answer.changes.map(({ change }) => change),
+        ['missing', 'recreated', 'inUse', 'notSelectable', 'notSelectable'],
+    )
+    assert.equal(collector.calls.length, 0)
+})
+
+test('a malformed selection is refused before anything is read', async () => {
+    const { local, collector } = setup()
+    for (const refs of [
+        undefined,
+        [],
+        'a',
+        [{ id: resource('a').id }],
+        [{ ...refOf(resource('a')), kind: 'image' }],
+        [refOf(resource('a')), refOf(resource('a'))],
+        Array.from({ length: 65 }, (_, index) => ({ id: `docker/local/-/image/i${index}`, instance })),
+    ]) {
+        await assert.rejects(local.dryRun(refs), /Invalid cleanup selection/)
+    }
+    assert.equal(collector.calls.length, 0)
+})
+
+test('an inventory the collector has not reported yet cannot be selected from', async () => {
+    const { local } = setup({ collector: fakeCollector({ resources: null }) })
+    await assert.rejects(local.dryRun([refOf(resource('a'))]), /has not reported its cleanup inventory/)
+})
+
+test('an approval after a matching dry run removes the objects once the user confirmed in the native dialog', async () => {
+    const { local, collector, dialogs } = setup()
+    const dryRun = (await local.dryRun([refOf(resource('a')), refOf(resource('b'))])).job
+    const answer = await local.execute(dryRun.id, [refOf(resource('b')), refOf(resource('a'))])
+
+    assert.equal(answer.status, 'job')
+    assert.equal(answer.job.mode, 'execute')
+    assert.equal(answer.job.status, 'succeeded')
+    assert.equal(answer.job.dryRunId, dryRun.id)
+    assert.deepEqual(
+        answer.job.items.map(({ status, reclaimedBytes }) => [status, reclaimedBytes]),
+        [
+            ['removed', 900],
+            ['removed', 900],
+        ],
+    )
+    assert.equal(collector.calls.at(-1).dryRun, false)
+    assert.equal(dialogs.length, 1)
+    assert.match(dialogs[0].message, /Remove 2 Docker objects/)
+    assert.match(dialogs[0].detail, /• a \(image, about 1000 B\)/)
+    assert.match(dialogs[0].detail, /about 2\.0 KB/)
+    assert.equal(collector.saved.get(dryRun.id).approvedJobId, answer.job.id)
+    const jobs = local.jobs()
+    assert.equal(jobs.find(({ id }) => id === dryRun.id).canApprove, false, 'a dry run is approved only once')
+})
+
+test('a declined confirmation removes nothing and keeps the dry run approvable', async () => {
+    const { local, collector, dialogs } = setup({ confirmed: false })
+    const dryRun = (await local.dryRun([refOf(resource('a'))])).job
+    await assert.rejects(local.execute(dryRun.id, [refOf(resource('a'))]), /not confirmed/)
+    assert.equal(dialogs.length, 1)
+    assert.equal(collector.calls.filter(({ dryRun: only }) => !only).length, 0)
+    assert.equal(local.jobs().find(({ id }) => id === dryRun.id).canApprove, true)
+})
+
+test('an execution that does not match the last dry run is refused without a dialog', async () => {
+    const { local, collector, dialogs } = setup()
+    const first = (await local.dryRun([refOf(resource('a'))])).job
+    await assert.rejects(local.execute('unknown', [refOf(resource('a'))]), /can no longer be approved/)
+    await assert.rejects(local.execute(first.id, [refOf(resource('b'))]), /does not match the dry run/)
+    await assert.rejects(
+        local.execute(first.id, [refOf(resource('a')), refOf(resource('b'))]),
+        /does not match the dry run/,
+    )
+    await assert.rejects(local.execute(first.id, [{ id: resource('a').id, instance: 'other' }]), /does not match/)
+
+    const second = (await local.dryRun([refOf(resource('b'))])).job
+    await assert.rejects(local.execute(first.id, [refOf(resource('a'))]), /can no longer be approved/)
+    assert.equal(local.jobs().find(({ id }) => id === first.id).canApprove, false)
+    assert.equal(local.jobs().find(({ id }) => id === second.id).canApprove, true)
+    assert.equal(dialogs.length, 0)
+    assert.equal(collector.calls.filter(({ dryRun }) => !dryRun).length, 0)
+})
+
+test('the approval window is fifteen minutes', async () => {
+    const { local, collector, advance, dialogs } = setup()
+    assert.equal(approvalWindowMs, 15 * 60_000)
+    const dryRun = (await local.dryRun([refOf(resource('a'))])).job
+    advance(approvalWindowMs - 1)
+    assert.equal(local.jobs().find(({ id }) => id === dryRun.id).canApprove, true)
+    advance(1)
+    assert.equal(local.jobs().find(({ id }) => id === dryRun.id).canApprove, false)
+    await assert.rejects(local.execute(dryRun.id, [refOf(resource('a'))]), /older than 15 minutes/)
+    assert.equal(dialogs.length, 0)
+    assert.equal(collector.calls.filter(({ dryRun: only }) => !only).length, 0)
+})
+
+test('a dry run that would remove nothing cannot be approved', async () => {
+    const { local } = setup({
+        collector: fakeCollector({
+            answer: (dryRun, items) => ({
+                status: 'succeeded',
+                output: {
+                    cleanup: {
+                        dryRun,
+                        results: items.map(({ id }) => ({
+                            id,
+                            status: 'skippedInUse',
+                            attempts: 1,
+                            retryable: false,
+                            message: 'it is used now',
+                        })),
+                    },
+                },
+            }),
+        }),
+    })
+    const { job } = await local.dryRun([refOf(resource('a'))])
+    assert.equal(job.status, 'succeeded')
+    assert.equal(job.canApprove, false)
+    assert.equal(job.approvableUntil, null)
+    await assert.rejects(local.execute(job.id, [refOf(resource('a'))]), /can no longer be approved/)
+})
+
+test('a refusal of the collector becomes a failed job with its reason', async () => {
+    const { local } = setup({
+        collector: fakeCollector({
+            answer: () => ({ status: 'denied', output: null, failure: { code: 'readOnly', message: 'read only' } }),
+        }),
+    })
+    const { job } = await local.dryRun([refOf(resource('a'))])
+    assert.equal(job.status, 'failed')
+    assert.deepEqual(job.failure, { code: 'readOnly', message: 'read only' })
+    assert.equal(job.items[0].status, 'pending')
+    assert.equal(job.canApprove, false)
+})
+
+test('a collector that cannot be reached becomes a failed job, not a rejected request', async () => {
+    const collector = fakeCollector()
+    collector.cleanup = async () => {
+        throw new Error('The local collector is not running.')
+    }
+    const { local } = setup({ collector })
+    const { job } = await local.dryRun([refOf(resource('a'))])
+    assert.equal(job.status, 'failed')
+    assert.equal(job.failure.code, 'collectorUnavailable')
+})
+
+test('a partly failed execution is partial and keeps the item results', async () => {
+    const collector = fakeCollector()
+    const { local } = setup({ collector })
+    const dryRun = (await local.dryRun([refOf(resource('a')), refOf(resource('b'))])).job
+    collector.cleanup = async (_dryRun, items) => ({
+        status: 'failed',
+        failure: { code: 'cleanupFailed', message: 'failed: b' },
+        output: {
+            cleanup: {
+                dryRun: false,
+                results: [
+                    { id: items[0].id, status: 'removed', attempts: 1, retryable: false, reclaimedBytes: 5 },
+                    { id: items[1].id, status: 'failed', attempts: 1, retryable: true, message: 'docker refused' },
+                ],
+            },
+        },
+    })
+    const { job } = await local.execute(dryRun.id, [refOf(resource('a')), refOf(resource('b'))])
+    assert.equal(job.status, 'partial')
+    assert.equal(job.failure.code, 'cleanupFailed')
+    assert.equal(job.items[1].retryable, true)
+})
+
+test('only one job runs at a time and a running job is listed', async () => {
+    const collector = fakeCollector()
+    const gate = collector.hold()
+    const original = collector.cleanup
+    collector.cleanup = async (...args) => {
+        await gate
+        return original(...args)
+    }
+    const { local } = setup({ collector })
+    const first = local.dryRun([refOf(resource('a'))])
+    await assert.rejects(local.dryRun([refOf(resource('b'))]), /in progress/)
+    await assert.rejects(local.execute('job-1', [refOf(resource('a'))]), /in progress/)
+    const listed = local.jobs()
+    assert.equal(listed[0].status, 'running')
+    assert.equal(listed[0].finishedAt, null)
+    collector.release()
+    assert.equal((await first).job.status, 'succeeded')
+    assert.equal(
+        local.jobs().some(({ status }) => status === 'running'),
+        false,
+    )
+})
+
+function fakeSpawn() {
+    const calls = []
+    const spawnProcess = (executable, args) => {
+        const child = new EventEmitter()
+        child.writes = []
+        child.killed = false
+        child.stdout = new PassThrough()
+        child.stdin = new Writable({
+            write(chunk, _encoding, callback) {
+                child.writes.push(JSON.parse(chunk.toString()))
+                callback()
+            },
+        })
+        child.kill = () => {
+            child.killed = true
+            child.stdout.end()
+            setImmediate(() => child.emit('close', null, 'SIGTERM'))
+            return true
+        }
+        calls.push({ executable, args, child })
+        return child
+    }
+    return { calls, spawnProcess }
+}
+
+test('the local collector sends the cleanup over its command channel and allows one at a time', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'nodestats-local-cleanup-'))
+    const { calls, spawnProcess } = fakeSpawn()
+    const collector = createLocalCollector({
+        executable: '/collector',
+        stateDirectory: () => dir,
+        forward: () => undefined,
+        spawnProcess,
+    })
+    try {
+        await assert.rejects(collector.cleanup(true, []), /not running/)
+        collector.setEnabled(true)
+        const { child } = calls[0]
+        const section = { version: 1, resources: [resource('a')] }
+        child.stdout.write(
+            JSON.stringify({
+                sample: { at: new Date().toISOString(), metrics: [] },
+                cleanupInventory: section,
+            }) + '\n',
+        )
+        await new Promise((resolve) => setTimeout(resolve, 25))
+        assert.deepEqual(collector.cleanupInventory(), section)
+
+        const items = [{ id: resource('a').id, kind: 'image', name: 'a', instance }]
+        const pending = collector.cleanup(true, items)
+        const command = child.writes.at(-1)
+        assert.deepEqual(command, { type: 'cleanup', id: command.id, dryRun: true, items })
+        await assert.rejects(collector.cleanup(true, items), /in progress/)
+        child.stdout.write(JSON.stringify({ id: command.id, status: 'succeeded' }) + '\n')
+        assert.equal((await pending).status, 'succeeded')
+        const next = collector.cleanup(false, items)
+        child.stdout.write(JSON.stringify({ id: child.writes.at(-1).id, status: 'denied' }) + '\n')
+        assert.equal((await next).status, 'denied')
+    } finally {
+        collector.close()
+        await new Promise((resolve) => setTimeout(resolve, 25))
+        rmSync(dir, { recursive: true, force: true })
+    }
+})
+
+test('the local history keeps at most fifty cleanup jobs, newest first, and replaces a job that changed', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'nodestats-local-cleanup-history-'))
+    const history = openLocalHistory(join(dir, 'local-history.sqlite'))
+    try {
+        for (let index = 0; index < 55; index++) {
+            history.saveCleanupJob({
+                id: `job-${index}`,
+                createdAt: new Date(1_800_000_000_000 + index * 1000).toISOString(),
+            })
+        }
+        const jobs = history.cleanupJobs()
+        assert.equal(jobs.length, 50)
+        assert.equal(jobs[0].id, 'job-54')
+        assert.equal(jobs.at(-1).id, 'job-5')
+        history.saveCleanupJob({
+            id: 'job-10',
+            createdAt: new Date(1_800_000_010_000).toISOString(),
+            approvedJobId: 'x',
+        })
+        assert.equal(history.cleanupJobs().length, 50)
+        assert.equal(history.cleanupJobs().find(({ id }) => id === 'job-10').approvedJobId, 'x')
+    } finally {
+        history.close()
+        rmSync(dir, { recursive: true, force: true })
+    }
+})
