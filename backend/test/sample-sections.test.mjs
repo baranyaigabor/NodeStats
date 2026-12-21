@@ -99,6 +99,7 @@ test('the sample schema composes the registered sections and keeps their metadat
         'cleanupInventory',
         'imageFreshness',
         'benchmark',
+        'hardwareHealth',
     ])
     const sample = sampleOf({
         capabilities: { ...capabilityReport(), tier: 'fast', status: 'ok', partial: true, intervalMs: 2000 },

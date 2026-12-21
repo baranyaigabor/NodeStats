@@ -550,6 +550,7 @@ pub(crate) fn standard_with_engines(
         log_registration(sections.register(scheduler, ProcessSampler::new(Arc::clone(policy))));
     }
     hardware::register(&mut sections, scheduler, policy);
+    crate::hardware_health::register(&mut sections, scheduler);
     host::register(&mut sections, scheduler, policy);
     crate::network_sections::register(&mut sections, scheduler, policy);
     workload_sections::register(&mut sections, scheduler, policy);

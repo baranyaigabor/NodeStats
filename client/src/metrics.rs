@@ -420,6 +420,7 @@ impl Collector {
         }
         let mut keys = std::collections::HashSet::new();
         m.retain(|v| keys.insert(v.key.clone()));
+        crate::hardware_health::publish(&m);
         if let Some(discovery) = &self.discovery {
             let reading = discovery.read();
             if let Some(rows) = &reading.value {
