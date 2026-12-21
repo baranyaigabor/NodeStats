@@ -132,7 +132,9 @@ function DrillDown({ view, prefix, onBack }: { view: MemoryView; prefix: string;
                     <LuArrowLeft aria-hidden='true' />
                     Back to all memory
                 </button>
-                <span>Used memory: {fmt(used?.bytes, 'B')}</span>
+                <span>
+                    {used?.label ?? 'Used'}: {fmt(used?.bytes, 'B')}
+                </span>
             </div>
             {view.drillGroups.map((group) => (
                 <DrillGroup key={group.id} group={group} usedBytes={used?.bytes ?? 0} prefix={prefix} />

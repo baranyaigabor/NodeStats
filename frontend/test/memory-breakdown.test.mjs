@@ -220,6 +220,26 @@ test('every platform words its parts with its own semantics', () => {
     assert.match(noteOf(windows, 'used'), /Physical memory in use/)
 })
 
+test('on macOS the used part is named app memory and says which parts a larger total adds', () => {
+    const mac = model.buildMemoryView({
+        basis: 'macosVmStatistics',
+        physicalBytes: 100,
+        parts: [
+            { key: 'used', bytes: 40 },
+            { key: 'kernel', bytes: 10 },
+            { key: 'compressed', bytes: 10 },
+            { key: 'free', bytes: 40 },
+        ],
+    })
+    const used = mac.parts.find(({ key }) => key === 'used')
+    assert.equal(used.label, 'App memory')
+    assert.match(used.note, /Kernel \(wired\) and Compressed/)
+    assert.equal(model.partLabel('used', 'macosVmStatistics'), 'App memory')
+    assert.equal(model.partLabel('used', 'linuxMeminfo'), 'Used')
+    assert.equal(model.partLabel('kernel', 'macosVmStatistics'), 'Kernel')
+    assert.match(tiles.topLevelTiles(mac.parts).find(({ key }) => key === 'used').description, /^App memory, /)
+})
+
 test('containers drill into an additive list and processes into a list that is not additive', () => {
     const view = model.buildMemoryView(linuxMemoryBreakdown)
     const containers = view.drillGroups.find(({ id }) => id === 'containers')

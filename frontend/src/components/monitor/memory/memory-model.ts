@@ -41,6 +41,23 @@ const PART_LABELS: Record<MemoryTileKey, string> = {
     unaccounted: 'Unaccounted',
 }
 
+const BASIS_PART_LABELS: Record<MemoryBasis, Partial<Record<MemoryTileKey, string>>> = {
+    linuxMeminfo: {},
+    macosVmStatistics: { used: 'App memory' },
+    windowsPhysical: {},
+    sysinfo: {},
+}
+
+/**
+ * Name of a part on a platform. The `used` part of macOS holds the application memory only, because the wired and the
+ * compressed memory are parts of their own, so it is not called "Used" next to a sensor that sums them.
+ * @param key Part of the breakdown.
+ * @param basis Platform rules the agent counted by.
+ */
+export function partLabel(key: MemoryTileKey, basis: MemoryBasis): string {
+    return BASIS_PART_LABELS[basis][key] ?? PART_LABELS[key]
+}
+
 const BASIS_LABELS: Record<MemoryBasis, string> = {
     linuxMeminfo: 'Linux, from /proc/meminfo',
     macosVmStatistics: 'macOS, from the virtual memory statistics',
@@ -57,7 +74,7 @@ const PART_NOTES: Record<MemoryBasis, Partial<Record<MemoryTileKey, string>>> = 
         other: 'Memory the kernel counters do not attribute to another part.',
     },
     macosVmStatistics: {
-        used: 'App and wired memory, counted by the rules of Activity Monitor.',
+        used: "Application memory: anonymous pages that are not purgeable. Activity Monitor's Memory Used adds the Kernel (wired) and Compressed parts, and the Memory used reading adds the file cache that is active as well.",
         cache: 'Cached files. macOS gives them back when apps need the memory.',
         compressed: 'Memory held in compressed form instead of being swapped out.',
         free: 'Memory nothing uses at all.',
@@ -174,7 +191,7 @@ export function partitionBalance(payload: MemoryBreakdownPayload): PartitionBala
 function toPartView(key: MemoryTileKey, bytes: number, payload: MemoryBreakdownPayload): MemoryPartView {
     return {
         key,
-        label: PART_LABELS[key],
+        label: partLabel(key, payload.basis),
         note: PART_NOTES[payload.basis][key],
         bytes,
         percent: shareOfPhysical(bytes, payload.physicalBytes),
@@ -196,7 +213,7 @@ function incompleteReasons(payload: MemoryBreakdownPayload, balance: PartitionBa
     const missing = payload.missing ?? []
     if (missing.length > 0) {
         reasons.push(
-            `This platform does not report: ${missing.map((key) => PART_LABELS[key].toLowerCase()).join(', ')}.`,
+            `This platform does not report: ${missing.map((key) => partLabel(key, payload.basis).toLowerCase()).join(', ')}.`,
         )
     }
     if (balance === 'short') reasons.push('The parts add up to less than the physical memory.')
@@ -297,7 +314,7 @@ export function buildMemoryView(payload: MemoryBreakdownPayload, partial = false
         parts: partViews(payload, difference),
         balance,
         differenceBytes: difference,
-        missing: (payload.missing ?? []).map((key) => ({ key, label: PART_LABELS[key] })),
+        missing: (payload.missing ?? []).map((key) => ({ key, label: partLabel(key, payload.basis) })),
         incompleteReasons: reasons,
         partialNote: partial ? PARTIAL_NOTE : undefined,
         drillGroups: drillGroups(payload),
