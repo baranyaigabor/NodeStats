@@ -82,6 +82,7 @@ const CHECK_TITLES: Record<HealthCheckId, string> = {
     diskIoErrors: 'Disk I/O errors',
     thermalState: 'Thermal state',
     fans: 'Fans',
+    stabilityFailure: 'Stability test',
 }
 
 const CHECK_LINKS: Partial<Record<HealthCheckId, HealthLinkView>> = {

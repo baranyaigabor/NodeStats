@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Injectable } from '@nestjs/common'
 import {
     DEFAULT_ALERT_NO_DATA,
+    HARDWARE_HEALTH_ALERT_RULE_PREFIX,
     SERVER_HOST_ALERT_RULES,
     alertNoDataBehaviorSchema,
     serverHostAlertRuleSchema,
@@ -119,8 +120,9 @@ export class AlertSettingsService {
             )
             if (previous.serverEvaluation && !next.serverEvaluation)
                 await client.query(
-                    `DELETE FROM monitor_alert_state WHERE user_id=$1 AND (rule_key = ANY($2::text[]) OR rule_key LIKE 'prometheus:%')`,
-                    [userId, SERVER_HOST_ALERT_RULES],
+                    `DELETE FROM monitor_alert_state
+                     WHERE user_id=$1 AND (rule_key = ANY($2::text[]) OR rule_key LIKE 'prometheus:%' OR starts_with(rule_key, $3))`,
+                    [userId, SERVER_HOST_ALERT_RULES, HARDWARE_HEALTH_ALERT_RULE_PREFIX],
                 )
             await client.query('COMMIT')
             return toSettings(saved[0])

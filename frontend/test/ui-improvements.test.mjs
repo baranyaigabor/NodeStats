@@ -1147,6 +1147,7 @@ test('alert runtime runs only in the main desktop workspace, regardless of its r
             '@/lib/auth-redirect': {},
             'next/navigation': { usePathname: () => pathname },
             '@/components/monitor/data': {},
+            '@/components/monitor/health/health-alert-input': {},
             '@/components/monitor/workspace-tree-poller': {},
             '@/lib/api/errors': {},
             '@/lib/native/desktop': { desktopPlatform: () => platform },

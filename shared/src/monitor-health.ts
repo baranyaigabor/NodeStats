@@ -13,6 +13,7 @@ export const HEALTH_CHECK_IDS = [
     'diskIoErrors',
     'thermalState',
     'fans',
+    'stabilityFailure',
 ] as const
 
 /** Name of the section the agent reports the health report in. */
@@ -85,8 +86,10 @@ export function parseFanMetricKey(key: string): { index: number; field: FanMetri
     return { index: Number(match[1]), field: match[2] as FanMetricField }
 }
 
-/** Checks whose `critical` verdict feeds the alert rules (decision D5). Stability failures join this list when they exist. */
-export const HEALTH_ALERTABLE_CHECK_IDS = ['smart', 'memoryEcc'] as const
+/** Checks whose `critical` verdict feeds the alert rules (decision D5): a SMART failure, an uncorrected memory error and a stability failure. */
+export const HEALTH_ALERTABLE_CHECK_IDS = ['smart', 'memoryEcc', 'stabilityFailure'] as const
+
+export type HealthAlertableCheckId = (typeof HEALTH_ALERTABLE_CHECK_IDS)[number]
 
 export const HealthVerdictSchema = z.enum(HEALTH_VERDICTS)
 export type HealthVerdict = z.infer<typeof HealthVerdictSchema>

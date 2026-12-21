@@ -1,5 +1,7 @@
 import {
     MEMORY_GROWTH_ALERT_RULE_PREFIX,
+    hardwareHealthRuleCheck,
+    type HealthAlertableCheckId,
     PROMETHEUS_ALERT_RULE_PREFIX,
     AUDIT_ALERT_RULE_PREFIX,
     UPTIME_ALERT_RULE_PREFIX,
@@ -58,6 +60,12 @@ export function sanitizeText(value: string, limit: number): string {
         .slice(0, limit)
 }
 
+const hardwareHealthLabels: Record<HealthAlertableCheckId, string> = {
+    smart: 'Drive SMART failure',
+    memoryEcc: 'Uncorrected memory error',
+    stabilityFailure: 'Stability check failure',
+}
+
 const RESTART_RULE_LABEL = 'Workload stop/start rate'
 const PROMETHEUS_RULE_LABEL = 'Prometheus alert'
 const MEMORY_GROWTH_RULE_LABEL = 'Sustained memory growth'
@@ -76,6 +84,8 @@ export function alertRuleLabel(rule: string, ruleName?: string | null): string {
     if (rule.startsWith(AUDIT_ALERT_RULE_PREFIX)) return sanitizeText(ruleName ?? AUDIT_RULE_LABEL, NODE_NAME_LIMIT)
     if (rule.startsWith('restart:')) return RESTART_RULE_LABEL
     if (rule.startsWith(MEMORY_GROWTH_ALERT_RULE_PREFIX)) return MEMORY_GROWTH_RULE_LABEL
+    const healthCheck = hardwareHealthRuleCheck(rule)
+    if (healthCheck !== null) return hardwareHealthLabels[healthCheck]
     return hostRuleLabels[rule as ServerHostAlertRule] ?? sanitizeText(rule, NODE_NAME_LIMIT)
 }
 

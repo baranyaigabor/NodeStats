@@ -4,6 +4,7 @@ import { useEffect, useEffectEvent, useMemo, useRef, type ReactNode } from 'reac
 import { useAlertDelivery, useLatest, useServerPreferenceSync } from './alert-delivery'
 import { firingRules, observeForPreview, recordAlerts, useAlertInbox } from './alert-inbox'
 import { splitBySource } from './alert-routing'
+import { localHealthChecks } from '@/components/monitor/health/health-alert-input'
 import { createAlertMonitor, type AlertPreferences } from '@fullstack-starter/shared/workspace-panel'
 import { usePathname, useRouter } from 'next/navigation'
 import { monitor, online } from '@/components/monitor/data'
@@ -416,6 +417,7 @@ function DesktopRuntimeActive() {
                             ? observableWorkloads(monitorWorkloads(local.sample.metrics))
                             : undefined,
                     readings: live ? extraReadings(local.sample.metrics) : undefined,
+                    health: live ? localHealthChecks(local.sections) : undefined,
                 }
                 observe('local', [latestLocal])
                 lastLocalAt = Date.now()

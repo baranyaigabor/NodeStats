@@ -7,7 +7,8 @@ state machine in `backend/src/monitor/alerts/state-machine.ts` and the migration
 
 Every incident is one `(account, rule, node)` triple. Host rules are `offline`, `cpu`, `gpu`, `memory`, `disk`, `upload` and
 `download`. A Prometheus alert is the rule `prometheus:<alert id>` with no node. Workload restart incidents (`restart:*`) are
-never evaluated on the server. Memory growth incidents (`memory_growth:<subject id>`, see `docs/spec/anomaly.md`) are evaluated
+never evaluated on the server. Hardware health incidents (`hardware_health:<check id>`, see `docs/spec/hardware-health.md`) are
+evaluated by the shared server evaluator like a host rule, and by the device evaluator for the local machine. Memory growth incidents (`memory_growth:<subject id>`, see `docs/spec/anomaly.md`) are evaluated
 **only** on the server.
 
 | Table                    | Purpose                                                                                            |
@@ -68,11 +69,11 @@ The incident state and the event are always recorded. Delivery is decided afterw
 
 A snooze has a scope and a UTC end `mutedUntil`.
 
-| Scope             | Matches                                                                                                                                                                                                                   |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `account`         | Every incident of the account.                                                                                                                                                                                            |
-| `node` (`nodeId`) | Every rule of one node.                                                                                                                                                                                                   |
-| `rule` (`rule`)   | A rule key. `restarts` covers every `restart:*` incident, `memory_growth` every `memory_growth:*` incident, `uptime:<rule id>` every check of one uptime rule and `auth:<rule id>` every node of one authentication rule. |
+| Scope             | Matches                                                                                                                                                                                                                                                                         |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `account`         | Every incident of the account.                                                                                                                                                                                                                                                  |
+| `node` (`nodeId`) | Every rule of one node.                                                                                                                                                                                                                                                         |
+| `rule` (`rule`)   | A rule key. `restarts` covers every `restart:*` incident, `hardware_health` every `hardware_health:*` incident, `memory_growth` every `memory_growth:*` incident, `uptime:<rule id>` every check of one uptime rule and `auth:<rule id>` every node of one authentication rule. |
 
 - `PUT /monitor/alerts/mutes` sets the exact end and may shorten it. An end in the past clears the snooze.
 - `POST /monitor/alerts/mutes/quick` snoozes for 60 minutes (or `minutes`) and never shortens a snooze that lasts longer.
@@ -144,6 +145,9 @@ rules to its own ntfy and webhook deliveries.
 | none (account-less desktop) | n/a                 | device evaluator and device channels                      | device            |
 | signed in                   | off                 | device (or open browser workspace) evaluator and channels | device            |
 | signed in                   | on                  | **server** evaluator and account channels                 | device            |
+
+Hardware health rules (`hardware_health:*`) follow the host rules: they are server evaluated only when `server_evaluation` is on, and the device evaluates
+the local machine otherwise. A remote node is only covered by the server evaluator because the summary feed of the device carries no sections.
 
 Memory growth rules (`memory_growth:*`) are the exception: they exist only on the server, so for every signed-in account the source is
 `server` whatever `server_evaluation` says, and an account without a sign-in never has them.

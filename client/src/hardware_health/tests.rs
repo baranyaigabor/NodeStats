@@ -5,6 +5,7 @@ use super::{
     log_checks,
     log_scan::{Findings, Scan},
     model::{Check, CheckId, Report, Verdict},
+    stability::{self, Outcome},
     storage, thermal,
 };
 use crate::{
@@ -139,6 +140,7 @@ fn warning_report() -> Report {
             log_checks::disk_io_check(&scan),
             thermal::level_check(2),
             fans_check::check(Some(&snapshot)),
+            stability::check(Some(&Outcome::new(0, ""))),
         ],
         OBSERVED_AT.into(),
     )
@@ -162,6 +164,7 @@ fn critical_report() -> Report {
             log_checks::disk_io_check(&scan),
             thermal::level_check(3),
             fans_check::check(Some(&snapshot)),
+            stability::check(Some(&Outcome::new(2, "worker 3 of the CPU test"))),
         ],
         OBSERVED_AT.into(),
     )
@@ -185,6 +188,7 @@ fn unavailable_report() -> Report {
                 "The thermal pressure level could not be read.",
             ),
             fans_check::check(None),
+            stability::check(None),
         ],
         OBSERVED_AT.into(),
     )
@@ -238,6 +242,7 @@ fn the_golden_reports_cover_the_checks_in_a_fixed_order() {
             json!("diskIoErrors"),
             json!("thermalState"),
             json!("fans"),
+            json!("stabilityFailure"),
         ]
     );
 }
@@ -250,7 +255,7 @@ fn the_provider_reports_every_check_and_never_a_pass_for_one_that_could_not_run(
     );
     let mut provider = HardwareHealthSection::with_scanner(scanner);
     let report = provider.report(Instant::now(), OffsetDateTime::UNIX_EPOCH);
-    assert_eq!(report.checks().len(), 8);
+    assert_eq!(report.checks().len(), 9);
     let disk = report
         .checks()
         .iter()

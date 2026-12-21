@@ -78,12 +78,19 @@
             "unit": "fans",
             "value": 0.0,
             "verdict": "ok"
+        },
+        {
+            "id": "stabilityFailure",
+            "reason": "The last stability check found 2 error(s). worker 3 of the CPU test.",
+            "unit": "errors",
+            "value": 2.0,
+            "verdict": "critical"
         }
     ],
     "observedAt": "2026-12-21T10:00:00Z",
     "overall": "critical",
     "summary": {
-        "critical": 7,
+        "critical": 8,
         "ok": 1,
         "unavailable": 0,
         "warning": 0

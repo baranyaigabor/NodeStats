@@ -24,6 +24,9 @@ export function AlertSettings({ rules, save }: { rules: AlertPreferences; save: 
                     ['download', 'Network download'],
                     ['disk', 'Storage usage'],
                     ['restarts', 'Alert on repeated workload stop/start cycles'],
+                    ['smartFailure', 'Alert when a drive reports a SMART failure'],
+                    ['memoryEcc', 'Alert on uncorrected memory errors'],
+                    ['stabilityFailure', 'Alert when a stability test finds errors'],
                     ['recovery', 'Notify on recovery'],
                 ] as const
             ).map(([key, label]) => (
@@ -40,6 +43,10 @@ export function AlertSettings({ rules, save }: { rules: AlertPreferences; save: 
             <p className='text-sm text-muted-foreground'>
                 Stop/start cycles require consecutive observations of the same workload running, stopped and running
                 again. Restart counters are unavailable. Disk rules use the disk usage reading shown in the quick panel.
+            </p>
+            <p className='text-sm text-muted-foreground'>
+                Hardware health alerts fire on a critical verdict of the machine itself. Other nodes are covered by
+                server evaluation. Warnings are shown in the health card but never alert.
             </p>
             <div className='grid gap-3 sm:grid-cols-2'>
                 {steps.map(([key, label, min, max, suffix]) => (

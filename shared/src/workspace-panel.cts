@@ -53,6 +53,9 @@ export const alertDefaults = {
     restarts: false,
     restartCount: 3,
     restartMinutes: 10,
+    smartFailure: true,
+    memoryEcc: true,
+    stabilityFailure: true,
     cooldownMinutes: 0,
     recovery: false,
     quietStart: '',
@@ -62,6 +65,50 @@ export const alertDefaults = {
     mutes: [] as LocalAlertMute[],
 }
 export type AlertPreferences = typeof alertDefaults
+
+/** Prefix of the rule keys of the hardware health rules, `hardware_health:<check id>`. */
+export const HEALTH_ALERT_RULE_PREFIX = 'hardware_health:'
+
+/** Rule family a snooze uses to cover every hardware health rule. */
+export const HEALTH_ALERT_RULE_FAMILY = 'hardware_health'
+
+/** The health check each alert preference watches. The names match `HARDWARE_HEALTH_ALERT_PREFERENCES` of `alerts.ts`. */
+export const healthAlertChecks = {
+    smartFailure: 'smart',
+    memoryEcc: 'memoryEcc',
+    stabilityFailure: 'stabilityFailure',
+} as const
+
+type HealthAlertPreference = keyof typeof healthAlertChecks
+
+const healthAlertTitles: Record<HealthAlertPreference, string> = {
+    smartFailure: 'Drive SMART failure',
+    memoryEcc: 'Uncorrected memory error',
+    stabilityFailure: 'Stability check failure',
+}
+
+/** Verdict of one check of the `hardwareHealth` section, as the alert evaluator needs it. */
+export type NodeHealthCheck = { id: string; verdict: string; reason?: string }
+
+function healthPreferenceOf(rule: string): HealthAlertPreference | undefined {
+    if (!rule.startsWith(HEALTH_ALERT_RULE_PREFIX)) return undefined
+    const check = rule.slice(HEALTH_ALERT_RULE_PREFIX.length)
+    return (Object.keys(healthAlertChecks) as HealthAlertPreference[]).find((key) => healthAlertChecks[key] === check)
+}
+
+function ruleEnabled(rule: string, rules: AlertPreferences): boolean {
+    if (rule.startsWith('restart:')) return rules.restarts
+    if (rule.startsWith(HEALTH_ALERT_RULE_PREFIX)) {
+        const preference = healthPreferenceOf(rule)
+        return preference !== undefined && rules[preference]
+    }
+    return rules[rule as keyof AlertPreferences] === true
+}
+
+function ruleFamily(rule: string): string {
+    if (rule.startsWith('restart:')) return 'restarts'
+    return rule.startsWith(HEALTH_ALERT_RULE_PREFIX) ? HEALTH_ALERT_RULE_FAMILY : rule
+}
 type SavedAlertPreferences = Partial<AlertPreferences> & { overload?: boolean }
 export function normalizeAlertPreferences(raw?: SavedAlertPreferences): AlertPreferences {
     const number = (key: keyof AlertPreferences, min: number, max: number) => {
@@ -91,6 +138,9 @@ export function normalizeAlertPreferences(raw?: SavedAlertPreferences): AlertPre
         restarts: raw?.restarts === true,
         restartCount: number('restartCount', 2, 20),
         restartMinutes: number('restartMinutes', 1, 60),
+        smartFailure: raw?.smartFailure !== false,
+        memoryEcc: raw?.memoryEcc !== false,
+        stabilityFailure: raw?.stabilityFailure !== false,
         cooldownMinutes: number('cooldownMinutes', 0, 1440),
         recovery: raw?.recovery === true,
         quietStart: time(raw?.quietStart),
@@ -150,7 +200,7 @@ function localMuteApplies(mute: LocalAlertMute, target: { id: string; rule: stri
         case 'node':
             return mute.scope.nodeId.toLowerCase() === target.id.toLowerCase()
         case 'rule':
-            return mute.scope.rule === (target.rule.startsWith('restart:') ? 'restarts' : target.rule)
+            return mute.scope.rule === ruleFamily(target.rule)
         default: {
             const unreachable: never = mute.scope
             return unreachable
@@ -254,6 +304,8 @@ export type AlertNode = {
     lastSeen?: string | null
     values: Partial<Record<Utilization, number | null>>
     readings?: Readings
+    /** Checks of the latest `hardwareHealth` section of the node. A node without the section leaves this out. */
+    health?: readonly NodeHealthCheck[]
 }
 type Snapshot = {
     hudSize?: keyof typeof hudDimensions
@@ -596,6 +648,9 @@ export function createAlertMonitor(activeRules?: (host: string) => Set<string>) 
             rules.download,
             rules.uploadThreshold,
             rules.downloadThreshold,
+            rules.smartFailure,
+            rules.memoryEcc,
+            rules.stabilityFailure,
         ])
         if (previousRules !== signature) nodes.clear()
         if (state.phase === 'error') {
@@ -644,10 +699,7 @@ export function createAlertMonitor(activeRules?: (host: string) => Set<string>) 
                 })
             }
             for (const rule of [...firing]) {
-                const enabled = rule.startsWith('restart:')
-                    ? rules.restarts
-                    : rules[rule as keyof AlertPreferences] === true
-                if (!enabled)
+                if (!ruleEnabled(rule, rules))
                     transition(rule, false, 'Alert rule disabled', 'Monitoring for this rule was disabled.', now)
             }
             if (now - was.lastObservation > gap) {
@@ -731,6 +783,21 @@ export function createAlertMonitor(activeRules?: (host: string) => Set<string>) 
                     rules.diskThreshold,
                     'Disk used',
                 )
+            for (const preference of Object.keys(healthAlertChecks) as HealthAlertPreference[]) {
+                if (!rules[preference]) continue
+                const entry = node.health?.find(({ id }) => id === healthAlertChecks[preference])
+                const rule = HEALTH_ALERT_RULE_PREFIX + healthAlertChecks[preference]
+                if (entry?.verdict === 'critical')
+                    transition(
+                        rule,
+                        true,
+                        healthAlertTitles[preference],
+                        entry.reason ?? 'The check reported a critical verdict.',
+                        at,
+                    )
+                else if (entry?.verdict === 'ok' || entry?.verdict === 'warning')
+                    transition(rule, false, healthAlertTitles[preference] + ' resolved', 'The check recovered.', at)
+            }
             if (!rules.restarts || !node.workloads) {
                 was.workloads.clear()
                 continue
