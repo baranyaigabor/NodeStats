@@ -11,6 +11,7 @@ import {
     SourceStatusNotice,
 } from '../insights/InsightParts'
 import { formatDateTime, formatSeconds, formatSince } from '../insights/insight-format'
+import { AgentSettingsLink } from '@/components/desktop/AgentSettingsLink'
 import { explainMissingSection, readPolicyFlag } from '../insights/opt-in'
 import { localAgentOf } from './local-agent'
 import { useNodeResource, type NodeResource } from '../insights/use-node-resource'
@@ -289,13 +290,19 @@ function SessionsBlock({ sessions, nowMs }: { sessions: AuthSessionsReading; now
     )
 }
 
-function TopSourcesBlock({ reading }: { reading: AuthEventsReading }) {
+function TopSourcesBlock({ reading, local }: { reading: AuthEventsReading; local: boolean }) {
     const { users, addresses } = useMemo(() => topSources(reading), [reading])
     if (!reading.includeSources) {
         return (
             <InsightNotice tone='info' title='User names and addresses are not shared'>
                 By default only the kind, the service, the time and the count leave the host. The administrator of the
                 host can set include_sources in the audit table of config.toml to see who is behind failed logins.
+                {local && (
+                    <>
+                        {' '}
+                        <AgentSettingsLink group='audit' />
+                    </>
+                )}
             </InsightNotice>
         )
     }
@@ -455,7 +462,7 @@ function AuditContent({
                 </>
             )}
             {reading.sessions && <SessionsBlock sessions={reading.sessions} nowMs={nowMs} />}
-            <TopSourcesBlock reading={reading} />
+            <TopSourcesBlock reading={reading} local={local} />
             <AuditRulesBlock
                 nodeId={nodeId}
                 source={agentSource(reading)}

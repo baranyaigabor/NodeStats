@@ -6,7 +6,8 @@
  * @module
  */
 import type { NodeServiceMap, ServiceMapAccess, TrafficSummary } from '@fullstack-starter/shared'
-import { OPT_IN_CONFIG_KEYS, type PolicyFlag } from '../insights/opt-in'
+import type { AgentSettingsGroupId } from '@/lib/native/agent-settings'
+import { OPT_IN_CONFIG_KEYS, OPT_IN_SETTINGS_GROUPS, type PolicyFlag } from '../insights/opt-in'
 import { isCurrentMap } from './map-model'
 
 /** What the graph of a map says about observed traffic. */
@@ -34,6 +35,8 @@ export interface TrafficNote {
     readonly tone: 'info' | 'warn' | 'danger'
     readonly title: string
     readonly detail: string
+    /** Group of the desktop agent settings that switches the reading on. Set only for the local desktop machine. */
+    readonly settings?: AgentSettingsGroupId
 }
 
 /** What the note needs to know about the map and the policy. */
@@ -42,19 +45,22 @@ export interface TrafficNoteInput {
     readonly flag: PolicyFlag
     readonly hasObserved: boolean
     readonly hasEdges: boolean
+    /** Whether the map is the one of the local desktop machine, whose agent has settings in the app. */
+    readonly local?: boolean
 }
 
 const STALE_SENTENCE = ' This is the last report of the agent, which is stale.'
 const SAMPLE_SENTENCE =
     'Edges come from the TCP connections that were established at the moment of the read. A connection that opened and closed between two reads is not in it, and the counts are connections, never requests, errors or bytes.'
 
-function describeUnavailable(flag: PolicyFlag, hasConfiguredOnly: boolean): TrafficNote | undefined {
+function describeUnavailable(flag: PolicyFlag, hasConfiguredOnly: boolean, local: boolean): TrafficNote | undefined {
     switch (flag) {
         case 'off':
             return {
                 tone: 'info',
                 title: 'Observed edges are switched off',
-                detail: `Reading established connections is opt-in and the policy of this host does not allow it, so every edge is configured. Set ${OPT_IN_CONFIG_KEYS.trafficSummary} = true in the config.toml of the agent (policy capability trafficSummary) and restart it.`,
+                detail: `Reading established connections is opt-in and the policy of this host does not allow it, so every edge is configured. Set ${OPT_IN_CONFIG_KEYS.trafficSummary} = true in the config.toml of the agent (policy capability trafficSummary). The agent reads the file again within seconds, so it needs no restart.`,
+                ...(local ? { settings: OPT_IN_SETTINGS_GROUPS.trafficSummary } : {}),
             }
         case 'on':
             return {
@@ -110,7 +116,13 @@ function describeAvailable(summary: TrafficSummary, stale: boolean): TrafficNote
  * @param input The traffic reading, the policy flag of the capability and what the map shows.
  * @returns The note, or `undefined` when there is nothing to add.
  */
-export function describeTraffic({ traffic, flag, hasObserved, hasEdges }: TrafficNoteInput): TrafficNote | undefined {
+export function describeTraffic({
+    traffic,
+    flag,
+    hasObserved,
+    hasEdges,
+    local = false,
+}: TrafficNoteInput): TrafficNote | undefined {
     const access = traffic?.access ?? null
     switch (access) {
         case 'available':
@@ -134,9 +146,9 @@ export function describeTraffic({ traffic, flag, hasObserved, hasEdges }: Traffi
                 detail: 'The agent failed to read the connections for a reason it did not name. No observed edge is drawn, which is not an empty window.',
             }
         case 'unsupported':
-            return describeUnavailable(flag, hasEdges && !hasObserved)
+            return describeUnavailable(flag, hasEdges && !hasObserved, local)
         case null:
-            return describeUnavailable(flag === 'on' ? 'unreported' : flag, hasEdges && !hasObserved)
+            return describeUnavailable(flag === 'on' ? 'unreported' : flag, hasEdges && !hasObserved, local)
         default: {
             const unreachable: never = access
             return unreachable

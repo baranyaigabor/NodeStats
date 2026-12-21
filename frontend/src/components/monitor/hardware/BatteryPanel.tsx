@@ -2,6 +2,7 @@
 
 import { useMemo } from 'react'
 import { LuBatteryCharging, LuPlug } from 'react-icons/lu'
+import { AgentSettingsLink } from '@/components/desktop/AgentSettingsLink'
 import { parseSectionPayload } from '@/lib/monitor/sections/section-payload'
 import PayloadNotice from '../sections/PayloadNotice'
 import SectionStatusBadge from '../sections/SectionStatusBadge'
@@ -100,8 +101,9 @@ function SourceNotes({ view }: { view: PowerView }) {
  * state spelled out.
  * @param props.sections The `power` section.
  * @param props.nowMs Time of the render, to word the age of a stale device.
+ * @param props.local Whether the panel shows the local desktop machine, which can read a UPS through a NUT server set up in Settings.
  */
-export default function BatteryPanel({ sections, nowMs }: SectionPanelProps) {
+export default function BatteryPanel({ sections, nowMs, local }: SectionPanelProps) {
     const payload = parseSectionPayload(sections[POWER_SECTION], POWER_SCHEMA)
     const view = useMemo(() => (payload ? buildPowerView(payload, nowMs) : undefined), [payload, nowMs])
     if (!view) {
@@ -121,7 +123,15 @@ export default function BatteryPanel({ sections, nowMs }: SectionPanelProps) {
                 </p>
             )}
             {view.devices.length === 0 ? (
-                <p className='hw-empty'>The host reports no battery or UPS.</p>
+                <p className='hw-empty'>
+                    The host reports no battery or UPS.
+                    {local && (
+                        <>
+                            {' '}
+                            A UPS is read through a NUT server. <AgentSettingsLink group='ups' label='Set up a UPS' />
+                        </>
+                    )}
+                </p>
             ) : (
                 <div className='hw-cards'>
                     {view.devices.map((device) => (

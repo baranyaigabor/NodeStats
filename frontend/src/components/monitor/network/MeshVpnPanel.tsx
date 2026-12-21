@@ -9,6 +9,7 @@ import {
     SourceStatusNotice,
 } from '../insights/InsightParts'
 import { formatLatency, formatSince } from '../insights/insight-format'
+import { AgentSettingsLink } from '@/components/desktop/AgentSettingsLink'
 import { explainMissingSection, readPolicyFlag } from '../insights/opt-in'
 import { localAgentOf } from './local-agent'
 import { MISSING_VALUE } from '../sections/section-status-model'
@@ -193,6 +194,12 @@ export default function MeshVpnPanel({ sections, nowMs, capabilities, local }: S
             <InsightNotice tone='info' title='No VPN client is enabled'>
                 The inventory is on, but no adapter is configured in the agent. Enable wireguard or tailscale in the vpn
                 table of config.toml.
+                {local && (
+                    <>
+                        {' '}
+                        <AgentSettingsLink group='network' />
+                    </>
+                )}
             </InsightNotice>
         )
     }

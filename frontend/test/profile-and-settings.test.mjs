@@ -221,6 +221,7 @@ function renderSettings({
             '@/components/ui/number-stepper': { NumberStepper: ({ label }) => jsx('NumberStepper', { label }) },
             sonner: { toast: { error() {}, success() {} } },
             './ExternalLinks': externalLinks,
+            './AgentSettings': { AgentSettings: () => null },
             './AlertSettings': { AlertSettings: () => null },
             './AlertSnooze': { AlertSnooze: () => null },
             './AlertDeliverySource': { AlertDeliverySource: () => null },

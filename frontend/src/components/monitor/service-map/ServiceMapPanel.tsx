@@ -7,6 +7,7 @@ import { InsightFacts, InsightNotice, InsightPill } from '../insights/InsightPar
 import { formatDateTime, formatSince } from '../insights/insight-format'
 import { readPolicyFlag, type PolicyFlag } from '../insights/opt-in'
 import { useNodeResource } from '../insights/use-node-resource'
+import { AgentSettingsLink } from '@/components/desktop/AgentSettingsLink'
 import ServiceMapCompare from './ServiceMapCompare'
 import ServiceMapDrawer from './ServiceMapDrawer'
 import ServiceMapGraph from './ServiceMapGraph'
@@ -75,17 +76,19 @@ function MapNotices({
     map,
     traffic,
     flag,
+    local,
 }: {
     map: NodeServiceMap
     traffic: TrafficReading | undefined
     flag: PolicyFlag
+    local: boolean
 }) {
     const state = MAP_STATE_VIEWS[map.state]
     const holes = unreadableEngines(map.engines)
     const window = map.graph?.trafficWindow
     const hasObserved = map.graph?.edges.some((edge) => edge.type === 'observed') === true
     const note = map.graph
-        ? describeTraffic({ traffic, flag, hasObserved, hasEdges: map.graph.edges.length > 0 })
+        ? describeTraffic({ traffic, flag, hasObserved, hasEdges: map.graph.edges.length > 0, local })
         : undefined
     return (
         <>
@@ -112,6 +115,12 @@ function MapNotices({
             {note && (
                 <InsightNotice tone={note.tone} title={note.title}>
                     {note.detail}
+                    {note.settings && (
+                        <>
+                            {' '}
+                            <AgentSettingsLink group={note.settings} />
+                        </>
+                    )}
                 </InsightNotice>
             )}
             {traffic?.access === 'available' && traffic.summary && <TrafficSummary summary={traffic.summary} />}
@@ -264,7 +273,7 @@ export default function ServiceMapPanel({ sections, nodeId, nowMs, active, local
                 </p>
             )}
             {map && <Header map={map} nowMs={nowMs} />}
-            {map && <MapNotices map={map} traffic={traffic} flag={flag} />}
+            {map && <MapNotices map={map} traffic={traffic} flag={flag} local={local === true} />}
             {map && map.graph === null && <NoGraph map={map} />}
             {map && <MapBody key={nodeId} map={map} nodeId={nodeId} active={active} />}
         </div>

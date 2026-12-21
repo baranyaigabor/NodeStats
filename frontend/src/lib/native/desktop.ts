@@ -25,6 +25,7 @@ import {
     type PanelDetails,
 } from '@fullstack-starter/shared/workspace-panel'
 import type { PrometheusAlert, PrometheusAlertRequest } from '@fullstack-starter/shared/prometheus-alerts'
+import type { AgentSettingsBridge } from './agent-settings'
 import { isDesktop } from './platform'
 export const utilizationMetrics = ['cpu', 'gpu', 'memory'] as const
 export const extraTrayMetrics = ['network', 'power', 'temperature', 'storage', 'system'] as const
@@ -281,6 +282,8 @@ interface DesktopPlatform {
     stopOverlay?(): Promise<OverlayStatus>
     configureOverlay?(settings: OverlaySettings): Promise<void>
     onOverlayStatus?(listener: (status: OverlayStatus) => void): () => void
+    // Optional so the web app keeps working with desktop builds that predate the agent settings.
+    agentSettings?: AgentSettingsBridge
 }
 declare global {
     interface Window {

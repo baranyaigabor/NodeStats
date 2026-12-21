@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import type { IconType } from 'react-icons'
 import { LuBan, LuCircleAlert, LuCircleHelp, LuInfo, LuLock, LuPower, LuTriangleAlert } from 'react-icons/lu'
 import type { SectionStatus } from '@fullstack-starter/shared'
+import { AgentSettingsLink } from '@/components/desktop/AgentSettingsLink'
 import type { GapExplanation } from './opt-in'
 import { describeSourceStatus } from './source-status'
 import './insights.css'
@@ -77,6 +78,11 @@ export function SectionGapNotice({ explanation }: { explanation: GapExplanation 
             <div>
                 <b>{explanation.title}</b>
                 <p>{explanation.detail}</p>
+                {explanation.settings && (
+                    <p>
+                        <AgentSettingsLink group={explanation.settings} />
+                    </p>
+                )}
             </div>
         </div>
     )
