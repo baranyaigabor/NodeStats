@@ -16,6 +16,7 @@ const maxIntervalMs = 60_000
 const historyWriteIntervalMs = 1000
 const maxSampleMetrics = 4096
 const cleanupExecutionTimeoutMs = 300_000
+const benchmarkCancelTimeoutMs = 15_000
 
 function clampIntervalMs(value) {
     if (typeof value !== 'number' || !Number.isFinite(value)) return defaultIntervalMs
@@ -56,6 +57,7 @@ function createLocalCollector({
     let workloadJob = null
     let workloadActionPending = false
     let cleanupPending = false
+    let benchmarkPending = false
     let workloadManagement = false
     const requests = new Map()
 
@@ -315,6 +317,46 @@ function createLocalCollector({
          * @returns {object[]} The jobs, newest first.
          */
         cleanupJobs: () => storage().cleanupJobs(),
+        /**
+         * Runs one benchmark in the collector. The collector authorizes the `benchmark` capability again and
+         * validates the settings against the limits of the machine.
+         *
+         * @param {string} id Identifier of the run, which is also its run id.
+         * @param {object} settings Settings of the run, opaque to the shell.
+         * @param {number} timeoutMs How long to wait for the result.
+         * @returns {Promise<object>} The outcome the collector reported, with the report in `output.benchmark`.
+         */
+        async benchmark(id, settings, timeoutMs) {
+            if (!enabled || !child) throw new Error('The local collector is not running.')
+            if (benchmarkPending) throw new Error('Another benchmark is in progress.')
+            benchmarkPending = true
+            try {
+                const result = await request('benchmark', { settings }, timeoutMs, id)
+                if (!result) throw new Error('The local collector did not report the benchmark result.')
+                return result
+            } finally {
+                benchmarkPending = false
+            }
+        },
+        /**
+         * Asks the collector to stop a running benchmark and waits until it stopped.
+         *
+         * @param {string} runId Identifier of the run to stop.
+         * @returns {Promise<object | undefined>} The outcome of the cancellation, or `undefined` without an answer.
+         */
+        cancelBenchmark: (runId) => request('cancelBenchmark', { runId }, benchmarkCancelTimeoutMs),
+        /**
+         * Keeps a local benchmark run in the local history database.
+         *
+         * @param {object} run The run.
+         */
+        saveBenchmarkRun: (run) => storage().saveBenchmarkRun(run),
+        /**
+         * Reads the kept local benchmark runs.
+         *
+         * @returns {object[]} The runs, newest first.
+         */
+        benchmarkRuns: () => storage().benchmarkRuns(),
         async tasks() {
             const result = await request('processes')
             return result?.processes ? { available: true, processes: result.processes, job } : emptyTasks

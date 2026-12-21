@@ -28,6 +28,8 @@ const { createAccountRequests } = require('./account-requests.cjs')
 const { createAgentSettings } = require('./agent-settings.cjs')
 const { createAccountSession, createSessionVerifier } = require('./account-session.cjs')
 const { createLocalCollector } = require('./local-collector.cjs')
+const { createLocalBenchmark, formatDuration, standardBudgetMs } = require('./local-benchmark.cjs')
+const { createBenchmarkSchedule, createScheduleStore } = require('./local-benchmark-schedule.cjs')
 const { createLocalCleanup } = require('./local-cleanup.cjs')
 const { createOverlayController } = require('./overlay-controller.cjs')
 const { createOverlayManager } = require('./overlay-manager.cjs')
@@ -899,6 +901,54 @@ ipcMain.handle('desktop:local-cleanup-execute', (event, dryRunId, items) => {
     authorize(event)
     return localCleanup.execute(dryRunId, items)
 })
+function nativeConfirm(actionLabel) {
+    return async ({ title, message, detail }) => {
+        const options = {
+            type: 'warning',
+            buttons: ['Cancel', actionLabel],
+            defaultId: 0,
+            cancelId: 0,
+            noLink: true,
+            title,
+            message,
+            detail,
+        }
+        const { response } =
+            mainWindow && !mainWindow.isDestroyed()
+                ? await dialog.showMessageBox(mainWindow, options)
+                : await dialog.showMessageBox(options)
+        return response === 1
+    }
+}
+const localBenchmark = createLocalBenchmark({ collector: localCollector, confirm: nativeConfirm('Run') })
+const localBenchmarkSchedule = createBenchmarkSchedule({
+    store: createScheduleStore({ directory: () => app.getPath('userData') }),
+    run: () => localBenchmark.startScheduled(),
+    isBusy: () => localBenchmark.isBusy(),
+    powerMonitor: () => electron.powerMonitor,
+    confirm: nativeConfirm('Turn on'),
+    duration: formatDuration(standardBudgetMs),
+})
+ipcMain.handle('desktop:local-benchmark-runs', (event) => {
+    authorize(event)
+    return localBenchmark.runs()
+})
+ipcMain.handle('desktop:local-benchmark-start', (event, input) => {
+    authorize(event)
+    return localBenchmark.start(input)
+})
+ipcMain.handle('desktop:local-benchmark-cancel', (event, runId) => {
+    authorize(event)
+    return localBenchmark.cancel(runId)
+})
+ipcMain.handle('desktop:local-benchmark-schedule', (event) => {
+    authorize(event)
+    return localBenchmarkSchedule.get()
+})
+ipcMain.handle('desktop:local-benchmark-set-schedule', (event, patch) => {
+    authorize(event)
+    return localBenchmarkSchedule.set(patch)
+})
 ipcMain.handle('desktop:open-task-manager', async (event, input) => {
     authorize(event)
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Invalid Task Manager target')
@@ -1105,6 +1155,7 @@ async function createWindow(path = '/', show = true) {
 }
 
 app.whenReady().then(async () => {
+    localBenchmarkSchedule.start()
     prometheusAlerts = createPrometheusAlerts({
         filename: join(app.getPath('userData'), 'prometheus-alerts.json'),
         getAccount: async () => (existsSync(storagePath(sessionKey)) ? requireAccount() : null),
@@ -1193,6 +1244,7 @@ app.on('before-quit', () => {
     tray?.dispose()
     overlay.close()
     throttleMonitor.stop()
+    localBenchmarkSchedule.stop()
     localCollector.close()
     void collector.stop()
 })

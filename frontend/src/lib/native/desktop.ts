@@ -261,6 +261,43 @@ export type LocalCleanupAnswer =
     | { status: 'job'; job: LocalCleanupJobRecord }
     | { status: 'changed'; message: string; changes: CleanupInventoryChange[] }
 
+/** The state of a local benchmark run as the desktop shell records it. */
+export type LocalBenchmarkRunStatus = 'running' | 'succeeded' | 'failed' | 'cancelled'
+
+/** Who started a local benchmark run: the user, or the opt-in schedule of the desktop app. */
+export type LocalBenchmarkTrigger = 'manual' | 'schedule'
+
+/** A local benchmark run as the desktop shell records it. The report is the version 1 report of the agent. */
+export type LocalBenchmarkRunRecord = {
+    id: string
+    status: LocalBenchmarkRunStatus
+    trigger: LocalBenchmarkTrigger
+    settings: Record<string, unknown>
+    maxDurationMs: number
+    cancelRequested: boolean
+    failure: { code: string; message: string } | null
+    report: unknown
+    createdAt: string
+    startedAt: string | null
+    finishedAt: string | null
+}
+
+/** What the desktop shell answers to a start: the run that began, or that the user declined the native dialog. */
+export type LocalBenchmarkStartAnswer = { status: 'started'; run: LocalBenchmarkRunRecord } | { status: 'declined' }
+
+/** The opt-in schedule of the local standard benchmark. The times are local `HH:MM` text. */
+export type LocalBenchmarkSchedule = {
+    enabled: boolean
+    windowStart: string
+    windowEnd: string
+    minIntervalHours: number
+    idleMinutes: number
+    lastAttemptAt: string | null
+}
+
+/** The fields of the schedule the user may change. */
+export type LocalBenchmarkSchedulePatch = Partial<Omit<LocalBenchmarkSchedule, 'lastAttemptAt'>>
+
 interface DesktopPlatform {
     copyWorkspaceLink?(url: string): Promise<void>
     saveMetricsExport(name: string, text: string): Promise<boolean | void>
@@ -317,6 +354,11 @@ interface DesktopPlatform {
     localCleanupJobs?(): Promise<LocalCleanupJobRecord[]>
     localCleanupDryRun?(items: LocalCleanupRef[]): Promise<LocalCleanupAnswer>
     localCleanupExecute?(dryRunId: string, items: LocalCleanupRef[]): Promise<LocalCleanupAnswer>
+    localBenchmarkRuns?(): Promise<LocalBenchmarkRunRecord[]>
+    localBenchmarkStart?(input: { settings?: Record<string, unknown> }): Promise<LocalBenchmarkStartAnswer>
+    localBenchmarkCancel?(runId: string): Promise<LocalBenchmarkRunRecord>
+    localBenchmarkSchedule?(): Promise<LocalBenchmarkSchedule>
+    setLocalBenchmarkSchedule?(patch: LocalBenchmarkSchedulePatch): Promise<LocalBenchmarkSchedule>
     openTaskManager?(target: TaskManagerWindowTarget): Promise<void>
     collectorStatus(): Promise<CollectorStatus>
     onCollectorStatus(listener: (status: CollectorStatus) => void): () => void
