@@ -237,8 +237,10 @@ node. A settlement pass (every 2 s) settles jobs from the state of their command
 The wizard `frontend/src/components/monitor/cleanup/CleanupWizard.tsx` is a registered panel of the node detail
 (`cleanup-panel.ts`, one line in `sections/panels.ts`; see [`frontend-panels.md`](frontend-panels.md)). It reads the
 `cleanupInventory` section, so it is drawn once the host has reported that section, and a host with an older agent does not show
-it. Like the benchmark panel it sets `requiresServer`, so on the local desktop machine its frame says "Requires a connected
-server and a paired agent." instead of the wizard calling the server, and it sets no `requiresCapability`, so the inventory stays readable and the
+it. It sets `requiresServer` and `localTransport`: a server node is cleaned through the server, and the local desktop machine through
+the desktop shell (see [Local transport](#local-transport)), also while the app is signed in. A panel that sets `requiresServer`
+without `localTransport`, like the benchmark panel, shows "Requires a connected server and a paired agent." on the local machine.
+It sets no `requiresCapability`, so the inventory stays readable and the
 dry run button explains why it is disabled. It follows the confirmation patterns of `WorkloadControls.tsx`:
 
 - the inventory grouped by kind with the summary, the access state of every engine, an explanation for every object that cannot be
@@ -251,6 +253,38 @@ dry run button explains why it is disabled. It follows the confirmation patterns
 
 The wizard reads the inventory and the jobs every 2 s while a job is active (and for 30 s after it finished, because the agent
 publishes the new inventory a little later) and every 10 s otherwise, only while the workspace is visible.
+
+## Local transport
+
+The desktop app cleans the machine it runs on without a server. The wizard is the same: `cleanup-client.ts` picks a
+`CleanupTransport` (`cleanup-transport.ts`), the server one for a node of the server and `cleanup-local.ts` for the local machine.
+The local transport is the default for the local machine even when the app is signed in and the machine is also a paired node,
+because it is more direct and does not depend on the server (`localTransport` in the panel definition keeps the panel on the
+local scope; `readsPairedHost` ignores such a panel).
+
+- **Collector.** `nodestats desktop-local` reads one more line command on stdin,
+  `{"type":"cleanup","id":"<uuid>","dryRun":true,"items":[{"id","kind","name","instance"}]}`. It runs the same
+  `control/executors/cleanup.rs` `Cleanup` executor with `DockerCleaner` behind the same gate as the control channel: the
+  `cleanup` and `dockerControl` capabilities, `read_only`, the engine probe and the check of every object right before it is removed
+  (a recreated or used object is skipped and reported per item). The job runs on a background thread like a workload action, at
+  most one at a time. The answer is one line `{"id","status","output":{"cleanup":CleanupReport},"failure"}` with the same
+  `CleanupReport` the control channel sends; a command that arrives while a job runs is answered `unavailable` with the code
+  `cleanupRunning`.
+- **Desktop shell.** `local-collector.cjs` sends it with a five minute timeout (`CLEANUP_EXECUTION_TIMEOUT_MS`) and allows one
+  cleanup at a time. `local-cleanup.cjs` owns the rules of the shell:
+    - the selection (`{id, instance}` per object, at most 64) is resolved against the `cleanupInventory` section of the collector, the
+      way the server resolves it; an object that is missing, recreated, in use or not selectable is answered as `changed` and nothing runs;
+    - `desktop:local-cleanup-dry-run` runs the dry run and keeps it as the one approvable dry run; the approval window is 15 minutes;
+    - `desktop:local-cleanup-execute` runs only when the dry run is the last successful one, within the window, not yet approved, and
+      the objects it names are exactly the ones the dry run would remove; the main process then asks in a native dialog that lists
+      the objects and the estimated size, and removes nothing unless the user confirms;
+    - `desktop:local-cleanup-jobs` lists the jobs, the running one first. All three channels call `authorize(event)`.
+- **History.** The jobs are kept in the `cleanup_jobs` table of the local history database, at most 50 (`CLEANUP_JOBS_PER_NODE`),
+  the oldest dropped first.
+- **Retry.** A retry on the local machine runs a new dry run of the failed items that are worth another attempt, so every removal has
+  its own approval and its own native confirmation.
+- **Gate.** The local machine has no control channel, so the controls are enabled unless the capability view derived from the
+  `capabilities` section of the collector denies the cleanup; the collector refuses and explains what it does not allow.
 
 ## Process selector
 
@@ -265,7 +299,8 @@ and the local desktop machine shows "Requires a connected server and a paired ag
 ## Tests
 
 - Unit: `backend/test/cleanup-model.test.mjs`, `backend/test/cleanup-lifecycle.test.mjs`, `frontend/test/cleanup-model.test.mjs`,
-  `frontend/test/operation-gate.test.mjs`, `frontend/test/benchmark-cleanup-panels.test.mjs`, `frontend/test/process-watch-model.test.mjs`,
+  `frontend/test/operation-gate.test.mjs`, `frontend/test/cleanup-local.test.mjs`, `frontend/test/benchmark-cleanup-panels.test.mjs`,
+  `desktop/test/local-cleanup.test.cjs`, the `control::executors::cleanup` tests of the collector, `frontend/test/process-watch-model.test.mjs`,
   `frontend/test/process-watch-panel.test.mjs`.
 - Integration (native PostgreSQL, `ControlTestClient`): `backend/test/integration/cleanup.mjs` covers the dry run, an approval that
   creates one job, a changed inventory, a partial failure with a retry that re-queues only the failed items, an unknown outcome and
