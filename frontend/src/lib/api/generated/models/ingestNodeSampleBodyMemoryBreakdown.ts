@@ -59,6 +59,7 @@ export type IngestNodeSampleBodyMemoryBreakdown =
                   bytes: number
               }[]
           }
+          processesStatus?: 'ok' | 'denied' | 'unsupported'
           containers?: {
               accounting: 'cgroupWorkingSet'
               items: {
@@ -71,6 +72,7 @@ export type IngestNodeSampleBodyMemoryBreakdown =
                   bytes: number
               }[]
           }
+          containersStatus?: 'ok' | 'denied' | 'unsupported'
       }
     | {
           tier?: 'fast' | 'medium' | 'slow'

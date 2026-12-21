@@ -199,6 +199,7 @@ fn an_unreadable_process_leaves_its_socket_without_an_owner_and_marks_the_pictur
     }
     assert!(find(&collected, 22).owners.is_empty());
     assert!(collected.reasons.contains(&PartialReason::Permission));
+    assert_eq!(collected.uninspectable, Some(1));
 }
 
 #[test]
@@ -208,6 +209,7 @@ fn a_process_in_another_network_namespace_is_flagged_as_partial() {
     proc.process(900, "containerized", &[], OTHER_NAMESPACE);
     let collected = collect(&proc.root(), &steady(&[(700, 5_000), (900, 7_000)])).unwrap();
     assert!(collected.reasons.contains(&PartialReason::OtherNamespace));
+    assert_eq!(collected.uninspectable, Some(0));
     assert_eq!(find(&collected, 22).owners.len(), 1);
 }
 

@@ -33,6 +33,11 @@ export type IngestNodeSampleBodyListeners =
            * @minimum 0
            * @maximum 9007199254740991
            */
+          uninspectableProcesses?: number
+          /**
+           * @minimum 0
+           * @maximum 9007199254740991
+           */
           total?: number
           /** @maxItems 512 */
           listeners?: {

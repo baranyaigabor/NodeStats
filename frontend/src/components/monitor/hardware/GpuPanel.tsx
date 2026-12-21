@@ -11,6 +11,7 @@ import {
     buildGpuView,
     type GpuAdapterView,
     type GpuProcessView,
+    type MemoryPoolView,
     type GpuView,
 } from './gpu-model'
 import { StatGrid, UsageBar } from './HardwareParts'
@@ -51,6 +52,23 @@ function ProcessTable({ processes, label }: { processes: readonly GpuProcessView
     )
 }
 
+function MemoryPool({ pool }: { pool: MemoryPoolView }) {
+    if (pool.percent === undefined) {
+        return (
+            <div className='hw-usage' data-level='unknown'>
+                <span className='hw-usage-text'>
+                    {pool.label}: {pool.summary}
+                </span>
+            </div>
+        )
+    }
+    return (
+        <UsageBar label={pool.label} percent={pool.percent} level={usageLevel(pool.percent)}>
+            {pool.label}: {pool.summary}
+        </UsageBar>
+    )
+}
+
 function AdapterCard({ adapter }: { adapter: GpuAdapterView }) {
     return (
         <article className='hw-card' aria-label={adapter.name} data-adapter={adapter.id}>
@@ -66,9 +84,7 @@ function AdapterCard({ adapter }: { adapter: GpuAdapterView }) {
             </div>
             {adapter.hasValues && adapter.note && <p className='hw-empty'>{adapter.note}</p>}
             {adapter.memory.map((pool) => (
-                <UsageBar key={pool.label} label={pool.label} percent={pool.percent} level={usageLevel(pool.percent)}>
-                    {pool.label}: {pool.used} of {pool.total}
-                </UsageBar>
+                <MemoryPool key={pool.label} pool={pool} />
             ))}
             <StatGrid stats={adapter.stats} label={`${adapter.name} readings`} />
             {adapter.pcie && (
@@ -129,9 +145,11 @@ export default function GpuPanel({ sections }: SectionPanelProps) {
             {view.otherProcesses.length > 0 && (
                 <ProcessTable processes={view.otherProcesses} label='Processes on other adapters' />
             )}
-            <p className='hw-empty'>
-                The process list is a bounded sample: a process that is not listed has not necessarily exited.
-            </p>
+            {view.processesListed && (
+                <p className='hw-empty'>
+                    The process list is a bounded sample: a process that is not listed has not necessarily exited.
+                </p>
+            )}
             <SourceNotes view={view} />
         </div>
     )

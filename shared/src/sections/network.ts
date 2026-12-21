@@ -72,6 +72,8 @@ export const listenersSectionSchema = z.object({
     processRates: z.enum(['available', 'unavailable']).optional(),
     coverage: z.enum(['complete', 'partial']).optional(),
     partialReasons: z.array(z.enum(LISTENER_PARTIAL_REASONS)).max(LISTENER_PARTIAL_REASONS.length).optional(),
+    /** Processes that could not be inspected, so their sockets are missing from the list. Absent when unknown. */
+    uninspectableProcesses: count.optional(),
     total: count.optional(),
     listeners: z.array(listenerSchema).max(NETWORK_SECTION_LIMITS.listeners).optional(),
 })

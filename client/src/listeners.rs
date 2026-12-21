@@ -146,6 +146,9 @@ pub(crate) enum PartialReason {
 pub(crate) struct Collected {
     pub listeners: Vec<Listener>,
     pub reasons: BTreeSet<PartialReason>,
+    /// How many processes could not be inspected, so their sockets are missing from the list. Only
+    /// the readers that can count them set it; `None` is unknown, never zero.
+    pub uninspectable: Option<u32>,
 }
 
 /// Why a platform reader found nothing.
@@ -179,7 +182,11 @@ pub(crate) fn finish(collected: Collected) -> Collected {
     if listeners.len() > MAX_LISTENERS {
         reasons.insert(PartialReason::Truncated);
     }
-    Collected { listeners, reasons }
+    Collected {
+        listeners,
+        reasons,
+        uninspectable: collected.uninspectable,
+    }
 }
 
 #[derive(Serialize)]
@@ -193,6 +200,8 @@ struct Report<'a> {
     coverage: Option<&'static str>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     partial_reasons: Vec<PartialReason>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    uninspectable_processes: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     total: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -223,6 +232,7 @@ fn render_found(collected: &Collected, shown: usize) -> Option<Value> {
             "partial"
         }),
         partial_reasons: reasons.into_iter().collect(),
+        uninspectable_processes: collected.uninspectable,
         total: Some(collected.listeners.len()),
         listeners: Some(&collected.listeners[..shown]),
     })
@@ -246,6 +256,7 @@ pub(crate) fn render(result: Result<Collected, Unavailable>) -> Option<Value> {
             process_rates: process_rates(),
             coverage: None,
             partial_reasons: Vec::new(),
+            uninspectable_processes: None,
             total: None,
             listeners: None,
         })

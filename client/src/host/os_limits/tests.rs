@@ -1,7 +1,8 @@
 use super::{
     OsLimits, Reason, State,
     descriptors::{
-        self, Limit, TOP_PROCESSES, Usage, parse_file_max, parse_file_nr, parse_open_files_limit,
+        self, Counted, Limit, ProcessTable, TOP_PROCESSES, Usage, parse_file_max, parse_file_nr,
+        parse_open_files_limit,
     },
     inodes::{self, InodeCounts, MAX_FILESYSTEMS, Mount},
     percent,
@@ -335,4 +336,81 @@ fn a_platform_without_limits_reports_no_payload() {
         interval: Duration::from_secs(1),
     };
     assert_eq!(provider.collect(&context).is_none(), !cfg!(unix));
+}
+
+struct FakeTable {
+    processes: Vec<(u32, &'static str, Option<u64>, Option<Limit>)>,
+    unreadable: Vec<u32>,
+}
+
+impl FakeTable {
+    fn entry(&self, pid: u32) -> Option<&(u32, &'static str, Option<u64>, Option<Limit>)> {
+        self.processes.iter().find(|entry| entry.0 == pid)
+    }
+}
+
+impl ProcessTable for FakeTable {
+    fn pids(&mut self) -> Vec<u32> {
+        let mut pids: Vec<u32> = self.processes.iter().map(|entry| entry.0).collect();
+        pids.extend(&self.unreadable);
+        pids
+    }
+
+    fn count(&mut self, pid: u32) -> Counted {
+        if self.unreadable.contains(&pid) {
+            return Counted::Unreadable;
+        }
+        match self.entry(pid).and_then(|entry| entry.2) {
+            Some(used) => Counted::Open(used),
+            None => Counted::Vanished,
+        }
+    }
+
+    fn name(&mut self, pid: u32) -> String {
+        self.entry(pid)
+            .map(|entry| entry.1.to_owned())
+            .unwrap_or_default()
+    }
+
+    fn limit(&mut self, pid: u32) -> Option<Limit> {
+        self.entry(pid).and_then(|entry| entry.3)
+    }
+}
+
+#[test]
+fn a_table_without_limits_ranks_by_count_and_never_invents_a_limit() {
+    let mut table = FakeTable {
+        processes: vec![
+            (1, "small", Some(4), None),
+            (2, "big", Some(900), None),
+            (3, "gone", None, None),
+        ],
+        unreadable: vec![4, 5],
+    };
+    let report = json_of(&descriptors::scan(
+        Some(Usage::new(640, Some(Limit::Finite(1000)))),
+        &mut table,
+        far_deadline(),
+    ));
+    assert_eq!(report["state"], "ok");
+    assert_eq!(report["scanned"], 4);
+    assert_eq!(report["unreadable"], 2);
+    assert_eq!(
+        report["processes"],
+        json!([
+            {"pid": 2, "name": "big", "used": 900},
+            {"pid": 1, "name": "small", "used": 4}
+        ])
+    );
+}
+
+#[test]
+fn a_table_that_cannot_be_read_at_all_is_unknown() {
+    let mut table = FakeTable {
+        processes: Vec::new(),
+        unreadable: Vec::new(),
+    };
+    let report = json_of(&descriptors::scan(None, &mut table, far_deadline()));
+    assert_eq!(report["state"], "unknown");
+    assert_eq!(report["reason"], "unreadable");
 }

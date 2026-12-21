@@ -66,6 +66,7 @@ pub(super) fn collect(
     if scan.denied {
         collected.reasons.insert(PartialReason::Permission);
     }
+    collected.uninspectable = Some(scan.denied_processes);
     if scan.other_namespace {
         collected.reasons.insert(PartialReason::OtherNamespace);
     }
@@ -168,6 +169,7 @@ fn parse_ipv6(hex: &str) -> Option<Ipv6Addr> {
 struct Scan {
     owners: HashMap<u64, Vec<Owner>>,
     denied: bool,
+    denied_processes: u32,
     other_namespace: bool,
     exhausted: bool,
 }
@@ -226,6 +228,7 @@ fn scan_process(
         ProcessRead::Sockets(inodes) => inodes,
         ProcessRead::Denied => {
             scan.denied = true;
+            scan.denied_processes = scan.denied_processes.saturating_add(1);
             return;
         }
         ProcessRead::Oversized => {

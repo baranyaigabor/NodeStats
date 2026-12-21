@@ -109,6 +109,26 @@ pub fn id(s: &str) -> String {
     format!("{hash:08x}")
 }
 
+/// Whether the clock the operating system library reports for a core is a measurement. On Apple
+/// Silicon it is the nominal frequency of the fastest state, constant while the cores scale, so it
+/// is not reported there until a real source exists.
+const CORE_CLOCK_IS_MEASURED: bool = !cfg!(target_os = "macos");
+
+/// The clock metric of core `index`, or `None` where the clock is unknown (0 MHz) or not a
+/// measurement. A missing clock is never reported as a number.
+fn core_clock(index: usize, megahertz: u64, measured: bool, scope: &'static str) -> Option<Metric> {
+    (measured && megahertz > 0).then(|| {
+        Metric::new(
+            format!("cpu.frequency.{index}"),
+            format!("Core {index} clock"),
+            "cpu",
+            "MHz",
+            megahertz as f64,
+            scope,
+        )
+    })
+}
+
 /// What a [`Collector`] gathers besides the always-on CPU, memory and network readings.
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
@@ -221,16 +241,12 @@ impl Collector {
                     cpu.cpu_usage() as f64,
                     scope,
                 ));
-                if cpu.frequency() > 0 {
-                    m.push(Metric::new(
-                        format!("cpu.frequency.{i}"),
-                        format!("Core {i} clock"),
-                        "cpu",
-                        "MHz",
-                        cpu.frequency() as f64,
-                        scope,
-                    ));
-                }
+                m.extend(core_clock(
+                    i,
+                    cpu.frequency(),
+                    CORE_CLOCK_IS_MEASURED,
+                    scope,
+                ));
             }
             let used = self.sys.used_memory() as f64;
             let total = self.sys.total_memory() as f64;
@@ -456,6 +472,35 @@ mod tests {
             interactive: false,
             desktop: false,
             smart: false,
+        }
+    }
+
+    #[test]
+    fn a_core_clock_is_reported_only_when_it_is_a_measurement() {
+        let metric = core_clock(3, 3200, true, "host").expect("a measured clock is reported");
+        assert_eq!(metric.key, "cpu.frequency.3");
+        assert_eq!(metric.value, Some(3200.0));
+        assert!(core_clock(3, 0, true, "host").is_none());
+        assert!(core_clock(3, 4608, false, "host").is_none());
+    }
+
+    #[test]
+    fn the_nominal_clock_of_apple_silicon_is_not_published() {
+        assert_eq!(CORE_CLOCK_IS_MEASURED, !cfg!(target_os = "macos"));
+        let mut collector = Collector::new(false, false, false, Duration::from_secs(1));
+        let sample = collector.sample();
+        assert!(
+            sample
+                .metrics
+                .iter()
+                .any(|metric| metric.key == "cpu.usage")
+        );
+        let published = sample
+            .metrics
+            .iter()
+            .any(|metric| metric.key.starts_with("cpu.frequency."));
+        if cfg!(target_os = "macos") {
+            assert!(!published);
         }
     }
 

@@ -2547,6 +2547,10 @@
                                                         },
                                                         "required": ["accounting", "summable", "items"]
                                                     },
+                                                    "processesStatus": {
+                                                        "type": "string",
+                                                        "enum": ["ok", "denied", "unsupported"]
+                                                    },
                                                     "containers": {
                                                         "type": "object",
                                                         "properties": {
@@ -2581,6 +2585,10 @@
                                                             }
                                                         },
                                                         "required": ["accounting", "items"]
+                                                    },
+                                                    "containersStatus": {
+                                                        "type": "string",
+                                                        "enum": ["ok", "denied", "unsupported"]
                                                     }
                                                 }
                                             },
@@ -3180,6 +3188,10 @@
                                                             "required": ["pid", "adapterId", "kind", "memoryStatus"]
                                                         }
                                                     },
+                                                    "processSource": {
+                                                        "type": "string",
+                                                        "enum": ["available", "unsupported"]
+                                                    },
                                                     "sources": {
                                                         "type": "object",
                                                         "additionalProperties": {
@@ -3531,6 +3543,11 @@
                                                             "type": "string",
                                                             "enum": ["permission", "otherNamespace", "truncated"]
                                                         }
+                                                    },
+                                                    "uninspectableProcesses": {
+                                                        "type": "integer",
+                                                        "minimum": 0,
+                                                        "maximum": 9007199254740991
                                                     },
                                                     "total": {
                                                         "type": "integer",

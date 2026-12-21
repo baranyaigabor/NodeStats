@@ -45,11 +45,24 @@ use sources::NvmlSource;
 /// The name of the section in a sample.
 pub(crate) const SECTION: &str = "gpuDetails";
 
+/// Whether the platform has a reader that attributes graphics memory to processes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum ProcessSource {
+    /// At least one source lists processes, so `processes` is a ranked, bounded sample.
+    Available,
+    /// No source of this platform lists processes, so `processes` is empty by construction and
+    /// not because nothing uses the adapter.
+    Unsupported,
+}
+
 /// The payload of the `gpuDetails` section.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct GpuPayload {
     adapters: Vec<GpuAdapter>,
     processes: Vec<GpuProcess>,
+    process_source: ProcessSource,
     sources: BTreeMap<&'static str, SourceState>,
 }
 
@@ -68,6 +81,10 @@ impl GpuDetailsSection {
         Self { sources }
     }
 
+    fn lists_processes(&self) -> bool {
+        self.sources.iter().any(|source| source.lists_processes())
+    }
+
     fn payload(&mut self) -> GpuPayload {
         let mut readings = Vec::with_capacity(self.sources.len());
         let mut states = BTreeMap::new();
@@ -83,6 +100,11 @@ impl GpuDetailsSection {
         GpuPayload {
             adapters: merged.adapters,
             processes: merged.processes,
+            process_source: if self.lists_processes() {
+                ProcessSource::Available
+            } else {
+                ProcessSource::Unsupported
+            },
             sources: states,
         }
     }
@@ -97,8 +119,10 @@ impl SectionProvider for GpuDetailsSection {
         Tier::Medium
     }
 
+    /// Partial only where the process list is a bounded, ranked sample. Where no source lists
+    /// processes there is nothing to cut, and the adapter list is complete.
     fn partial(&self) -> bool {
-        true
+        self.lists_processes()
     }
 
     fn delivery(&self) -> Delivery {

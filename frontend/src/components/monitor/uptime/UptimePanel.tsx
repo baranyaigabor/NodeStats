@@ -24,6 +24,9 @@ import {
 import { readUptimeChecks, type UptimeChecksReading } from './uptime-section'
 import './uptime.css'
 
+/** Placeholder target of the link to the uptime editor of the desktop agent settings, wired by the settings page. */
+export const UPTIME_SETTINGS_HREF = '#agent-settings-uptime'
+
 const HISTORY_WINDOW_MS = 86_400_000
 const COLUMN_COUNT = 8
 
@@ -244,6 +247,21 @@ function Notes({ reading }: { reading: UptimeChecksReading }) {
     )
 }
 
+function NoChecks({ local }: { local: boolean }) {
+    return (
+        <InsightNotice tone='info' title='No checks configured'>
+            {local ? (
+                <>
+                    This machine probes nothing yet.{' '}
+                    <a href={UPTIME_SETTINGS_HREF}>Add a check in the agent settings</a> to probe an HTTP or TCP target.
+                </>
+            ) : (
+                'Add a check to the uptime table of config.toml on the host to probe an HTTP or TCP target.'
+            )}
+        </InsightNotice>
+    )
+}
+
 function UptimeContent({
     nodeId,
     reading,
@@ -291,11 +309,7 @@ function UptimeContent({
                     </InsightNotice>
                 </div>
             )}
-            {rows.length === 0 && (
-                <InsightNotice tone='info' title='No checks configured'>
-                    Add a check to the uptime table of config.toml on the host to probe an HTTP or TCP target.
-                </InsightNotice>
-            )}
+            {rows.length === 0 && <NoChecks local={local} />}
             {rows.length > 0 && (
                 <div className='insight-table-wrap'>
                     <table className='insight-table' aria-label='Uptime checks'>

@@ -19,6 +19,7 @@
             "vendor": "amd"
         }
     ],
+    "processSource": "available",
     "processes": [],
     "sources": {
         "fdinfo": {

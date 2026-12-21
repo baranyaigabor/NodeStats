@@ -1,13 +1,16 @@
 //! File descriptor usage of the system and of the busiest processes, against their limits.
 //!
-//! Only Linux reads the counters. The parsers stay compiled everywhere so the fixtures run on every
-//! development machine.
+//! Linux reads the counters from `/proc` and macOS from `libproc` and `sysctl`. The parsers and the
+//! process table scan stay compiled everywhere so the fixtures run on every development machine.
 
 #![cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
 
 use super::{Reason, State, percent};
 use serde::Serialize;
 use std::{cmp::Ordering, fs, io::ErrorKind, path::Path, time::Instant};
+
+#[cfg(target_os = "macos")]
+pub(super) mod darwin;
 
 /// The most processes a report lists.
 pub(super) const TOP_PROCESSES: usize = 5;
@@ -92,7 +95,7 @@ pub(super) struct Descriptors {
 
 impl Descriptors {
     /// The report of a platform whose descriptor counters are not read.
-    #[cfg(any(not(target_os = "linux"), test))]
+    #[cfg(any(not(any(target_os = "linux", target_os = "macos")), test))]
     pub(super) fn unsupported() -> Self {
         Self {
             state: State::Unsupported,
@@ -139,10 +142,54 @@ fn system(proc_root: &Path) -> Option<Usage> {
     Some(Usage::new(used, limit))
 }
 
-enum Counted {
+/// The outcome of counting the descriptors of one process.
+pub(super) enum Counted {
     Open(u64),
     Vanished,
     Unreadable,
+}
+
+/// A source of the processes of a machine and of their open descriptor counts.
+pub(super) trait ProcessTable {
+    /// The ids of the processes that exist now.
+    fn pids(&mut self) -> Vec<u32>;
+    /// Counts the open descriptors of a process.
+    fn count(&mut self, pid: u32) -> Counted;
+    /// The short name of a process, empty when it cannot be read.
+    fn name(&mut self, pid: u32) -> String;
+    /// The soft descriptor limit of a process, `None` when the platform cannot state it.
+    fn limit(&mut self, pid: u32) -> Option<Limit>;
+}
+
+/// The `/proc` tree of a Linux machine as a process table.
+struct ProcFs<'a> {
+    root: &'a Path,
+}
+
+impl ProcessTable for ProcFs<'_> {
+    fn pids(&mut self) -> Vec<u32> {
+        fs::read_dir(self.root)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+            .collect()
+    }
+
+    fn count(&mut self, pid: u32) -> Counted {
+        count_descriptors(&self.root.join(pid.to_string()).join("fd"))
+    }
+
+    fn name(&mut self, pid: u32) -> String {
+        process_name(&self.root.join(pid.to_string()))
+    }
+
+    fn limit(&mut self, pid: u32) -> Option<Limit> {
+        fs::read_to_string(self.root.join(pid.to_string()).join("limits"))
+            .ok()
+            .and_then(|text| parse_open_files_limit(&text))
+    }
 }
 
 fn count_descriptors(directory: &Path) -> Counted {
@@ -174,33 +221,32 @@ fn compare(left: &Process, right: &Process) -> Ordering {
 /// the agent is not privileged, is only counted as `unreadable`. A process that exits during the
 /// scan is skipped. The processes are ranked by the share of their own limit, then by count.
 pub(super) fn read(proc_root: &Path, deadline: Instant) -> Descriptors {
-    let system = system(proc_root);
+    scan(system(proc_root), &mut ProcFs { root: proc_root }, deadline)
+}
+
+/// Scans the processes of `table` until `deadline` and assembles the report around `system`.
+///
+/// A process without a stated limit ranks below every process with one and keeps its count.
+pub(super) fn scan(
+    system: Option<Usage>,
+    table: &mut dyn ProcessTable,
+    deadline: Instant,
+) -> Descriptors {
     let mut processes = Vec::new();
     let (mut scanned, mut unreadable, mut truncated) = (0u32, 0u32, false);
-    let entries = fs::read_dir(proc_root).ok();
-    for entry in entries.into_iter().flatten().flatten() {
-        let Some(pid) = entry
-            .file_name()
-            .to_str()
-            .and_then(|name| name.parse::<u32>().ok())
-        else {
-            continue;
-        };
+    for pid in table.pids() {
         if Instant::now() >= deadline || scanned as usize >= MAX_PROCESSES {
             truncated = true;
             break;
         }
-        let directory = entry.path();
-        match count_descriptors(&directory.join("fd")) {
+        match table.count(pid) {
             Counted::Vanished => continue,
             Counted::Unreadable => unreadable += 1,
             Counted::Open(used) => {
-                let limit = fs::read_to_string(directory.join("limits"))
-                    .ok()
-                    .and_then(|text| parse_open_files_limit(&text));
+                let limit = table.limit(pid);
                 processes.push(Process {
                     pid,
-                    name: process_name(&directory),
+                    name: table.name(pid),
                     usage: Usage::new(used, limit),
                 });
             }

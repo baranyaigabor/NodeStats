@@ -36,16 +36,17 @@ The `policy` object of the `capabilities` section gains three booleans: `network
 
 The sockets this machine accepts connections on. Slow tier, opt-in.
 
-| Field            | Type                         | Notes                                                                                                                                                                                                                        |
-| ---------------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `version`        | integer                      | Layout version, currently `1`.                                                                                                                                                                                               |
-| `platform`       | string                       | `linux`, `macos` or `windows`.                                                                                                                                                                                               |
-| `availability`   | status                       | `ok` when the table was read. Otherwise `unsupported`, `denied` or `unknown`, and no listener fields follow.                                                                                                                 |
-| `processRates`   | `available` \| `unavailable` | Whether per process byte rates exist on this platform. Windows reports `unavailable` until a suitable source exists.                                                                                                         |
-| `coverage`       | `complete` \| `partial`      | `partial` whenever `partialReasons` is not empty.                                                                                                                                                                            |
-| `partialReasons` | array                        | `permission` (some processes could not be inspected, so their sockets have no owner or are not listed), `otherNamespace` (processes live in another network namespace, Linux), `truncated` (the size or time bound was hit). |
-| `total`          | integer                      | Number of listeners found, which can be larger than the list.                                                                                                                                                                |
-| `listeners`      | array, at most 512           | Sorted by port, protocol, family and address, so an unchanged machine produces an identical list.                                                                                                                            |
+| Field                    | Type                         | Notes                                                                                                                                                                                                                         |
+| ------------------------ | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `version`                | integer                      | Layout version, currently `1`.                                                                                                                                                                                                |
+| `platform`               | string                       | `linux`, `macos` or `windows`.                                                                                                                                                                                                |
+| `availability`           | status                       | `ok` when the table was read. Otherwise `unsupported`, `denied` or `unknown`, and no listener fields follow.                                                                                                                  |
+| `processRates`           | `available` \| `unavailable` | Whether per process byte rates exist on this platform. Windows reports `unavailable` until a suitable source exists.                                                                                                          |
+| `coverage`               | `complete` \| `partial`      | `partial` whenever `partialReasons` is not empty.                                                                                                                                                                             |
+| `partialReasons`         | array                        | `permission` (some processes could not be inspected, so their sockets have no owner or are not listed), `otherNamespace` (processes live in another network namespace, Linux), `truncated` (the size or time bound was hit).  |
+| `uninspectableProcesses` | integer                      | Optional. How many processes could not be inspected, so their sockets are missing from the list instead of being listed without an owner. Reported where the reader can count them (Linux); absent means unknown, never zero. |
+| `total`                  | integer                      | Number of listeners found, which can be larger than the list.                                                                                                                                                                 |
+| `listeners`              | array, at most 512           | Sorted by port, protocol, family and address, so an unchanged machine produces an identical list.                                                                                                                             |
 
 A listener: `protocol` (`tcp`, `udp`), `family` (`ipv4`, `ipv6`, always separate entries), `address` (the literal bind address), `port`, `wildcard` (`true` for `0.0.0.0` and `::`), `owners` (at most 8, absent when no owner is visible), `ownersTruncated`.
 
@@ -122,7 +123,7 @@ Privacy: by default the section carries only the kind, the program, the time buc
 
 ## `uptimeChecks`
 
-The state of the probes an administrator configured in `config.toml`. Medium tier. The section exists only while at least one `[[uptime.check]]` table is present, and one empty section is sent when the last one is removed.
+The state of the probes an administrator configured in `config.toml`. Medium tier. The section is reported whenever the agent can probe: with no `[[uptime.check]]` table the `checks` list is empty (a viewer shows "No checks configured"), and it stays empty after the last check is removed.
 
 | Field      | Type              | Notes                                                                                                                                        |
 | ---------- | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |

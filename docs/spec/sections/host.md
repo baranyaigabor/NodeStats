@@ -82,8 +82,11 @@ different things.
   no `limit` and no `percent`.
 - The top five processes are ranked by the share of their own limit, not by absolute count. A scan has a three second budget.
   `scanned`, `unreadable` and `truncated` say how complete the ranking is. A process that exits during the scan is skipped.
-- Descriptors are Linux only (`/proc`). Windows has no inode or descriptor model, so the whole section is `unsupported` there.
-  macOS reports inodes and marks the descriptor part `unsupported`.
+- Linux reads descriptors from `/proc`. macOS reads the system figure from `kern.num_files` against `kern.maxfiles` and the
+  processes from `proc_pidinfo(PROC_PIDLISTFDS)` inside the same three second budget. The kernel states no soft limit of another
+  process there, so a macOS process has a count but no `limit` and no `percent`, and the top five are ranked by count. A process of
+  another user is `unreadable` unless the agent is privileged. Windows has no inode or descriptor model, so the whole section is
+  `unsupported` there.
 
 ## Failed services (`failedServices`)
 
@@ -155,7 +158,10 @@ different things.
   to add the items up. Processes that belong to a container are excluded (`excludedContainerProcesses` counts them).
   The list needs the task management capability of the policy and is absent without it.
 - A container is measured by its cgroup working set (usage minus inactive file cache) and counted once per container id.
-  The list needs the workload management capability.
+  The list needs the workload management capability and a platform with control groups (Linux).
+- `processesStatus` and `containersStatus` say whether the matching list is present: `ok`, `denied` (the policy lacks the capability) or
+  `unsupported` (the platform cannot produce the list, so no policy change helps; containers on macOS and Windows run inside the Docker VM).
+  Both fields are optional: a consumer that gets none from an older agent infers the reason from `basis`.
 - `partial: true` is always set: the drill-down lists are bounded to ten processes and fifty containers.
 
 ## Power sources (`powerSources`)

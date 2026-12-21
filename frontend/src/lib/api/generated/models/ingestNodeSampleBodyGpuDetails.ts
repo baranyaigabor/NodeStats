@@ -172,6 +172,7 @@ export type IngestNodeSampleBodyGpuDetails =
                */
               sharedBytes?: number
           }[]
+          processSource?: 'available' | 'unsupported'
           sources?: {
               [key: string]: {
                   status: 'ok' | 'stale' | 'unknown' | 'denied' | 'unsupported'
