@@ -155,7 +155,10 @@ different things.
   to add the items up. Processes that belong to a container are excluded (`excludedContainerProcesses` counts them).
   The list needs the task management capability of the policy and is absent without it.
 - A container is measured by its cgroup working set (usage minus inactive file cache) and counted once per container id.
-  The list needs the workload management capability.
+  The list needs the workload management capability and a platform with control groups (Linux).
+- `processesStatus` and `containersStatus` say whether the matching list is present: `ok`, `denied` (the policy lacks the capability) or
+  `unsupported` (the platform cannot produce the list, so no policy change helps; containers on macOS and Windows run inside the Docker VM).
+  Both fields are optional: a consumer that gets none from an older agent infers the reason from `basis`.
 - `partial: true` is always set: the drill-down lists are bounded to ten processes and fifty containers.
 
 ## Power sources (`powerSources`)

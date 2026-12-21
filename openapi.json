@@ -2547,6 +2547,10 @@
                                                         },
                                                         "required": ["accounting", "summable", "items"]
                                                     },
+                                                    "processesStatus": {
+                                                        "type": "string",
+                                                        "enum": ["ok", "denied", "unsupported"]
+                                                    },
                                                     "containers": {
                                                         "type": "object",
                                                         "properties": {
@@ -2581,6 +2585,10 @@
                                                             }
                                                         },
                                                         "required": ["accounting", "items"]
+                                                    },
+                                                    "containersStatus": {
+                                                        "type": "string",
+                                                        "enum": ["ok", "denied", "unsupported"]
                                                     }
                                                 }
                                             },

@@ -160,6 +160,13 @@ export type MemoryPartKey = z.infer<typeof MemoryPartKeySchema>
 export const MemoryBasisSchema = z.enum(['linuxMeminfo', 'macosVmStatistics', 'windowsPhysical', 'sysinfo'])
 export type MemoryBasis = z.infer<typeof MemoryBasisSchema>
 
+/**
+ * Whether a drill-down list of the memory breakdown is present and, when it is not, why: `denied` by the policy of
+ * the machine, or `unsupported` by the platform whatever the policy says. Agents that predate it omit the field.
+ */
+export const MemoryDrillStatusSchema = z.enum(['ok', 'denied', 'unsupported'])
+export type MemoryDrillStatus = z.infer<typeof MemoryDrillStatusSchema>
+
 /** Payload of the `memoryBreakdown` section. The parts add up to `physicalBytes`. */
 export const MemoryBreakdownPayloadSchema = z.object({
     basis: MemoryBasisSchema,
@@ -178,6 +185,7 @@ export const MemoryBreakdownPayloadSchema = z.object({
             items: z.array(z.object({ pid: count, name: z.string(), bytes: count })),
         })
         .optional(),
+    processesStatus: MemoryDrillStatusSchema.optional(),
     containers: z
         .object({
             accounting: z.literal('cgroupWorkingSet'),
@@ -190,6 +198,7 @@ export const MemoryBreakdownPayloadSchema = z.object({
             ),
         })
         .optional(),
+    containersStatus: MemoryDrillStatusSchema.optional(),
 })
 
 /** The `memoryBreakdown` section: medium tier, partial because its drill-down lists are bounded. */
