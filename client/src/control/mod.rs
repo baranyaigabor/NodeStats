@@ -40,6 +40,7 @@ mod transport;
 mod tuning;
 mod wire;
 
+pub(crate) use self::executors::cleanup::local as local_cleanup;
 pub(crate) use self::inventory::is_inventory_key;
 use self::{
     backoff::SystemJitter,

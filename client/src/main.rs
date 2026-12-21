@@ -1161,6 +1161,13 @@ enum LocalCommand {
     ForceQuit(tasks::TaskCommand),
     WorkloadAction(workload_control::Command),
     #[serde(rename_all = "camelCase")]
+    Cleanup {
+        id: String,
+        #[serde(default)]
+        dry_run: bool,
+        items: Vec<serde_json::Value>,
+    },
+    #[serde(rename_all = "camelCase")]
     SetInterval {
         interval_ms: u64,
     },
@@ -1263,6 +1270,7 @@ fn desktop_local(
     let mut workload_inventory = Vec::new();
     let mut inventory_at = Instant::now();
     let mut workload_action: Option<thread::JoinHandle<()>> = None;
+    let mut cleanup_job: Option<thread::JoinHandle<()>> = None;
     let mut next_sample = Instant::now() + interval;
     let mut output = Vec::new();
     loop {
@@ -1308,6 +1316,17 @@ fn desktop_local(
                         let authority = Authority::system(&policy, state_age, max_state_age);
                         let outcome = command.execute(&inventory, &authority);
                         let _ = write_json_line(&mut Vec::new(), &outcome);
+                    }));
+                }
+            }
+            Ok(LocalCommand::Cleanup { id, dry_run, items }) => {
+                if cleanup_job.as_ref().is_some_and(|job| !job.is_finished()) {
+                    write_json_line(&mut output, &control::local_cleanup::busy(&id))?;
+                } else {
+                    let policy = Arc::clone(&policy);
+                    cleanup_job = Some(thread::spawn(move || {
+                        let result = control::local_cleanup::run(policy, &id, dry_run, items);
+                        let _ = write_json_line(&mut Vec::new(), &result);
                     }));
                 }
             }
@@ -1546,6 +1565,22 @@ mod tests {
         assert!(matches!(
             parsed,
             super::LocalCommand::SetInterval { interval_ms: 10 }
+        ));
+
+        let cleanup: super::LocalCommand = serde_json::from_str(
+            r#"{"type":"cleanup","id":"c1","dryRun":true,"items":[{"id":"a"}]}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            cleanup,
+            super::LocalCommand::Cleanup { ref id, dry_run: true, ref items }
+                if id == "c1" && items.len() == 1
+        ));
+        let defaulted: super::LocalCommand =
+            serde_json::from_str(r#"{"type":"cleanup","id":"c2","items":[]}"#).unwrap();
+        assert!(matches!(
+            defaulted,
+            super::LocalCommand::Cleanup { dry_run: false, .. }
         ));
 
         let with_refresh: super::IngestResponse =
