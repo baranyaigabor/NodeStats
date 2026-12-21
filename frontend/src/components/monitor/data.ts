@@ -125,19 +125,51 @@ export function primary(group: Group, metrics: Reading[]) {
     return measured[0] || canonical || items[0]
 }
 const readingNumberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 })
+const smallNumberFormat = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 2 })
 
+/**
+ * Writes a reading number. A value of at least one keeps one decimal, and a smaller value keeps two significant
+ * digits, so that 0.0061 cores does not read as "0 cores".
+ * @param value A finite number.
+ */
+export function formatReadingNumber(value: number): string {
+    return Math.abs(value) > 0 && Math.abs(value) < 1
+        ? smallNumberFormat.format(value)
+        : readingNumberFormat.format(value)
+}
+
+/**
+ * Writes a reading with its unit.
+ * @param value The reading, `null` or `undefined` when it is missing.
+ * @param unit Unit of the reading. Byte units scale to KiB, MiB and so on.
+ * @returns The wording, or a dash for a missing reading, which is never zero.
+ */
 export function fmt(value: number | null | undefined, unit = '') {
     if (value == null || !Number.isFinite(value)) return '—'
     if (['B', 'bytes', 'B/s', 'bytes/s'].includes(unit)) {
         const i = Math.min(4, Math.max(0, Math.floor(Math.log(Math.max(1, Math.abs(value))) / Math.log(1024))))
         return (
-            readingNumberFormat.format(value / 1024 ** i) +
+            formatReadingNumber(value / 1024 ** i) +
             ' ' +
             ['B', 'KiB', 'MiB', 'GiB', 'TiB'][i] +
             (unit.endsWith('/s') ? '/s' : '')
         )
     }
-    return readingNumberFormat.format(value) + (unit ? (unit === '%' ? '' : ' ') + unit : '')
+    return formatReadingNumber(value) + (unit ? (unit === '%' ? '' : ' ') + unit : '')
+}
+/** What `memory.used` counts on macOS, where it is not the value Activity Monitor calls Memory Used. */
+export const MACOS_MEMORY_USED_DEFINITION =
+    'Installed memory minus the memory macOS reports as available, so file cache counts as used. This is higher than the Memory Used of Activity Monitor, which counts app, wired and compressed memory only.'
+
+/**
+ * Says what a reading counts when its name alone would mislead.
+ * @param key Key of the reading.
+ * @param platform Platform of the node, such as `darwin`.
+ * @returns The definition, or `undefined` when the label says it all.
+ */
+export function readingDefinition(key: string, platform: string | undefined): string | undefined {
+    if (key === 'memory.used' && /darwin|mac/i.test(platform ?? '')) return MACOS_MEMORY_USED_DEFINITION
+    return undefined
 }
 export const online = (at: string | null, refreshIntervalMs?: number | null) =>
     !!at && Date.now() - Date.parse(at) < nodeOnlineTimeoutMs(refreshIntervalMs)

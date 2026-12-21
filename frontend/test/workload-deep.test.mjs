@@ -16,6 +16,7 @@ const sections = load('deep-sections.ts')
 const model = load('deep-model.ts')
 const summary = load('deep-summary.ts')
 const engineNotes = load('engine-notes.ts')
+const hierarchy = loadTsModule(new URL('../workload-hierarchy.ts', dir), {})
 
 const deep = () => sections.readWorkloadDeep(section('workloadDeep', workloadDeepPayload))
 const byName = (name) => deep().containers.find((container) => container.name === name)
@@ -294,4 +295,60 @@ test('every engine that was not read is named and an engine that was read says n
     )
     assert.equal(new Set(states.map(({ title }) => title)).size, 4)
     assert.equal(engineNotes.describeEngineAccess('Docker', 'available'), undefined)
+})
+
+test('engine notes of a workload view only concern the engine of the selected workload', () => {
+    const reading = {
+        engines: { docker: 'available', kubernetes: 'unavailable' },
+        containers: [],
+        claims: [],
+        skipped: 0,
+    }
+    assert.equal(engineNotes.engineNotes(reading).length, 1)
+    assert.deepEqual(engineNotes.engineNotes(reading, 'docker'), [])
+    assert.match(engineNotes.engineNotes(reading, 'kubernetes')[0].title, /Kubernetes/)
+    assert.deepEqual(engineNotes.engineNotes(reading, 'vm'), [])
+    const dockerDown = { ...reading, engines: { docker: 'denied', kubernetes: 'unavailable' } }
+    assert.deepEqual(
+        engineNotes.engineNotes(dockerDown, 'docker').map(({ title }) => title),
+        ['Docker is not readable'],
+    )
+})
+
+test('reported runtime, project and service rows keep their members so the container counts match', () => {
+    const container = (name, details = {}) => ({
+        id: `docker/local/_/container/${name}`,
+        engine: 'docker',
+        name,
+        ...details,
+    })
+    const containers = [
+        container('shop-web-1'),
+        container('shop-db-1'),
+        container('other-api-1'),
+        container('standalone'),
+    ]
+    const compose = (name, project, service) => workload(name, { composeProject: project, composeService: service })
+    const rows = [
+        workload('Docker', { id: 'runtime', level: 'Docker runtime' }),
+        workload('shop', { id: 'project:shop', level: 'Docker Compose project' }),
+        workload('shop / web', {
+            id: 'service:web',
+            level: 'Docker service',
+            composeProject: 'shop',
+            composeService: 'web',
+        }),
+        compose('shop-web-1', 'shop', 'web'),
+        compose('shop-db-1', 'shop', 'db'),
+        compose('other-api-1', 'other', 'api'),
+        workload('standalone'),
+    ]
+    const [runtime] = hierarchy.workloadHierarchy(rows)
+    const project = runtime.children.find(({ item }) => item.id === 'project:shop')
+    const service = project.children.find(({ item }) => item.id === 'service:web')
+    const counts = (target) => model.containersOf(target, containers).length
+    assert.equal(counts(runtime.item), 4)
+    assert.equal(counts(project.item), 2)
+    assert.equal(counts(service.item), 1)
+    assert.equal(runtime.item.level, 'Docker runtime')
 })

@@ -142,12 +142,24 @@ export function nodeTitle(node: ServiceMapNode): string {
     return node.kind === EXTERNAL_KIND ? `External ${base}` : base
 }
 
+/** Namespace segment the agent writes for an object that has no namespace. It is a placeholder and not a name. */
+export const NO_NAMESPACE = '_'
+
 /**
- * Second line of a node: its kind and the place it belongs to.
+ * Namespace of a node as a reader should see it.
+ * @param node The node.
+ * @returns The namespace, or `undefined` when the node has none or carries the placeholder of the agent.
+ */
+export function namespaceOf(node: Pick<ServiceMapNode, 'namespace'>): string | undefined {
+    return node.namespace === NO_NAMESPACE || node.namespace === '' ? undefined : node.namespace
+}
+
+/**
+ * Second line of a node: its kind and the place it belongs to, which is its namespace or else its engine.
  * @param node The node.
  */
 export function nodeSubtitle(node: ServiceMapNode): string {
-    return [node.kind, node.namespace ?? node.engine].filter(Boolean).join(' · ')
+    return [node.kind, namespaceOf(node) ?? node.engine].filter(Boolean).join(' · ')
 }
 
 /** Counters of a map. */

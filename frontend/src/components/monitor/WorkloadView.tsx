@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { MonitorHistoryRange, WorkloadActions, WorkloadOperation } from '@fullstack-starter/shared'
 import { fmt, type NodeInfo, type Reading, type Sample } from './data'
 import MetricIcon from './MetricIcon'
@@ -9,6 +9,10 @@ import { workloadGroups } from './WorkloadTree'
 import { dockerService } from './docker-service'
 import { isMovingRange } from './timeRange'
 import { workloadStorageUsage } from './storage-data'
+import { useNodeSection } from '@/lib/monitor/sections/use-node-sections'
+import { readWorkloadDeep } from './workload-deep/deep-sections'
+import { containerOfWorkload, workloadStatus } from './workload-status'
+import { storageDetails } from './workload-storage-card'
 import WorkloadControls from './WorkloadControls'
 import { MemoryGrowthBadge } from './anomaly/MemoryGrowthChip'
 import dynamic from 'next/dynamic'
@@ -32,37 +36,6 @@ const resources = [
     { group: 'cpu', label: 'CPU', unit: 'cores' },
     { group: 'memory', label: 'Memory', unit: 'B' },
 ] as const
-
-function storageDetails(item: WorkloadTarget) {
-    switch (item.level) {
-        case 'Docker runtime':
-            return { capacity: true, description: 'Docker backing storage. Shared volumes may contain other files.' }
-        case 'Kubernetes cluster':
-            return { capacity: true, description: 'Pod ephemeral usage and allocatable storage on the node.' }
-        case 'Docker Compose project':
-        case 'Docker service':
-            return {
-                capacity: false,
-                description: 'Total container writable layers, excluding images, logs and volumes.',
-            }
-        case 'Kubernetes namespace':
-        case 'Kubernetes service':
-            return { capacity: false, description: 'Ephemeral storage used by the pods in this view.' }
-        case 'Kubernetes container':
-            return { capacity: false, description: 'Container writable layer and logs.' }
-    }
-    if (item.deployment) return { capacity: false, description: 'Ephemeral storage used by deployment pods.' }
-    if (!item.level) {
-        if (item.kind === 'docker')
-            return { capacity: false, description: 'Container writable layer, excluding images, logs and volumes.' }
-        if (item.kind === 'kubernetes')
-            return {
-                capacity: false,
-                description: 'Pod ephemeral storage, including logs and local ephemeral volumes.',
-            }
-    }
-    return { capacity: false, description: 'Storage usage reported by the collector for this workload.' }
-}
 
 export default function WorkloadView({
     active = true,
@@ -114,15 +87,21 @@ export default function WorkloadView({
     const byKey = new Map(metrics.map((metric) => [metric.key, metric]))
     const detected = byKey.get(item.id + '.present')
     const legacy = item.members
-    const status =
-        !current || (!detected && !legacy)
-            ? 'Unavailable'
-            : (detected ? detected.value === 1 : item.running)
-              ? aggregate
-                  ? 'Available'
-                  : 'Running'
-              : 'Stopped'
-    const available = status === 'Available' || status === 'Running'
+    const deepSection = useNodeSection(node.id, 'workloadDeep', {
+        enabled: active && !aggregate,
+        refreshMs: refreshIntervalMs,
+        local,
+    })
+    const deepReading = useMemo(() => readWorkloadDeep(deepSection.section), [deepSection.section])
+    const status = workloadStatus({
+        current,
+        aggregate,
+        present: detected ? detected.value === 1 : undefined,
+        hasMembers: Boolean(legacy),
+        running: item.running,
+        container: !aggregate && deepReading ? containerOfWorkload(item, deepReading.containers) : undefined,
+    })
+    const available = status.online
     const storage = storageDetails(item)
 
     const groupName = workloadGroups.find(({ kind }) => kind === item.kind)?.name
@@ -210,7 +189,7 @@ export default function WorkloadView({
                 <h1 className='min-w-0 break-words'>{item.name}</h1>
                 <span className='live-state workload-availability'>
                     <span className={'status-dot ' + (available ? 'online' : 'offline')} aria-hidden='true' />
-                    {available ? status : 'Unavailable'}
+                    {status.label}
                 </span>
             </div>
             {signedIn && !local && <MemoryGrowthBadge nodeId={node.id} workloadId={item.id} />}
@@ -319,7 +298,7 @@ export default function WorkloadView({
                                 onClick={() => setResource('storage')}
                             >
                                 <span className='flex items-center gap-2 text-sm'>
-                                    <MetricIcon group='storage' compact /> Storage
+                                    <MetricIcon group='storage' compact /> {storage.label}
                                 </span>
                                 <strong>
                                     {fmt(storageValue, 'B')}

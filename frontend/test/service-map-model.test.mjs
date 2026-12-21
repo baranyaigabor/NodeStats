@@ -529,3 +529,52 @@ test('the busiest node is the one with the most edges and a tie goes to the firs
     const isolated = layoutModule.layoutGraph(NODES, [])
     assert.equal(model.busiestNode(isolated).node.id, isolated.nodes[0].node.id)
 })
+
+test('the placeholder namespace of the agent is never shown and the engine takes its place', () => {
+    assert.equal(model.namespaceOf({ namespace: '_' }), undefined)
+    assert.equal(model.namespaceOf({}), undefined)
+    assert.equal(model.namespaceOf({ namespace: 'shop' }), 'shop')
+    assert.equal(
+        model.nodeSubtitle(node('docker/local/_/network/web', { kind: 'network', namespace: '_', engine: 'docker' })),
+        'network · docker',
+    )
+    assert.equal(
+        model.nodeSubtitle(node('k8s/c/shop/pod/web', { kind: 'pod', namespace: 'shop', engine: 'kubernetes' })),
+        'pod · shop',
+    )
+    const map = sections.readServiceMapSection(
+        live({
+            nodes: [
+                node('docker/local/_/network/web', { namespace: '_', engine: 'docker' }),
+                node('k8s/c/shop/pod/web', { namespace: 'shop' }),
+                node('plain'),
+            ],
+        }),
+    )
+    assert.deepEqual(
+        map.graph.nodes.map((entry) => entry.namespace),
+        [undefined, 'shop', undefined],
+    )
+    assert.equal('namespace' in map.graph.nodes[2], false)
+})
+
+test('a graph of many nodes starts in the measured view at the top of the layout, with its first nodes readable', () => {
+    const pods = Array.from({ length: 122 }, (_, index) => node(`pod-${index}`))
+    const layout = layoutModule.layoutGraph(
+        [node('gateway'), ...pods],
+        pods.map((pod) => edge('gateway', pod.id)),
+    )
+    assert.ok(layout.height > 4000)
+    const content = { width: layout.width, height: layout.height }
+    const top = [...layout.nodes].sort((a, b) => a.y - b.y || a.x - b.x)[0]
+    const box = { x: top.x, y: top.y, width: layoutModule.NODE_WIDTH, height: layoutModule.NODE_HEIGHT }
+    for (const view of [
+        { width: 960, height: 520 },
+        { width: 1480, height: 802 },
+    ]) {
+        const started = viewport.initialViewport(content, view)
+        assert.equal(started.scale, viewport.MIN_READABLE_SCALE)
+        assert.equal(started.y, 24)
+        assert.equal(viewport.isVisible(started, box, view), true)
+    }
+})

@@ -8,6 +8,15 @@ export type WorkloadBranch = {
     children?: WorkloadBranch[]
 }
 
+/**
+ * Builds the summary row of a hierarchy level. A row the agent reported keeps its own readings and still gets the
+ * members of the level, so that containers can be matched to it.
+ * @param kind Engine of the level.
+ * @param level Level of the row.
+ * @param name Name of the row.
+ * @param members Workloads that belong to the row.
+ * @param reported Row as the agent reported it, when it did.
+ */
 function summary(
     kind: MonitorWorkload['kind'],
     level: NonNullable<MonitorWorkload['level']>,
@@ -15,16 +24,15 @@ function summary(
     members: MonitorWorkload[],
     reported?: MonitorWorkload,
 ): WorkloadTarget {
-    return (
-        reported ?? {
-            id: `summary:${level}:${name}`,
-            kind,
-            level,
-            name,
-            running: members.some(({ running }) => running),
-            members,
-        }
-    )
+    if (reported) return { ...reported, members }
+    return {
+        id: `summary:${level}:${name}`,
+        kind,
+        level,
+        name,
+        running: members.some(({ running }) => running),
+        members,
+    }
 }
 
 export function workloadHierarchy(items: readonly MonitorWorkload[]): WorkloadBranch[] {

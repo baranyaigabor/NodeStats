@@ -32,6 +32,7 @@ const ListenersWireSchema = z.object({
     coverage: lenient(z.enum(['complete', 'partial'])),
     partialReasons: lenient(z.array(z.string().max(32)).max(16)),
     total: lenient(count),
+    uninspectable: lenient(count),
     listeners: lenient(z.array(z.unknown()).max(NETWORK_SECTION_LIMITS.listeners)),
 })
 
@@ -44,6 +45,8 @@ export interface ListenersReading {
     readonly partialReasons: readonly string[]
     /** Listeners the agent found. It can exceed the list. */
     readonly total?: number
+    /** Processes the agent could not inspect, so their sockets are not in the list. Older agents do not tell. */
+    readonly uninspectable?: number
     readonly listeners: readonly ListenerEntry[]
     readonly skipped: number
 }
@@ -65,6 +68,7 @@ export function readListeners(section: NodeSection | undefined): ListenersReadin
         partial: wire.coverage === 'partial' || reasons.length > 0,
         partialReasons: reasons,
         total: wire.total,
+        uninspectable: wire.uninspectable,
         listeners: entries,
         skipped,
     }

@@ -64,6 +64,9 @@ import { parseDriftHostEvents } from './drift-events'
 import { operationEvent, sampleEvents, workspaceHostEventHistory, type HostEventHistory } from './host-events'
 import { timeRangeBounds } from './timeRange'
 import { useWorkspaceVisibility } from './useWorkspaceVisibility'
+import { readingsWithPing, showsPing } from './paired-ping'
+import { nextLocalSnapshot, recallLocalSnapshot, rememberLocalSnapshot } from './local-snapshot-cache'
+import { usePairedPing } from './use-paired-ping'
 import { notifyNodeRefreshChange, openTaskManagerWindow } from '@/lib/task-manager-window'
 import {
     AlertDialog,
@@ -107,6 +110,7 @@ import {
     online,
     overview,
     primary,
+    readingDefinition,
     sensorGroupScrollDistance,
     type Folder,
     type Group,
@@ -219,11 +223,13 @@ function SensorGroup({
     group,
     list,
     selected,
+    platform,
     onPick,
 }: {
     group: Group
     list: Reading[]
     selected: string
+    platform?: string
     onPick: (key: string) => void
 }) {
     const [open, setOpen] = useState(false)
@@ -298,6 +304,7 @@ function SensorGroup({
                         <button
                             key={m.key}
                             aria-pressed={selected === m.key}
+                            title={readingDefinition(m.key, platform)}
                             onClick={() => onPick(m.key)}
                             className={'sensor-row' + (selected === m.key ? ' current' : '')}
                         >
@@ -454,8 +461,10 @@ function NodeView({
             clearTimeout(timer)
         }
     }, [node.id, isLocal, effectiveRefreshMs, active])
-    const readings = (sample?.metrics ?? []).filter(
-        (reading) => !reading.key.startsWith('workload.') && (!local || reading.key !== 'network.ping'),
+    const pairedPing = usePairedPing(local ? paired?.nodeId : undefined, active, effectiveRefreshMs)
+    const showPing = showsPing(isLocal, paired !== undefined)
+    const readings = readingsWithPing(sample?.metrics ?? [], isLocal, pairedPing).filter(
+        (reading) => !reading.key.startsWith('workload.'),
     )
     const hostReadings = readings.filter(({ key }) => !key.startsWith('storage.smart.'))
     const metrics = local ? hostReadings.map(withCoreDisplayLabel) : hostReadings
@@ -740,6 +749,7 @@ function NodeView({
                                     active={active}
                                     nodeId={node.id}
                                     local={isLocal}
+                                    showPing={showPing}
                                     metric={metric}
                                     metrics={metrics}
                                     refreshIntervalMs={effectiveRefreshMs}
@@ -853,6 +863,7 @@ function NodeView({
                                             group={group}
                                             list={list}
                                             selected={metric?.key}
+                                            platform={node.platform}
                                             onPick={(key) => {
                                                 setSelected(key)
                                                 graph.current?.scrollIntoView({ block: 'nearest' })
@@ -956,7 +967,9 @@ export default function Dashboard() {
     const collectorPaused = useLocalCollectionPaused(user)
     const snapshotInterval = localSnapshotIntervalMs(localRefreshIntervalMs)
     const polling = useWorkspaceVisibility()
-    const [localSnapshot, setLocalSnapshot] = useState<LocalSnapshot>()
+    const [localSnapshot, setLocalSnapshot] = useState<LocalSnapshot | undefined>(() =>
+        isDesktop ? recallLocalSnapshot(window.sessionStorage) : undefined,
+    )
     useEffect(() => {
         const platform = desktopPlatform()
         if (!platform || !polling) return
@@ -966,12 +979,8 @@ export default function Dashboard() {
             const started = Date.now()
             try {
                 const snapshot = await platform!.localSnapshot()
-                if (active)
-                    setLocalSnapshot((previous) =>
-                        snapshot.status === previous?.status && snapshot.sample.at === previous.sample.at
-                            ? previous
-                            : snapshot,
-                    )
+                rememberLocalSnapshot(window.sessionStorage, snapshot)
+                if (active) setLocalSnapshot((previous) => nextLocalSnapshot(previous, snapshot))
             } catch {
                 // Retry the local bridge after a renderer or collector restart.
             } finally {

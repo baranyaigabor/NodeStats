@@ -19,6 +19,8 @@ import ChartZoom from './ChartZoom'
 import { isMovingRange, timeRangeBounds, zoomOutTimeRange } from './timeRange'
 import type { MetricEventGap } from './event-presentation'
 import { activeIntervals, mergeMarkerPoints, type MarkerSource } from './chart-markers'
+import { buildAxis, extentOf } from './chart-axis'
+import { PING_KEY } from './paired-ping'
 
 export type Batch = MonitorSeries
 
@@ -91,6 +93,7 @@ export default function Timeline({
     active = true,
     nodeId,
     local,
+    showPing = !local,
     metric,
     metrics,
     refreshIntervalMs,
@@ -108,6 +111,8 @@ export default function Timeline({
     active?: boolean
     nodeId: string
     local: boolean
+    /** Whether the network cards include the ping. A local view shows it only when a paired node measures it. */
+    showPing?: boolean
     metric: Reading
     metrics: Reading[]
     refreshIntervalMs?: number
@@ -133,7 +138,7 @@ export default function Timeline({
         scope: '',
         points: [],
     })
-    const network = metric.group === 'network' ? networkReadings(metrics, !local) : null
+    const network = metric.group === 'network' ? networkReadings(metrics, showPing) : null
     const related = seriesReadings
         ? seriesReadings.filter(({ key }) => key !== metric.key)
         : overview
@@ -144,7 +149,9 @@ export default function Timeline({
             metric.key,
             ...related.map((m) => m.key),
             ...(markers?.map(({ key }) => key) ?? []),
-            ...(network?.flatMap(({ reading }) => (reading ? [reading.key] : [])) ?? []),
+            ...(network?.flatMap(({ reading }) =>
+                reading && !(local && reading.key === PING_KEY) ? [reading.key] : [],
+            ) ?? []),
         ]),
     ]
         .sort()
@@ -297,6 +304,15 @@ export default function Timeline({
         return { data, max, latestValue }
     }, [activeLivePoints, gapMs, history, metricKey, start])
 
+    const axis = useMemo(
+        () =>
+            buildAxis(
+                extentOf(data.flatMap(({ value, peak }) => [value, peak])),
+                metric.unit === '%' ? { unit: '%', range: [0, 100] } : { unit: metric.unit },
+            ),
+        [data, metric.unit],
+    )
+
     const markerBands = useMemo(
         () =>
             (markers ?? []).flatMap((source) =>
@@ -348,13 +364,14 @@ export default function Timeline({
             </div>
             {network && (
                 <div
-                    className={`grid grid-cols-2 gap-2 px-4 pb-2 sm:px-5 ${local ? 'sm:grid-cols-3' : 'sm:grid-cols-4'}`}
+                    className={`grid grid-cols-2 gap-2 px-4 pb-2 sm:px-5 ${showPing ? 'sm:grid-cols-4' : 'sm:grid-cols-3'}`}
                     aria-label='Network metrics'
                     role='group'
                 >
                     {network.map(({ name, reading }) => {
                         const previous = reading && batch?.series[reading.key]?.at(-1)?.value
                         const value = liveEnd ? reading?.value : previous
+                        const chartable = !(local && reading?.key === PING_KEY)
                         return (
                             <button
                                 key={name}
@@ -362,10 +379,14 @@ export default function Timeline({
                                 disabled={!reading}
                                 aria-pressed={reading?.key === metric.key}
                                 title={
-                                    reading?.reason ?? reading?.scope ?? 'This collector does not report this metric'
+                                    chartable
+                                        ? (reading?.reason ??
+                                          reading?.scope ??
+                                          'This collector does not report this metric')
+                                        : 'Measured by the collector paired with your account. Its history is on that node.'
                                 }
                                 className='grid min-w-0 gap-1 rounded-md border border-border bg-background px-2 py-1.5 text-left hover:bg-accent aria-pressed:border-primary disabled:opacity-70'
-                                onClick={() => reading && onMetricChange(reading.key)}
+                                onClick={() => reading && chartable && onMetricChange(reading.key)}
                             >
                                 <span className='text-xs text-muted-foreground'>{name}</span>
                                 <span className='break-words font-mono text-xs text-foreground'>
@@ -428,14 +449,15 @@ export default function Timeline({
                                 height={35}
                             />
                             <YAxis
-                                width={56}
-                                domain={metric.unit === '%' ? [0, 100] : ['auto', 'auto']}
-                                tickFormatter={(v) => fmt(v, metric.unit)}
+                                width={axis.width}
+                                domain={axis.domain}
+                                ticks={axis.ticks}
+                                interval={0}
+                                tickFormatter={axis.format}
                                 axisLine={false}
                                 tickLine={false}
                                 tickMargin={8}
                                 stroke='#a4a5ac'
-                                tickCount={5}
                             />
                             <Tooltip
                                 isAnimationActive={false}
