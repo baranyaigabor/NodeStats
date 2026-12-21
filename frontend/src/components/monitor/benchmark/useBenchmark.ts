@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { type BenchmarkRun, type BenchmarkStartInput } from '@fullstack-starter/shared'
 import { activeRunOf, pollDelayMs } from './benchmark-model'
-import { cancelBenchmark, readBenchmarkHistory, startBenchmark } from './benchmark-client'
+import { benchmarkTransportFor } from './benchmark-client'
 
 /** What the panel can be showing of the history. */
 export type BenchmarkHistoryState =
@@ -35,8 +35,10 @@ function merge(runs: readonly BenchmarkRun[], run: BenchmarkRun): BenchmarkRun[]
  * account is never shown for another.
  * @param nodeId The node to follow.
  * @param active Whether the workspace is visible and should poll.
+ * @param local Whether the node is the local desktop machine, which is benchmarked through the desktop shell and not the server.
  */
-export function useBenchmark(nodeId: string, active: boolean): BenchmarkController {
+export function useBenchmark(nodeId: string, active: boolean, local = false): BenchmarkController {
+    const transport = useMemo(() => benchmarkTransportFor(nodeId, local), [nodeId, local])
     const [state, setState] = useState<Keyed>({ nodeId, value: { status: 'loading' } })
     const [busy, setBusy] = useState(false)
     const [actionError, setActionError] = useState('')
@@ -49,7 +51,7 @@ export function useBenchmark(nodeId: string, active: boolean): BenchmarkControll
         let latest: BenchmarkRun[] = []
         async function read() {
             try {
-                latest = (await readBenchmarkHistory(nodeId, controller.signal)).runs
+                latest = (await transport.readHistory(controller.signal)).runs
                 setState({ nodeId, value: { status: 'ready', runs: latest } })
             } catch (cause) {
                 if (controller.signal.aborted) return
@@ -74,14 +76,15 @@ export function useBenchmark(nodeId: string, active: boolean): BenchmarkControll
             controller.abort()
             clearTimeout(timer)
         }
-    }, [nodeId, active])
+    }, [nodeId, active, transport])
 
     const start = useCallback(
         async (input: BenchmarkStartInput) => {
             setBusy(true)
             setActionError('')
             try {
-                const run = await startBenchmark(nodeId, input)
+                const run = await transport.start(input)
+                if (run === undefined) return false
                 setState((previous) => ({
                     nodeId,
                     value: {
@@ -98,7 +101,7 @@ export function useBenchmark(nodeId: string, active: boolean): BenchmarkControll
                 setBusy(false)
             }
         },
-        [nodeId],
+        [nodeId, transport],
     )
 
     const cancel = useCallback(
@@ -106,7 +109,7 @@ export function useBenchmark(nodeId: string, active: boolean): BenchmarkControll
             setBusy(true)
             setActionError('')
             try {
-                const run = await cancelBenchmark(nodeId, runId)
+                const run = await transport.cancel(runId)
                 setState((previous) =>
                     previous.value.status === 'ready'
                         ? { nodeId, value: { status: 'ready', runs: merge(previous.value.runs, run) } }
@@ -119,7 +122,7 @@ export function useBenchmark(nodeId: string, active: boolean): BenchmarkControll
                 setBusy(false)
             }
         },
-        [nodeId],
+        [nodeId, transport],
     )
 
     const history: BenchmarkHistoryState = state.nodeId === nodeId ? state.value : { status: 'loading' }

@@ -11,6 +11,7 @@ mod engine_access;
 mod engines;
 mod enroll;
 mod hardware;
+mod hardware_health;
 mod host;
 mod image_freshness;
 mod image_reference;
@@ -1171,6 +1172,16 @@ enum LocalCommand {
         dry_run: bool,
         items: Vec<serde_json::Value>,
     },
+    Benchmark {
+        id: String,
+        #[serde(default)]
+        settings: serde_json::Value,
+    },
+    #[serde(rename_all = "camelCase")]
+    CancelBenchmark {
+        id: String,
+        run_id: String,
+    },
     #[serde(rename_all = "camelCase")]
     SetInterval {
         interval_ms: u64,
@@ -1275,6 +1286,9 @@ fn desktop_local(
     let mut inventory_at = Instant::now();
     let mut workload_action: Option<thread::JoinHandle<()>> = None;
     let mut cleanup_job: Option<thread::JoinHandle<()>> = None;
+    let local_benchmark = Arc::new(control::LocalBenchmark::new(Arc::clone(&policy)));
+    let mut benchmark_job: Option<thread::JoinHandle<()>> = None;
+    let mut benchmark_cancel: Option<thread::JoinHandle<()>> = None;
     let mut next_sample = Instant::now() + interval;
     let mut output = Vec::new();
     loop {
@@ -1330,6 +1344,29 @@ fn desktop_local(
                     let policy = Arc::clone(&policy);
                     cleanup_job = Some(thread::spawn(move || {
                         let result = control::local_cleanup::run(policy, &id, dry_run, items);
+                        let _ = write_json_line(&mut Vec::new(), &result);
+                    }));
+                }
+            }
+            Ok(LocalCommand::Benchmark { id, settings }) => {
+                if benchmark_job.as_ref().is_some_and(|job| !job.is_finished()) {
+                    write_json_line(&mut output, &control::local_benchmark_busy(&id))?;
+                } else {
+                    let benchmark = Arc::clone(&local_benchmark);
+                    benchmark_job = Some(thread::spawn(move || {
+                        let result = benchmark.run(&id, settings);
+                        let _ = write_json_line(&mut Vec::new(), &result);
+                    }));
+                }
+            }
+            Ok(LocalCommand::CancelBenchmark { id, run_id }) => {
+                if !benchmark_cancel
+                    .as_ref()
+                    .is_some_and(|job| !job.is_finished())
+                {
+                    let benchmark = Arc::clone(&local_benchmark);
+                    benchmark_cancel = Some(thread::spawn(move || {
+                        let result = benchmark.cancel(&id, &run_id);
                         let _ = write_json_line(&mut Vec::new(), &result);
                     }));
                 }
@@ -1583,6 +1620,28 @@ mod tests {
             cleanup,
             super::LocalCommand::Cleanup { ref id, dry_run: true, ref items }
                 if id == "c1" && items.len() == 1
+        ));
+        let benchmark: super::LocalCommand = serde_json::from_str(
+            r#"{"type":"benchmark","id":"b1","settings":{"cases":["cpu"],"threads":1}}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            benchmark,
+            super::LocalCommand::Benchmark { ref id, ref settings }
+                if id == "b1" && settings["threads"] == 1
+        ));
+        let standard: super::LocalCommand =
+            serde_json::from_str(r#"{"type":"benchmark","id":"b2"}"#).unwrap();
+        assert!(matches!(
+            standard,
+            super::LocalCommand::Benchmark { ref settings, .. } if settings.is_null()
+        ));
+        let cancel: super::LocalCommand =
+            serde_json::from_str(r#"{"type":"cancelBenchmark","id":"c1","runId":"b1"}"#).unwrap();
+        assert!(matches!(
+            cancel,
+            super::LocalCommand::CancelBenchmark { ref id, ref run_id }
+                if id == "c1" && run_id == "b1"
         ));
         let defaulted: super::LocalCommand =
             serde_json::from_str(r#"{"type":"cleanup","id":"c2","items":[]}"#).unwrap();

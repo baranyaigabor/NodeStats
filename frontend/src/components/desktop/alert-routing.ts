@@ -1,4 +1,5 @@
 import {
+    HARDWARE_HEALTH_ALERT_RULE_FAMILY,
     MEMORY_GROWTH_ALERT_RULE_FAMILY,
     alertDeliverySource,
     alertMuteRuleSchema,
@@ -120,6 +121,7 @@ export const SNOOZE_RULE_LABELS: Readonly<Record<string, string>> = {
     download: 'Network download',
     restarts: 'Workload restarts',
     [MEMORY_GROWTH_ALERT_RULE_FAMILY]: 'Sustained memory growth',
+    [HARDWARE_HEALTH_ALERT_RULE_FAMILY]: 'Hardware health',
 }
 
 /** Names a rule key that {@link SNOOZE_RULE_LABELS} does not know, for example the key of a rule template. */

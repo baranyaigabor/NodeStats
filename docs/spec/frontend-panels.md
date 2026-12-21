@@ -199,6 +199,7 @@ focus to it once the palette has closed. A panel that `appliesTo` rejects has no
 | `battery-ups`      | `power`           | Nodes with a battery or a UPS, or with a denied or stale source.                  |
 | `os-limits`        | `osLimits`        | Nodes where inodes or file descriptors are supported, or that were denied it.     |
 | `failed-services`  | `failedServices`  | Nodes that reported the section, even with an empty list, or that were denied it. |
+| `hardware-health`  | `hardwareHealth`  | Nodes whose report lists at least one check. See `docs/spec/hardware-health.md`.  |
 
 The panels follow the rules of the states above: a denied section keeps its panel with "Permission missing" and
 the hint, a section the platform does not have leaves an optional panel out, and a value the host did not report
@@ -253,7 +254,7 @@ The field definitions come from the shared contract (`CpuTopologyCpuSchema`).
   lazy mount, error boundary, status components.
 - `frontend/test/cpu-topology-section.test.mjs`: the topology reader.
 - `frontend/test/log-{regex,viewer-core,stream-session,viewer-ui}.test.mjs`: the log viewer, see `docs/spec/log-viewer.md`.
-- `frontend/test/{memory-breakdown,io-panel,hardware-panels,os-limits-panels,host-panels-ui}.test.mjs`: layout,
+- `frontend/test/{memory-breakdown,io-panel,hardware-panels,health-panels,os-limits-panels,host-panels-ui}.test.mjs`: layout,
   models, formatting, status mapping, rendering with the agent fixtures of `test/support/host-fixtures.mjs`,
   applicability and palette entries.
 - The browser flow (Chromium and WebKit) registers demo panels through `panels.ts`, serves fixtures for all five

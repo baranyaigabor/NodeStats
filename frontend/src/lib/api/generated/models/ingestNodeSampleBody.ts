@@ -12,6 +12,7 @@ import type { IngestNodeSampleBodyCleanupInventory } from './ingestNodeSampleBod
 import type { IngestNodeSampleBodyCpuTopology } from './ingestNodeSampleBodyCpuTopology'
 import type { IngestNodeSampleBodyFailedServices } from './ingestNodeSampleBodyFailedServices'
 import type { IngestNodeSampleBodyGpuDetails } from './ingestNodeSampleBodyGpuDetails'
+import type { IngestNodeSampleBodyHardwareHealth } from './ingestNodeSampleBodyHardwareHealth'
 import type { IngestNodeSampleBodyImageFreshness } from './ingestNodeSampleBodyImageFreshness'
 import type { IngestNodeSampleBodyInventory } from './ingestNodeSampleBodyInventory'
 import type { IngestNodeSampleBodyListeners } from './ingestNodeSampleBodyListeners'
@@ -58,6 +59,7 @@ export type IngestNodeSampleBody = {
     cleanupInventory?: IngestNodeSampleBodyCleanupInventory
     imageFreshness?: IngestNodeSampleBodyImageFreshness
     benchmark?: IngestNodeSampleBodyBenchmark
+    hardwareHealth?: IngestNodeSampleBodyHardwareHealth
     sections?: IngestNodeSampleBodySections
     [key: string]: unknown
 }

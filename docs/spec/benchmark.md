@@ -358,6 +358,80 @@ The frame, title and section status come from the registry. It shows:
 
 The history is read every 2 s while a run is active and every 15 s otherwise, only while the workspace is visible.
 
+## Local transport
+
+The desktop app benchmarks the machine it runs on without a server. The panel is the same: `benchmark-client.ts` picks a
+`BenchmarkTransport` (`benchmark-transport.ts`), the server one for a node of the server and `benchmark-local.ts` for the local
+machine. The local transport is the default for the local machine even when the app is signed in and the machine is also a paired
+node (`localTransport` in the panel definition keeps the panel on the local scope; `readsPairedHost` ignores such a panel). The
+panel no longer shows "Requires a connected server and a paired agent." on the local machine.
+
+- **Collector.** `nodestats desktop-local` reads two more line commands on stdin:
+  `{"type":"benchmark","id":"<uuid>","settings":{…}}` and `{"type":"cancelBenchmark","id":"<uuid>","runId":"<uuid>"}`. A start runs
+  the same `control/executors/benchmark.rs` `RunBenchmark` executor behind `Gate::system` and the same policy as the control
+  channel: the `allow_benchmark` flag of the policy (`benchmark` capability) and `read_only` are checked, so a denied machine answers
+  `capabilityMissing` or `readOnly`. `settings` is opaque JSON handed to the executor, which validates it, so every setting the agent
+  accepts (including the modes of the stress and stability tests) works without a change in the desktop or the command. The report is
+  stored in the benchmark store of the state directory (one run at a time, enforced by the store lock). The job runs on a background
+  thread; the answer is one line `{"id","status","output":{"benchmark":BenchmarkReport},"failure"}` with the same report the control
+  channel sends. A start while a run is active is answered `unavailable` with the code `benchmarkRunning`. A cancel is the
+  `CancelBenchmark` executor: it answers `benchmarkCancelled` for the running run and `benchmarkNotRunning` for any other.
+- **Desktop shell.** `local-benchmark.cjs` owns the rules of the shell, `local-collector.cjs` sends the commands (the run timeout
+  is the time budget of the run plus one minute, a cancel waits at most 15 s):
+    - `desktop:local-benchmark-start` shows a native dialog with the maximum duration and the load statement, and starts nothing
+      unless the user confirms (answer `declined`). It starts only one run at a time and throws "Another benchmark is in progress."
+      otherwise. The time budget is the standard 120 s, or the `durationSeconds` of the settings plus a five minute cool down for a `stress` mode run, at most two hours. The settings must be a plain object of at most 24 keys and 4096 bytes.
+    - `desktop:local-benchmark-cancel` asks the collector to stop the run; the run stays `running` with `cancelRequested` until the
+      collector confirms that the load is gone.
+    - `desktop:local-benchmark-runs` lists the kept runs, the newest first. All channels call `authorize(event)`.
+    - A missing or crashed collector settles the run as `failed` with the code `collectorUnavailable`.
+- **History.** Runs are kept in the `benchmark_runs` table of the local history database, at most 100 (`BENCHMARK_RUNS_KEPT`), the
+  oldest dropped first. The local machine has the fixed node id `00000000-0000-4000-8000-000000000001` in the shared run shape; the
+  comparison is computed in the frontend over the kept runs with the shared `compareBenchmarkRuns`, so the rules of the server
+  comparison (same test version, same cases) apply unchanged. A report or setting that the shared contract does not accept leaves
+  the run without figures instead of failing the list.
+- **Gate.** The local machine has no control channel, so the controls are enabled unless the capability view derived from the
+  `capabilities` section of the collector denies the benchmark; the collector refuses and explains what it does not allow.
+
+### Slowdown trend
+
+`BenchmarkTrend.tsx` draws one small chart per figure of the benchmark (`benchmark-trend.ts`, `benchmark-trend-chart.ts`) for every
+node, local or remote. It reads the same history as the table (`BenchmarkTransport.readHistory`), uses only successful runs of the
+test version of the newest run, and shows a note when runs of another version are left out.
+
+- **Noise band.** The minimum and maximum of the first five runs of the figure (`NOISE_BASELINE_RUNS`). It is drawn as a band behind
+  the line and shows how much the host varies on its own. If the first runs differ by more than the threshold, the verdict says
+  that it is less certain on this host.
+- **Verdict.** The latest run is a slowdown when a figure is more than 10% (`SLOWDOWN_THRESHOLD_PERCENT`) worse than the median of
+  the earlier runs of the same test version. Worse follows the direction of the figure: lower for throughput, higher for a latency
+  or duration, and figures without a direction are not judged. Exactly 10% is not a slowdown and a faster run never is. At least
+  three earlier runs (`MIN_EARLIER_RUNS`) are needed; before that the trend says it is still building a baseline.
+- **Likely causes.** A slowdown lists causes in two kinds, labelled by their evidence. Measured causes come from the history of the
+  node around the runs (`benchmark-run-context.ts` reads `cpu.usage`, the node temperatures, `throttle.thermal` and
+  `throttle.power` for the newest runs, only when there is a slowdown): a peak temperature at least 5 °C above the median of the earlier runs,
+  thermal throttling or a power limit that the earlier runs did not have, and a busier machine before the run (mean CPU in the two minutes before the run at least 15 points above the earlier runs). Settings and disk I/O mode that differ from the earlier runs are measured from the reports. Pattern causes
+  are read from which tests slowed down (only the processor, only the disk, everything together) and are marked as a hint, not a
+  finding. A host that does not report a figure simply gets no cause from it.
+
+### Scheduled run
+
+The desktop can run the benchmark by itself. It is a setting of the desktop shell, off by default, and only for the local machine
+through the local path above; the server never dispatches a benchmark on a schedule and has no part in it.
+
+- **Settings.** Stored in `benchmark-schedule.json` in the user data directory (with the time of the last attempt):
+  `enabled` (default `false`), `windowStart` and `windowEnd` as `HH:MM` local times (default 02:00 to 06:00; a window that ends before
+  it starts runs through midnight; both must differ), `minIntervalHours` (24 to 720, default 168) and `idleMinutes` (1 to 120,
+  default 5). A missing, oversized or corrupt file yields the defaults, which keep the schedule off.
+- **Enabling.** Turning the schedule on shows a native dialog that states the window, the idle time, the interval and the duration
+  of the run. Nothing is turned on without the confirmation, and the run itself then asks nothing. Turning it off needs none.
+- **Conditions.** The shell checks every minute. A run starts only when the schedule is on, no benchmark is active, the time is inside
+  the window, at least `minIntervalHours` have passed since the last attempt (a failed attempt counts), the user has been idle for
+  `idleMinutes` (`powerMonitor.getSystemIdleTime`) and the machine is on AC power (`powerMonitor.isOnBatteryPower`). The run uses the
+  standard settings, is recorded with `trigger: "schedule"` and appears in the same history and trend. The collector policy still
+  applies: a machine that does not allow benchmarks records a failed run with the reason.
+- **UI.** `BenchmarkSchedule.tsx` shows the schedule on the local machine only and names the condition that is blocking the next
+  run.
+
 ## Tests
 
 - Unit: `backend/test/benchmark-model.test.mjs`, `backend/test/benchmark-lifecycle.test.mjs` (including the heartbeat lease and the stop codes), `shared/test/benchmark-load.test.mjs` (real stress and stability reports from `client/src/benchmark/golden/`), `frontend/test/benchmark-model.test.mjs`,

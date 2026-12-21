@@ -9,7 +9,7 @@ import type { PublishNotificationAlertsBodyAlertsItemStatus } from './publishNot
 export type PublishNotificationAlertsBodyAlertsItem = {
     /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
     id: string
-    /** @pattern ^(?:cpu|gpu|memory|disk|upload|download|offline|restart:workload\.(?:docker|kubernetes|vm)\.[a-f0-9]{1,132})$ */
+    /** @pattern ^(?:cpu|gpu|memory|disk|upload|download|offline|hardware_health:(?:smart|memoryEcc|stabilityFailure)|restart:workload\.(?:docker|kubernetes|vm)\.[a-f0-9]{1,132})$ */
     rule: string
     status: PublishNotificationAlertsBodyAlertsItemStatus
     /**

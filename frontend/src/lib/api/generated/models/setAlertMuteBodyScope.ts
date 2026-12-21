@@ -27,4 +27,5 @@ export type SetAlertMuteBodyScope =
               | string
               | 'restarts'
               | 'memory_growth'
+              | 'hardware_health'
       }

@@ -1,0 +1,112 @@
+{
+    "checks": [
+        {
+            "id": "smart",
+            "items": [
+                {
+                    "name": "APPLE SSD AP0512",
+                    "reason": "The drive passed its SMART self-assessment.",
+                    "verdict": "ok"
+                }
+            ],
+            "reason": "1 drive(s) passed the SMART self-assessment.",
+            "verdict": "ok"
+        },
+        {
+            "id": "ssdWear",
+            "items": [
+                {
+                    "name": "APPLE SSD AP0512",
+                    "reason": "12% of the rated endurance is used.",
+                    "unit": "%",
+                    "value": 12.0,
+                    "verdict": "ok"
+                }
+            ],
+            "reason": "The most worn drive used 12% of its rated endurance.",
+            "unit": "%",
+            "value": 12.0,
+            "verdict": "ok"
+        },
+        {
+            "id": "battery",
+            "items": [
+                {
+                    "name": "Internal battery",
+                    "reason": "79% of the design capacity after 412 cycles.",
+                    "unit": "%",
+                    "value": 79.0,
+                    "verdict": "warning"
+                }
+            ],
+            "reason": "The battery holds 79% of its design capacity.",
+            "unit": "%",
+            "value": 79.0,
+            "verdict": "warning"
+        },
+        {
+            "id": "memoryEcc",
+            "reason": "No EDAC memory controller is registered. The machine has no ECC memory or the driver is not loaded.",
+            "verdict": "unavailable"
+        },
+        {
+            "id": "machineChecks",
+            "reason": "No machine check events in the last 24 h of the log.",
+            "unit": "events",
+            "value": 0.0,
+            "verdict": "ok"
+        },
+        {
+            "id": "diskIoErrors",
+            "reason": "3 disk I/O error event(s) in the last 24 h of the log.",
+            "unit": "events",
+            "value": 3.0,
+            "verdict": "warning"
+        },
+        {
+            "id": "thermalState",
+            "reason": "The thermal state is serious. The system is reducing performance to stay cool.",
+            "unit": "level",
+            "value": 2.0,
+            "verdict": "warning"
+        },
+        {
+            "id": "fans",
+            "items": [
+                {
+                    "name": "Fan 0",
+                    "reason": "1352 rpm.",
+                    "unit": "RPM",
+                    "value": 1352.0,
+                    "verdict": "ok"
+                },
+                {
+                    "name": "Fan 1",
+                    "reason": "1462 rpm.",
+                    "unit": "RPM",
+                    "value": 1462.0,
+                    "verdict": "ok"
+                }
+            ],
+            "reason": "2 fan(s) running, the fastest at 1462 rpm.",
+            "unit": "RPM",
+            "value": 1462.0,
+            "verdict": "ok"
+        },
+        {
+            "id": "stabilityFailure",
+            "reason": "The last stability check found no errors.",
+            "unit": "errors",
+            "value": 0.0,
+            "verdict": "ok"
+        }
+    ],
+    "observedAt": "2026-12-21T10:00:00Z",
+    "overall": "warning",
+    "summary": {
+        "critical": 0,
+        "ok": 5,
+        "unavailable": 1,
+        "warning": 3
+    }
+}

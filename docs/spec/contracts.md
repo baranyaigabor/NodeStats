@@ -117,16 +117,16 @@ Optional top-level sample fields written by the agent scheduler (WP1):
     - The registry stamps the value for every provider. A provider cannot set it and does not have to.
     - A section the agent cannot refresh reports `status: stale` itself. It does not wait for the server to notice the age.
 
-| Section                                                                                     | Delivery                                | `intervalMs` with the default sampling |
-| ------------------------------------------------------------------------------------------- | --------------------------------------- | -------------------------------------- |
-| `processSample`, `memoryBreakdown`, `powerSources`, `gpuDetails`, `power`                   | every medium collection                 | `10000`                                |
-| `appleSilicon`                                                                              | every fast collection                   | `1000`                                 |
-| `osLimits`                                                                                  | every slow collection                   | `300000`                               |
-| `uptimeChecks`                                                                              | on change, refreshed every minute       | `60000`                                |
-| `meshVpn`, `authEvents`, `workloadDeep`                                                     | on change, refreshed every five minutes | `300000`                               |
-| `serviceMap`, `workloadInventory`, `cleanupInventory`                                       | on change, refreshed every 15 minutes   | `900000`                               |
-| `capabilities`, `listeners`, `inventory`, `cpuTopology`, `failedServices`, `imageFreshness` | on change, refreshed every hour         | `3600000`                              |
-| `benchmark`                                                                                 | on change, refreshed every six hours    | `21600000`                             |
+| Section                                                                                                       | Delivery                                | `intervalMs` with the default sampling |
+| ------------------------------------------------------------------------------------------------------------- | --------------------------------------- | -------------------------------------- |
+| `processSample`, `memoryBreakdown`, `powerSources`, `gpuDetails`, `power`                                     | every medium collection                 | `10000`                                |
+| `appleSilicon`                                                                                                | every fast collection                   | `1000`                                 |
+| `osLimits`                                                                                                    | every slow collection                   | `300000`                               |
+| `uptimeChecks`                                                                                                | on change, refreshed every minute       | `60000`                                |
+| `meshVpn`, `authEvents`, `workloadDeep`                                                                       | on change, refreshed every five minutes | `300000`                               |
+| `serviceMap`, `workloadInventory`, `cleanupInventory`                                                         | on change, refreshed every 15 minutes   | `900000`                               |
+| `capabilities`, `listeners`, `inventory`, `cpuTopology`, `failedServices`, `imageFreshness`, `hardwareHealth` | on change, refreshed every hour         | `3600000`                              |
+| `benchmark`                                                                                                   | on change, refreshed every six hours    | `21600000`                             |
 
 A longer sampling interval only raises the value of an `OnChange` section when it exceeds the refresh period. At the longest medium interval (120 s) `uptimeChecks` advertises `120000` while `meshVpn` stays at `300000`.
 

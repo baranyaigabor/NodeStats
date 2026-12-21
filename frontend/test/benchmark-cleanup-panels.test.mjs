@@ -39,9 +39,9 @@ test('both panels work through the server, so the local machine gets an explanat
     assert.equal(cleanupPanel.requiresServer, true)
 })
 
-test('only the cleanup panel brings a local transport, so the benchmark keeps asking for a server on the local machine', () => {
+test('both panels bring a local transport, so the local machine runs them through the desktop shell without a server', () => {
     assert.equal(cleanupPanel.localTransport, true)
-    assert.equal(benchmarkPanel.localTransport, undefined)
+    assert.equal(benchmarkPanel.localTransport, true)
 })
 
 test('the benchmark panel applies once the host reported its section and stays out for a host that never did', () => {

@@ -83,7 +83,7 @@ impl PowerPayload {
 }
 
 /// Reads the batteries of this machine with the reader of the platform.
-fn read_batteries() -> BatteryReading {
+pub(crate) fn read_batteries() -> BatteryReading {
     #[cfg(target_os = "linux")]
     {
         sysfs::read(std::path::Path::new(sysfs::POWER_SUPPLY_ROOT))

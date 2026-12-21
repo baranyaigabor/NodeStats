@@ -2,14 +2,18 @@
 
 import { useId, useState } from 'react'
 import { LuPlay } from 'react-icons/lu'
-import { operationGate } from '../operation-gate'
 import type { SectionPanelProps } from '../sections/section-types'
 import BenchmarkComparison from './BenchmarkComparison'
 import BenchmarkHistory from './BenchmarkHistory'
 import BenchmarkProgress from './BenchmarkProgress'
+import BenchmarkSchedule from './BenchmarkSchedule'
 import BenchmarkStartDialog, { type BenchmarkChoice } from './BenchmarkStartDialog'
+import BenchmarkTrend from './BenchmarkTrend'
+import { benchmarkGate } from './benchmark-gate'
 import { useBenchmark } from './useBenchmark'
 import { useBenchmarkComparison } from './useBenchmarkComparison'
+import { useBenchmarkSchedule } from './useBenchmarkSchedule'
+import { useBenchmarkTrend } from './useBenchmarkTrend'
 
 const RUNNING_REASON = 'A benchmark is already queued or running on this host.'
 
@@ -17,20 +21,25 @@ const FALLBACK_HOST_NAME = 'this host'
 
 /**
  * The benchmark panel of a host: starts a run after an explicit confirmation, follows and cancels it, lists the
- * history and compares results of one test version. The start button stays visible when the host does not
- * allow benchmarks and then says why instead of hiding. The frame around it is drawn by the panel registry.
+ * history, draws the slowdown trend and compares results of one test version. The start button stays visible when
+ * the host does not allow benchmarks and then says why instead of hiding. The local desktop machine runs through the
+ * desktop shell, which asks again in a native dialog, and offers the opt-in schedule. The frame around it is drawn
+ * by the panel registry.
  * @param props.nodeId The host.
  * @param props.nodeName Display name of the host, used in the confirmation.
  * @param props.capabilities What the host allows, as the server last reported it.
  * @param props.active Whether the workspace is visible and should keep the history fresh.
+ * @param props.local Whether the host is the local desktop machine, which is benchmarked through the desktop shell.
  */
-export default function BenchmarkPanel({ nodeId, nodeName, capabilities, active }: SectionPanelProps) {
+export default function BenchmarkPanel({ nodeId, nodeName, capabilities, active, local = false }: SectionPanelProps) {
     const [confirming, setConfirming] = useState(false)
     const reasonId = useId()
-    const benchmark = useBenchmark(nodeId, active)
+    const benchmark = useBenchmark(nodeId, active, local)
     const runs = benchmark.history.status === 'ready' ? benchmark.history.runs : undefined
-    const comparison = useBenchmarkComparison(nodeId, runs, active)
-    const gate = operationGate(capabilities, 'benchmark')
+    const comparison = useBenchmarkComparison(nodeId, runs, active, local)
+    const trend = useBenchmarkTrend(nodeId, local, runs)
+    const schedule = useBenchmarkSchedule(local)
+    const gate = benchmarkGate(local, capabilities)
     const blocked = benchmark.activeRun ? RUNNING_REASON : gate.reason
     const disabled = !gate.enabled || benchmark.activeRun !== undefined || benchmark.busy
 
@@ -85,8 +94,12 @@ export default function BenchmarkPanel({ nodeId, nodeName, capabilities, active 
                         {benchmark.history.message}
                     </p>
                 )}
+                {runs && (
+                    <BenchmarkTrend analysis={trend.analysis} causes={trend.causes} inspecting={trend.inspecting} />
+                )}
                 {runs && <BenchmarkHistory runs={runs} selected={comparison.selected} onToggle={comparison.toggle} />}
                 {runs && <BenchmarkComparison controller={comparison} />}
+                {local && <BenchmarkSchedule controller={schedule} />}
             </div>
             <BenchmarkStartDialog
                 open={confirming}

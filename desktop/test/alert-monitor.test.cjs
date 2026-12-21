@@ -224,3 +224,47 @@ test('metric rules fire independently and legacy overload preferences carry forw
         ],
     )
 })
+
+test('hardware health rules fire on a critical verdict, resolve on a healthy one and keep state without data', () => {
+    const evaluate = createAlertMonitor()
+    const withHealth = (second, health, overrides = {}) => {
+        const input = state(second, {})
+        return {
+            ...input,
+            alerts: { ...input.alerts, ...overrides },
+            nodes: [{ ...input.nodes[0], health }],
+        }
+    }
+    const smart = (verdict, reason) => ({ id: 'smart', verdict, ...(reason ? { reason } : {}) })
+
+    assert.deepEqual(evaluate(withHealth(0, [smart('ok')]), at(0)), [])
+    const fired = evaluate(withHealth(10, [smart('critical', 'Drive disk0 reports a SMART failure.')]), at(10))
+    assert.deepEqual(
+        fired.map(({ rule, status, title }) => [rule, status, title]),
+        [['hardware_health:smart', 'firing', 'Drive SMART failure']],
+    )
+    assert.match(fired[0].body, /SMART failure/)
+    assert.deepEqual(evaluate(withHealth(20, [smart('critical', 'again')]), at(20)), [])
+    assert.deepEqual(evaluate(withHealth(30, [smart('unavailable')]), at(30)), [])
+    assert.deepEqual(evaluate(withHealth(40, undefined), at(40)), [])
+    assert.deepEqual(
+        evaluate(withHealth(50, [smart('warning')]), at(50)).map(({ rule, status }) => [rule, status]),
+        [['hardware_health:smart', 'resolved']],
+    )
+})
+
+test('a disabled hardware health rule stays silent and closes its open incident', () => {
+    const evaluate = createAlertMonitor()
+    const input = (second, health, alerts) => ({
+        ...state(second, {}),
+        alerts: { ...snapshot.alerts, ...alerts },
+        nodes: [{ ...state(second, {}).nodes[0], health }],
+    })
+    const ecc = [{ id: 'memoryEcc', verdict: 'critical', reason: 'Uncorrected errors.' }]
+    assert.deepEqual(evaluate(input(0, ecc, { memoryEcc: false }), at(0)), [])
+    assert.equal(evaluate(input(10, ecc, {}), at(10))[0].title, 'Uncorrected memory error')
+    assert.deepEqual(
+        evaluate(input(20, ecc, { memoryEcc: false }), at(20)).map(({ rule, status }) => [rule, status]),
+        [['hardware_health:memoryEcc', 'resolved']],
+    )
+})

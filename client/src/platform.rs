@@ -250,6 +250,9 @@ impl Provider for Sensors {
             io
         };
         values.push(crate::network::buffer());
+        values.extend(crate::hardware::fans::metrics(
+            &crate::hardware::fans::read(),
+        ));
         Readings {
             sensors: values,
             io,

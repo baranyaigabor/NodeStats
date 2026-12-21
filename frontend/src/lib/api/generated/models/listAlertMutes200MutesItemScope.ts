@@ -27,4 +27,5 @@ export type ListAlertMutes200MutesItemScope =
               | string
               | 'restarts'
               | 'memory_growth'
+              | 'hardware_health'
       }

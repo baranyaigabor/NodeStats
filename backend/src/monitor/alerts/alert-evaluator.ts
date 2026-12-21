@@ -1,9 +1,12 @@
 import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common'
 import {
+    HARDWARE_HEALTH_SECTION,
     SERVER_HOST_ALERT_RULES,
+    hardwareHealthRuleKey,
     alertNoDataBehaviorSchema,
     serverHostAlertRuleSchema,
     type AlertNoDataBehavior,
+    type AlertState,
     type ServerHostAlertRule,
 } from '@fullstack-starter/shared'
 import { normalizeAlertPreferences, type AlertPreferences } from '@fullstack-starter/shared/workspace-panel'
@@ -18,6 +21,15 @@ import {
     observeHostRule,
     type HostNodeSnapshot,
 } from './host-observations.js'
+import {
+    disabledHealthRules,
+    enabledHealthChecks,
+    healthRuleParams,
+    observeHealthRule,
+    toHealthSnapshot,
+    type HealthNodeSnapshot,
+    type HealthSectionRow,
+} from './health-observations.js'
 import { PeriodicTask } from './periodic-task.js'
 
 type DueAccount = { user_id: string; preferences: unknown; no_data: unknown }
@@ -38,6 +50,10 @@ type NodeRow = {
 
 export const MAX_ACCOUNTS_PER_PASS = 25
 export const MAX_NODES_PER_ACCOUNT = 512
+
+const HEALTH_SECTION_SQL = `SELECT s.node_id, n.name AS node_name, s.payload, s.status, s.tier, s.collected_at, s.interval_ms
+    FROM monitor_node_section s JOIN monitor_node n ON n.id = s.node_id
+    WHERE s.user_id=$1 AND s.name=$2 AND s.payload IS NOT NULL ORDER BY s.node_id LIMIT $3`
 
 const noDataSchema = z.partialRecord(serverHostAlertRuleSchema, alertNoDataBehaviorSchema)
 
@@ -87,6 +103,19 @@ function hostTargets(
             nodeName: node.name,
             params: hostRuleParams(rule, preferences, noData),
             observe: (previous, now) => observeHostRule(rule, node, preferences, previous, now),
+        })),
+    )
+}
+
+function healthTargets(nodes: readonly HealthNodeSnapshot[], preferences: AlertPreferences): AlertTarget[] {
+    const checks = enabledHealthChecks(preferences)
+    return nodes.flatMap((node) =>
+        checks.map((checkId) => ({
+            rule: hardwareHealthRuleKey(checkId),
+            nodeId: node.nodeId,
+            nodeName: node.nodeName,
+            params: healthRuleParams(),
+            observe: (_previous: AlertState, now: number) => observeHealthRule(checkId, node, now),
         })),
     )
 }
@@ -163,11 +192,23 @@ export class AlertEvaluator implements OnModuleInit, OnModuleDestroy {
             account.user_id,
             MAX_NODES_PER_ACCOUNT,
         ])
-        await this.engine.apply(account.user_id, hostTargets(rows.map(toSnapshot), preferences, noData), now)
+        const { rows: sections } = await this.database.pool.query<HealthSectionRow>(HEALTH_SECTION_SQL, [
+            account.user_id,
+            HARDWARE_HEALTH_SECTION,
+            MAX_NODES_PER_ACCOUNT,
+        ])
+        await this.engine.apply(
+            account.user_id,
+            [
+                ...hostTargets(rows.map(toSnapshot), preferences, noData),
+                ...healthTargets(sections.map(toHealthSnapshot), preferences),
+            ],
+            now,
+        )
         const enabled = new Set<string>(enabledHostRules(preferences))
         await this.engine.retire(
             account.user_id,
-            SERVER_HOST_ALERT_RULES.filter((rule) => !enabled.has(rule)),
+            [...SERVER_HOST_ALERT_RULES.filter((rule) => !enabled.has(rule)), ...disabledHealthRules(preferences)],
             now,
         )
     }
