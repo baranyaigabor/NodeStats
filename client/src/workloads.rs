@@ -1657,7 +1657,7 @@ mod tests {
         .readings(8., 512.);
         assert_eq!(reading(&stopped, ".network.rx").value, None);
         assert_eq!(
-            reading(&stopped, ".network.rx").reason.as_deref(),
+            reading(&stopped, ".network.rx").reason,
             Some("Workload is stopped.")
         );
     }
@@ -1669,7 +1669,7 @@ mod tests {
         let rx = reading(&metrics, ".network.rx");
         assert_eq!(rx.value, None);
         assert_eq!(
-            rx.reason.as_deref(),
+            rx.reason,
             Some("Network counters are unavailable from this runtime.")
         );
         let waiting = network_container(
@@ -1679,7 +1679,7 @@ mod tests {
         )
         .readings(8., 512.);
         assert_eq!(
-            reading(&waiting, ".network.tx").reason.as_deref(),
+            reading(&waiting, ".network.tx").reason,
             Some("Waiting for consecutive network samples.")
         );
     }
