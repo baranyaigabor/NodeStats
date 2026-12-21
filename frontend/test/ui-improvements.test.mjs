@@ -999,6 +999,7 @@ test('WorkloadCharts groups child workloads, supports Others bucket, and NodeTas
             './Timeline': { appendLiveSamplePoint: (p) => p },
             './chart-axis': compileModule('../src/components/monitor/chart-axis.ts'),
             './top-consumers': compileModule('../src/components/monitor/top-consumers.ts'),
+            './workload-series': compileModule('../src/components/monitor/workload-series.ts'),
             './timeRange': { isLiveRange: () => moving, timeRangeBounds: () => ({ start: 0, end: 1 }) },
         })
 

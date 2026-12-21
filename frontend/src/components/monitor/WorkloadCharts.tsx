@@ -31,6 +31,7 @@ import { isLiveRange, timeRangeBounds, zoomOutTimeRange } from './timeRange'
 import type { WorkloadTarget } from './workload-hierarchy'
 import { buildAxis, extentOf, type AxisSpec } from './chart-axis'
 import { topConsumerHeight, topConsumerRows } from './top-consumers'
+import { STOPPED_LABEL, isStopped, plottedValue, rankSeries } from './workload-series'
 
 export const WORKLOAD_SERIES_PALETTE = [
     '#ff8248',
@@ -111,6 +112,8 @@ export type SeriesDescriptor = {
     label: string
     color: string
     last: number | null
+    /** The workload does not run, so it has no reading and is drawn as a gap. */
+    stopped?: boolean
 }
 
 export type ChartRow = {
@@ -532,7 +535,7 @@ function GrafanaLegendPanel({
                                     />
                                     <span className='min-w-0 truncate'>{s.label}</span>
                                     <span className='ml-auto shrink-0 pl-1 font-mono text-[11px] tabular-nums'>
-                                        {formatValue(s.last)}
+                                        {s.stopped ? STOPPED_LABEL : formatValue(s.last)}
                                     </span>
                                 </>
                             )
@@ -743,6 +746,7 @@ export default function WorkloadCharts({
             for (const child of activeChildren) {
                 const key = `${child.id}${suffix}`
                 const hist = historyMap[key] ?? []
+                const stopped = isStopped(child.item)
                 for (const pt of hist) {
                     const t = historyTimestamps.get(pt.at)
                     if (t === undefined || !Number.isFinite(t) || t < bounds.start || t > bounds.end) continue
@@ -751,9 +755,8 @@ export default function WorkloadCharts({
                         row = { at: pt.at, t }
                         byTime.set(t, row)
                     }
-                    if (pt.value != null && Number.isFinite(pt.value)) {
-                        row[child.id] = pt.value
-                    }
+                    const value = plottedValue(pt.value, stopped)
+                    if (value !== null) row[child.id] = value
                 }
             }
 
@@ -766,10 +769,8 @@ export default function WorkloadCharts({
                         byTime.set(lp.t, row)
                     }
                     for (const child of activeChildren) {
-                        const val = lp.values[`${child.id}${suffix}`]
-                        if (val != null && Number.isFinite(val)) {
-                            row[child.id] = val
-                        }
+                        const val = plottedValue(lp.values[`${child.id}${suffix}`], isStopped(child.item))
+                        if (val !== null) row[child.id] = val
                     }
                 }
             }
@@ -782,14 +783,18 @@ export default function WorkloadCharts({
                     if (typeof value === 'number') lastByChild.set(child.id, value)
                 }
             }
-            const series: SeriesDescriptor[] = activeChildren
-                .map((child, idx) => ({
-                    id: child.id,
-                    label: child.label,
-                    color: seriesColor(idx),
-                    last: lastByChild.get(child.id) ?? null,
-                }))
-                .sort((a, b) => (b.last ?? -Infinity) - (a.last ?? -Infinity))
+            const series: SeriesDescriptor[] = rankSeries(
+                activeChildren.map((child, idx) => {
+                    const stopped = isStopped(child.item)
+                    return {
+                        id: child.id,
+                        label: child.label,
+                        color: seriesColor(idx),
+                        last: stopped ? null : (lastByChild.get(child.id) ?? null),
+                        ...(stopped ? { stopped } : {}),
+                    }
+                }),
+            )
 
             const rows: ChartRow[] = []
             for (const row of sortedRows) {
