@@ -4,15 +4,18 @@ import { useEffect, useState } from 'react'
 import { monitor, type Reading, type Sample } from './data'
 import { pingOf } from './paired-ping'
 
-/** Shortest wait between two reads of the paired node. */
-const MIN_PING_POLL_MS = 2000
+/**
+ * Wait between two reads of the paired node. The read returns the whole live sample of the node for one value, and a
+ * ping does not need second resolution, so it stays far below the refresh rate of the local view.
+ */
+const PING_POLL_MS = 30_000
 
 /**
  * Reads the ping of the node paired with the local machine while the workspace is active. The reading is dropped when
  * the paired node changes or goes away, so an old value never outlives its source.
  * @param pairedNodeId Id of the paired account node, `undefined` when there is none.
  * @param active Whether the workspace is visible and the view wants the reading.
- * @param refreshMs Refresh interval of the view.
+ * @param refreshMs Refresh interval of the view; the ping is never read more often than every 30 seconds.
  */
 export function usePairedPing(
     pairedNodeId: string | undefined,
@@ -32,7 +35,7 @@ export function usePairedPing(
                 if (!controller.signal.aborted) setRead({ nodeId, ping: undefined })
             } finally {
                 if (!controller.signal.aborted)
-                    timer = setTimeout(() => void poll(nodeId), Math.max(MIN_PING_POLL_MS, refreshMs))
+                    timer = setTimeout(() => void poll(nodeId), Math.max(PING_POLL_MS, refreshMs))
             }
         }
         void poll(pairedNodeId)
