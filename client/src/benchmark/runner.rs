@@ -4,7 +4,7 @@ use super::{
     control::{Cancel, ChannelLink, Control},
     cpu, disk,
     disk::Environment,
-    memory,
+    health, memory,
     model::{
         CaseKind, CaseResult, CaseStatus, Host, Limits, REPORT_VERSION, Report, RunMode, RunStatus,
         Settings, SettingsError,
@@ -200,7 +200,7 @@ impl<'a> Runner<'a> {
         let outcome = self.measure(&settings, &environment, &control, sensors.as_mut());
         drop(scratch);
         let outcome = outcome?;
-        Ok(Report {
+        let report = Report {
             version: REPORT_VERSION,
             run_id: run_id.to_owned(),
             test_version: settings.mode.test_version().to_owned(),
@@ -212,7 +212,9 @@ impl<'a> Runner<'a> {
             cases: outcome.cases,
             stress: outcome.stress,
             stability: outcome.stability,
-        })
+        };
+        health::publish(&report);
+        Ok(report)
     }
 
     fn measure(

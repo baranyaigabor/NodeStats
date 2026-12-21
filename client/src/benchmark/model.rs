@@ -1,6 +1,8 @@
 //! The wire types, settings and limits of the benchmark.
 
-use super::{safety::StopReason, stability::StabilityReport, stress::StressReport};
+use super::{
+    safety::StopReason, stability::StabilityReport, stress::StressReport, verify::Verification,
+};
 use serde::{Deserialize, Serialize};
 use std::{fmt, time::Duration};
 
@@ -573,17 +575,21 @@ impl Report {
             })
     }
 
-    /// Whether the run found wrong results.
-    pub(crate) fn failed_verification(&self) -> bool {
-        let checked = self
-            .stress
+    /// What the verification of the run found, when the run verified its results.
+    pub(crate) fn verification(&self) -> Option<&Verification> {
+        self.stress
             .as_ref()
             .and_then(|stress| stress.verification.as_ref())
             .or_else(|| {
                 self.stability
                     .as_ref()
                     .map(|stability| &stability.verification)
-            });
-        checked.is_some_and(|verification| !verification.passed)
+            })
+    }
+
+    /// Whether the run found wrong results.
+    pub(crate) fn failed_verification(&self) -> bool {
+        self.verification()
+            .is_some_and(|verification| !verification.passed)
     }
 }

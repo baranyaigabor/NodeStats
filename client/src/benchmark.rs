@@ -16,6 +16,7 @@ mod control;
 mod cpu;
 mod direct_io;
 mod disk;
+mod health;
 mod interrupt;
 mod load;
 mod memory;

@@ -325,7 +325,10 @@ A wrong result (`verification.passed` is `false`) ends the run `failed` with `be
 the system allows it: Linux and Windows, `pinning` says `pinned`, `partial` or `unsupported`), the memory with walking ones,
 alternating bits, address-in-address and a seeded random pattern over the smaller of a quarter of the available memory and the memory
 limit, and the disk with write, flush and a direct read-back compared with what was written. The report states pass or fail with the
-number of mismatches and the first 32 locations (worker, offset, pattern, expected and actual value).
+number of mismatches and the first 32 locations (worker, offset, pattern, expected and actual value). A finished run that verified its
+results (every stability run, a stress run with `verifyResults`) hands its outcome to the `stabilityFailure` check of the hardware
+health report: the number of mismatches and where the first one was found, or a clean outcome when a run that was not cut short
+found none.
 
 **CLI.** `nodestats benchmark run --mode stress --duration 30 --json` (and `--mode stability`, `--workloads`, `--verify`,
 `--allow-on-battery`, `--min-rest-seconds`). The command line allows a load phase of up to 6 hours (the control channel stays at 30 minutes); a run
