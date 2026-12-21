@@ -62,6 +62,7 @@ export default function CleanupWizard({ nodeId, nodeName, capabilities, active, 
                             disabledReason={gate.reason}
                             busy={cleanup.busy}
                             drift={jobDrift(viewed, view)}
+                            view={view}
                             refusal={cleanup.refusal}
                             onApprove={() => setApproving(true)}
                             onRetry={() => void cleanup.retry(viewed)}
@@ -111,6 +112,7 @@ export default function CleanupWizard({ nodeId, nodeName, capabilities, active, 
                                     selection={cleanup.selection}
                                     disabled={!gate.enabled}
                                     onToggle={cleanup.toggle}
+                                    onSelect={cleanup.replaceSelection}
                                 />
                                 <div className='flex flex-wrap items-center justify-between gap-2 border-t border-[#262830] px-3.5 py-3'>
                                     <p
@@ -153,6 +155,7 @@ export default function CleanupWizard({ nodeId, nodeName, capabilities, active, 
             </div>
             <CleanupApprovalDialog
                 dryRun={approving ? viewed : undefined}
+                view={view}
                 nodeName={nodeName ?? FALLBACK_HOST_NAME}
                 busy={cleanup.busy}
                 onOpenChange={setApproving}

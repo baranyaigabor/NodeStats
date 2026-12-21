@@ -11,6 +11,7 @@ import {
     type CleanupJobMode,
     type CleanupJobStatus,
     type CleanupResourceKind,
+    type CleanupRiskLevel,
     type MonitorLive,
     type MonitorNode,
     type MonitorSeries,
@@ -227,6 +228,13 @@ export type AlertChannelStates = Record<AlertChannel, AlertChannelState>
 /** A selected cleanup object as the desktop shell takes it: its id and the runtime object the user saw. */
 export type LocalCleanupRef = { id: string; instance: string }
 
+/**
+ * The risk the wizard shows for one object of an approval, passed to the native confirmation so it can name the
+ * risky objects. The desktop shell treats it as untrusted display data: it accepts only ids of the approved dry run,
+ * at most three reasons of at most 200 characters each, and it can only add warnings.
+ */
+export type LocalCleanupRisk = { id: string; level: CleanupRiskLevel; reasons: string[] }
+
 /** One object of a local cleanup job as the desktop shell records it. */
 export type LocalCleanupItemRecord = {
     id: string
@@ -355,7 +363,11 @@ interface DesktopPlatform {
     forceQuitLocalTask(pid: MonitorTaskTarget['pid'], started: MonitorTaskTarget['started']): Promise<void>
     localCleanupJobs?(): Promise<LocalCleanupJobRecord[]>
     localCleanupDryRun?(items: LocalCleanupRef[]): Promise<LocalCleanupAnswer>
-    localCleanupExecute?(dryRunId: string, items: LocalCleanupRef[]): Promise<LocalCleanupAnswer>
+    localCleanupExecute?(
+        dryRunId: string,
+        items: LocalCleanupRef[],
+        risks?: LocalCleanupRisk[],
+    ): Promise<LocalCleanupAnswer>
     localBenchmarkRuns?(): Promise<LocalBenchmarkRunRecord[]>
     localBenchmarkStart?(input: { settings?: Record<string, unknown> }): Promise<LocalBenchmarkStartAnswer>
     localBenchmarkCancel?(runId: string): Promise<LocalBenchmarkRunRecord>

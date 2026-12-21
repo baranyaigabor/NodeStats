@@ -1,15 +1,23 @@
 //! Cleanup candidates from `docker system df -v`.
 
-use super::model::{Resource, ResourceKind};
+use super::{
+    facts::{self, Observations},
+    inspect::Inspected,
+    model::{ProjectFacts, RepositoryFacts, Resource, ResourceKind},
+};
 use crate::engine_access::{
     Access, COMPOSE_PROJECT_LABEL, DockerEngine, Engine, LOCAL_CLUSTER, NO_NAMESPACE, bounded,
-    docker_container_id, object_id,
+    object_id,
 };
 use serde_json::Value;
 
 const MAX_NAME_CHARS: usize = 200;
 const NONE_PLACEHOLDER: &str = "<none>";
-const STOPPED_STATES: [&str; 3] = ["exited", "created", "dead"];
+pub(super) const STOPPED_STATES: [&str; 3] = ["exited", "created", "dead"];
+/// The label that names the compose service of a container.
+pub(super) const COMPOSE_SERVICE_LABEL: &str = "com.docker.compose.service";
+/// The label that protects an object from cleanup when set to `keep`.
+pub(super) const KEEP_LABEL: &str = "nodestats.cleanup";
 const SIZE_UNITS: [(&str, f64); 6] = [
     ("B", 1.0),
     ("kB", 1e3),
@@ -34,7 +42,7 @@ pub(crate) fn parse_size(text: &str) -> Option<u64> {
     (bytes.is_finite() && bytes >= 0.0 && bytes < u64::MAX as f64).then_some(bytes as u64)
 }
 
-fn field(row: &Value, key: &str) -> Option<String> {
+pub(super) fn field(row: &Value, key: &str) -> Option<String> {
     match &row[key] {
         Value::String(text) => Some(text.clone()),
         Value::Number(number) => Some(number.to_string()),
@@ -43,7 +51,7 @@ fn field(row: &Value, key: &str) -> Option<String> {
     }
 }
 
-fn rows<'a>(usage: &'a Value, group: &str) -> impl Iterator<Item = &'a Value> {
+pub(super) fn rows<'a>(usage: &'a Value, group: &str) -> impl Iterator<Item = &'a Value> {
     usage[group].as_array().into_iter().flatten()
 }
 
@@ -51,6 +59,26 @@ fn is_in_use(count: Option<String>) -> bool {
     count
         .and_then(|count| count.parse::<u64>().ok())
         .is_none_or(|count| count > 0)
+}
+
+/// Whether a container count of an image row says a container holds the image.
+pub(super) fn image_in_use(row: &Value) -> bool {
+    is_in_use(field(row, "Containers"))
+}
+
+/// Whether a container row is not running.
+pub(super) fn is_stopped(row: &Value) -> bool {
+    field(row, "State").is_some_and(|state| STOPPED_STATES.contains(&state.as_str()))
+}
+
+/// The repository and tag of an image row that has both.
+pub(super) fn tagged_reference(row: &Value) -> Option<(String, String)> {
+    let repository = field(row, "Repository").unwrap_or_default();
+    let tag = field(row, "Tag").unwrap_or_default();
+    let tagged = ![repository.as_str(), tag.as_str()]
+        .iter()
+        .any(|part| part.is_empty() || *part == NONE_PLACEHOLDER);
+    tagged.then_some((repository, tag))
 }
 
 fn resource(kind: ResourceKind, id: String, name: &str, instance: String) -> Resource {
@@ -63,6 +91,7 @@ fn resource(kind: ResourceKind, id: String, name: &str, instance: String) -> Res
         estimated_bytes: None,
         in_use: false,
         executable: kind.executable(),
+        facts: None,
     }
 }
 
@@ -76,32 +105,31 @@ fn local_id(kind: ResourceKind, name: &str) -> String {
     )
 }
 
-fn image(row: &Value) -> Option<Resource> {
+fn image(row: &Value, observed: Option<&Observations>) -> Option<Resource> {
     let id = field(row, "ID").filter(|id| !id.is_empty())?;
-    let repository = field(row, "Repository").unwrap_or_default();
-    let tag = field(row, "Tag").unwrap_or_default();
-    let tagged = ![repository.as_str(), tag.as_str()]
-        .iter()
-        .any(|part| part.is_empty() || *part == NONE_PLACEHOLDER);
-    let mut resource = if tagged {
-        let name = format!("{repository}:{tag}");
-        resource(
-            ResourceKind::Image,
-            local_id(ResourceKind::Image, &name),
-            &name,
-            id,
-        )
-    } else {
-        let name = id.trim_start_matches("sha256:").to_owned();
-        let identifier = local_id(ResourceKind::DanglingLayer, &name);
-        resource(ResourceKind::DanglingLayer, identifier, &name, id)
+    let mut resource = match tagged_reference(row) {
+        Some((repository, tag)) => {
+            let name = format!("{repository}:{tag}");
+            resource(
+                ResourceKind::Image,
+                local_id(ResourceKind::Image, &name),
+                &name,
+                id,
+            )
+        }
+        None => {
+            let name = id.trim_start_matches("sha256:").to_owned();
+            let identifier = local_id(ResourceKind::DanglingLayer, &name);
+            resource(ResourceKind::DanglingLayer, identifier, &name, id)
+        }
     };
     resource.estimated_bytes = field(row, "UniqueSize").and_then(|size| parse_size(&size));
-    resource.in_use = is_in_use(field(row, "Containers"));
+    resource.in_use = image_in_use(row);
+    resource.facts = observed.map(|observed| observed.image(row));
     Some(resource)
 }
 
-fn volume(row: &Value) -> Option<Resource> {
+fn volume(row: &Value, observed: Option<&Observations>) -> Option<Resource> {
     let name = field(row, "Name").filter(|name| !name.is_empty())?;
     let mut resource = resource(
         ResourceKind::Volume,
@@ -111,20 +139,21 @@ fn volume(row: &Value) -> Option<Resource> {
     );
     resource.estimated_bytes = field(row, "Size").and_then(|size| parse_size(&size));
     resource.in_use = is_in_use(field(row, "Links"));
+    resource.facts = observed.map(|observed| observed.volume(row));
     Some(resource)
 }
 
-fn compose_project(labels: &str) -> Option<&str> {
-    let prefix = format!("{COMPOSE_PROJECT_LABEL}=");
+/// The value of one label of a comma separated `key=value` list. An empty value is no value.
+pub(super) fn label<'a>(labels: &'a str, key: &str) -> Option<&'a str> {
     labels
         .split(',')
-        .find_map(|label| label.strip_prefix(prefix.as_str()))
-        .filter(|project| !project.is_empty())
+        .filter_map(|entry| entry.split_once('='))
+        .find_map(|(name, value)| (name == key).then_some(value))
+        .filter(|value| !value.is_empty())
 }
 
-fn stopped_container(row: &Value) -> Option<Resource> {
-    let state = field(row, "State")?;
-    if !STOPPED_STATES.contains(&state.as_str()) {
+fn stopped_container(row: &Value, observed: Option<&Observations>) -> Option<Resource> {
+    if !is_stopped(row) {
         return None;
     }
     let id = field(row, "ID").filter(|id| !id.is_empty())?;
@@ -134,18 +163,19 @@ fn stopped_container(row: &Value) -> Option<Resource> {
         return None;
     }
     let labels = field(row, "Labels").unwrap_or_default();
-    let project = compose_project(&labels).unwrap_or(NO_NAMESPACE);
+    let project = label(&labels, COMPOSE_PROJECT_LABEL).unwrap_or(NO_NAMESPACE);
     let mut resource = resource(
         ResourceKind::StoppedContainer,
-        docker_container_id(project, &name),
+        super::model::container_id(project, &name),
         &name,
         id,
     );
     resource.estimated_bytes = field(row, "Size").and_then(|size| parse_size(&size));
+    resource.facts = observed.map(|observed| observed.container(row));
     Some(resource)
 }
 
-fn build_cache(row: &Value) -> Option<Resource> {
+fn build_cache(row: &Value, observed: Option<&Observations>) -> Option<Resource> {
     let id = field(row, "ID").filter(|id| !id.is_empty())?;
     let bytes = field(row, "Size").and_then(|size| parse_size(&size))?;
     if bytes == 0 {
@@ -163,20 +193,44 @@ fn build_cache(row: &Value) -> Option<Resource> {
     }
     resource.estimated_bytes = Some(bytes);
     resource.in_use = field(row, "InUse").is_none_or(|flag| flag != "false");
+    resource.facts = observed.map(|_| facts::build_cache(row));
     Some(resource)
 }
 
-/// Every cleanup candidate of a `docker system df -v --format json` document.
+fn collect(usage: &Value, observed: Option<&Observations>) -> Vec<Resource> {
+    let mut found = Vec::new();
+    found.extend(rows(usage, "Images").filter_map(|row| image(row, observed)));
+    found.extend(rows(usage, "Volumes").filter_map(|row| volume(row, observed)));
+    found.extend(rows(usage, "Containers").filter_map(|row| stopped_container(row, observed)));
+    found.extend(rows(usage, "BuildCache").filter_map(|row| build_cache(row, observed)));
+    found
+}
+
+/// Every cleanup candidate of a `docker system df -v --format json` document, without facts.
 ///
 /// Records that hold no space (empty build cache entries) are left out. An unparsable in-use
 /// count or flag counts as in use, so an unclear entry is never offered as removable.
 pub(crate) fn resources(usage: &Value) -> Vec<Resource> {
-    let mut found = Vec::new();
-    found.extend(rows(usage, "Images").filter_map(image));
-    found.extend(rows(usage, "Volumes").filter_map(volume));
-    found.extend(rows(usage, "Containers").filter_map(stopped_container));
-    found.extend(rows(usage, "BuildCache").filter_map(build_cache));
-    found
+    collect(usage, None)
+}
+
+/// The Docker part of the inventory: the candidates with their facts, the compose projects and the
+/// image repositories.
+pub(crate) struct Inventory {
+    pub resources: Vec<Resource>,
+    pub projects: Vec<ProjectFacts>,
+    pub repositories: Vec<RepositoryFacts>,
+}
+
+/// Like [`resources`], with the facts of every candidate. The candidates, their ids, order and
+/// use flags are the same; the facts only add to them.
+pub(crate) fn inventory(usage: &Value, inspected: &Inspected) -> Inventory {
+    let observed = Observations::new(usage, inspected);
+    Inventory {
+        resources: collect(usage, Some(&observed)),
+        projects: observed.projects(),
+        repositories: observed.repositories(usage),
+    }
 }
 
 /// Reads the disk usage document of the Docker daemon. The command may walk the layers, so it runs

@@ -38,6 +38,8 @@ export class CleanupInventorySink implements SampleSectionSink<CleanupInventoryP
             systemLog: payload.systemLog,
             summary: payload.summary,
             resources: payload.resources,
+            projects: payload.projects,
+            repositories: payload.repositories,
         })
     }
 }

@@ -1,3 +1,4 @@
+import type { LocalCleanupRisk } from '@/lib/native/desktop'
 import type {
     CleanupApprovalInput,
     CleanupDryRunInput,
@@ -42,9 +43,10 @@ export interface CleanupTransport {
     /**
      * Approves a finished dry run. This creates the one job that removes its items.
      * @param input The dry run to approve.
+     * @param risks How the wizard rates each item, for a transport that confirms natively. The server ignores it.
      * @throws InventoryChangedError when an item changed between the dry run and now.
      */
-    approve(input: CleanupApprovalInput): Promise<CleanupJob>
+    approve(input: CleanupApprovalInput, risks?: readonly LocalCleanupRisk[]): Promise<CleanupJob>
     /**
      * Re-runs only the items of a job that failed in a way worth another attempt.
      * @param jobId The partial or failed job.

@@ -8,6 +8,7 @@ import {
 import { InventoryChangedError, cleanupTransportFor } from './cleanup-client'
 import {
     activeJobOf,
+    approvableItems,
     dropChanged,
     pollDelayMs,
     selectionDrift,
@@ -15,6 +16,7 @@ import {
     toggleSelection,
     type Selection,
 } from './cleanup-model'
+import { nativeRisks } from './cleanup-risk'
 
 const FALLBACK_POLL_MS = 10_000
 
@@ -38,6 +40,7 @@ export type CleanupController = {
     actionError: string
     refusal: { changes: readonly CleanupInventoryChange[]; message: string } | null
     toggle: (resource: CleanupResourceView) => void
+    replaceSelection: (selection: Selection) => void
     dropChangedItems: () => void
     clearSelection: () => void
     startDryRun: () => Promise<void>
@@ -169,6 +172,7 @@ export function useCleanup(nodeId: string, active: boolean, local = false): Clea
         actionError,
         refusal: refused?.nodeId === nodeId ? refused : null,
         toggle: (resource) => setChosen({ nodeId, selection: toggleSelection(selection, resource) }),
+        replaceSelection: (next) => setChosen({ nodeId, selection: next }),
         dropChangedItems: () =>
             setChosen({ nodeId, selection: dropChanged(selection, selectionDrift(selection, view)) }),
         clearSelection: () => setChosen({ nodeId, selection: {} }),
@@ -176,7 +180,7 @@ export function useCleanup(nodeId: string, active: boolean, local = false): Clea
             run(() => transport.startDryRun({ items: selectionItems(selection) }), 'Could not start the dry run.'),
         approve: (dryRun) =>
             run(
-                () => transport.approve({ dryRunId: dryRun.id }),
+                () => transport.approve({ dryRunId: dryRun.id }, nativeRisks(approvableItems(dryRun), view)),
                 'Could not approve the cleanup.',
                 () => setChosen({ nodeId, selection: {} }),
             ),

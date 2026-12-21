@@ -13,11 +13,15 @@
 mod docker;
 pub(crate) mod engine;
 pub(crate) mod executor;
+mod facts;
+mod inspect;
 pub(crate) mod job;
 mod journal;
 mod kube;
 mod model;
 
+#[cfg(test)]
+mod facts_tests;
 #[cfg(test)]
 mod tests;
 
@@ -30,16 +34,18 @@ use crate::{
     sections::{Delivery, SectionProvider},
     workloads::{output, tool},
 };
+use inspect::Inspected;
 pub(crate) use model::ResourceKind;
-use model::{KindSummary, Resource};
+use model::{KindSummary, ProjectFacts, RepositoryFacts, Resource};
 use serde::Serialize;
 use serde_json::Value;
 use std::{collections::BTreeMap, time::Duration};
 
 /// The section name used in the sample.
 pub(crate) const SECTION: &str = "cleanupInventory";
-/// Version of the section payload.
-pub(crate) const REPORT_VERSION: u8 = 1;
+/// Version of the section payload. Version 2 adds the `facts` of every resource and the
+/// `projects` and `repositories` lists.
+pub(crate) const REPORT_VERSION: u8 = 2;
 /// The most resources one report lists. The totals in `summary` always cover every candidate.
 pub(crate) const MAX_RESOURCES: usize = 300;
 const REFRESH: Duration = Duration::from_secs(900);
@@ -55,6 +61,12 @@ pub(crate) struct Report {
     complete: bool,
     summary: Vec<KindSummary>,
     resources: Vec<Resource>,
+    /// The compose projects of Docker, left out when Docker could not be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    projects: Option<Vec<ProjectFacts>>,
+    /// The image repositories of Docker, left out when Docker could not be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    repositories: Option<Vec<RepositoryFacts>>,
 }
 
 /// What one collection read from Kubernetes.
@@ -66,6 +78,8 @@ pub(crate) struct KubeObjects {
 /// What one collection read, or why it could not.
 pub(crate) struct Sources {
     pub docker: Result<Value, Access>,
+    /// What the batched `docker inspect` calls returned; empty when they failed.
+    pub docker_inspected: Inspected,
     pub kubernetes: Result<KubeObjects, Access>,
     pub journal_bytes: Result<u64, Access>,
 }
@@ -86,6 +100,7 @@ fn journal_resource(bytes: u64) -> Resource {
         estimated_bytes: Some(bytes),
         in_use: true,
         executable: ResourceKind::SystemLog.executable(),
+        facts: None,
     }
 }
 
@@ -121,10 +136,15 @@ fn order(resources: &mut [Resource]) {
 pub(crate) fn build(sources: &Sources) -> Report {
     let mut engines = EngineAccess::default();
     let mut resources = Vec::new();
+    let mut projects = None;
+    let mut repositories = None;
     match &sources.docker {
         Ok(usage) => {
             engines.docker = Access::Available;
-            resources.extend(docker::resources(usage));
+            let inventory = docker::inventory(usage, &sources.docker_inspected);
+            resources.extend(inventory.resources);
+            projects = Some(inventory.projects);
+            repositories = Some(inventory.repositories);
         }
         Err(access) => engines.docker = *access,
     }
@@ -153,6 +173,8 @@ pub(crate) fn build(sources: &Sources) -> Report {
         system_log,
         summary,
         resources,
+        projects,
+        repositories,
     }
 }
 
@@ -182,8 +204,11 @@ pub(crate) struct CleanupInventory {
 
 impl CleanupInventory {
     fn read(&mut self) -> Sources {
+        let mut docker_inspected = Inspected::default();
         let docker = match self.docker.get(DockerEngine::connect) {
-            Ok(engine) => docker::read_usage(engine),
+            Ok(engine) => docker::read_usage(engine).inspect(|usage| {
+                docker_inspected = inspect::read(engine, usage);
+            }),
             Err(access) => Err(*access),
         };
         let kubernetes = match self.kubernetes.get(KubeEngine::connect) {
@@ -198,6 +223,7 @@ impl CleanupInventory {
         }
         Sources {
             docker,
+            docker_inspected,
             kubernetes,
             journal_bytes: read_journal(),
         }

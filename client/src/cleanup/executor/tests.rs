@@ -141,6 +141,7 @@ fn listed(kind: ResourceKind, instance: &str) -> Resource {
         estimated_bytes: Some(1),
         in_use: false,
         executable: true,
+        facts: None,
     }
 }
 

@@ -4,6 +4,8 @@
  * Fullstack application API
  * OpenAPI spec version: 1.0.0
  */
+import type { GetCleanupInventory200ResourcesItemAssessment } from './getCleanupInventory200ResourcesItemAssessment'
+import type { GetCleanupInventory200ResourcesItemFacts } from './getCleanupInventory200ResourcesItemFacts'
 import type { GetCleanupInventory200ResourcesItemKind } from './getCleanupInventory200ResourcesItemKind'
 
 export type GetCleanupInventory200ResourcesItem = {
@@ -35,10 +37,13 @@ export type GetCleanupInventory200ResourcesItem = {
     estimatedBytes?: number
     inUse: boolean
     executable: boolean
+    facts?: GetCleanupInventory200ResourcesItemFacts
     selectable: boolean
     /**
      * @maxLength 200
      * @nullable
      */
     blockedReason: string | null
+    /** @nullable */
+    assessment: GetCleanupInventory200ResourcesItemAssessment
 }

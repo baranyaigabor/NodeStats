@@ -168,6 +168,69 @@ export const CLEANUP_RESOURCE_KINDS = [
 export const CleanupResourceKindSchema = z.enum(CLEANUP_RESOURCE_KINDS)
 export type CleanupResourceKind = z.infer<typeof CleanupResourceKindSchema>
 
+/** Most containers listed in `usedBy` of one object. */
+export const CLEANUP_FACTS_MAX_USERS = 8
+/** Most entries in `projects` and `repositories` of the section. */
+export const CLEANUP_FACTS_MAX_GROUPS = 100
+
+const factText = (max: number) => z.string().max(max).optional().catch(undefined)
+const factCount = z.number().int().min(0).optional().catch(undefined)
+const factTime = z.iso.datetime({ offset: true }).optional().catch(undefined)
+
+/**
+ * What the agent knows about one inventory object beyond its size and use (section version 2). Every field is optional and a
+ * field that does not parse is dropped, so a missing fact reads as unknown. Facts only feed the risk assessment
+ * (`shared/src/cleanup-assessment.ts`); they never decide what is removed and are not part of the inventory revision.
+ */
+export const CleanupResourceFactsSchema = z.object({
+    /** When the object was created. */
+    createdAt: factTime,
+    /** When a build last used the record (build cache only). */
+    lastUsedAt: factTime,
+    /** How often a build used the record (build cache only). */
+    usageCount: factCount,
+    /** Image repository and tag (images; the image of a stopped container). */
+    repository: factText(300),
+    tag: factText(200),
+    /** Whether the image carries a registry digest, so it can be pulled again. */
+    pullable: z.boolean().optional().catch(undefined),
+    /** Compose project and service from the labels of the object or of its container. */
+    composeProject: factText(200),
+    composeService: factText(200),
+    /** Inventory ids of the containers that hold the object (stopped ones included), at most `CLEANUP_FACTS_MAX_USERS`. */
+    usedBy: z.array(z.string().max(820)).max(CLEANUP_FACTS_MAX_USERS).optional().catch(undefined),
+    /** How many running containers hold the object. */
+    usedByRunning: factCount,
+    /** Stopped containers: the image reference it runs, restart policy, exit code, finish time and writable layer size. */
+    image: factText(300),
+    restartPolicy: factText(32),
+    exitCode: z.number().int().optional().catch(undefined),
+    finishedAt: factTime,
+    writableBytes: factCount,
+    /** Volumes: the driver, and whether the name is an anonymous 64 hex id. */
+    driver: factText(64),
+    anonymous: z.boolean().optional().catch(undefined),
+    /** The label `nodestats.cleanup=keep` is set on the object. */
+    keep: z.boolean().optional().catch(undefined),
+})
+export type CleanupResourceFacts = z.infer<typeof CleanupResourceFactsSchema>
+
+/** A compose project and how many of its containers run or are stopped. */
+export const CleanupProjectFactsSchema = z.object({
+    name: z.string().min(1).max(200),
+    running: unsignedInteger,
+    stopped: unsignedInteger,
+})
+export type CleanupProjectFacts = z.infer<typeof CleanupProjectFactsSchema>
+
+/** An image repository with the tags running containers use and its newest tag by creation time. */
+export const CleanupRepositoryFactsSchema = z.object({
+    name: z.string().min(1).max(300),
+    runningTags: z.array(z.string().max(200)).max(32),
+    newestTag: z.string().max(200).optional(),
+})
+export type CleanupRepositoryFacts = z.infer<typeof CleanupRepositoryFactsSchema>
+
 /** One selectable object with its estimated reclaimable size. `instance` pins the runtime object. */
 export const CleanupResourceSchema = z.object({
     id: identifier,
@@ -178,6 +241,7 @@ export const CleanupResourceSchema = z.object({
     estimatedBytes: unsignedInteger.optional(),
     inUse: z.boolean().optional(),
     executable: z.boolean().optional(),
+    facts: CleanupResourceFactsSchema.optional().catch(undefined),
 })
 export type CleanupResource = z.infer<typeof CleanupResourceSchema>
 
@@ -196,6 +260,10 @@ export const CleanupInventorySectionSchema = z.object({
     systemLog: WorkloadAccessSchema.optional(),
     summary: z.array(CleanupKindSummarySchema).max(CLEANUP_RESOURCE_KINDS.length).optional(),
     resources: z.array(CleanupResourceSchema).max(CLEANUP_INVENTORY_MAX_RESOURCES).optional(),
+    /** Compose projects on the host (version 2). */
+    projects: z.array(CleanupProjectFactsSchema).max(CLEANUP_FACTS_MAX_GROUPS).optional().catch(undefined),
+    /** Image repositories on the host (version 2). */
+    repositories: z.array(CleanupRepositoryFactsSchema).max(CLEANUP_FACTS_MAX_GROUPS).optional().catch(undefined),
 })
 export type CleanupInventorySection = z.infer<typeof CleanupInventorySectionSchema>
 

@@ -431,6 +431,7 @@ fn a_selection_is_taken_from_an_inventory_resource() {
         estimated_bytes: Some(1),
         in_use: false,
         executable: true,
+        facts: None,
     };
     let selection = Selection::from(&resource);
     assert_eq!(selection.id, resource.id);

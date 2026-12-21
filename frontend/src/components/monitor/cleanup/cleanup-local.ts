@@ -2,8 +2,9 @@ import {
     CLEANUP_INVENTORY_STALE_MS,
     CleanupInventoryPayloadSchema,
     CleanupJobSchema,
-    cleanupBlockedReason,
+    assessCleanupInventory,
     cleanupItemLabel,
+    cleanupSelectionBlock,
     retryableCleanupItems,
     summarizeCleanupItems,
     type CleanupApprovalInput,
@@ -14,7 +15,7 @@ import {
 } from '@fullstack-starter/shared'
 import { parseSectionPayload } from '@/lib/monitor/sections/section-payload'
 import type { NodeSection } from '@/lib/monitor/sections/section-model'
-import type { LocalCleanupAnswer, LocalCleanupJobRecord, LocalCleanupRef } from '@/lib/native/desktop'
+import type { LocalCleanupAnswer, LocalCleanupJobRecord, LocalCleanupRef, LocalCleanupRisk } from '@/lib/native/desktop'
 import { approvableItems } from './cleanup-model'
 import { InventoryChangedError, type CleanupTransport } from './cleanup-transport'
 
@@ -28,7 +29,11 @@ export const LOCAL_CLEANUP_UNSUPPORTED = 'This version of the desktop app cannot
 export interface LocalCleanupPlatform {
     localCleanupJobs?(): Promise<LocalCleanupJobRecord[]>
     localCleanupDryRun?(items: LocalCleanupRef[]): Promise<LocalCleanupAnswer>
-    localCleanupExecute?(dryRunId: string, items: LocalCleanupRef[]): Promise<LocalCleanupAnswer>
+    localCleanupExecute?(
+        dryRunId: string,
+        items: LocalCleanupRef[],
+        risks?: LocalCleanupRisk[],
+    ): Promise<LocalCleanupAnswer>
 }
 
 /** What the local transport reads of the world around it, replaceable in tests. */
@@ -79,6 +84,11 @@ export function localInventoryView(section: NodeSection | undefined, nowMs: numb
     const collected = section.collectedAt === undefined ? NaN : Date.parse(section.collectedAt)
     const stale =
         section.freshness === 'stale' || (Number.isFinite(collected) && nowMs - collected > CLEANUP_INVENTORY_STALE_MS)
+    // The same assessment the server attaches, computed here so the desktop works without a server.
+    const assessments = assessCleanupInventory(
+        { resources: payload.resources, projects: payload.projects, repositories: payload.repositories },
+        { now: nowMs },
+    )
     return {
         state: stale ? 'stale' : 'available',
         revision: fingerprint(payload.resources),
@@ -89,8 +99,16 @@ export function localInventoryView(section: NodeSection | undefined, nowMs: numb
         systemLog: payload.systemLog,
         summary: payload.summary,
         resources: payload.resources.map((resource) => {
-            const blockedReason = stale ? 'The inventory is stale' : cleanupBlockedReason(resource)
-            return { ...resource, selectable: blockedReason === null, blockedReason }
+            const blockedReason = stale ? 'The inventory is stale' : cleanupSelectionBlock(resource)
+            const selectable = blockedReason === null
+            const assessment = assessments.get(resource.id) ?? null
+            return {
+                ...resource,
+                selectable,
+                blockedReason,
+                // A stale object cannot be selected, so it is never recommended either.
+                assessment: assessment ? { ...assessment, recommended: assessment.recommended && selectable } : null,
+            }
         }),
     }
 }
@@ -161,10 +179,16 @@ export function createLocalCleanupTransport({ platform, readInventory, now }: Lo
         },
         readJobs,
         startDryRun,
-        async approve({ dryRunId }: CleanupApprovalInput) {
+        async approve({ dryRunId }: CleanupApprovalInput, risks?: readonly LocalCleanupRisk[]) {
             if (!platform?.localCleanupExecute) throw new Error(LOCAL_CLEANUP_UNSUPPORTED)
             const dryRun = await jobById(dryRunId)
-            return jobOf(await platform.localCleanupExecute(dryRunId, refsOf(approvableItems(dryRun))))
+            return jobOf(
+                await platform.localCleanupExecute(
+                    dryRunId,
+                    refsOf(approvableItems(dryRun)),
+                    risks ? [...risks] : undefined,
+                ),
+            )
         },
         async retry(jobId: string) {
             const job = await jobById(jobId)

@@ -4718,9 +4718,125 @@
                                                                     "maximum": 9007199254740991
                                                                 },
                                                                 "inUse": { "type": "boolean" },
-                                                                "executable": { "type": "boolean" }
+                                                                "executable": { "type": "boolean" },
+                                                                "facts": {
+                                                                    "type": "object",
+                                                                    "properties": {
+                                                                        "createdAt": {
+                                                                            "type": "string",
+                                                                            "format": "date-time",
+                                                                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                                        },
+                                                                        "lastUsedAt": {
+                                                                            "type": "string",
+                                                                            "format": "date-time",
+                                                                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                                        },
+                                                                        "usageCount": {
+                                                                            "type": "integer",
+                                                                            "minimum": 0,
+                                                                            "maximum": 9007199254740991
+                                                                        },
+                                                                        "repository": {
+                                                                            "type": "string",
+                                                                            "maxLength": 300
+                                                                        },
+                                                                        "tag": { "type": "string", "maxLength": 200 },
+                                                                        "pullable": { "type": "boolean" },
+                                                                        "composeProject": {
+                                                                            "type": "string",
+                                                                            "maxLength": 200
+                                                                        },
+                                                                        "composeService": {
+                                                                            "type": "string",
+                                                                            "maxLength": 200
+                                                                        },
+                                                                        "usedBy": {
+                                                                            "maxItems": 8,
+                                                                            "type": "array",
+                                                                            "items": {
+                                                                                "type": "string",
+                                                                                "maxLength": 820
+                                                                            }
+                                                                        },
+                                                                        "usedByRunning": {
+                                                                            "type": "integer",
+                                                                            "minimum": 0,
+                                                                            "maximum": 9007199254740991
+                                                                        },
+                                                                        "image": { "type": "string", "maxLength": 300 },
+                                                                        "restartPolicy": {
+                                                                            "type": "string",
+                                                                            "maxLength": 32
+                                                                        },
+                                                                        "exitCode": {
+                                                                            "type": "integer",
+                                                                            "minimum": -9007199254740991,
+                                                                            "maximum": 9007199254740991
+                                                                        },
+                                                                        "finishedAt": {
+                                                                            "type": "string",
+                                                                            "format": "date-time",
+                                                                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                                        },
+                                                                        "writableBytes": {
+                                                                            "type": "integer",
+                                                                            "minimum": 0,
+                                                                            "maximum": 9007199254740991
+                                                                        },
+                                                                        "driver": { "type": "string", "maxLength": 64 },
+                                                                        "anonymous": { "type": "boolean" },
+                                                                        "keep": { "type": "boolean" }
+                                                                    }
+                                                                }
                                                             },
                                                             "required": ["id", "kind"]
+                                                        }
+                                                    },
+                                                    "projects": {
+                                                        "maxItems": 100,
+                                                        "type": "array",
+                                                        "items": {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "name": {
+                                                                    "type": "string",
+                                                                    "minLength": 1,
+                                                                    "maxLength": 200
+                                                                },
+                                                                "running": {
+                                                                    "type": "integer",
+                                                                    "minimum": 0,
+                                                                    "maximum": 9007199254740991
+                                                                },
+                                                                "stopped": {
+                                                                    "type": "integer",
+                                                                    "minimum": 0,
+                                                                    "maximum": 9007199254740991
+                                                                }
+                                                            },
+                                                            "required": ["name", "running", "stopped"]
+                                                        }
+                                                    },
+                                                    "repositories": {
+                                                        "maxItems": 100,
+                                                        "type": "array",
+                                                        "items": {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "name": {
+                                                                    "type": "string",
+                                                                    "minLength": 1,
+                                                                    "maxLength": 300
+                                                                },
+                                                                "runningTags": {
+                                                                    "maxItems": 32,
+                                                                    "type": "array",
+                                                                    "items": { "type": "string", "maxLength": 200 }
+                                                                },
+                                                                "newestTag": { "type": "string", "maxLength": 200 }
+                                                            },
+                                                            "required": ["name", "runningTags"]
                                                         }
                                                     },
                                                     "tier": { "type": "string", "enum": ["fast", "medium", "slow"] },
@@ -22857,11 +22973,157 @@
                                                     },
                                                     "inUse": { "type": "boolean" },
                                                     "executable": { "type": "boolean" },
+                                                    "facts": {
+                                                        "type": "object",
+                                                        "properties": {
+                                                            "createdAt": {
+                                                                "type": "string",
+                                                                "format": "date-time",
+                                                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                            },
+                                                            "lastUsedAt": {
+                                                                "type": "string",
+                                                                "format": "date-time",
+                                                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                            },
+                                                            "usageCount": {
+                                                                "type": "integer",
+                                                                "minimum": 0,
+                                                                "maximum": 9007199254740991
+                                                            },
+                                                            "repository": { "type": "string", "maxLength": 300 },
+                                                            "tag": { "type": "string", "maxLength": 200 },
+                                                            "pullable": { "type": "boolean" },
+                                                            "composeProject": { "type": "string", "maxLength": 200 },
+                                                            "composeService": { "type": "string", "maxLength": 200 },
+                                                            "usedBy": {
+                                                                "maxItems": 8,
+                                                                "type": "array",
+                                                                "items": { "type": "string", "maxLength": 820 }
+                                                            },
+                                                            "usedByRunning": {
+                                                                "type": "integer",
+                                                                "minimum": 0,
+                                                                "maximum": 9007199254740991
+                                                            },
+                                                            "image": { "type": "string", "maxLength": 300 },
+                                                            "restartPolicy": { "type": "string", "maxLength": 32 },
+                                                            "exitCode": {
+                                                                "type": "integer",
+                                                                "minimum": -9007199254740991,
+                                                                "maximum": 9007199254740991
+                                                            },
+                                                            "finishedAt": {
+                                                                "type": "string",
+                                                                "format": "date-time",
+                                                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                            },
+                                                            "writableBytes": {
+                                                                "type": "integer",
+                                                                "minimum": 0,
+                                                                "maximum": 9007199254740991
+                                                            },
+                                                            "driver": { "type": "string", "maxLength": 64 },
+                                                            "anonymous": { "type": "boolean" },
+                                                            "keep": { "type": "boolean" }
+                                                        },
+                                                        "additionalProperties": false
+                                                    },
                                                     "selectable": { "type": "boolean" },
                                                     "blockedReason": {
                                                         "nullable": true,
                                                         "type": "string",
                                                         "maxLength": 200
+                                                    },
+                                                    "assessment": {
+                                                        "nullable": true,
+                                                        "type": "object",
+                                                        "properties": {
+                                                            "level": {
+                                                                "type": "string",
+                                                                "enum": ["safe", "low", "medium", "high", "protected"]
+                                                            },
+                                                            "recoverability": {
+                                                                "type": "string",
+                                                                "enum": [
+                                                                    "regenerable",
+                                                                    "repullable",
+                                                                    "rebuildable",
+                                                                    "irrecoverable",
+                                                                    "unknown"
+                                                                ]
+                                                            },
+                                                            "stillNeeded": {
+                                                                "type": "string",
+                                                                "enum": ["unlikely", "possible", "likely", "unknown"]
+                                                            },
+                                                            "disruption": {
+                                                                "type": "string",
+                                                                "enum": [
+                                                                    "none",
+                                                                    "restartCost",
+                                                                    "breaksRollback",
+                                                                    "breaksService",
+                                                                    "unknown"
+                                                                ]
+                                                            },
+                                                            "reasons": {
+                                                                "minItems": 1,
+                                                                "maxItems": 12,
+                                                                "type": "array",
+                                                                "items": {
+                                                                    "type": "object",
+                                                                    "properties": {
+                                                                        "code": {
+                                                                            "type": "string",
+                                                                            "minLength": 1,
+                                                                            "maxLength": 48
+                                                                        },
+                                                                        "direction": {
+                                                                            "type": "string",
+                                                                            "enum": [
+                                                                                "baseline",
+                                                                                "raise",
+                                                                                "lower",
+                                                                                "protect"
+                                                                            ]
+                                                                        },
+                                                                        "strength": {
+                                                                            "type": "string",
+                                                                            "enum": ["fact", "hint"]
+                                                                        },
+                                                                        "text": {
+                                                                            "type": "string",
+                                                                            "minLength": 1,
+                                                                            "maxLength": 200
+                                                                        }
+                                                                    },
+                                                                    "required": [
+                                                                        "code",
+                                                                        "direction",
+                                                                        "strength",
+                                                                        "text"
+                                                                    ],
+                                                                    "additionalProperties": false
+                                                                }
+                                                            },
+                                                            "recommended": { "type": "boolean" },
+                                                            "ruleset": {
+                                                                "type": "integer",
+                                                                "minimum": 1,
+                                                                "maximum": 9007199254740991
+                                                            }
+                                                        },
+                                                        "required": [
+                                                            "level",
+                                                            "recoverability",
+                                                            "stillNeeded",
+                                                            "disruption",
+                                                            "reasons",
+                                                            "recommended",
+                                                            "ruleset"
+                                                        ],
+                                                        "additionalProperties": false
                                                     }
                                                 },
                                                 "required": [
@@ -22873,7 +23135,8 @@
                                                     "inUse",
                                                     "executable",
                                                     "selectable",
-                                                    "blockedReason"
+                                                    "blockedReason",
+                                                    "assessment"
                                                 ],
                                                 "additionalProperties": false
                                             }

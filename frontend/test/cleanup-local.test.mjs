@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { assessCleanupInventory } from '@fullstack-starter/shared'
 import { loadTsModule } from './ts-graph.mjs'
 
 const monitorDir = new URL('../src/components/monitor/', import.meta.url)
@@ -107,6 +108,56 @@ const record = (digit, mode, status, items, overrides = {}) => ({
     startedAt: new Date(NOW).toISOString(),
     finishedAt: new Date(NOW).toISOString(),
     ...overrides,
+})
+
+const DAY_MS = 86_400_000
+const ago = (ms) => new Date(NOW - ms).toISOString()
+
+test('the local inventory attaches the assessment of the shared rules and refuses a protected object', () => {
+    const rollback = resource('image', 'app:rollback', {
+        facts: { repository: 'app', tag: 'rollback', pullable: false, createdAt: ago(30 * DAY_MS) },
+    })
+    const kept = resource('image', 'app:keep', {
+        facts: { repository: 'app', tag: 'keep', pullable: true, keep: true, createdAt: ago(60 * DAY_MS) },
+    })
+    const cache = resource('buildCache', 'cache', {
+        facts: { createdAt: ago(50 * DAY_MS), lastUsedAt: ago(41 * DAY_MS), usageCount: 3 },
+    })
+    const resources = [rollback, kept, cache]
+    const view = local.localInventoryView(section(resources), NOW)
+    const byName = Object.fromEntries(view.resources.map((item) => [item.name, item]))
+    assert.equal(byName['app:rollback'].assessment.level, 'high')
+    assert.equal(byName['app:rollback'].assessment.recommended, false)
+    assert.equal(byName['app:keep'].selectable, false)
+    assert.equal(byName['app:keep'].blockedReason, 'Protected by the label nodestats.cleanup=keep')
+    assert.equal(byName['app:keep'].assessment.level, 'protected')
+    assert.equal(byName.cache.assessment.level, 'safe')
+    assert.equal(byName.cache.assessment.recommended, true)
+    assert.equal(byName.cache.assessment.reasons[0].text, 'Not used by a build in 41 days')
+
+    const direct = assessCleanupInventory({ resources }, { now: NOW })
+    for (const item of view.resources) {
+        assert.deepEqual(item.assessment, direct.get(item.id), `${item.id} is assessed as the server does`)
+    }
+})
+
+test('a version 1 collector gives every object medium with no evidence, and a stale one recommends nothing', () => {
+    const view = local.localInventoryView(section([resource('buildCache', 'old'), resource('image', 'app:1')]), NOW)
+    for (const item of view.resources) {
+        assert.equal(item.assessment.level, 'medium', item.id)
+        assert.equal(item.assessment.reasons[0].code, 'noEvidence', item.id)
+        assert.equal(item.assessment.recommended, false, item.id)
+    }
+    const stale = local.localInventoryView(
+        section(
+            [resource('buildCache', 'old', { facts: { createdAt: ago(50 * DAY_MS), lastUsedAt: ago(41 * DAY_MS) } })],
+            { freshness: 'stale' },
+        ),
+        NOW,
+    )
+    assert.equal(stale.resources[0].assessment.level, 'safe')
+    assert.equal(stale.resources[0].assessment.recommended, false)
+    assert.equal(stale.resources[0].selectable, false)
 })
 
 test('the local inventory is built from the collector section the way the server builds it', () => {

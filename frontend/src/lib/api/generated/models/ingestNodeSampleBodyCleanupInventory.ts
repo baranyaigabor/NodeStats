@@ -74,6 +74,89 @@ export type IngestNodeSampleBodyCleanupInventory =
               estimatedBytes?: number
               inUse?: boolean
               executable?: boolean
+              facts?: {
+                  /** @pattern ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|([+-](?:[01]\d|2[0-3]):[0-5]\d)))$ */
+                  createdAt?: string
+                  /** @pattern ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|([+-](?:[01]\d|2[0-3]):[0-5]\d)))$ */
+                  lastUsedAt?: string
+                  /**
+                   * @minimum 0
+                   * @maximum 9007199254740991
+                   */
+                  usageCount?: number
+                  /** @maxLength 300 */
+                  repository?: string
+                  /** @maxLength 200 */
+                  tag?: string
+                  pullable?: boolean
+                  /** @maxLength 200 */
+                  composeProject?: string
+                  /** @maxLength 200 */
+                  composeService?: string
+                  /**
+                   * @maxItems 8
+                   * @items.maxLength 820
+                   */
+                  usedBy?: string[]
+                  /**
+                   * @minimum 0
+                   * @maximum 9007199254740991
+                   */
+                  usedByRunning?: number
+                  /** @maxLength 300 */
+                  image?: string
+                  /** @maxLength 32 */
+                  restartPolicy?: string
+                  /**
+                   * @minimum -9007199254740991
+                   * @maximum 9007199254740991
+                   */
+                  exitCode?: number
+                  /** @pattern ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|([+-](?:[01]\d|2[0-3]):[0-5]\d)))$ */
+                  finishedAt?: string
+                  /**
+                   * @minimum 0
+                   * @maximum 9007199254740991
+                   */
+                  writableBytes?: number
+                  /** @maxLength 64 */
+                  driver?: string
+                  anonymous?: boolean
+                  keep?: boolean
+              }
+          }[]
+          /** @maxItems 100 */
+          projects?: {
+              /**
+               * @minLength 1
+               * @maxLength 200
+               */
+              name: string
+              /**
+               * @minimum 0
+               * @maximum 9007199254740991
+               */
+              running: number
+              /**
+               * @minimum 0
+               * @maximum 9007199254740991
+               */
+              stopped: number
+          }[]
+          /** @maxItems 100 */
+          repositories?: {
+              /**
+               * @minLength 1
+               * @maxLength 300
+               */
+              name: string
+              /**
+               * @maxItems 32
+               * @items.maxLength 200
+               */
+              runningTags: string[]
+              /** @maxLength 200 */
+              newestTag?: string
           }[]
           tier?: 'fast' | 'medium' | 'slow'
           status?: 'ok' | 'stale' | 'unknown' | 'denied' | 'unsupported'

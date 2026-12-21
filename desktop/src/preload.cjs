@@ -73,7 +73,8 @@ contextBridge.exposeInMainWorld('nodeStatsDesktop', {
     forceQuitLocalTask: (pid, started) => ipcRenderer.invoke('desktop:local-force-quit', pid, started),
     localCleanupJobs: () => ipcRenderer.invoke('desktop:local-cleanup-jobs'),
     localCleanupDryRun: (items) => ipcRenderer.invoke('desktop:local-cleanup-dry-run', items),
-    localCleanupExecute: (dryRunId, items) => ipcRenderer.invoke('desktop:local-cleanup-execute', dryRunId, items),
+    localCleanupExecute: (dryRunId, items, risks) =>
+        ipcRenderer.invoke('desktop:local-cleanup-execute', dryRunId, items, risks),
     localBenchmarkRuns: () => ipcRenderer.invoke('desktop:local-benchmark-runs'),
     localBenchmarkStart: (input) => ipcRenderer.invoke('desktop:local-benchmark-start', input),
     localBenchmarkCancel: (runId) => ipcRenderer.invoke('desktop:local-benchmark-cancel', runId),

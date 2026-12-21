@@ -1,0 +1,4 @@
+{"Id":"bc8f29ec55876dab5e84c3b494bd871fa57d32bc0cf63e316916bac1cc695d6e","RestartPolicy":"unless-stopped","ExitCode":1,"FinishedAt":"2026-12-19T10:00:00.123456789Z"}
+{"Id":"f83e48fc4350cb554e0461f7514e2758e49f27e2effa419889ea0f50c63ac09a","RestartPolicy":"","ExitCode":0,"FinishedAt":"0001-01-01T00:00:00Z"}
+this line is not json
+{"Id":"f2e11837e58ae7620d78878080430f78f7abd18de9d79d623100579cf135d412","RestartPolicy":"no","ExitCode":0,"FinishedAt":"2026-11-27T10:00:00.5Z"}

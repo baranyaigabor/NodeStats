@@ -686,6 +686,10 @@ export const monitorCleanupInventory = pgTable('monitor_cleanup_inventory', {
     systemLog: text('system_log').notNull(),
     summary: jsonb('summary').notNull(),
     resources: jsonb('resources').notNull(),
+    /** Compose projects of the host; null for an inventory of an agent that reports version 1. */
+    projects: jsonb('projects'),
+    /** Image repositories of the host; null for an inventory of an agent that reports version 1. */
+    repositories: jsonb('repositories'),
 })
 
 export const monitorCleanupJob = pgTable(

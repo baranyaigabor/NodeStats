@@ -66,7 +66,9 @@ The agent publishes the `cleanupInventory` sample section:
   `danglingLayer`, `volume`, `buildCache`, `stoppedContainer`, `unusedClaim`, `finishedPod`, `systemLog`. The agent shortens a
   segment to 96 characters and replaces every `/` and control character with `_`, so an id can be split and is never a path. A
   local Docker object has the cluster `local` and the namespace placeholder `_`, the journal is `system/local/_/systemLog/journald`.
-  The server accepts exactly this shape and refuses everything else.
+  A stopped container is `docker/local/<compose project or _>/stoppedContainer/<name>`; the workload id of the same container
+  uses the kind `container` and is a different id (agents before section version 2 sent the workload id, which the server dropped,
+  so their stopped containers never appeared). The server accepts exactly this shape and refuses everything else.
 - `instance` is the runtime identity of the object (image digest, volume creation id, container id). A recreated object keeps its
   `id` and gets a new `instance`, which is how a swap between selection and approval is noticed.
 - `inUse` is the agent's view at collection time. `executable` is `false` for objects the agent lists but would not remove.
@@ -79,6 +81,38 @@ The server keeps the newest inventory per node. A section that is not current (s
 inventory is `unknown` when the node never reported one, `stale` after one hour (listed, but no object can be selected) and
 `available` otherwise. Its `revision` is a hash of the object ids, their instances, their use flag and whether they are executable; sizes are left out, so a
 growing build cache does not look like a change.
+
+## Assessment
+
+Every resource of the inventory carries an `assessment` (`CleanupResourceViewSchema`). It is `null` only from a server older than
+the assessment. The rules are one table in `shared/src/cleanup-assessment.ts` (`assessCleanupInventory`, `CLEANUP_RULESET = 1`).
+The server attaches it in `backend/src/monitor/cleanup/cleanup-inventory.ts`, and the desktop computes the same assessment in
+`frontend/src/components/monitor/cleanup/cleanup-local.ts`, so the local machine needs no server. The reasoning and the worked
+examples are in [`smart-cleanup.md`](../plans/smart-cleanup.md).
+
+- **Inputs.** The resources with their `facts` (section version 2), and the `projects` and `repositories` lists. A version 1
+  section has none of them. An object without facts gets `noEvidence`, which is `medium`, so an old agent is rated conservatively.
+- **Levels.** `safe`, `low`, `medium`, `high` and `protected`. The baseline comes from what removal costs (the recoverability).
+  Raising rules set a floor, and the highest floor wins. Lowering rules move the level down one step at most, and only when no
+  raising rule fired and the recoverability is known. A volume is never below `medium`.
+- **Reasons.** Strongest first: protection, raising, lowering, then the baseline. Each text is at most 200 characters. A name
+  based reason has the strength `hint` and reads as a guess ("Tag name suggests…"). A fact has the strength `fact`.
+- **Recommended.** `safe` or `low`, selectable and not protected. "Select recommended" ticks only those.
+- **Protection.** An object with the label `nodestats.cleanup=keep` is `protected` and not selectable. Its `blockedReason` is
+  "Protected by the label nodestats.cleanup=keep". A dry run that names it is refused with `INVENTORY_CHANGED` and the change
+  `notSelectable`, like any other object that cannot be removed.
+- **Stale inventory.** The assessment is kept, but nothing in a stale inventory is selectable or recommended.
+- **Revision.** The assessment and the facts are not part of the inventory `revision`. A rule change never invalidates a dry run.
+- **Thresholds.** `CLEANUP_RECENT_MS` (24 h), `CLEANUP_EXPERIMENT_MS` (7 d, for experiment tags and one-off containers),
+  `CLEANUP_CRASH_WINDOW_MS` (7 d), `CLEANUP_CACHE_STALE_MS` (14 d), `CLEANUP_CACHE_NEW_MS` (3 d), `CLEANUP_ORPHAN_MS` (30 d) and
+  `CLEANUP_ONE_OFF_MAX_WRITABLE_BYTES` (1 MiB).
+- **Database words.** `databaseVolume` matches whole words of the volume name, its compose labels and its container image
+  (split at every character that is not a letter or digit): `postgres`, `mysql`, `redis`, `db`, `pgdata`, words ending in `db`
+  and the like. A plain `data` does not count, so `virus-scanner-data` is not a database.
+- **Not in ruleset 1.** The `pullable` lowering rule of the plan needs facts the agent does not send (a public registry and
+  "not a base of a local image"). The rule is not evaluated, so a repullable image stays `low`.
+- **Storage.** `monitor_cleanup_inventory` keeps `projects` and `repositories` (migration `0022_cleanup_inventory_facts`). Both are
+  `null` for an inventory of a version 1 agent.
 
 ## Job lifecycle
 
@@ -243,12 +277,24 @@ without `localTransport`, like the benchmark panel, shows "Requires a connected 
 It sets no `requiresCapability`, so the inventory stays readable and the
 dry run button explains why it is disabled. It follows the confirmation patterns of `WorkloadControls.tsx`:
 
-- the inventory grouped by kind with the summary, the access state of every engine, an explanation for every object that cannot be
-  selected, and a notice when the inventory is unknown, stale or incomplete;
+- the inventory with the summary, the access state of every engine, an explanation for every object that cannot be selected, and a
+  notice when the inventory is unknown, stale or incomplete. The view **By risk** (default) lists recommended objects first, then
+  by level and size; **By kind** groups as before. Every row shows its level in words (`CleanupRiskBadge.tsx`), the main reason,
+  and behind an expander the other reasons, with name based hints marked as such, and the three dimensions
+  (`CleanupRiskDetails.tsx`). A summary bar shows the reclaimable bytes per level (`CleanupRiskSummary.tsx`). Without an
+  assessment (an older server) no level is shown and the wizard behaves as before;
+- smart selection (`CleanupSmartSelect.tsx`, rules in `cleanup-risk.ts`): **Select safe**, **Select recommended** and **Free up a
+  target** (lowest level first, most bytes first within a level). They only tick boxes, never tick `medium`, `high` or
+  `protected`, respect the limit of 64 items per job and say when the target needs riskier objects or more remain;
 - the selection with a count and an estimated size, and a button that starts the dry run (disabled with an explanation when the
   host does not allow cleanup, is not connected, runs an agent without support or has not reported yet);
-- the dry run result, the changes found since the selection (a banner with every object that moved) and the approval dialog that
-  states how many objects are removed and that this cannot be undone;
+- the dry run result grouped by level, the changes found since the selection (a banner with every object that moved) and the
+  approval dialog that states how many objects are removed and that this cannot be undone. A selection with `high` objects lists
+  them with their reasons and needs one checkbox per object before it can be approved; `medium` objects get a summary line. The
+  desktop native confirmation gets the same warnings: the renderer passes the levels and reasons as an optional third argument,
+  which the main process treats as untrusted display text (only ids of the approved dry run, known levels, at most 3 reasons of
+  200 characters, at most 64 entries). They can only add warnings, never remove an object from the list or skip the
+  confirmation. The desktop shell refuses an object labelled `nodestats.cleanup=keep` like the server does;
 - the job with the result of every item and a retry button for the failed items; the history of earlier jobs.
 
 The wizard reads the inventory and the jobs every 2 s while a job is active (and for 30 s after it finished, because the agent
@@ -298,7 +344,9 @@ and the local desktop machine shows "Requires a connected server and a paired ag
 
 ## Tests
 
-- Unit: `backend/test/cleanup-model.test.mjs`, `backend/test/cleanup-lifecycle.test.mjs`, `frontend/test/cleanup-model.test.mjs`,
+- Unit: `shared/test/cleanup-assessment.test.mjs` (the rules, the worked examples as table tests),
+  `backend/test/cleanup-inventory.test.mjs` (the view, protection, storage of version 2), `backend/test/cleanup-model.test.mjs`,
+  `backend/test/cleanup-lifecycle.test.mjs`, `frontend/test/cleanup-model.test.mjs`,
   `frontend/test/operation-gate.test.mjs`, `frontend/test/cleanup-local.test.mjs`, `frontend/test/benchmark-cleanup-panels.test.mjs`,
   `desktop/test/local-cleanup.test.cjs`, the `control::executors::cleanup` tests of the collector, `frontend/test/process-watch-model.test.mjs`,
   `frontend/test/process-watch-panel.test.mjs`.

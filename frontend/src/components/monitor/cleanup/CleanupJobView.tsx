@@ -1,7 +1,13 @@
 'use client'
 
 import { LuArrowLeft, LuLoaderCircle, LuRotateCcw, LuTrash2 } from 'react-icons/lu'
-import { type CleanupInventoryChange, type CleanupItemStatus, type CleanupJob } from '@fullstack-starter/shared'
+import {
+    type CleanupInventoryChange,
+    type CleanupInventoryView,
+    type CleanupItemStatus,
+    type CleanupJob,
+    type CleanupJobItem,
+} from '@fullstack-starter/shared'
 import {
     approvableItems,
     isJobActive,
@@ -16,6 +22,7 @@ import {
     type ItemTone,
 } from './cleanup-model'
 import CleanupChanges from './CleanupChanges'
+import { groupJobItemsByRisk } from './cleanup-risk'
 
 const TONES: Record<ItemTone, string> = {
     good: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300',
@@ -31,6 +38,21 @@ function ItemResult({ status, text }: { status: CleanupItemStatus; text: string 
     )
 }
 
+function ItemRow({ item }: { item: CleanupJobItem }) {
+    return (
+        <tr data-item-id={item.id} data-item-status={item.status}>
+            <td className='py-2 pr-2'>
+                <span className='break-all text-foreground'>{item.name}</span>
+                <span className='ml-2 text-muted-foreground'>{kindLabel(item.kind)}</span>
+            </td>
+            <td className='px-2 py-2'>
+                <ItemResult status={item.status} text={itemText(item)} />
+            </td>
+            <td className='py-2 pl-2 text-right tabular-nums text-muted-foreground'>{itemBytesText(item)}</td>
+        </tr>
+    )
+}
+
 /**
  * One cleanup job: where it stands, what happened to every item and what the user can do next: approve a
  * finished dry run, retry the failed items or go back to the selection.
@@ -38,6 +60,7 @@ function ItemResult({ status, text }: { status: CleanupItemStatus; text: string 
  * @param disabledReason Why approving and retrying are switched off, or `null` when they are allowed.
  * @param busy Whether another request is in flight.
  * @param drift Objects of a dry run that changed in the inventory since it ran.
+ * @param view The inventory as last read. Its assessments split the items by level, or `undefined` to list them as one.
  * @param refusal What the server refused the last request for, if it did.
  * @param onApprove Asks to approve the dry run.
  * @param onRetry Retries the failed items.
@@ -49,6 +72,7 @@ export default function CleanupJobView({
     disabledReason,
     busy,
     drift,
+    view,
     refusal,
     onApprove,
     onRetry,
@@ -59,6 +83,7 @@ export default function CleanupJobView({
     disabledReason: string | null
     busy: boolean
     drift: readonly CleanupInventoryChange[]
+    view: CleanupInventoryView | undefined
     refusal: { changes: readonly CleanupInventoryChange[]; message: string } | null
     onApprove: () => void
     onRetry: () => void
@@ -68,6 +93,7 @@ export default function CleanupJobView({
     const names = jobNames(job)
     const retryable = retryableCount(job)
     const approvable = approvableItems(job).length
+    const groups = groupJobItemsByRisk(job, view)
     const blocked = busy || disabledReason !== null
     return (
         <div className='grid gap-3 px-3.5 py-3' data-testid='cleanup-job' data-job-status={job.status}>
@@ -134,22 +160,34 @@ export default function CleanupJobView({
                             </th>
                         </tr>
                     </thead>
-                    <tbody className='divide-y divide-[#22242a]'>
-                        {job.items.map((item) => (
-                            <tr key={item.id} data-item-id={item.id} data-item-status={item.status}>
-                                <td className='py-2 pr-2'>
-                                    <span className='break-all text-foreground'>{item.name}</span>
-                                    <span className='ml-2 text-muted-foreground'>{kindLabel(item.kind)}</span>
-                                </td>
-                                <td className='px-2 py-2'>
-                                    <ItemResult status={item.status} text={itemText(item)} />
-                                </td>
-                                <td className='py-2 pl-2 text-right tabular-nums text-muted-foreground'>
-                                    {itemBytesText(item)}
-                                </td>
-                            </tr>
-                        ))}
-                    </tbody>
+                    {groups ? (
+                        groups.map((group) => (
+                            <tbody
+                                key={group.key}
+                                data-risk-group={group.key}
+                                className='divide-y divide-[#22242a] border-t border-[#282a31]'
+                            >
+                                <tr>
+                                    <th
+                                        scope='rowgroup'
+                                        colSpan={3}
+                                        className='pb-1 pt-2.5 text-left text-xs font-medium text-foreground'
+                                    >
+                                        {group.label} · {group.items.length}
+                                    </th>
+                                </tr>
+                                {group.items.map((item) => (
+                                    <ItemRow key={item.id} item={item} />
+                                ))}
+                            </tbody>
+                        ))
+                    ) : (
+                        <tbody className='divide-y divide-[#22242a]'>
+                            {job.items.map((item) => (
+                                <ItemRow key={item.id} item={item} />
+                            ))}
+                        </tbody>
+                    )}
                 </table>
             </div>
             <div className='flex flex-wrap items-center gap-2'>

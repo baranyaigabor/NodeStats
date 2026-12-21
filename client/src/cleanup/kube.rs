@@ -56,6 +56,7 @@ fn resource(
         estimated_bytes: bytes,
         in_use: false,
         executable: kind.executable(),
+        facts: None,
     })
 }
 

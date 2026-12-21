@@ -31,6 +31,7 @@ fn find<'a>(resources: &'a [Resource], id: &str) -> &'a Resource {
 fn sources() -> Sources {
     Sources {
         docker: Ok(usage()),
+        docker_inspected: Inspected::default(),
         kubernetes: Ok(KubeObjects {
             cluster: "local".to_owned(),
             objects: kube_objects(),
@@ -96,7 +97,7 @@ fn only_stopped_containers_are_listed_with_their_logical_id() {
     let resources = docker::resources(&usage());
     let stopped = find(
         &resources,
-        "docker/local/ns-wp14-shop/container/ns-wp14-clean-stopped",
+        "docker/local/ns-wp14-shop/stoppedContainer/ns-wp14-clean-stopped",
     );
     assert_eq!(stopped.kind, ResourceKind::StoppedContainer);
     assert_eq!(stopped.instance, STOPPED_ID);
@@ -237,14 +238,14 @@ fn the_report_orders_unused_resources_by_size_and_totals_every_kind() {
             .find(|entry| entry.kind == kind)
             .unwrap()
     };
-    assert_eq!(summary(ResourceKind::Image).count, 1);
-    assert_eq!(summary(ResourceKind::Image).in_use_count, 1);
-    assert_eq!(summary(ResourceKind::Image).reclaimable_bytes, 0);
+    assert_eq!(summary(ResourceKind::Image).count, 5);
+    assert_eq!(summary(ResourceKind::Image).in_use_count, 4);
+    assert_eq!(summary(ResourceKind::Image).reclaimable_bytes, 192_000_000);
     assert_eq!(
         summary(ResourceKind::BuildCache).reclaimable_bytes,
         25 + 25 + 69
     );
-    assert_eq!(summary(ResourceKind::Volume).count, 2);
+    assert_eq!(summary(ResourceKind::Volume).count, 4);
     assert_eq!(
         summary(ResourceKind::UnusedClaim).reclaimable_bytes,
         20 * (1 << 30) + 500_000_000
@@ -292,6 +293,7 @@ fn the_list_is_bounded_but_the_summary_covers_every_candidate() {
         .collect();
     let report = build(&Sources {
         docker: Ok(json!({"Volumes": volumes})),
+        docker_inspected: Inspected::default(),
         kubernetes: Err(Access::Unavailable),
         journal_bytes: Err(Access::Unsupported),
     });
@@ -304,13 +306,13 @@ fn the_list_is_bounded_but_the_summary_covers_every_candidate() {
 fn the_wire_format_names_the_fields_the_ui_needs() {
     let report = build(&sources());
     let wire = serde_json::to_value(&report).unwrap();
-    assert_eq!(wire["version"], 1);
+    assert_eq!(wire["version"], 2);
     assert_eq!(wire["systemLog"], "available");
     let image = wire["resources"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|resource| resource["kind"] == "image")
+        .find(|resource| resource["id"] == "docker/local/_/image/ns-wp14-clean:1")
         .unwrap();
     assert_eq!(image["id"], "docker/local/_/image/ns-wp14-clean:1");
     assert_eq!(image["inUse"], true);

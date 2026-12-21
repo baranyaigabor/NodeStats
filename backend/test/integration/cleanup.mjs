@@ -245,6 +245,49 @@ try {
             assert.equal((await service.jobs(user, node.nodeId)).jobs.length, 0)
         })
 
+        await pass(
+            'a protected object is listed with its reason, refused in a dry run and every object is assessed',
+            async () => {
+                const kept = 'docker/local/-/image/app:keep'
+                const keptNode = await harness.pair(user)
+                await harness.report(keptNode, {
+                    cleanupInventory: inventorySection(
+                        [
+                            resource(kept, {
+                                facts: {
+                                    repository: 'app',
+                                    tag: 'keep',
+                                    pullable: true,
+                                    keep: true,
+                                    createdAt: new Date().toISOString(),
+                                },
+                            }),
+                            resource(CACHE),
+                        ],
+                        { version: 2, projects: [{ name: 'shop', running: 1, stopped: 0 }] },
+                    ),
+                })
+                const view = await service.inventory(user, keptNode.nodeId)
+                const object = view.resources.find((entry) => entry.id === kept)
+                assert.equal(object.selectable, false)
+                assert.equal(object.blockedReason, 'Protected by the label nodestats.cleanup=keep')
+                assert.equal(object.assessment.level, 'protected')
+                assert.equal(object.assessment.recommended, false)
+                assert.ok(view.resources.every((entry) => entry.assessment !== null))
+                const projects = (
+                    await pool.query('SELECT projects FROM monitor_cleanup_inventory WHERE node_id=$1', [
+                        keptNode.nodeId,
+                    ])
+                ).rows[0].projects
+                assert.deepEqual(projects, [{ name: 'shop', running: 1, stopped: 0 }])
+                const refused = await refusal(
+                    service.dryRun(user, keptNode.nodeId, { items: [{ id: kept, instance: `instance-of-${kept}` }] }),
+                )
+                assert.deepEqual(refused.changes, [{ id: kept, change: 'notSelectable' }])
+                assert.equal(await countRows('monitor_cleanup_job', keptNode.nodeId), 0)
+            },
+        )
+
         const node = await harness.pair(user)
         const agent = await connectAgent(node)
         let dry

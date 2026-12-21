@@ -155,6 +155,13 @@
       "when": 1797228129084,
       "tag": "0021_cleanup_reclaimed_exact",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1797859919792,
+      "tag": "0022_cleanup_inventory_facts",
+      "breakpoints": true
     }
   ]
 }

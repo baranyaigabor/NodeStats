@@ -1,13 +1,17 @@
 import { createHash } from 'node:crypto'
 import {
     CLEANUP_INVENTORY_STALE_MS,
-    cleanupBlockedReason,
+    assessCleanupInventory,
+    cleanupIsProtected,
+    cleanupSelectionBlock,
     type CleanupAccess,
     type CleanupInventoryChange,
     type CleanupInventoryResource,
     type CleanupInventoryView,
     type CleanupItemRef,
     type CleanupKindTotals,
+    type CleanupProjectFacts,
+    type CleanupRepositoryFacts,
 } from '@fullstack-starter/shared'
 
 /** The inventory of a node as it is stored: what the last `cleanupInventory` section reported. */
@@ -20,6 +24,10 @@ export type StoredInventory = {
     systemLog: CleanupAccess
     summary: CleanupKindTotals[]
     resources: CleanupInventoryResource[]
+    /** Compose projects of the host. Absent for an agent that reports version 1. */
+    projects?: CleanupProjectFacts[]
+    /** Image repositories of the host. Absent for an agent that reports version 1. */
+    repositories?: CleanupRepositoryFacts[]
 }
 
 /**
@@ -63,6 +71,10 @@ export function inventoryView(inventory: StoredInventory | undefined, now: Date)
         }
     }
     const stale = inventoryIsStale(inventory, now)
+    const assessments = assessCleanupInventory(
+        { resources: inventory.resources, projects: inventory.projects, repositories: inventory.repositories },
+        { now: now.getTime() },
+    )
     return {
         state: stale ? 'stale' : 'available',
         revision: inventory.revision,
@@ -73,15 +85,24 @@ export function inventoryView(inventory: StoredInventory | undefined, now: Date)
         systemLog: inventory.systemLog,
         summary: inventory.summary,
         resources: inventory.resources.map((resource) => {
-            const blockedReason = stale ? 'The inventory is stale' : cleanupBlockedReason(resource)
-            return { ...resource, selectable: blockedReason === null, blockedReason }
+            const blockedReason = stale ? 'The inventory is stale' : cleanupSelectionBlock(resource)
+            const selectable = blockedReason === null
+            const assessment = assessments.get(resource.id) ?? null
+            return {
+                ...resource,
+                selectable,
+                blockedReason,
+                // A stale object cannot be selected, so it is never recommended either.
+                assessment: assessment ? { ...assessment, recommended: assessment.recommended && selectable } : null,
+            }
         }),
     }
 }
 
 /**
  * Compares a selection with the current inventory. An empty result means every selected object is still
- * there, is the same runtime object and may still be removed.
+ * there, is the same runtime object and may still be removed. A protected object (label `nodestats.cleanup=keep`)
+ * is not selectable, so a selection of it is reported like any other object that cannot be removed.
  *
  * @param items The selected objects with the instance the user saw.
  * @param inventory The current inventory.
@@ -97,8 +118,9 @@ export function selectionChanges(
         const current = byId.get(id)
         if (!current) changes.push({ id, change: 'missing' })
         else if (current.instance !== instance) changes.push({ id, change: 'recreated' })
-        else if (!current.executable || current.kind === 'systemLog') changes.push({ id, change: 'notSelectable' })
-        else if (current.inUse) changes.push({ id, change: 'inUse' })
+        else if (!current.executable || current.kind === 'systemLog' || cleanupIsProtected(current)) {
+            changes.push({ id, change: 'notSelectable' })
+        } else if (current.inUse) changes.push({ id, change: 'inUse' })
     }
     return changes
 }

@@ -248,6 +248,39 @@ on a different object that reuses a name), `estimatedBytes`, `inUse` and `execut
 reports decimal human sizes. `summary` has one entry per kind (`count`, `inUseCount`, `reclaimableBytes`) over **every**
 candidate, also when `resources` is cut at 300. There is never an arbitrary file path in the section or in a job.
 
+### Facts and groups (version 2)
+
+`version` is `2`. A version 1 payload, without the fields below, is still read: a resource without `facts` has every fact
+unknown. The facts describe an object for the risk assessment (`shared/src/cleanup-assessment.ts`). They never decide what
+is removed and are not part of the inventory revision. Every fact is optional, and a fact that does not parse is dropped
+(`CleanupResourceFactsSchema` in `shared/src/sections/workloads.ts` is the contract).
+
+| Fact                                                                | Source                                                                                                               | Objects                                  |
+| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| `createdAt`                                                         | `CreatedAt` of the disk usage listing                                                                                | image, dangling layer, stopped container |
+| `lastUsedAt`, `usageCount`                                          | `LastUsedAt`, `UsageCount` of the listing                                                                            | build cache                              |
+| `repository`, `tag`                                                 | The reference of the image, or the image a stopped container was created from                                        | image, stopped container                 |
+| `pullable`                                                          | `RepoDigests` (inspect); the registry digest of the listing when the inspect failed                                  | image, dangling layer                    |
+| `composeProject`, `composeService`                                  | The labels `com.docker.compose.project` and `com.docker.compose.service`                                             | stopped container, volume                |
+| `usedBy`, `usedByRunning`                                           | The containers that hold it: their `Image` (by reference or id) or their `Mounts` (by name)                          | image, dangling layer, volume            |
+| `image`, `restartPolicy`, `exitCode`, `finishedAt`, `writableBytes` | `Image`, the restart policy (`no` when none), `State.ExitCode`, `State.FinishedAt` (inspect) and the writable `Size` | stopped container                        |
+| `driver`, `anonymous`                                               | `Driver`; anonymous when the name is 64 hex characters                                                               | volume                                   |
+| `keep`                                                              | The label `nodestats.cleanup=keep`                                                                                   | image, stopped container, volume         |
+
+- Labels: only the compose project and service and the `nodestats.cleanup` label are read and sent. Other labels, mount
+  paths and environment never leave the host.
+- Times are RFC 3339 in whole seconds. `usedBy` holds at most 8 container ids, sorted; `usedByRunning` counts every running holder.
+- The section adds `projects` (`{name, running, stopped}` per compose project) and `repositories` (`{name, runningTags,
+newestTag}` per image repository, with the tags running containers use and the newest tag by creation time). Each list
+  is sorted busiest first, holds at most 100 entries and is absent when Docker could not be read.
+- One `docker inspect` per kind and collection, with the heavy timeout: the stopped containers and the images, at most
+  300 of each, unused images first. The commands print only the fields above. When one fails, the facts it would have
+  added are omitted (`restartPolicy`, `exitCode`, `finishedAt`, the `keep` of an image, and `pullable` unless the listing
+  already shows a registry digest). The inventory is still sent, with the same ids, instances, `inUse`, `executable` and order.
+  The image template reads the labels with `index . "Labels"`: an image whose config has no labels key would make `.Labels` a
+  template error, and one failing image fails the whole call. Docker exits non-zero when a listed object vanished between the
+  listing and the inspect, which also drops that kind's facts for one collection.
+
 ### Engine
 
 `cleanup::engine` removes exactly the objects a user selected. It is a pure engine behind the `CleanupExecutor` trait

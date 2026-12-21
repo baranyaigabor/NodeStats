@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import test from 'node:test'
+import test, { describe } from 'node:test'
 import * as shared from '@fullstack-starter/shared'
 import { loadTs, plain } from './support/load-ts.mjs'
 
@@ -344,4 +344,476 @@ test('the approval states what goes, that it cannot be undone and that the agent
     assert.equal(model.approvableItems(dryRun).length, 7)
     const unsized = job({ items: [item('image', 'a', 'wouldRemove', { estimatedBytes: null })] })
     assert.ok(model.approvalStatement(unsized, 'Build box').some((line) => /not known/.test(line)))
+})
+
+// Smart cleanup: risk, ordering, smart selection and the confirmation by level. The helpers below are scoped to this block.
+describe('smart cleanup risk', () => {
+    const format = loadTs(new URL('../src/components/monitor/operation-format.ts', import.meta.url), {})
+    const unwrapped = (exports) =>
+        Object.fromEntries(
+            Object.entries(exports).map(([name, value]) => [
+                name,
+                typeof value === 'function' ? (...args) => plain(value(...args)) : value,
+            ]),
+        )
+
+    const risk = unwrapped(
+        loadTs(new URL('../src/components/monitor/cleanup/cleanup-risk.ts', import.meta.url), {
+            '@fullstack-starter/shared': shared,
+            '../operation-format': format,
+        }),
+    )
+
+    const MIB = 1024 ** 2
+    const GIB = 1024 ** 3
+    const ID = (kind, name) => `docker/local/default/${kind}/${name}`
+
+    const assessment = (level, overrides = {}) => ({
+        level,
+        recoverability: 'repullable',
+        stillNeeded: 'unlikely',
+        disruption: 'none',
+        reasons: [{ code: 'baseline', direction: 'baseline', strength: 'fact', text: `Rated ${level}` }],
+        recommended: level === 'safe' || level === 'low',
+        ruleset: 1,
+        ...overrides,
+    })
+
+    const resource = (kind, name, level, overrides = {}) => ({
+        id: ID(kind, name),
+        kind,
+        engine: 'docker',
+        name,
+        instance: `${name}-instance`,
+        estimatedBytes: 100 * MIB,
+        inUse: false,
+        executable: true,
+        selectable: true,
+        blockedReason: null,
+        assessment: level === null ? null : assessment(level),
+        ...overrides,
+    })
+
+    const view = (resources, overrides = {}) => ({
+        state: 'available',
+        revision: 'rev-1',
+        collectedAt: '2026-01-01T00:00:00.000Z',
+        receivedAt: '2026-01-01T00:00:01.000Z',
+        complete: true,
+        engines: { docker: 'available', kubernetes: 'unsupported' },
+        systemLog: null,
+        summary: [],
+        resources,
+        ...overrides,
+    })
+
+    const names = (resources) => resources.map((entry) => entry.name)
+    const selectionOf = (...entries) =>
+        Object.fromEntries(entries.map((entry) => [entry.id, { instance: entry.instance, name: entry.name }]))
+
+    const jobItem = (entry, overrides = {}) => ({
+        id: entry.id,
+        kind: entry.kind,
+        name: entry.name,
+        instance: entry.instance,
+        status: 'wouldRemove',
+        attempts: 1,
+        retryable: false,
+        estimatedBytes: entry.estimatedBytes ?? null,
+        reclaimedBytes: null,
+        reclaimedExact: false,
+        message: null,
+        label: 'would remove',
+        ...overrides,
+    })
+
+    const dryRun = (items) => ({
+        id: '11111111-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        nodeId: '11111111-1111-4111-8111-111111111111',
+        mode: 'dryRun',
+        status: 'succeeded',
+        retryOf: null,
+        dryRunId: null,
+        approvedJobId: null,
+        retryJobIds: [],
+        failure: null,
+        totals: {},
+        items,
+        canApprove: true,
+        canRetry: false,
+        approvableUntil: null,
+        createdAt: '2026-01-01T00:00:00.000Z',
+        startedAt: null,
+        finishedAt: null,
+    })
+
+    test('objects are ordered recommended first, then by level, then by size, biggest first', () => {
+        const resources = [
+            resource('image', 'high-big', 'high', { estimatedBytes: 900 * MIB }),
+            resource('image', 'low-small', 'low', { estimatedBytes: 10 * MIB }),
+            resource('image', 'medium', 'medium', { estimatedBytes: 500 * MIB }),
+            resource('buildCache', 'safe-small', 'safe', { estimatedBytes: 5 * MIB }),
+            resource('image', 'low-big', 'low', { estimatedBytes: 400 * MIB }),
+            resource('image', 'unrated', null, { estimatedBytes: 999 * MIB }),
+            resource('image', 'safe-blocked', 'safe', {
+                selectable: false,
+                assessment: assessment('safe', { recommended: false }),
+            }),
+        ]
+        assert.deepEqual(names([...resources].sort(risk.compareByRisk)), [
+            'safe-small',
+            'low-big',
+            'low-small',
+            'safe-blocked',
+            'medium',
+            'high-big',
+            'unrated',
+        ])
+    })
+
+    test('the by risk view puts the recommended objects in the first section and drops empty sections', () => {
+        const sections = risk.groupByRisk([
+            resource('image', 'a', 'high'),
+            resource('image', 'b', 'low'),
+            resource('image', 'c', 'medium', { estimatedBytes: 200 * MIB }),
+            resource('image', 'd', 'protected', { selectable: false }),
+        ])
+        assert.deepEqual(
+            sections.map((section) => [section.key, section.label, section.resources.length]),
+            [
+                ['recommended', 'Recommended', 1],
+                ['medium', 'Medium risk', 1],
+                ['high', 'High risk', 1],
+                ['protected', 'Protected', 1],
+            ],
+        )
+        assert.equal(sections[0].reclaimableBytes, 100 * MIB)
+        assert.equal(sections[3].reclaimableBytes, 0)
+    })
+
+    test('the summary adds up the reclaimable bytes per level and counts protected objects apart', () => {
+        const totals = risk.levelTotals([
+            resource('image', 'a', 'safe', { estimatedBytes: 2 * GIB }),
+            resource('image', 'b', 'low', { estimatedBytes: GIB }),
+            resource('image', 'c', 'medium', { estimatedBytes: GIB }),
+            resource('image', 'd', 'medium', { selectable: false, estimatedBytes: 5 * GIB }),
+            resource('image', 'e', 'protected', { selectable: false, estimatedBytes: 7 * GIB }),
+        ])
+        assert.deepEqual(
+            totals.map((entry) => [entry.level, entry.count, entry.bytes]),
+            [
+                ['safe', 1, 2 * GIB],
+                ['low', 1, GIB],
+                ['medium', 1, GIB],
+                ['high', 0, 0],
+                ['protected', 1, 0],
+            ],
+        )
+        assert.equal(
+            risk.riskSummaryText(totals, true),
+            '4 GiB reclaimable: 2 GiB safe, 1 GiB low, 1 GiB medium, 1 protected.',
+        )
+        assert.match(risk.riskSummaryText(totals, false), /^At least 4 GiB reclaimable/)
+        assert.equal(risk.riskSummaryText(risk.levelTotals([]), true), 'Nothing can be reclaimed.')
+    })
+
+    test('the list is complete only when it holds every object the host counted', () => {
+        const summary = [{ kind: 'image', count: 3, inUseCount: 0, reclaimableBytes: 0 }]
+        assert.equal(risk.listIsComplete(view([resource('image', 'a', 'low')], { summary })), false)
+        assert.equal(
+            risk.listIsComplete(
+                view([resource('image', 'a', 'low'), resource('image', 'b', 'low'), resource('image', 'c', 'low')], {
+                    summary,
+                }),
+            ),
+            true,
+        )
+    })
+
+    test('select safe ticks only the safe objects that can be selected and never unticks', () => {
+        const safe = resource('buildCache', 'cache', 'safe')
+        const manual = resource('image', 'manual', 'high')
+        const inventory = view([
+            safe,
+            resource('image', 'low', 'low'),
+            resource('image', 'blocked', 'safe', { selectable: false }),
+            manual,
+            resource('image', 'unrated', null),
+        ])
+        const result = risk.selectSafe(inventory, selectionOf(manual))
+        assert.deepEqual(Object.keys(result.selection).sort(), [manual.id, safe.id].sort())
+        assert.equal(result.added, 1)
+        assert.equal(result.remaining, 0)
+        assert.match(result.note, /Selected 1 safe object, about 100 MiB\./)
+        const again = risk.selectSafe(inventory, result.selection)
+        assert.equal(again.added, 0)
+        assert.deepEqual(again.selection, result.selection)
+        assert.equal(again.note, 'All safe objects are selected.')
+        assert.equal(
+            risk.selectSafe(view([resource('image', 'a', 'medium')]), {}).note,
+            'There are no safe objects to select.',
+        )
+    })
+
+    test('select recommended ticks safe and low objects and leaves medium, high and protected alone', () => {
+        const inventory = view([
+            resource('buildCache', 'safe', 'safe'),
+            resource('image', 'low', 'low'),
+            resource('image', 'medium', 'medium'),
+            resource('image', 'high', 'high'),
+            resource('image', 'protected', 'protected', { selectable: false }),
+            resource('image', 'old-server', null),
+        ])
+        const result = risk.selectRecommended(inventory, {})
+        assert.deepEqual(Object.keys(result.selection).sort(), [ID('buildCache', 'safe'), ID('image', 'low')].sort())
+    })
+
+    test('a smart selection stops at the limit of one job and says how many objects remain', () => {
+        const many = Array.from({ length: shared.CLEANUP_MAX_ITEMS_PER_JOB + 6 }, (_, index) =>
+            resource('image', `image-${String(index).padStart(3, '0')}`, 'low', { estimatedBytes: (index + 1) * MIB }),
+        )
+        const result = risk.selectRecommended(view(many), {})
+        assert.equal(Object.keys(result.selection).length, shared.CLEANUP_MAX_ITEMS_PER_JOB)
+        assert.equal(result.remaining, 6)
+        assert.match(result.note, /6 more did not fit into one job of 64 items/)
+        assert.ok(ID('image', 'image-069') in result.selection)
+        assert.ok(!(ID('image', 'image-000') in result.selection))
+    })
+
+    test('a target is met with the safest and biggest objects first and never needs medium or high risk objects', () => {
+        const inventory = view([
+            resource('image', 'low-huge', 'low', { estimatedBytes: 6 * GIB }),
+            resource('buildCache', 'safe-a', 'safe', { estimatedBytes: 2 * GIB }),
+            resource('buildCache', 'safe-b', 'safe', { estimatedBytes: 3 * GIB }),
+            resource('image', 'medium', 'medium', { estimatedBytes: 20 * GIB }),
+            resource('image', 'high', 'high', { estimatedBytes: 20 * GIB }),
+        ])
+        const plan = risk.freeUpTarget(inventory, {}, 4 * GIB)
+        assert.deepEqual(Object.keys(plan.selection), [ID('buildCache', 'safe-b'), ID('buildCache', 'safe-a')])
+        assert.equal(plan.met, true)
+        assert.equal(plan.selectedBytes, 5 * GIB)
+        assert.match(plan.note, /meets the target of 4 GiB/)
+        const small = risk.freeUpTarget(inventory, {}, 2 * GIB)
+        assert.deepEqual(Object.keys(small.selection), [ID('buildCache', 'safe-b')])
+    })
+
+    test('a target that needs medium or high risk objects says so and still ticks nothing risky', () => {
+        const inventory = view([
+            resource('buildCache', 'safe', 'safe', { estimatedBytes: GIB }),
+            resource('image', 'medium', 'medium', { estimatedBytes: 4 * GIB }),
+            resource('image', 'high', 'high', { estimatedBytes: 2 * GIB }),
+            resource('image', 'protected', 'protected', { selectable: false, estimatedBytes: 9 * GIB }),
+        ])
+        const plan = risk.freeUpTarget(inventory, {}, 10 * GIB)
+        assert.equal(plan.met, false)
+        assert.deepEqual(Object.keys(plan.selection), [ID('buildCache', 'safe')])
+        assert.match(plan.note, /frees about 1 GiB of the 10 GiB you asked for/)
+        assert.match(plan.note, /medium risk objects \(up to 4 GiB\) and high risk objects \(up to 2 GiB\)/)
+        assert.match(plan.note, /never selected for you/)
+    })
+
+    test('a target counts what is already selected and reports the job limit with what remains', () => {
+        const picked = resource('image', 'picked', 'medium', { estimatedBytes: 3 * GIB })
+        const inventory = view([picked, resource('image', 'low', 'low', { estimatedBytes: 2 * GIB })])
+        const counted = risk.freeUpTarget(inventory, selectionOf(picked), 4 * GIB)
+        assert.deepEqual(Object.keys(counted.selection), [picked.id, ID('image', 'low')])
+        assert.equal(counted.selectedBytes, 5 * GIB)
+        const crowded = Array.from({ length: shared.CLEANUP_MAX_ITEMS_PER_JOB + 3 }, (_, index) =>
+            resource('image', `image-${index}`, 'low', { estimatedBytes: GIB }),
+        )
+        const limited = risk.freeUpTarget(view(crowded), {}, 500 * GIB)
+        assert.equal(Object.keys(limited.selection).length, shared.CLEANUP_MAX_ITEMS_PER_JOB)
+        assert.equal(limited.met, false)
+        assert.equal(limited.remaining, 3)
+        assert.match(
+            limited.note,
+            /limit of 64 items per job is reached\. 3 more safe or low risk objects \(about 3 GiB\) remain for a second run/,
+        )
+    })
+
+    test('objects without a size are never ticked for a target', () => {
+        const plan = risk.freeUpTarget(
+            view([resource('image', 'unsized', 'low', { estimatedBytes: undefined })]),
+            {},
+            GIB,
+        )
+        assert.deepEqual(plan.selection, {})
+        assert.equal(plan.met, false)
+    })
+
+    test('a typed size is read with binary units and a bare number means gigabytes', () => {
+        assert.equal(risk.parseTargetBytes('10 GB'), 10 * GIB)
+        assert.equal(risk.parseTargetBytes('10'), 10 * GIB)
+        assert.equal(risk.parseTargetBytes('500mb'), 500 * MIB)
+        assert.equal(risk.parseTargetBytes('1,5 GiB'), 1.5 * GIB)
+        assert.equal(risk.parseTargetBytes('2 t'), 2 * 1024 * GIB)
+        for (const text of ['', 'ten', '0', '-5 GB', '5 parsecs', '5 GB GB', '99999999 TB']) {
+            assert.equal(risk.parseTargetBytes(text), null, text)
+        }
+    })
+
+    test('a name hint is labelled and an observed fact is not', () => {
+        assert.equal(risk.hintLabel({ strength: 'fact' }, 'image'), null)
+        assert.equal(risk.hintLabel({ strength: 'hint' }, 'image'), 'Tag name suggests')
+        assert.equal(risk.hintLabel({ strength: 'hint' }, 'volume'), 'Name suggests')
+        const rated = assessment('high', {
+            reasons: [
+                { code: 'rollbackTag', direction: 'raise', strength: 'hint', text: 'Tag name marks a rollback point' },
+                { code: 'recent', direction: 'raise', strength: 'fact', text: 'Created 3 hours ago' },
+            ],
+        })
+        assert.equal(risk.mainReason(rated).code, 'rollbackTag')
+        assert.deepEqual(
+            risk.otherReasons(rated).map((reason) => reason.code),
+            ['recent'],
+        )
+        assert.deepEqual(
+            risk.dimensionLines(rated).map((line) => line.label),
+            ['If removed', 'Recovery', 'Still needed'],
+        )
+    })
+
+    test('the approval separates high risk items, summarizes medium ones and leaves safe and low selections alone', () => {
+        const volume = resource('volume', 'pgdata', 'high', {
+            assessment: assessment('high', {
+                recoverability: 'irrecoverable',
+                reasons: ['a', 'b', 'c', 'd', 'e'].map((code) => ({
+                    code,
+                    direction: 'raise',
+                    strength: 'fact',
+                    text: `reason ${code}`,
+                })),
+            }),
+        })
+        const image = resource('image', 'cardy:prior', 'medium', { estimatedBytes: 300 * MIB })
+        const cache = resource('buildCache', 'cache', 'safe')
+        const inventory = view([volume, image, cache, resource('image', 'old', null)])
+        const items = [volume, image, cache].map((entry) => jobItem(entry))
+        const found = risk.approvalRisk(items, inventory)
+        assert.deepEqual(
+            found.high.map(({ item }) => item.name),
+            ['pgdata'],
+        )
+        assert.equal(found.mediumCount, 1)
+        assert.equal(found.mediumBytes, 300 * MIB)
+        assert.deepEqual(risk.approvalReasons(volume.assessment), [
+            'reason a',
+            'reason b',
+            'reason c',
+            'and 2 more reasons',
+        ])
+        assert.equal(
+            risk.acknowledgementText('pgdata', volume.assessment),
+            'I know pgdata holds data that cannot be recovered.',
+        )
+        assert.equal(
+            risk.mediumSummaryText(1, 300 * MIB),
+            '1 item is medium risk (about 300 MiB): they can be needed again or are only recovered with effort.',
+        )
+        assert.equal(risk.approvalRisk([jobItem(cache)], inventory), null)
+        assert.equal(risk.approvalRisk(items, undefined), null)
+        assert.equal(risk.approvalRisk([jobItem(resource('image', 'old', null))], inventory), null)
+    })
+
+    test('a high risk item must be acknowledged before the approval can go on', () => {
+        const first = resource('volume', 'pgdata', 'high')
+        const second = resource('image', 'x:rollback', 'high')
+        const inventory = view([first, second])
+        const found = risk.approvalRisk([jobItem(first), jobItem(second)], inventory)
+        assert.equal(risk.isApprovalConfirmed(found, new Set()), false)
+        assert.equal(risk.isApprovalConfirmed(found, new Set([first.id])), false)
+        assert.equal(risk.isApprovalConfirmed(found, new Set([first.id, second.id])), true)
+        assert.equal(risk.isApprovalConfirmed(null, new Set()), true)
+        const protectedItem = resource('image', 'kept', 'protected', { selectable: false })
+        const guarded = risk.approvalRisk([jobItem(protectedItem)], view([protectedItem]))
+        assert.equal(guarded.high.length, 1)
+    })
+
+    test('the acknowledgement names what is at stake', () => {
+        assert.equal(
+            risk.acknowledgementText('web', assessment('high', { disruption: 'breaksService' })),
+            'I know removing web can break a running service.',
+        )
+        assert.equal(
+            risk.acknowledgementText('x:rollback', assessment('high', { disruption: 'breaksRollback' })),
+            'I know removing x:rollback removes a rollback point.',
+        )
+        assert.equal(risk.acknowledgementText('x', assessment('high')), 'I know removing x is high risk.')
+    })
+
+    test('a dry run is grouped by level with the riskiest group first and stays one list without ratings', () => {
+        const high = resource('volume', 'pgdata', 'high')
+        const low = resource('image', 'rust', 'low')
+        const safe = resource('buildCache', 'cache', 'safe')
+        const missing = resource('image', 'gone', 'low')
+        const inventory = view([high, low, safe])
+        const job = dryRun([low, safe, high, missing].map((entry) => jobItem(entry)))
+        const groups = plain(risk.groupJobItemsByRisk(job, inventory))
+        assert.deepEqual(
+            groups.map((group) => [group.key, group.label, group.items.map((entry) => entry.name)]),
+            [
+                ['high', 'High risk', ['pgdata']],
+                ['low', 'Low risk', ['rust']],
+                ['safe', 'Safe', ['cache']],
+                ['unrated', 'Not rated', ['gone']],
+            ],
+        )
+        assert.equal(risk.groupJobItemsByRisk(job, undefined), null)
+        assert.equal(risk.groupJobItemsByRisk(job, view([resource('image', 'rust', null)])), null)
+    })
+
+    test('an inventory without assessments is not rated at all', () => {
+        assert.equal(risk.hasAssessments(view([resource('image', 'a', null)])), false)
+        assert.equal(risk.hasAssessments(view([resource('image', 'a', null), resource('image', 'b', 'low')])), true)
+        assert.equal(risk.assessmentOf({}), null)
+        assert.equal(risk.assessmentById(view([resource('image', 'a', 'low')]), ID('image', 'a')).level, 'low')
+        assert.equal(risk.assessmentById(undefined, ID('image', 'a')), null)
+    })
+
+    test("the native confirmation gets each rated item's risk in the wizard's words, strongest reasons first, hints labelled", () => {
+        const rollback = resource('image', 'rollback', 'high', {
+            assessment: assessment('high', {
+                reasons: [
+                    { code: 'rollbackTag', direction: 'raise', strength: 'hint', text: 'Tag matches rollback' },
+                    { code: 'stopped', direction: 'raise', strength: 'fact', text: 'Used by a stopped container' },
+                    { code: 'third', direction: 'raise', strength: 'fact', text: 'Third reason' },
+                    { code: 'fourth', direction: 'raise', strength: 'fact', text: 'Fourth reason is not sent' },
+                ],
+            }),
+        })
+        const unrated = resource('image', 'unrated', null)
+        const longText = 'z'.repeat(250)
+        const long = resource('volume', 'long', 'medium', {
+            assessment: assessment('medium', {
+                reasons: [{ code: 'long', direction: 'raise', strength: 'fact', text: longText }],
+            }),
+        })
+        const resources = [rollback, unrated, long]
+        const sent = risk.nativeRisks(
+            [jobItem(rollback), jobItem(unrated), jobItem(long), jobItem(resource('image', 'missing', 'low'))],
+            view(resources),
+        )
+        assert.deepEqual(
+            sent.map(({ id }) => id),
+            [rollback.id, long.id],
+        )
+        assert.deepEqual(sent[0], {
+            id: rollback.id,
+            level: 'high',
+            reasons: ['Tag name suggests: Tag matches rollback', 'Used by a stopped container', 'Third reason'],
+        })
+        assert.equal(sent[1].reasons[0].length, 200)
+        assert.ok(sent[1].reasons[0].endsWith('…'))
+        assert.equal(risk.nativeRisks([jobItem(rollback)], undefined).length, 0)
+    })
+
+    test('the smart selection notes say when the job is already full and what remains', () => {
+        const many = Array.from({ length: 66 }, (_, index) => resource('image', `safe-${index}`, 'safe'))
+        const first = risk.selectSafe(view(many), {})
+        assert.equal(first.added, 64)
+        assert.equal(first.remaining, 2)
+        const full = risk.selectSafe(view(many), first.selection)
+        assert.equal(full.added, 0)
+        assert.match(full.note, /already holds 64 items, so no safe object was added\. 2 more did not fit/)
+    })
 })

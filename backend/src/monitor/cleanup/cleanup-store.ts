@@ -3,6 +3,8 @@ import {
     CLEANUP_JOBS_PER_NODE,
     CleanupInventoryResourceSchema,
     CleanupKindTotalsSchema,
+    CleanupProjectFactsSchema,
+    CleanupRepositoryFactsSchema,
     type CleanupAccess,
     type CleanupItemStatus,
     type CleanupJobMode,
@@ -66,6 +68,8 @@ type InventoryRow = {
     system_log: CleanupAccess
     summary: unknown
     resources: unknown
+    projects: unknown
+    repositories: unknown
 }
 
 type CommandColumns = {
@@ -140,6 +144,9 @@ function toCommand(row: CommandColumns): CleanupCommand | null {
 function toInventory(row: InventoryRow): StoredInventory {
     const resources = z.array(CleanupInventoryResourceSchema).safeParse(row.resources)
     const summary = z.array(CleanupKindTotalsSchema).safeParse(row.summary)
+    // Version 1 inventories have no projects and repositories: they read back as absent, never as an empty list.
+    const projects = z.array(CleanupProjectFactsSchema).safeParse(row.projects)
+    const repositories = z.array(CleanupRepositoryFactsSchema).safeParse(row.repositories)
     return {
         revision: row.revision,
         collectedAt: row.collected_at,
@@ -149,6 +156,8 @@ function toInventory(row: InventoryRow): StoredInventory {
         systemLog: row.system_log,
         summary: summary.success ? summary.data : [],
         resources: resources.success ? resources.data : [],
+        projects: projects.success ? projects.data : undefined,
+        repositories: repositories.success ? repositories.data : undefined,
     }
 }
 
@@ -194,7 +203,8 @@ export class CleanupStore {
     /** The stored inventory of a node, if it ever reported one. */
     async inventory(db: Queryable, nodeId: string): Promise<StoredInventory | undefined> {
         const { rows } = await db.query<InventoryRow>(
-            `SELECT revision, collected_at, received_at, complete, engines, system_log, summary, resources
+            `SELECT revision, collected_at, received_at, complete, engines, system_log, summary, resources,
+                 projects, repositories
              FROM monitor_cleanup_inventory WHERE node_id = $1`,
             [nodeId],
         )
@@ -205,12 +215,14 @@ export class CleanupStore {
     async saveInventory(client: PoolClient, nodeId: string, inventory: StoredInventory): Promise<void> {
         await client.query(
             `INSERT INTO monitor_cleanup_inventory AS i
-                 (node_id, revision, collected_at, received_at, complete, engines, system_log, summary, resources)
-             VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8::jsonb, $9::jsonb)
+                 (node_id, revision, collected_at, received_at, complete, engines, system_log, summary, resources,
+                  projects, repositories)
+             VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8::jsonb, $9::jsonb, $10::jsonb, $11::jsonb)
              ON CONFLICT (node_id) DO UPDATE SET
                  revision = EXCLUDED.revision, collected_at = EXCLUDED.collected_at,
                  received_at = EXCLUDED.received_at, complete = EXCLUDED.complete, engines = EXCLUDED.engines,
-                 system_log = EXCLUDED.system_log, summary = EXCLUDED.summary, resources = EXCLUDED.resources
+                 system_log = EXCLUDED.system_log, summary = EXCLUDED.summary, resources = EXCLUDED.resources,
+                 projects = EXCLUDED.projects, repositories = EXCLUDED.repositories
              WHERE i.collected_at IS NULL OR EXCLUDED.collected_at IS NULL OR EXCLUDED.collected_at >= i.collected_at`,
             [
                 nodeId,
@@ -222,6 +234,8 @@ export class CleanupStore {
                 inventory.systemLog,
                 JSON.stringify(inventory.summary),
                 JSON.stringify(inventory.resources),
+                inventory.projects === undefined ? null : JSON.stringify(inventory.projects),
+                inventory.repositories === undefined ? null : JSON.stringify(inventory.repositories),
             ],
         )
     }

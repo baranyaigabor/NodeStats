@@ -9,6 +9,9 @@ const maxListedItems = 12
 const maxFailureCodeLength = 64
 const maxFailureMessageLength = 400
 const sizeUnits = ['B', 'KB', 'MB', 'GB', 'TB']
+const riskLevels = ['safe', 'low', 'medium', 'high', 'protected']
+const maxRiskReasons = 3
+const maxRiskReasonLength = 200
 
 /**
  * Formats a byte count for the confirmation dialog.
@@ -24,6 +27,51 @@ function formatBytes(bytes) {
         unit += 1
     }
     return `${unit === 0 ? value : value.toFixed(1)} ${sizeUnits[unit]}`
+}
+
+/**
+ * Turns one reason of the renderer into plain text for the dialog. Text that is not a string, is longer than the limit
+ * or is empty is dropped; control characters become spaces.
+ *
+ * @param {unknown} value The reason as the renderer sends it.
+ * @returns {string | null} The text, or `null` when it is not usable.
+ */
+function plainReason(value) {
+    if (typeof value !== 'string' || value.length > maxRiskReasonLength) return null
+    const text = [...value]
+        .map((character) => (character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127 ? ' ' : character))
+        .join('')
+        .trim()
+    return text.length > 0 ? text : null
+}
+
+/**
+ * Reads the risk the renderer shows for the objects of an approval. It is display data and can only add warnings:
+ * an entry is kept only when its id is one of the approved objects, its level is a known level and its reasons are
+ * text. At most 64 entries are read, at most three reasons are kept per object, and everything else is dropped.
+ *
+ * @param {unknown} value The risks as the renderer sends them, or nothing.
+ * @param {{ id: string }[]} items The objects the approved dry run would remove.
+ * @returns {{ id: string, level: string, reasons: string[] }[]} The valid risks, or none.
+ */
+function parseRisks(value, items) {
+    if (!Array.isArray(value)) return []
+    const approved = new Set(items.map(({ id }) => id))
+    const seen = new Set()
+    const risks = []
+    for (const entry of value.slice(0, maxItems)) {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+        const { id, level, reasons } = entry
+        if (typeof id !== 'string' || !approved.has(id) || seen.has(id)) continue
+        if (!riskLevels.includes(level) || !Array.isArray(reasons)) continue
+        seen.add(id)
+        const texts = reasons
+            .slice(0, maxRiskReasons)
+            .map(plainReason)
+            .filter((text) => text !== null)
+        risks.push({ id, level, reasons: texts })
+    }
+    return risks
 }
 
 /**
@@ -70,7 +118,7 @@ function resolveSelection(selection, resources) {
         const current = byId.get(id)
         if (!current) changes.push({ id, change: 'missing' })
         else if (current.instance !== instance) changes.push({ id, change: 'recreated' })
-        else if (current.executable !== true || current.kind === 'systemLog')
+        else if (current.executable !== true || current.kind === 'systemLog' || current.facts?.keep === true)
             changes.push({ id, change: 'notSelectable' })
         else if (current.inUse === true) changes.push({ id, change: 'inUse' })
         else items.push({ id, kind: current.kind, name: current.name, instance: current.instance })
@@ -298,10 +346,12 @@ function createLocalCleanup({ collector, confirm, now = Date.now, newId = random
          *
          * @param {unknown} dryRunId Identifier of the dry run to approve.
          * @param {unknown} refs The objects the dry run would remove, each by id and instance.
+         * @param {unknown} [risks] How the wizard rates those objects. Optional; invalid parts are dropped and the
+         * dialog then says only what it always said. Risks only add warnings to the dialog.
          * @returns {Promise<object>} `{ status: 'job', job }` with the finished execution.
          * @throws {Error} When the dry run is not the last one, expired, names other objects, or the user declined.
          */
-        async execute(dryRunId, refs) {
+        async execute(dryRunId, refs, risks) {
             const selection = parseSelection(refs)
             guardIdle()
             const dryRun = approvable
@@ -315,10 +365,11 @@ function createLocalCleanup({ collector, confirm, now = Date.now, newId = random
             if (!sameSelection(selection, dryRun.items)) {
                 throw new Error('The selection does not match the dry run. Run it again.')
             }
+            const warnings = parseRisks(risks, dryRun.items)
             running = true
             let confirmed
             try {
-                confirmed = await confirm(confirmation(dryRun))
+                confirmed = await confirm(confirmation(dryRun, warnings))
             } finally {
                 running = false
             }
@@ -337,12 +388,32 @@ function createLocalCleanup({ collector, confirm, now = Date.now, newId = random
 }
 
 /**
- * The words of the native confirmation: what is removed and how much space it is expected to free.
+ * The lines that warn about high risk objects: each one with its reasons, so the user reads why before confirming.
+ *
+ * @param {{ id: string, level: string, reasons: string[] }[]} high The high and protected risks, validated.
+ * @param {{ id: string, kind: string, name: string }[]} items The objects the dry run would remove.
+ * @returns {string[]} The lines, followed by an empty line.
+ */
+function highRiskLines(high, items) {
+    const byId = new Map(items.map((item) => [item.id, item]))
+    const count = high.length === 1 ? '1 object is high risk' : `${high.length} objects are high risk`
+    const lines = high.map(({ id, reasons }) => {
+        const item = byId.get(id)
+        const because = reasons.length > 0 ? `: ${reasons.join('; ')}` : ''
+        return `• ${item.name} (${item.kind})${because}`
+    })
+    return [`${count}. Check them before you continue.`, ...lines, '']
+}
+
+/**
+ * The words of the native confirmation: what is removed and how much space it is expected to free. Risks add a
+ * warning for high risk objects and a summary line for medium risk ones. Without risks the text is the plain one.
  *
  * @param {{ job: object, items: object[] }} dryRun The approved dry run.
+ * @param {{ id: string, level: string, reasons: string[] }[]} [risks] The validated risks of the objects.
  * @returns {{ title: string, message: string, detail: string }} The text of the dialog.
  */
-function confirmation({ job, items }) {
+function confirmation({ job, items }, risks = []) {
     const sizes = new Map(job.items.map((item) => [item.id, item.estimatedBytes]))
     const listed = items.slice(0, maxListedItems).map(({ id, kind, name }) => {
         const size = sizes.get(id)
@@ -351,6 +422,10 @@ function confirmation({ job, items }) {
     const more = items.length - listed.length
     const estimate = items.reduce((sum, { id }) => sum + (sizes.get(id) ?? 0), 0)
     const noun = items.length === 1 ? 'object' : 'objects'
+    const high = risks.filter(({ level }) => level === 'high' || level === 'protected')
+    const medium = risks.filter(({ level }) => level === 'medium')
+    const mediumBytes = medium.reduce((sum, { id }) => sum + (sizes.get(id) ?? 0), 0)
+    const mediumSize = mediumBytes > 0 ? ` (about ${formatBytes(mediumBytes)})` : ''
     return {
         title: 'Remove Docker objects',
         message: `Remove ${items.length} Docker ${noun} from this machine?`,
@@ -358,6 +433,13 @@ function confirmation({ job, items }) {
             ...listed,
             ...(more > 0 ? [`and ${more} more`] : []),
             '',
+            ...(high.length > 0 ? highRiskLines(high, items) : []),
+            ...(medium.length > 0
+                ? [
+                      `${medium.length} ${medium.length === 1 ? 'object is' : 'objects are'} medium risk${mediumSize}: they can be needed again or are only recovered with effort.`,
+                      '',
+                  ]
+                : []),
             estimate > 0 ? `Expected to free about ${formatBytes(estimate)}.` : 'The size it frees is not known.',
             'Removed objects cannot be restored. Anything that is in use now is skipped.',
         ].join('\n'),

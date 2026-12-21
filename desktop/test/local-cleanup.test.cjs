@@ -98,6 +98,7 @@ test('a selection that moved is answered with the changes and never reaches the 
                 resource('used', { inUse: true }),
                 resource('log', { kind: 'systemLog', executable: false }),
                 resource('readonly', { executable: false }),
+                resource('kept', { facts: { keep: true } }),
             ],
         }),
     })
@@ -107,12 +108,13 @@ test('a selection that moved is answered with the changes and never reaches the 
         refOf(resource('used')),
         refOf(resource('log', { kind: 'systemLog' })),
         refOf(resource('readonly')),
+        refOf(resource('kept')),
     ]
     const answer = await local.dryRun(refs)
     assert.equal(answer.status, 'changed')
     assert.deepEqual(
         answer.changes.map(({ change }) => change),
-        ['missing', 'recreated', 'inUse', 'notSelectable', 'notSelectable'],
+        ['missing', 'recreated', 'inUse', 'notSelectable', 'notSelectable', 'notSelectable'],
     )
     assert.equal(collector.calls.length, 0)
 })
@@ -169,6 +171,131 @@ test('a declined confirmation removes nothing and keeps the dry run approvable',
     const dryRun = (await local.dryRun([refOf(resource('a'))])).job
     await assert.rejects(local.execute(dryRun.id, [refOf(resource('a'))]), /not confirmed/)
     assert.equal(dialogs.length, 1)
+    assert.equal(collector.calls.filter(({ dryRun: only }) => !only).length, 0)
+    assert.equal(local.jobs().find(({ id }) => id === dryRun.id).canApprove, true)
+})
+
+const bothRefs = () => [refOf(resource('a')), refOf(resource('b'))]
+const aId = resource('a').id
+const bId = resource('b').id
+
+/** Approves a dry run of `a` and `b` with the given risks and returns the text the native dialog showed. */
+async function confirmedDetail(risks, options = {}) {
+    const { local, dialogs, collector } = setup(options)
+    const dryRun = (await local.dryRun(bothRefs())).job
+    await local.execute(dryRun.id, bothRefs(), risks).catch(() => undefined)
+    assert.equal(dialogs.length, 1)
+    return { detail: dialogs[0].detail, dialogs, collector }
+}
+
+test('risks add warnings to the native confirmation and never change what is removed or confirmed', async () => {
+    const { local, collector, dialogs } = setup()
+    const dryRun = (await local.dryRun(bothRefs())).job
+    const answer = await local.execute(
+        dryRun.id,
+        [refOf(resource('b')), refOf(resource('a'))],
+        [
+            {
+                id: aId,
+                level: 'high',
+                reasons: ['Tag name marks a rollback point', 'Only used by stopped container x'],
+            },
+            { id: bId, level: 'medium', reasons: ['Previous version of the running build'] },
+        ],
+    )
+    assert.equal(answer.job.status, 'succeeded')
+    assert.deepEqual(
+        collector.calls
+            .at(-1)
+            .items.map(({ id }) => id)
+            .sort(),
+        [aId, bId].sort(),
+    )
+    assert.equal(dialogs.length, 1)
+    assert.match(dialogs[0].detail, /1 object is high risk\. Check them before you continue\./)
+    assert.match(dialogs[0].detail, /• a \(image\): Tag name marks a rollback point; Only used by stopped container x/)
+    assert.match(dialogs[0].detail, /1 object is medium risk \(about 1000 B\)/)
+    assert.match(dialogs[0].detail, /Removed objects cannot be restored/)
+})
+
+test('reasons are read at most three at a time, a long one is dropped and control characters become spaces', async () => {
+    const { detail: capped } = await confirmedDetail([
+        { id: aId, level: 'high', reasons: ['first', 'second', 'third', 'FOURTH-REASON'] },
+    ])
+    assert.match(capped, /• a \(image\): first; second; third$/m)
+    assert.doesNotMatch(capped, /FOURTH-REASON/)
+
+    const { detail: cleaned } = await confirmedDetail([
+        { id: aId, level: 'high', reasons: ['first', 'bad\u0007text', 'x'.repeat(201)] },
+    ])
+    assert.match(cleaned, /• a \(image\): first; bad text$/m)
+    assert.doesNotMatch(cleaned, /x{201}/)
+    assert.doesNotMatch(cleaned, /\u0007/)
+})
+
+test('a reason of exactly 200 characters is kept', async () => {
+    const reason = 'y'.repeat(200)
+    const { detail } = await confirmedDetail([{ id: aId, level: 'high', reasons: [reason] }])
+    assert.match(detail, new RegExp(`• a \\(image\\): ${reason}$`, 'm'))
+})
+
+test('risks that are absent or invalid give the same dialog as before', async () => {
+    const plain = (await confirmedDetail(undefined)).detail
+    const invalid = [
+        null,
+        'high',
+        {},
+        [],
+        ['high'],
+        [null, 42, 'a'],
+        [{ id: 'docker/local/-/image/other', level: 'high', reasons: ['x'] }],
+        [{ id: aId, level: 'critical', reasons: ['x'] }],
+        [{ id: aId, level: 'high', reasons: 'x' }],
+        [{ id: aId, reasons: ['x'] }],
+    ]
+    for (const risks of invalid) {
+        assert.equal((await confirmedDetail(risks)).detail, plain, JSON.stringify(risks))
+    }
+})
+
+test('safe and low risks add nothing to the dialog, and a duplicate id is read once', async () => {
+    const plain = (await confirmedDetail(undefined)).detail
+    assert.equal(
+        (
+            await confirmedDetail([
+                { id: aId, level: 'safe', reasons: ['Comes back by itself'] },
+                { id: bId, level: 'low', reasons: ['Can be pulled again'] },
+            ])
+        ).detail,
+        plain,
+    )
+    const once = await confirmedDetail([
+        { id: aId, level: 'medium', reasons: ['one'] },
+        { id: aId, level: 'high', reasons: ['two'] },
+    ])
+    assert.match(once.detail, /1 object is medium risk/)
+    assert.doesNotMatch(once.detail, /high risk/)
+    assert.doesNotMatch(once.detail, /two/)
+})
+
+test('only the first 64 risk entries are read', async () => {
+    const junk = Array.from({ length: 64 }, (_, index) => ({
+        id: `docker/local/-/image/unknown${index}`,
+        level: 'high',
+        reasons: ['x'],
+    }))
+    const { detail } = await confirmedDetail([...junk, { id: aId, level: 'high', reasons: ['late reason'] }])
+    assert.doesNotMatch(detail, /late reason/)
+    assert.doesNotMatch(detail, /high risk/)
+})
+
+test('a declined confirmation with risks still removes nothing', async () => {
+    const { local, collector } = setup({ confirmed: false })
+    const dryRun = (await local.dryRun([refOf(resource('a'))])).job
+    await assert.rejects(
+        local.execute(dryRun.id, [refOf(resource('a'))], [{ id: aId, level: 'high', reasons: ['x'] }]),
+        /not confirmed/,
+    )
     assert.equal(collector.calls.filter(({ dryRun: only }) => !only).length, 0)
     assert.equal(local.jobs().find(({ id }) => id === dryRun.id).canApprove, true)
 })

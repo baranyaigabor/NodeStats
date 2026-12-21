@@ -897,9 +897,9 @@ ipcMain.handle('desktop:local-cleanup-dry-run', (event, items) => {
     authorize(event)
     return localCleanup.dryRun(items)
 })
-ipcMain.handle('desktop:local-cleanup-execute', (event, dryRunId, items) => {
+ipcMain.handle('desktop:local-cleanup-execute', (event, dryRunId, items, risks) => {
     authorize(event)
-    return localCleanup.execute(dryRunId, items)
+    return localCleanup.execute(dryRunId, items, risks)
 })
 function nativeConfirm(actionLabel) {
     return async ({ title, message, detail }) => {

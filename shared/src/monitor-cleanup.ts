@@ -1,7 +1,11 @@
 import { z } from 'zod'
 import {
+    CLEANUP_FACTS_MAX_GROUPS,
     CLEANUP_INVENTORY_MAX_RESOURCES,
     CLEANUP_RESOURCE_KINDS,
+    CleanupProjectFactsSchema,
+    CleanupRepositoryFactsSchema,
+    CleanupResourceFactsSchema,
     CleanupResourceKindSchema,
     type CleanupResourceKind,
 } from './sections/workloads.js'
@@ -24,8 +28,8 @@ export const CLEANUP_JOBS_PER_NODE = 50
 /** Time a cleanup command gets on the agent before its outcome counts as unknown. */
 export const CLEANUP_EXECUTION_TIMEOUT_MS = 300_000
 
-/** Wire version of the `cleanupInventory` section. */
-export const CLEANUP_INVENTORY_VERSION = 1
+/** Wire version of the `cleanupInventory` section. Version 2 adds `facts`, `projects` and `repositories`; version 1 is still read. */
+export const CLEANUP_INVENTORY_VERSION = 2
 
 const timestamp = z.iso.datetime({ offset: true })
 const shortText = (max: number) =>
@@ -69,6 +73,7 @@ export const CleanupInventoryResourceSchema = z.object({
     estimatedBytes: z.number().int().min(0).optional(),
     inUse: z.boolean(),
     executable: z.boolean(),
+    facts: CleanupResourceFactsSchema.optional().catch(undefined),
 })
 export type CleanupInventoryResource = z.infer<typeof CleanupInventoryResourceSchema>
 
@@ -98,13 +103,50 @@ export const CleanupInventoryPayloadSchema = z.object({
     complete: z.boolean(),
     summary: z.array(CleanupKindTotalsSchema).max(CLEANUP_RESOURCE_KINDS.length),
     resources: tolerantResources,
+    projects: z.array(CleanupProjectFactsSchema).max(CLEANUP_FACTS_MAX_GROUPS).optional().catch(undefined),
+    repositories: z.array(CleanupRepositoryFactsSchema).max(CLEANUP_FACTS_MAX_GROUPS).optional().catch(undefined),
 })
 export type CleanupInventoryPayload = z.infer<typeof CleanupInventoryPayloadSchema>
 
-/** A resource of the inventory as the account sees it, with the reason it cannot be selected, if any. */
+/** Risk levels of the assessment, from the safest to removal that is refused. See `docs/plans/smart-cleanup.md`. */
+export const CLEANUP_RISK_LEVELS = ['safe', 'low', 'medium', 'high', 'protected'] as const
+export const CleanupRiskLevelSchema = z.enum(CLEANUP_RISK_LEVELS)
+export type CleanupRiskLevel = z.infer<typeof CleanupRiskLevelSchema>
+
+export const CleanupRecoverabilitySchema = z.enum(['regenerable', 'repullable', 'rebuildable', 'irrecoverable', 'unknown'])
+export const CleanupStillNeededSchema = z.enum(['unlikely', 'possible', 'likely', 'unknown'])
+export const CleanupDisruptionSchema = z.enum(['none', 'restartCost', 'breaksRollback', 'breaksService', 'unknown'])
+
+/** One reason of an assessment. `fact` is observed, `hint` is inferred from a name and is shown as such. */
+export const CleanupRiskReasonSchema = z.object({
+    code: z.string().min(1).max(48),
+    direction: z.enum(['baseline', 'raise', 'lower', 'protect']),
+    strength: z.enum(['fact', 'hint']),
+    text: z.string().min(1).max(200),
+})
+export type CleanupRiskReason = z.infer<typeof CleanupRiskReasonSchema>
+
+/** How risky removing one object is, and why. Computed by `assessCleanupInventory`, never sent by the agent. */
+export const CleanupAssessmentSchema = z.object({
+    level: CleanupRiskLevelSchema,
+    recoverability: CleanupRecoverabilitySchema,
+    stillNeeded: CleanupStillNeededSchema,
+    disruption: CleanupDisruptionSchema,
+    /** Strongest reason first. Never empty. */
+    reasons: z.array(CleanupRiskReasonSchema).min(1).max(12),
+    /** Whether "Select recommended" ticks it (`safe` or `low`, selectable, not protected). */
+    recommended: z.boolean(),
+    /** Version of the rule table that produced it. */
+    ruleset: z.number().int().min(1),
+})
+export type CleanupAssessment = z.infer<typeof CleanupAssessmentSchema>
+
+/** A resource of the inventory as the account sees it, with the reason it cannot be selected, if any, and its assessment. */
 export const CleanupResourceViewSchema = CleanupInventoryResourceSchema.extend({
     selectable: z.boolean(),
     blockedReason: z.string().max(200).nullable(),
+    /** `null` only from a server older than the assessment. */
+    assessment: CleanupAssessmentSchema.nullable(),
 })
 export type CleanupResourceView = z.infer<typeof CleanupResourceViewSchema>
 
