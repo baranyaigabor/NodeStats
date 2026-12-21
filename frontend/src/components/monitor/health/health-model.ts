@@ -26,8 +26,11 @@ export type HealthPayload = z.infer<typeof HardwareHealthSectionSchema>
 /** Id of the panel with the batteries and UPS devices. */
 export const POWER_PANEL_ID = 'battery-ups'
 
+/** Id of the panel with the benchmark, the stress test and the stability check. */
+export const BENCHMARK_PANEL_ID = 'benchmark'
+
 /** Where the details of a check are shown. */
-export type HealthTarget = 'storage' | 'power' | 'thermals'
+export type HealthTarget = 'storage' | 'power' | 'thermals' | 'stability'
 
 /** The link of a row: the target and the words of the link. */
 export interface HealthLinkView {
@@ -92,7 +95,10 @@ const CHECK_LINKS: Partial<Record<HealthCheckId, HealthLinkView>> = {
     battery: { target: 'power', label: 'Open battery panel' },
     thermalState: { target: 'thermals', label: 'Open thermals' },
     fans: { target: 'thermals', label: 'Open thermals' },
+    stabilityFailure: { target: 'stability', label: 'Open the stability test' },
 }
+
+const LINKED_WHEN_NOT_CHECKED: readonly HealthCheckId[] = ['stabilityFailure']
 
 const CHECK_ORDER: readonly string[] = HEALTH_CHECK_IDS
 
@@ -115,7 +121,8 @@ function titleOf(id: string): string {
 }
 
 function linkOf(check: HealthCheck): HealthLinkView | undefined {
-    if (!isKnownCheck(check.id) || check.verdict === 'unavailable') return undefined
+    if (!isKnownCheck(check.id)) return undefined
+    if (check.verdict === 'unavailable' && !LINKED_WHEN_NOT_CHECKED.includes(check.id)) return undefined
     return CHECK_LINKS[check.id]
 }
 

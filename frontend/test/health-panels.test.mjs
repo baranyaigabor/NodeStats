@@ -72,7 +72,15 @@ test('a report where nothing could run says so', () => {
     assert.equal(view.overall, 'unavailable')
     assert.equal(view.headline, 'No check could run on this machine')
     assert.ok(view.rows.every(({ verdict }) => verdict === 'unavailable'))
-    assert.ok(view.rows.every(({ link }) => link === undefined))
+    assert.ok(view.rows.filter(({ id }) => id !== 'stabilityFailure').every(({ link }) => link === undefined))
+})
+
+test('the stability row links to the stability tab, also when no stability test has run yet', () => {
+    const unavailable = viewOf('hardware-health-unavailable').rows.find(({ id }) => id === 'stabilityFailure')
+    const critical = viewOf('hardware-health-critical').rows.find(({ id }) => id === 'stabilityFailure')
+
+    assert.deepEqual(unavailable.link, { target: 'stability', label: 'Open the stability test' })
+    assert.equal(critical.link.target, 'stability')
 })
 
 test('a critical report counts the critical problems and links the checks to their panels', () => {

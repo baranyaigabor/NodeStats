@@ -15,12 +15,18 @@ export type BenchmarkController = {
     activeRun: BenchmarkRun | undefined
     busy: boolean
     actionError: string
+    actionCode: string | undefined
     start: (input: BenchmarkStartInput) => Promise<boolean>
     cancel: (runId: string) => Promise<void>
 }
 
 function failure(cause: unknown, fallback: string): string {
     return cause instanceof Error ? cause.message : fallback
+}
+
+function codeOf(cause: unknown): string | undefined {
+    const code = typeof cause === 'object' && cause !== null && 'code' in cause ? cause.code : undefined
+    return typeof code === 'string' ? code : undefined
 }
 
 function merge(runs: readonly BenchmarkRun[], run: BenchmarkRun): BenchmarkRun[] {
@@ -41,7 +47,10 @@ export function useBenchmark(nodeId: string, active: boolean, local = false): Be
     const transport = useMemo(() => benchmarkTransportFor(nodeId, local), [nodeId, local])
     const [state, setState] = useState<Keyed>({ nodeId, value: { status: 'loading' } })
     const [busy, setBusy] = useState(false)
-    const [actionError, setActionError] = useState('')
+    const [action, setAction] = useState<{ message: string; code: string | undefined }>({
+        message: '',
+        code: undefined,
+    })
     const refresh = useRef<() => void>(() => undefined)
 
     useEffect(() => {
@@ -81,7 +90,7 @@ export function useBenchmark(nodeId: string, active: boolean, local = false): Be
     const start = useCallback(
         async (input: BenchmarkStartInput) => {
             setBusy(true)
-            setActionError('')
+            setAction({ message: '', code: undefined })
             try {
                 const run = await transport.start(input)
                 if (run === undefined) return false
@@ -95,7 +104,7 @@ export function useBenchmark(nodeId: string, active: boolean, local = false): Be
                 refresh.current()
                 return true
             } catch (cause) {
-                setActionError(failure(cause, 'Could not start the benchmark.'))
+                setAction({ message: failure(cause, 'Could not start the benchmark.'), code: codeOf(cause) })
                 return false
             } finally {
                 setBusy(false)
@@ -107,7 +116,7 @@ export function useBenchmark(nodeId: string, active: boolean, local = false): Be
     const cancel = useCallback(
         async (runId: string) => {
             setBusy(true)
-            setActionError('')
+            setAction({ message: '', code: undefined })
             try {
                 const run = await transport.cancel(runId)
                 setState((previous) =>
@@ -117,7 +126,7 @@ export function useBenchmark(nodeId: string, active: boolean, local = false): Be
                 )
                 refresh.current()
             } catch (cause) {
-                setActionError(failure(cause, 'Could not cancel the benchmark.'))
+                setAction({ message: failure(cause, 'Could not cancel the benchmark.'), code: codeOf(cause) })
             } finally {
                 setBusy(false)
             }
@@ -130,7 +139,8 @@ export function useBenchmark(nodeId: string, active: boolean, local = false): Be
         history,
         activeRun: history.status === 'ready' ? activeRunOf(history.runs) : undefined,
         busy,
-        actionError,
+        actionError: action.message,
+        actionCode: action.code,
         start,
         cancel,
     }

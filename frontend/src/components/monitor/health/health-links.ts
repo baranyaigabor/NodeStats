@@ -1,11 +1,12 @@
 /**
- * Navigation of the health card. The card links to the storage view, the battery panel and the thermal readings
- * of the same host, without a router of its own.
+ * Navigation of the health card. The card links to the storage view, the battery panel, the thermal readings and
+ * the stability tab of the benchmark of the same host, without a router of its own.
  * @module
  */
 import { revealPanel } from '../sections/reveal-panel'
 import { sensorGroupElementId } from '../data'
-import { POWER_PANEL_ID, type HealthTarget } from './health-model'
+import { requestBenchmarkTab } from '../benchmark/benchmark-tab-intent'
+import { BENCHMARK_PANEL_ID, POWER_PANEL_ID, type HealthTarget } from './health-model'
 
 /** Name of the query parameter that selects the host. */
 const NODE_PARAMETER = 'node'
@@ -55,6 +56,10 @@ export function followHealthLink(target: HealthTarget, nodeId: string): void {
             return
         case 'thermals':
             revealThermals()
+            return
+        case 'stability':
+            requestBenchmarkTab(nodeId, 'stability')
+            revealPanel(nodeId, BENCHMARK_PANEL_ID)
             return
         default: {
             const unreachable: never = target

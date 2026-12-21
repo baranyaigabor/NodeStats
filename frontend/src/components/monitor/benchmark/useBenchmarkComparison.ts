@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { type BenchmarkComparison, type BenchmarkRun } from '@fullstack-starter/shared'
 import { canCompare, latestComparablePair, toggleRun } from './benchmark-model'
+import { runModeOf } from './benchmark-modes'
 import { benchmarkTransportFor } from './benchmark-client'
 import type { BenchmarkPeer } from './benchmark-transport'
 
@@ -92,12 +93,12 @@ export function useBenchmarkComparison(
         setPeerMessage('')
         try {
             const history = await transport.readPeerHistory(peerId)
-            const candidates = history.runs.filter(canCompare)
+            const candidates = history.runs.filter((entry) => canCompare(entry) && runModeOf(entry) === 'standard')
             const reference =
                 result.nodeId === nodeId && result.value.status === 'ready' ? result.value.comparison.testVersion : null
             const run = candidates.find((entry) => entry.testVersion === reference) ?? candidates[0]
             if (!run) {
-                setPeerMessage('That host has no successful benchmark run to compare yet.')
+                setPeerMessage('That host has no successful standard benchmark run to compare yet.')
                 return
             }
             change(selected.includes(run.id) ? selected : toggleRun(selected, run.id))
