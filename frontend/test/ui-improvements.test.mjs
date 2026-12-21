@@ -627,6 +627,7 @@ test('panel-data and Timeline helpers follow configured per-node refresh interva
         './export-data': { timelineCsvTraces: () => [] },
         './ChartMetricsExport': () => null,
         './chart-markers': compileModule('../src/components/monitor/chart-markers.ts'),
+        './chart-axis': compileModule('../src/components/monitor/chart-axis.ts'),
         react: {
             useEffect: () => {},
             useMemo: (fn) => fn(),
@@ -996,6 +997,8 @@ test('WorkloadCharts groups child workloads, supports Others bucket, and NodeTas
             './ChartZoom': () => null,
             './TimeRangePicker': () => null,
             './Timeline': { appendLiveSamplePoint: (p) => p },
+            './chart-axis': compileModule('../src/components/monitor/chart-axis.ts'),
+            './top-consumers': compileModule('../src/components/monitor/top-consumers.ts'),
             './timeRange': { isLiveRange: () => moving, timeRangeBounds: () => ({ start: 0, end: 1 }) },
         })
 

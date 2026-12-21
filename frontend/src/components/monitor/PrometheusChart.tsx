@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
     CartesianGrid,
     Legend,
@@ -13,6 +13,7 @@ import {
     YAxis,
 } from 'recharts'
 import ChartZoom from './ChartZoom'
+import { buildAxis, extentOf } from './chart-axis'
 import { colors } from './data'
 import type { parsePrometheusRange } from './prometheus-query'
 
@@ -49,6 +50,11 @@ function ZoomablePrometheusChart({ data, unit, timeZone, markers = [], cursor }:
     const [ranges, setRanges] = useState<[number, number][]>([])
     const [start, end] = ranges.at(-1) ?? [data.bounds.start, data.bounds.end]
     const duration = end - start
+    const axis = useMemo(
+        () =>
+            buildAxis(extentOf(data.points.flatMap((point) => data.series.map(({ key }) => point[key]))), { unit: '' }),
+        [data.points, data.series],
+    )
     const ticks = new Intl.DateTimeFormat('en-GB', {
         ...(duration >= 86_400_000 && { month: 'short', day: 'numeric' }),
         ...(duration < 5 * 86_400_000 && { hour: '2-digit', minute: '2-digit' }),
@@ -106,7 +112,17 @@ function ZoomablePrometheusChart({ data, unit, timeZone, markers = [], cursor }:
                     minTickGap={38}
                     height={35}
                 />
-                <YAxis width={56} stroke='#a4a5ac' axisLine={false} tickLine={false} tickMargin={8} tickCount={5} />
+                <YAxis
+                    width={axis.width}
+                    domain={axis.domain}
+                    ticks={axis.ticks}
+                    interval={0}
+                    tickFormatter={axis.format}
+                    stroke='#a4a5ac'
+                    axisLine={false}
+                    tickLine={false}
+                    tickMargin={8}
+                />
                 <Tooltip
                     isAnimationActive={false}
                     cursor={{ stroke: '#94949e', strokeDasharray: '3 4' }}

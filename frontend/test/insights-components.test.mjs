@@ -719,10 +719,24 @@ test('without a selected workload the panel asks for one, and a denied or incomp
         }),
         { workload: pod },
     )
-    assert.match(incomplete, /Docker is not readable/)
+    assert.doesNotMatch(incomplete, /Docker is not readable/)
     assert.match(incomplete, /Kubernetes is not running/)
     assert.match(incomplete, /The report is incomplete/)
     assert.match(incomplete, /does not prove there is none/)
+    const dockerWorkload = rendered(
+        WorkloadDeep,
+        deepSections({
+            workloadDeep: section('workloadDeep', {
+                engines: { docker: 'denied', kubernetes: 'unavailable' },
+                complete: true,
+                containers: [],
+                claims: [],
+            }),
+        }),
+        { workload: redis },
+    )
+    assert.match(dockerWorkload, /Docker is not readable/)
+    assert.doesNotMatch(dockerWorkload, /Kubernetes is not running/)
 })
 
 test('a partial section with a malformed record counts it instead of hiding the others', () => {

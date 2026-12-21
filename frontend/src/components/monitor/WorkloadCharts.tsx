@@ -29,6 +29,8 @@ import { appendLiveSamplePoint, type LiveSamplePoint } from './Timeline'
 import { historyKeyBatches } from './monitor-queries'
 import { isLiveRange, timeRangeBounds, zoomOutTimeRange } from './timeRange'
 import type { WorkloadTarget } from './workload-hierarchy'
+import { buildAxis, extentOf, type AxisSpec } from './chart-axis'
+import { topConsumerHeight, topConsumerRows } from './top-consumers'
 
 export const WORKLOAD_SERIES_PALETTE = [
     '#ff8248',
@@ -116,6 +118,13 @@ export type ChartRow = {
     t: number
     [seriesId: string]: string | number | null
 }
+
+/** Axis of a CPU chart: the values are cores, the labels are percent of one core. */
+const CPU_AXIS: AxisSpec = { unit: '%', factor: 100 }
+const BYTES_AXIS: AxisSpec = { unit: 'B' }
+/** Height of the hint line under the top consumers bars, and of the chart card when there is no bar. */
+const BAR_HINT_PX = 28
+const EMPTY_BAR_PX = 240
 
 function formatCpuPercent(cores: number | null | undefined) {
     if (cores == null || !Number.isFinite(cores)) return '—'
@@ -265,7 +274,7 @@ function GrafanaLegendPanel({
     series,
     rows,
     formatValue,
-    formatAxis,
+    axisSpec,
     dayAxis,
     zoom,
     openSeries,
@@ -280,7 +289,7 @@ function GrafanaLegendPanel({
     rows: ChartRow[]
     unit: string
     formatValue: (value: number | null | undefined) => string
-    formatAxis: (value: number) => string
+    axisSpec: AxisSpec
     dayAxis: boolean
     zoom: {
         start: number
@@ -313,6 +322,15 @@ function GrafanaLegendPanel({
     const allChecked = visibleSeries.length === series.length && series.length > 0
     const hasData = rows.length > 0 && visibleSeries.length > 0
     const { start, end, onZoom, rangeKey, onZoomOut } = zoom
+    const axis = useMemo(() => {
+        const totals = rows.map((row) =>
+            visibleSeries.reduce((sum, { id }) => {
+                const value = row[id]
+                return typeof value === 'number' ? (mode === 'stacked' ? sum + value : Math.max(sum, value)) : sum
+            }, 0),
+        )
+        return buildAxis(extentOf(totals), { ...axisSpec, includeZero: true })
+    }, [rows, visibleSeries, mode, axisSpec])
 
     return (
         <section className='chart-card'>
@@ -395,11 +413,14 @@ function GrafanaLegendPanel({
                                     minTickGap={42}
                                 />
                                 <YAxis
-                                    tickFormatter={formatAxis}
+                                    domain={axis.domain}
+                                    ticks={axis.ticks}
+                                    interval={0}
+                                    tickFormatter={axis.format}
                                     tick={{ fill: '#8e9099', fontSize: 10.5, fontFamily: 'var(--mono)' }}
                                     axisLine={false}
                                     tickLine={false}
-                                    width={64}
+                                    width={axis.width}
                                 />
                                 <Tooltip
                                     portal={tooltipPortal}
@@ -807,19 +828,19 @@ export default function WorkloadCharts({
     }
     const dayAxis = bounds.end - bounds.start >= 86_400_000
 
-    const barData = useMemo(() => {
-        const source = barMetric === 'cpu' ? cpuSeries : memSeries
-        return source
-            .filter((s): s is SeriesDescriptor & { last: number } => s.last !== null)
-            .slice(0, 12)
-            .map((s) => ({
-                name: s.label,
-                value: barMetric === 'cpu' ? Number((s.last * 100).toFixed(2)) : s.last,
-                color: s.color,
-            }))
-    }, [barMetric, cpuSeries, memSeries])
-
-    const barDomain: [number, number] = barZoom ?? [0, Math.max(1, ...barData.map(({ value }) => value))]
+    const barData = useMemo(
+        () => topConsumerRows(barMetric === 'cpu' ? cpuSeries : memSeries, barMetric),
+        [barMetric, cpuSeries, memSeries],
+    )
+    const barAxis = useMemo(
+        () =>
+            buildAxis(extentOf([0, ...barData.map(({ value }) => value)]), {
+                unit: barMetric === 'cpu' ? '%' : 'B',
+                ...(barZoom ? { range: barZoom, exact: true } : {}),
+            }),
+        [barData, barMetric, barZoom],
+    )
+    const barDomain = barAxis.domain
 
     const customChartData = useMemo(() => {
         const rows = customMetric === 'memory' ? memRows : cpuRows
@@ -946,7 +967,7 @@ export default function WorkloadCharts({
                 rows={cpuRows}
                 unit='cores'
                 formatValue={formatCpuPercent}
-                formatAxis={(v) => formatCpuPercent(v)}
+                axisSpec={CPU_AXIS}
                 dayAxis={dayAxis}
                 zoom={zoom}
             />
@@ -964,7 +985,7 @@ export default function WorkloadCharts({
                 rows={memRows}
                 unit='B'
                 formatValue={formatMemoryValue}
-                formatAxis={(v) => fmt(v, 'B')}
+                axisSpec={BYTES_AXIS}
                 dayAxis={dayAxis}
                 zoom={zoom}
             />
@@ -981,7 +1002,7 @@ export default function WorkloadCharts({
                 rows={memRows}
                 unit='B'
                 formatValue={formatMemoryValue}
-                formatAxis={(v) => fmt(v, 'B')}
+                axisSpec={BYTES_AXIS}
                 dayAxis={dayAxis}
                 zoom={zoom}
             />
@@ -1019,7 +1040,8 @@ export default function WorkloadCharts({
                     </div>
                 </div>
                 <div
-                    className='grid h-[240px] w-full min-w-0 grid-rows-[minmax(0,1fr)_auto] gap-1 p-3'
+                    className='grid w-full min-w-0 grid-rows-[minmax(0,1fr)_auto] gap-1 p-3'
+                    style={{ height: barData.length ? topConsumerHeight(barData.length) + BAR_HINT_PX : EMPTY_BAR_PX }}
                     onContextMenu={
                         barData.length
                             ? (event) => {
@@ -1040,10 +1062,10 @@ export default function WorkloadCharts({
                                 <XAxis
                                     type='number'
                                     domain={barDomain}
+                                    ticks={barAxis.ticks}
+                                    interval={0}
                                     allowDataOverflow
-                                    tickFormatter={(v) =>
-                                        barMetric === 'cpu' ? `${Number(v).toFixed(0)}%` : fmt(Number(v), 'B')
-                                    }
+                                    tickFormatter={barAxis.format}
                                     tick={{ fill: '#8e9099', fontSize: 10.5, fontFamily: 'var(--mono)' }}
                                     axisLine={{ stroke: '#2a2c34' }}
                                     tickLine={false}
@@ -1051,6 +1073,7 @@ export default function WorkloadCharts({
                                 <YAxis
                                     type='category'
                                     dataKey='name'
+                                    interval={0}
                                     width={150}
                                     tick={{ fill: '#d6d7dc', fontSize: 11, fontFamily: 'var(--mono)' }}
                                     axisLine={false}
@@ -1066,7 +1089,7 @@ export default function WorkloadCharts({
                                     itemStyle={{ color: colors[barMetric] }}
                                     formatter={(value) =>
                                         barMetric === 'cpu'
-                                            ? [`${Number(value).toFixed(2)}%`, 'CPU']
+                                            ? [formatCpuPercent(Number(value) / 100), 'CPU']
                                             : [fmt(Number(value), 'B'), 'Memory']
                                     }
                                     contentStyle={{
@@ -1304,7 +1327,7 @@ export default function WorkloadCharts({
                             rows={customChartData.rows}
                             unit={customMetric === 'memory' ? 'B' : 'cores'}
                             formatValue={customMetric === 'memory' ? formatMemoryValue : formatCpuPercent}
-                            formatAxis={customMetric === 'memory' ? (v) => fmt(v, 'B') : (v) => formatCpuPercent(v)}
+                            axisSpec={customMetric === 'memory' ? BYTES_AXIS : CPU_AXIS}
                             dayAxis={dayAxis}
                             zoom={zoom}
                         />

@@ -19,6 +19,7 @@ import ChartZoom from './ChartZoom'
 import { isMovingRange, timeRangeBounds, zoomOutTimeRange } from './timeRange'
 import type { MetricEventGap } from './event-presentation'
 import { activeIntervals, mergeMarkerPoints, type MarkerSource } from './chart-markers'
+import { buildAxis, extentOf } from './chart-axis'
 
 export type Batch = MonitorSeries
 
@@ -297,6 +298,15 @@ export default function Timeline({
         return { data, max, latestValue }
     }, [activeLivePoints, gapMs, history, metricKey, start])
 
+    const axis = useMemo(
+        () =>
+            buildAxis(
+                extentOf(data.flatMap(({ value, peak }) => [value, peak])),
+                metric.unit === '%' ? { unit: '%', range: [0, 100] } : { unit: metric.unit },
+            ),
+        [data, metric.unit],
+    )
+
     const markerBands = useMemo(
         () =>
             (markers ?? []).flatMap((source) =>
@@ -428,14 +438,15 @@ export default function Timeline({
                                 height={35}
                             />
                             <YAxis
-                                width={56}
-                                domain={metric.unit === '%' ? [0, 100] : ['auto', 'auto']}
-                                tickFormatter={(v) => fmt(v, metric.unit)}
+                                width={axis.width}
+                                domain={axis.domain}
+                                ticks={axis.ticks}
+                                interval={0}
+                                tickFormatter={axis.format}
                                 axisLine={false}
                                 tickLine={false}
                                 tickMargin={8}
                                 stroke='#a4a5ac'
-                                tickCount={5}
                             />
                             <Tooltip
                                 isAnimationActive={false}
