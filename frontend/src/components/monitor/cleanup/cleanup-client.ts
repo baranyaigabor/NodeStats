@@ -5,25 +5,19 @@ import {
     CleanupJobSchema,
     type CleanupApprovalInput,
     type CleanupDryRunInput,
-    type CleanupInventoryChange,
     type CleanupInventoryView,
     type CleanupJob,
     type CleanupRetryInput,
 } from '@fullstack-starter/shared'
 import { apiFetch } from '@/lib/api/fetch'
 import { apiUrl } from '@/lib/api/url'
+import { localSectionTransport } from '@/lib/monitor/sections/section-local'
+import { desktopPlatform } from '@/lib/native/desktop'
 import { monitor } from '../data'
+import { LOCAL_CLEANUP_NODE_ID, createLocalCleanupTransport } from './cleanup-local'
+import { InventoryChangedError, type CleanupTransport } from './cleanup-transport'
 
-/** The server refused a request because the inventory is no longer what the user selected from. */
-export class InventoryChangedError extends Error {
-    readonly changes: readonly CleanupInventoryChange[]
-
-    constructor(message: string, changes: readonly CleanupInventoryChange[]) {
-        super(message)
-        this.name = 'InventoryChangedError'
-        this.changes = changes
-    }
-}
+export { InventoryChangedError, type CleanupTransport }
 
 const nodePath = (nodeId: string) => `/nodes/${encodeURIComponent(nodeId)}/cleanup`
 
@@ -98,4 +92,41 @@ export function approveCleanupDryRun(nodeId: string, input: CleanupApprovalInput
  */
 export function retryCleanupJob(nodeId: string, jobId: string, input: CleanupRetryInput = {}): Promise<CleanupJob> {
     return post(`${nodePath(nodeId)}/jobs/${encodeURIComponent(jobId)}/retry`, input)
+}
+
+/**
+ * The cleanup of a node of the server: every request goes through the server API, which relays it to the agent.
+ * @param nodeId The node.
+ */
+export function serverCleanupTransport(nodeId: string): CleanupTransport {
+    return {
+        readInventory: (signal) => readCleanupInventory(nodeId, signal),
+        readJobs: (signal) => readCleanupJobs(nodeId, signal),
+        startDryRun: (input) => startCleanupDryRun(nodeId, input),
+        approve: (input) => approveCleanupDryRun(nodeId, input),
+        retry: (jobId, input) => retryCleanupJob(nodeId, jobId, input),
+    }
+}
+
+/**
+ * The cleanup of the machine the desktop app runs on. It does not need the server, and signing in does not
+ * change it: the local collector and the desktop shell are the more direct way to clean this machine.
+ */
+export function localCleanupTransport(): CleanupTransport {
+    return createLocalCleanupTransport({
+        platform: desktopPlatform(),
+        readInventory: (signal = new AbortController().signal) =>
+            localSectionTransport.read(LOCAL_CLEANUP_NODE_ID, 'cleanupInventory', signal),
+        now: Date.now,
+    })
+}
+
+/**
+ * Chooses how a node is cleaned: through the desktop shell for the local machine, through the server for every
+ * other node.
+ * @param nodeId The node.
+ * @param local Whether the node is the local desktop machine.
+ */
+export function cleanupTransportFor(nodeId: string, local: boolean): CleanupTransport {
+    return local ? localCleanupTransport() : serverCleanupTransport(nodeId)
 }

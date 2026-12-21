@@ -38,3 +38,8 @@ test('a panel reads the paired node only when it works through the server and th
     assert.equal(readsPairedHost({}, scope({ paired })), false)
     assert.equal(readsPairedHost({ requiresServer: false }, scope({ paired })), false)
 })
+
+test('a panel with its own local transport keeps the local machine even when a paired node exists', () => {
+    assert.equal(readsPairedHost({ requiresServer: true, localTransport: true }, scope({ paired })), false)
+    assert.equal(readsPairedHost({ requiresServer: true, localTransport: false }, scope({ paired })), true)
+})

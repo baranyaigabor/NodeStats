@@ -27,6 +27,7 @@ const { createCollector, collectorExecutable } = require('./collector.cjs')
 const { createAccountRequests } = require('./account-requests.cjs')
 const { createAccountSession, createSessionVerifier } = require('./account-session.cjs')
 const { createLocalCollector } = require('./local-collector.cjs')
+const { createLocalCleanup } = require('./local-cleanup.cjs')
 const { createOverlayController } = require('./overlay-controller.cjs')
 const { createOverlayManager } = require('./overlay-manager.cjs')
 const { createOverlayPreferences } = require('./overlay-preferences.cjs')
@@ -803,6 +804,38 @@ ipcMain.handle('desktop:local-force-quit', (event, pid, started) => {
     )
         throw new Error('Invalid process')
     return localCollector.forceQuit(pid, started)
+})
+const localCleanup = createLocalCleanup({
+    collector: localCollector,
+    confirm: async ({ title, message, detail }) => {
+        const options = {
+            type: 'warning',
+            buttons: ['Cancel', 'Remove'],
+            defaultId: 0,
+            cancelId: 0,
+            noLink: true,
+            title,
+            message,
+            detail,
+        }
+        const { response } =
+            mainWindow && !mainWindow.isDestroyed()
+                ? await dialog.showMessageBox(mainWindow, options)
+                : await dialog.showMessageBox(options)
+        return response === 1
+    },
+})
+ipcMain.handle('desktop:local-cleanup-jobs', (event) => {
+    authorize(event)
+    return localCleanup.jobs()
+})
+ipcMain.handle('desktop:local-cleanup-dry-run', (event, items) => {
+    authorize(event)
+    return localCleanup.dryRun(items)
+})
+ipcMain.handle('desktop:local-cleanup-execute', (event, dryRunId, items) => {
+    authorize(event)
+    return localCleanup.execute(dryRunId, items)
 })
 ipcMain.handle('desktop:open-task-manager', async (event, input) => {
     authorize(event)

@@ -1,0 +1,339 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { loadTsModule } from './ts-graph.mjs'
+
+const monitorDir = new URL('../src/components/monitor/', import.meta.url)
+
+const serverCalls = []
+const serverReplies = {
+    '/nodes/server-1/cleanup/inventory': {
+        state: 'unknown',
+        revision: null,
+        collectedAt: null,
+        receivedAt: null,
+        complete: false,
+        engines: null,
+        systemLog: null,
+        summary: [],
+        resources: [],
+    },
+    '/nodes/server-1/cleanup/jobs': { jobs: [] },
+}
+const sectionReads = []
+const desktop = { platform: undefined }
+
+const replacements = {
+    '@/lib/api/fetch': { apiFetch: async () => ({ ok: false, status: 500, json: async () => null }) },
+    '@/lib/api/url': { apiUrl: (path) => path },
+    '../data': {
+        monitor: async (path, method) => {
+            serverCalls.push([method, path])
+            return serverReplies[path]
+        },
+    },
+    '@/lib/monitor/sections/section-local': {
+        localSectionTransport: {
+            read: async (nodeId, name) => {
+                sectionReads.push([nodeId, name])
+                return { name, freshness: 'unknown', partial: false }
+            },
+        },
+    },
+    '@/lib/native/desktop': { desktopPlatform: () => desktop.platform },
+}
+
+const local = loadTsModule(new URL('cleanup/cleanup-local.ts', monitorDir), replacements)
+const client = loadTsModule(new URL('cleanup/cleanup-client.ts', monitorDir), replacements)
+const gate = loadTsModule(new URL('cleanup/cleanup-gate.ts', monitorDir), replacements)
+
+const NOW = Date.parse('2026-12-21T12:00:00.000Z')
+const INSTANCE = 'sha256:0123456789abcdef'
+const id = (kind, name) => `docker/local/-/${kind}/${name}`
+const resource = (kind, name, overrides = {}) => ({
+    id: id(kind, name),
+    kind,
+    engine: 'docker',
+    name,
+    instance: INSTANCE,
+    estimatedBytes: 1000,
+    inUse: false,
+    executable: true,
+    ...overrides,
+})
+const payload = (resources, overrides = {}) => ({
+    version: 1,
+    engines: { docker: 'available', kubernetes: 'unsupported' },
+    systemLog: 'unsupported',
+    complete: true,
+    summary: [],
+    resources,
+    ...overrides,
+})
+const section = (resources, overrides = {}) => ({
+    name: 'cleanupInventory',
+    freshness: 'current',
+    partial: false,
+    collectedAt: new Date(NOW - 60_000).toISOString(),
+    payload: payload(resources),
+    ...overrides,
+})
+
+const item = (name, status, overrides = {}) => ({
+    id: id('image', name),
+    kind: 'image',
+    name,
+    instance: INSTANCE,
+    status,
+    attempts: 1,
+    retryable: false,
+    estimatedBytes: 1000,
+    reclaimedBytes: null,
+    reclaimedExact: false,
+    message: null,
+    ...overrides,
+})
+const JOB = (digit) => `${digit}`.repeat(8) + '-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+const record = (digit, mode, status, items, overrides = {}) => ({
+    id: JOB(digit),
+    mode,
+    status,
+    dryRunId: null,
+    approvedJobId: null,
+    failure: null,
+    items,
+    canApprove: false,
+    approvableUntil: null,
+    createdAt: new Date(NOW).toISOString(),
+    startedAt: new Date(NOW).toISOString(),
+    finishedAt: new Date(NOW).toISOString(),
+    ...overrides,
+})
+
+test('the local inventory is built from the collector section the way the server builds it', () => {
+    const view = local.localInventoryView(
+        section([
+            resource('image', 'a'),
+            resource('image', 'busy', { inUse: true }),
+            resource('unusedClaim', 'claim', { executable: false }),
+            resource('systemLog', 'journald', { executable: false }),
+        ]),
+        NOW,
+    )
+    assert.equal(view.state, 'available')
+    assert.equal(view.complete, true)
+    assert.deepEqual(
+        view.resources.map(({ name, selectable, blockedReason }) => [name, selectable, blockedReason]),
+        [
+            ['a', true, null],
+            ['busy', false, 'The object is in use'],
+            ['claim', false, 'This kind of object is listed read-only'],
+            ['journald', false, 'System logs are rotated by their provider, not removed here'],
+        ],
+    )
+    assert.equal(view.collectedAt, new Date(NOW - 60_000).toISOString())
+})
+
+test('a collector that never reported, and a payload that does not parse, give an unknown inventory', () => {
+    for (const reported of [
+        undefined,
+        { name: 'cleanupInventory', freshness: 'unknown', partial: false },
+        section([], { payload: { version: 'one' } }),
+        section([], { freshness: 'denied', payload: undefined }),
+    ]) {
+        const view = local.localInventoryView(reported, NOW)
+        assert.equal(view.state, 'unknown')
+        assert.deepEqual(view.resources, [])
+    }
+})
+
+test('a stale or old inventory is listed but nothing in it can be selected', () => {
+    const resources = [resource('image', 'a')]
+    const stale = local.localInventoryView(section(resources, { freshness: 'stale' }), NOW)
+    assert.equal(stale.state, 'stale')
+    const old = local.localInventoryView(
+        section(resources, { collectedAt: new Date(NOW - 2 * 3_600_000).toISOString() }),
+        NOW,
+    )
+    assert.equal(old.state, 'stale')
+    for (const view of [stale, old]) {
+        assert.deepEqual(
+            view.resources.map(({ selectable, blockedReason }) => [selectable, blockedReason]),
+            [[false, 'The inventory is stale']],
+        )
+    }
+})
+
+test('the revision changes with the set of objects and their use, not with their sizes', () => {
+    const revision = (resources) => local.localInventoryView(section(resources), NOW).revision
+    const base = revision([resource('image', 'a'), resource('image', 'b')])
+    assert.equal(revision([resource('image', 'b'), resource('image', 'a', { estimatedBytes: 5 })]), base)
+    assert.notEqual(revision([resource('image', 'a'), resource('image', 'b', { inUse: true })]), base)
+    assert.notEqual(revision([resource('image', 'a')]), base)
+})
+
+test('a job record of the desktop shell becomes a job with labels, totals and a retry only where one makes sense', () => {
+    const executed = local.localJobOf(
+        record('1', 'execute', 'partial', [
+            item('a', 'removed', { reclaimedBytes: 900, reclaimedExact: true }),
+            item('b', 'failed', { retryable: true, message: 'docker refused' }),
+        ]),
+        false,
+    )
+    assert.equal(executed.nodeId, local.LOCAL_CLEANUP_NODE_ID)
+    assert.deepEqual(
+        executed.items.map(({ label }) => label),
+        ['done', 'failed: docker refused'],
+    )
+    assert.equal(executed.totals.removed, 1)
+    assert.equal(executed.totals.failed, 1)
+    assert.equal(executed.totals.reclaimedBytes, 900)
+    assert.equal(executed.canRetry, true)
+    assert.equal(local.localJobOf(record('1', 'execute', 'partial', executed.items), true).canRetry, false)
+    const dryRun = local.localJobOf(record('2', 'dryRun', 'succeeded', [item('a', 'wouldRemove')]), false)
+    assert.equal(dryRun.canRetry, false)
+    assert.equal(dryRun.totals.wouldRemove, 1)
+})
+
+function platform(overrides = {}) {
+    const calls = []
+    const jobs = []
+    return {
+        calls,
+        jobs,
+        localCleanupJobs: async () => jobs,
+        localCleanupDryRun: async (items) => {
+            calls.push(['dryRun', items])
+            return { status: 'job', job: record('3', 'dryRun', 'succeeded', [item('a', 'wouldRemove')]) }
+        },
+        localCleanupExecute: async (dryRunId, items) => {
+            calls.push(['execute', dryRunId, items])
+            return {
+                status: 'job',
+                job: record('4', 'execute', 'succeeded', [item('a', 'removed', { reclaimedBytes: 5 })], { dryRunId }),
+            }
+        },
+        ...overrides,
+    }
+}
+
+const transportOf = (desktopPlatform, reads = []) =>
+    local.createLocalCleanupTransport({
+        platform: desktopPlatform,
+        readInventory: async () => {
+            reads.push('inventory')
+            return section([resource('image', 'a')])
+        },
+        now: () => NOW,
+    })
+
+test('the local flow selects, dry runs, approves and lists the jobs through the desktop shell', async () => {
+    const shell = platform()
+    const transport = transportOf(shell)
+    const view = await transport.readInventory()
+    assert.equal(view.state, 'available')
+
+    const dryRun = await transport.startDryRun({
+        items: [{ id: id('image', 'a'), instance: INSTANCE, name: 'ignored' }],
+    })
+    assert.equal(dryRun.mode, 'dryRun')
+    assert.deepEqual(shell.calls[0], ['dryRun', [{ id: id('image', 'a'), instance: INSTANCE }]])
+
+    shell.jobs.push(
+        record('3', 'dryRun', 'succeeded', [item('a', 'wouldRemove'), item('b', 'skippedInUse')], { canApprove: true }),
+    )
+    const executed = await transport.approve({ dryRunId: JOB('3') })
+    assert.equal(executed.mode, 'execute')
+    assert.deepEqual(shell.calls[1], ['execute', JOB('3'), [{ id: id('image', 'a'), instance: INSTANCE }]])
+    assert.deepEqual(
+        (await transport.readJobs()).map(({ id: jobId }) => jobId),
+        [JOB('3')],
+    )
+})
+
+test('a selection that moved is reported as a change and an unknown dry run cannot be approved', async () => {
+    const changes = [{ id: id('image', 'a'), change: 'inUse' }]
+    const shell = platform({
+        localCleanupDryRun: async () => ({ status: 'changed', message: 'Some selected objects changed.', changes }),
+    })
+    const transport = transportOf(shell)
+    await assert.rejects(
+        transport.startDryRun({ items: [{ id: id('image', 'a'), instance: INSTANCE }] }),
+        (error) => error.name === 'InventoryChangedError' && error.changes === changes,
+    )
+    await assert.rejects(transport.approve({ dryRunId: JOB('9') }), /no longer kept/)
+    assert.equal(shell.calls.length, 0)
+})
+
+test('a retry dry runs only the failed items that are worth another attempt, so nothing is removed unapproved', async () => {
+    const shell = platform()
+    shell.jobs.push(
+        record('5', 'execute', 'partial', [
+            item('a', 'removed'),
+            item('b', 'failed', { retryable: true }),
+            item('c', 'failed', { retryable: false }),
+        ]),
+    )
+    const transport = transportOf(shell)
+    const job = await transport.retry(JOB('5'))
+    assert.equal(job.mode, 'dryRun')
+    assert.deepEqual(shell.calls, [['dryRun', [{ id: id('image', 'b'), instance: INSTANCE }]]])
+    shell.jobs.push(record('6', 'execute', 'succeeded', [item('a', 'removed')]))
+    await assert.rejects(transport.retry(JOB('6')), /Nothing in this job can be retried/)
+})
+
+test('a desktop shell without the local cleanup says it has to be updated', async () => {
+    for (const shell of [undefined, {}]) {
+        const transport = transportOf(shell)
+        for (const action of [
+            () => transport.readInventory(),
+            () => transport.readJobs(),
+            () => transport.startDryRun({ items: [] }),
+            () => transport.approve({ dryRunId: JOB('1') }),
+        ]) {
+            await assert.rejects(action(), /cannot clean up this machine/)
+        }
+    }
+})
+
+test('the local machine is cleaned through the desktop shell, a server node through the server', async () => {
+    const shell = platform()
+    desktop.platform = shell
+    shell.jobs.push(record('7', 'dryRun', 'succeeded', [item('a', 'wouldRemove')]))
+    try {
+        const localJobs = await client.cleanupTransportFor('this-machine', true).readJobs()
+        assert.deepEqual(
+            localJobs.map(({ id: jobId }) => jobId),
+            [JOB('7')],
+        )
+        assert.equal(serverCalls.length, 0)
+        await client.cleanupTransportFor('this-machine', true).readInventory()
+        assert.deepEqual(sectionReads, [[local.LOCAL_CLEANUP_NODE_ID, 'cleanupInventory']])
+
+        assert.deepEqual(await client.cleanupTransportFor('server-1', false).readJobs(), [])
+        await client.cleanupTransportFor('server-1', false).readInventory()
+        assert.deepEqual(serverCalls, [
+            ['GET', '/nodes/server-1/cleanup/jobs'],
+            ['GET', '/nodes/server-1/cleanup/inventory'],
+        ])
+    } finally {
+        desktop.platform = undefined
+    }
+})
+
+test('the local controls follow the capability view the collector reported and are not blocked by a missing control channel', () => {
+    const view = (cleanup, reasons = {}) => ({
+        state: 'current',
+        connected: false,
+        readOnly: false,
+        effective: { cleanup },
+        reasons,
+    })
+    assert.deepEqual(gate.cleanupGate(true, undefined), { enabled: true, reason: null })
+    assert.deepEqual(gate.cleanupGate(true, view(true)), { enabled: true, reason: null })
+    assert.deepEqual(gate.cleanupGate(true, view(false, { cleanup: 'readOnly' })), {
+        enabled: false,
+        reason: 'The host is in read-only mode.',
+    })
+    assert.equal(gate.cleanupGate(false, undefined).enabled, false)
+    assert.equal(gate.cleanupGate(false, view(true)).enabled, false, 'a server node needs the control channel')
+})

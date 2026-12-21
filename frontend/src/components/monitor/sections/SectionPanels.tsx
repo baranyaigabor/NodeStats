@@ -87,7 +87,7 @@ function appliesToNode(definition: SectionPanelDefinition, context: PanelContext
 function RegisteredPanel({ definition, context }: { definition: SectionPanelDefinition; context: PanelContext }) {
     const access = panelAccess(definition, context.scope.capabilities)
     const elementId = panelElementId(context.hostNodeId, definition.id)
-    if (definition.requiresServer && context.scope.local) {
+    if (definition.requiresServer && !definition.localTransport && context.scope.local) {
         return <SectionPanelFrame title={definition.title} summary={serverRequiredSummary()} elementId={elementId} />
     }
     if (access.kind === 'hidden') return null

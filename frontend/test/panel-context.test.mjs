@@ -34,7 +34,7 @@ const machine = (overrides = {}) => ({
 })
 
 test('on a paired local machine the server backed panels read the paired node with its capability view', () => {
-    for (const panel of [cleanupPanel, benchmarkPanel, driftLogPanel]) {
+    for (const panel of [benchmarkPanel, driftLogPanel]) {
         const context = buildPanelContext(panel, machine(), sources)
         assert.equal(context.scope.nodeId, 'paired-1', panel.id)
         assert.equal(context.scope.local, false, panel.id)
@@ -45,8 +45,8 @@ test('on a paired local machine the server backed panels read the paired node wi
     }
 })
 
-test('on a paired local machine every other panel keeps reading the local collector and its derived view', () => {
-    for (const panel of [listeningPortsPanel, auditEventsPanel]) {
+test('on a paired local machine every other panel, the cleanup with its local transport included, keeps reading the local collector and its derived view', () => {
+    for (const panel of [cleanupPanel, listeningPortsPanel, auditEventsPanel]) {
         const context = buildPanelContext(panel, machine(), sources)
         assert.equal(context.scope.nodeId, 'this-machine', panel.id)
         assert.equal(context.scope.local, true, panel.id)
@@ -56,7 +56,7 @@ test('on a paired local machine every other panel keeps reading the local collec
 })
 
 test('without a paired node the server backed panels stay on the local machine, which explains what it needs', () => {
-    const context = buildPanelContext(cleanupPanel, machine({ paired: undefined }), sources)
+    const context = buildPanelContext(benchmarkPanel, machine({ paired: undefined }), sources)
     assert.equal(context.scope.nodeId, 'this-machine')
     assert.equal(context.scope.local, true)
     assert.equal(context.resource, own)
@@ -74,22 +74,24 @@ test('a server node reads itself and its own capability view for every panel', (
 
 test('each source is read only while a panel needs it', () => {
     const scope = machine()
-    const panels = [cleanupPanel, listeningPortsPanel]
+    const panels = [benchmarkPanel, listeningPortsPanel]
     assert.equal(needsSource(panels, scope, true), true)
     assert.equal(needsSource(panels, scope, false), true)
-    assert.equal(needsSource([cleanupPanel], scope, false), false)
+    assert.equal(needsSource([benchmarkPanel], scope, false), false)
     assert.equal(needsSource([listeningPortsPanel], scope, true), false)
-    assert.equal(needsSource([cleanupPanel], machine({ paired: undefined }), true), false)
-    assert.equal(needsSource([cleanupPanel], machine({ paired: undefined }), false), true)
+    assert.equal(needsSource([cleanupPanel], scope, true), false, 'the cleanup has its own local transport')
+    assert.equal(needsSource([cleanupPanel], scope, false), true)
+    assert.equal(needsSource([benchmarkPanel], machine({ paired: undefined }), true), false)
+    assert.equal(needsSource([benchmarkPanel], machine({ paired: undefined }), false), true)
 })
 
 test('the capability gate of a server backed panel uses the paired node', () => {
-    const gated = { ...cleanupPanel, requiresCapability: 'cleanup' }
+    const gated = { ...benchmarkPanel, requiresCapability: 'benchmark' }
     const denied = {
         state: 'current',
         connected: true,
-        effective: { cleanup: false },
-        reasons: { cleanup: 'capabilityMissing' },
+        effective: { benchmark: false },
+        reasons: { benchmark: 'capabilityMissing' },
     }
     assert.equal(accessiblePanels([gated], machine({ paired: { nodeId: 'paired-1', capabilities: denied } })).length, 0)
     assert.equal(accessiblePanels([gated], machine()).length, 1)

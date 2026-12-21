@@ -2,13 +2,13 @@
 
 import { useState } from 'react'
 import { LuFlaskConical } from 'react-icons/lu'
-import { operationGate } from '../operation-gate'
 import type { SectionPanelProps } from '../sections/section-types'
 import CleanupApprovalDialog from './CleanupApprovalDialog'
 import CleanupChanges from './CleanupChanges'
 import CleanupInventory from './CleanupInventory'
 import CleanupJobHistory from './CleanupJobHistory'
 import CleanupJobView from './CleanupJobView'
+import { cleanupGate } from './cleanup-gate'
 import { canSelectFrom, jobDrift, selectionNames, selectionSummary, selectionText } from './cleanup-model'
 import { useCleanup } from './useCleanup'
 
@@ -23,12 +23,13 @@ const FALLBACK_HOST_NAME = 'this host'
  * @param props.nodeName Display name of the host, used in the confirmation.
  * @param props.capabilities What the host allows, as the server last reported it.
  * @param props.active Whether the workspace is visible and should keep the inventory fresh.
+ * @param props.local Whether the host is the local desktop machine, which is cleaned through the desktop shell.
  */
-export default function CleanupWizard({ nodeId, nodeName, capabilities, active }: SectionPanelProps) {
+export default function CleanupWizard({ nodeId, nodeName, capabilities, active, local = false }: SectionPanelProps) {
     const [approving, setApproving] = useState(false)
-    const cleanup = useCleanup(nodeId, active)
+    const cleanup = useCleanup(nodeId, active, local)
     const viewed = cleanup.viewed
-    const gate = operationGate(capabilities, 'cleanup')
+    const gate = cleanupGate(local, capabilities)
     const view = cleanup.inventory.status === 'ready' ? cleanup.inventory.view : undefined
     const summary = view ? selectionSummary(view, cleanup.selection) : undefined
     const jobBusy = cleanup.jobs.some((job) => job.status === 'queued' || job.status === 'running')
