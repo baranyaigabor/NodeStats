@@ -16,6 +16,8 @@ mod log_checks;
 mod log_scan;
 mod memory_ecc;
 mod model;
+#[cfg(any(target_os = "macos", test))]
+mod panics;
 pub(crate) mod stability;
 mod storage;
 mod thermal;
@@ -24,6 +26,7 @@ pub(crate) mod thresholds;
 use crate::{
     hardware::fans,
     metrics::Metric,
+    scheduler::Grant,
     scheduler::{Context, Scheduler, Tier},
     sections::{Delivery, SectionProvider, Sections, log_registration},
 };
@@ -32,7 +35,10 @@ use log_scan::CachedScanner;
 use memory_ecc::EccMonitor;
 use model::{Check, Report};
 use serde_json::Value;
-use std::time::{Duration, Instant};
+use std::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
+};
 use thermal::ThermalMonitor;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
@@ -43,8 +49,9 @@ mod tests;
 pub(crate) const SECTION: &str = "hardwareHealth";
 /// An unchanged report is sent again after this long.
 const REFRESH: Duration = Duration::from_secs(3600);
-#[cfg(target_os = "macos")]
-const NO_MACHINE_CHECKS: &str = "macOS exposes no machine check log to a normal account.";
+/// The longest the first report waits for the first sample and SMART scan after the agent started.
+/// A report collected before them would call the drives unchecked until the next slow tick.
+const STARTUP_GRACE: Duration = Duration::from_secs(120);
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 const NO_MACHINE_CHECKS: &str = "This platform exposes no machine check log.";
 
@@ -64,6 +71,8 @@ pub(crate) struct HardwareHealthSection {
     ecc: EccMonitor,
     thermal: ThermalMonitor,
     logs: CachedScanner,
+    started: Instant,
+    ready: AtomicBool,
 }
 
 impl HardwareHealthSection {
@@ -77,7 +86,23 @@ impl HardwareHealthSection {
             ecc: EccMonitor::new(),
             thermal: ThermalMonitor::new(),
             logs,
+            started: Instant::now(),
+            ready: AtomicBool::new(false),
         }
+    }
+
+    /// Whether the first report may be collected: once the sampler published a sample with a
+    /// finished SMART scan, or once the startup grace ran out. It stays given after that, so a
+    /// sampler that stops later never turns the section into `denied`.
+    fn started_up(&self, feed_ready: bool, now: Instant) -> bool {
+        if self.ready.load(Ordering::Relaxed) {
+            return true;
+        }
+        let ready = feed_ready || now.duration_since(self.started) >= STARTUP_GRACE;
+        if ready {
+            self.ready.store(true, Ordering::Relaxed);
+        }
+        ready
     }
 
     /// Runs every check and assembles the report.
@@ -115,9 +140,14 @@ fn machine_checks(scan: &log_scan::Scan) -> Check {
     log_checks::machine_check(scan, None)
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(target_os = "macos")]
 fn machine_checks(_scan: &log_scan::Scan) -> Check {
-    Check::unavailable(model::CheckId::MachineChecks, NO_MACHINE_CHECKS)
+    panics::scan()
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+fn machine_checks(_scan: &log_scan::Scan) -> Check {
+    Check::unsupported(model::CheckId::MachineChecks, NO_MACHINE_CHECKS)
 }
 
 impl SectionProvider for HardwareHealthSection {
@@ -134,6 +164,10 @@ impl SectionProvider for HardwareHealthSection {
             ignore: &["observedAt"],
             refresh: REFRESH,
         }
+    }
+
+    fn grant(&self) -> Grant {
+        Grant::of(self.started_up(feed::ready(), Instant::now()))
     }
 
     fn collect(&mut self, _context: &Context) -> Option<Value> {

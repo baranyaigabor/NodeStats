@@ -48,10 +48,11 @@ test('ok and warning verdicts are healthy', () => {
     }
 })
 
-test('missing, unavailable, stale, denied and unreadable sections prove nothing', () => {
+test('missing, unavailable, unsupported, stale, denied and unreadable sections prove nothing', () => {
     const unknown = (input) => observeHealthRule('smart', snapshot(input), NOW).kind
     assert.equal(unknown({ checks: [] }), 'unknown')
     assert.equal(unknown({ checks: [{ id: 'smart', verdict: 'unavailable' }] }), 'unknown')
+    assert.equal(unknown({ checks: [{ id: 'smart', verdict: 'unsupported' }] }), 'unknown')
     assert.equal(unknown({ checks: [critical], collectedAt: NOW - 20 * MINUTE }), 'unknown')
     assert.equal(unknown({ checks: [critical], status: 'denied' }), 'unknown')
     assert.equal(unknown({ payload: 'not a section' }), 'unknown')

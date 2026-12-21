@@ -7,6 +7,7 @@
 use crate::{
     hardware::fans::{Fans, metrics as fan_metrics},
     metrics::Metric,
+    smart,
 };
 use std::{
     sync::{Mutex, PoisonError},
@@ -32,6 +33,8 @@ pub(crate) struct Snapshot {
     pub(crate) smart: Vec<Metric>,
     pub(crate) fans: Vec<Metric>,
     pub(crate) hottest_celsius: Option<f64>,
+    /// Whether the SMART provider has not finished its first scan yet.
+    pub(crate) smart_pending: bool,
 }
 
 impl Snapshot {
@@ -49,6 +52,9 @@ impl Snapshot {
         let mut snapshot = Self::default();
         for metric in metrics {
             if metric.key.starts_with(SMART_PREFIX) {
+                if metric.key == SMART_STATUS_KEY && metric.reason == Some(smart::WAITING_REASON) {
+                    snapshot.smart_pending = true;
+                }
                 snapshot.smart.push(metric.clone());
             } else if metric.key.starts_with(FAN_PREFIX) {
                 snapshot.fans.push(metric.clone());
@@ -83,6 +89,12 @@ pub(crate) fn latest() -> Option<Snapshot> {
     (at.elapsed() <= MAX_AGE).then(|| snapshot.clone())
 }
 
+/// Whether a recent sample was published and its SMART rows hold the result of a finished scan, so
+/// a report collected now would not call the drives unchecked only because the agent just started.
+pub(crate) fn ready() -> bool {
+    latest().is_some_and(|snapshot| !snapshot.smart_pending)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,6 +117,29 @@ mod tests {
         assert_eq!(snapshot.smart.len(), 1);
         assert_eq!(snapshot.fans.len(), 1);
         assert_eq!(snapshot.hottest_celsius, Some(73.5));
+    }
+
+    #[test]
+    fn a_sample_waiting_for_the_first_smart_scan_is_pending() {
+        let waiting = Metric::missing(
+            SMART_STATUS_KEY,
+            "Drive health",
+            "storage",
+            "bool",
+            "physical drive",
+            smart::WAITING_REASON,
+        );
+        assert!(Snapshot::from_metrics(&[waiting]).smart_pending);
+        let denied = Metric::missing(
+            SMART_STATUS_KEY,
+            "Drive health",
+            "storage",
+            "bool",
+            "physical drive",
+            "Access to the physical drives was denied.",
+        );
+        assert!(!Snapshot::from_metrics(&[denied]).smart_pending);
+        assert!(!Snapshot::from_metrics(&[metric("cpu.usage", "cpu", "%", 1.0)]).smart_pending);
     }
 
     #[test]

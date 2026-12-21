@@ -10,21 +10,24 @@ A read-only health report of the machine that needs no load and no root, and the
 
 ## Verdicts
 
-| Verdict       | Meaning                                                                                   |
-| ------------- | ----------------------------------------------------------------------------------------- |
-| `ok`          | The check ran and found nothing wrong.                                                    |
-| `warning`     | The check ran and found something that needs attention.                                   |
-| `critical`    | The check ran and found a failure.                                                        |
-| `unavailable` | The check could not run. The reason says why. It is never a pass and never counted as ok. |
+| Verdict       | Meaning                                                                                                                                     |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ok`          | The check ran and found nothing wrong.                                                                                                      |
+| `warning`     | The check ran and found something that needs attention.                                                                                     |
+| `critical`    | The check ran and found a failure.                                                                                                          |
+| `unavailable` | The check could not run. The reason says why. It is never a pass and never counted as ok.                                                   |
+| `unsupported` | The platform offers no source for the check at all (memory error counters on macOS and Windows). Not a pass and not a gap that could close. |
 
-The overall verdict is the worst verdict among the checks that ran. Checks that could not run are counted in `summary.unavailable` and do not turn a healthy machine yellow. A report where no check ran is `unavailable`. A verdict a reader does not know (a newer agent) reads as `unavailable`.
+The overall verdict is the worst verdict among the checks that ran. Checks that could not run are counted in `summary.unavailable`, checks the platform does not support in `summary.unsupported`; neither turns a healthy machine yellow. A report where no check ran is `unavailable`. A verdict a reader does not know (a newer agent) reads as `unavailable`, so an older reader shows an `unsupported` check as not checked.
+
+The card words `unavailable` as "Not checked" and `unsupported` as "Not available". A stability check that never ran is `unavailable` on the wire and worded "Not run yet" with a "Run the stability test" link, because only the user can start it. The headline names the three groups apart, for example "Every check passed, 1 not available on this machine, stability test not run yet". For alerts, `unsupported` is unknown, like `unavailable`.
 
 ## Payload
 
 ```json
 {
     "overall": "warning",
-    "summary": { "ok": 4, "warning": 3, "critical": 0, "unavailable": 1 },
+    "summary": { "ok": 4, "warning": 3, "critical": 0, "unavailable": 1, "unsupported": 0 },
     "observedAt": "2026-12-21T10:00:00Z",
     "checks": [
         {
@@ -51,27 +54,31 @@ Every field is optional on the reader side. `reason` has at most 160 characters.
 
 ## Checks
 
-| Id                 | Source                                                                                                                  | `ok`                         | `warning`                                      | `critical`                          |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------- | ---------------------------- | ---------------------------------------------- | ----------------------------------- |
-| `smart`            | The `storage.smart.<id>.*` rows of the sampler (smartctl). No second read.                                              | Every drive passed.          | Media errors on a passing drive.               | A drive failed its self-assessment. |
-| `ssdWear`          | `storage.smart.<id>.endurance` (NVMe).                                                                                  | At most 80% used.            | More than 80% used.                            | More than 95% used.                 |
-| `battery`          | The battery reader of the power section: full charge capacity against design capacity, with cycle count.                | At least 80% of design.      | Below 80%.                                     | Below 60%.                          |
-| `memoryEcc`        | Linux EDAC `ce_count` and `ue_count`.                                                                                   | No uncorrected, none rising. | Corrected errors rose within 24 h.             | Any uncorrected error.              |
-| `machineChecks`    | Linux `/proc/interrupts` (MCE) and the kernel log, Windows System log (WHEA).                                           | None in the last 24 h.       | Corrected events.                              | A fatal or uncorrected event.       |
-| `diskIoErrors`     | A bounded scan of the log of the last 24 h: macOS `log show`, Linux `journalctl -k` (then `dmesg`), Windows System log. | None.                        | 1 to 24 events.                                | 25 events or more.                  |
-| `thermalState`     | macOS thermal pressure level, Linux throttle counters.                                                                  | Nominal or fair.             | Serious, or the throttle counter rose in 24 h. | Critical.                           |
-| `fans`             | The `fan.*` rows of the sampler.                                                                                        | Every fan reports a speed.   | A fan is stopped while the machine is 80 °C.   | A fan is stopped while it is 90 °C. |
-| `stabilityFailure` | The latest result of a stability test that ran on this machine (see "Stability results").                               | The test found no errors.    | Never.                                         | The test found errors.              |
+| Id                 | Source                                                                                                                  | `ok`                         | `warning`                                           | `critical`                                                         |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------- | ---------------------------- | --------------------------------------------------- | ------------------------------------------------------------------ |
+| `smart`            | The `storage.smart.<id>.*` rows of the sampler (smartctl). No second read.                                              | Every drive passed.          | Media errors on a passing drive.                    | A drive failed its self-assessment.                                |
+| `ssdWear`          | `storage.smart.<id>.endurance` (NVMe).                                                                                  | At most 80% used.            | More than 80% used.                                 | More than 95% used.                                                |
+| `battery`          | The battery reader of the power section: full charge capacity against design capacity, with cycle count.                | At least 80% of design.      | Below 80%.                                          | Below 60%.                                                         |
+| `memoryEcc`        | Linux EDAC `ce_count` and `ue_count`.                                                                                   | No uncorrected, none rising. | Corrected errors rose within 24 h.                  | Any uncorrected error.                                             |
+| `machineChecks`    | Linux `/proc/interrupts` (MCE) and the kernel log, Windows System log (WHEA). macOS: kernel panic reports (below).      | None in the last 24 h.       | Corrected events (macOS: 1 or 2 panics in 30 days). | A fatal or uncorrected event (macOS: 3 panics or more in 30 days). |
+| `diskIoErrors`     | A bounded scan of the log of the last 24 h: macOS `log show`, Linux `journalctl -k` (then `dmesg`), Windows System log. | None.                        | 1 to 24 events.                                     | 25 events or more.                                                 |
+| `thermalState`     | macOS thermal pressure level, Linux throttle counters.                                                                  | Nominal or fair.             | Serious, or the throttle counter rose in 24 h.      | Critical.                                                          |
+| `fans`             | The `fan.*` rows of the sampler.                                                                                        | Every fan reports a speed.   | A fan is stopped while the machine is 80 °C.        | A fan is stopped while it is 90 °C.                                |
+| `stabilityFailure` | The latest result of a stability test that ran on this machine (see "Stability results").                               | The test found no errors.    | Never.                                              | The test found errors.                                             |
 
 The numbers live in the one table `HEALTH_THRESHOLDS` (`shared/src/monitor-health.ts`) and are mirrored in `client/src/hardware_health/thresholds.rs`. A test recomputes the verdicts of the golden payloads with the shared table, so a number changed on one side only fails a test.
 
 ### What is `unavailable`, and why
 
-- macOS: memory error counters and machine checks are not exposed to a normal account. SMART needs the smartctl collection to be on.
-- Windows: the thermal speed limit is reported to the desktop app only, and memory errors appear under machine checks (WHEA).
+- macOS: memory error counters are not exposed at all, so `memoryEcc` is `unsupported`. Machine checks are read from the kernel panic reports instead (below); an account that may not list `/Library/Logs/DiagnosticReports` (not an admin) gets `unavailable`. SMART needs the smartctl collection to be on.
+- Windows: the thermal speed limit is reported to the desktop app only, and memory errors appear under machine checks (WHEA), so `memoryEcc` is `unsupported`.
 - Linux without EDAC (no ECC memory or no driver), without Intel throttle counters, or with a kernel log the account may not read (the reason says "not readable").
 - No battery: the check is `unavailable` with the reader's reason, because the machine has no battery to judge.
-- No sample yet: the first collection can run before the sampler published its first sample. The SMART checks then say so, the fan check reads the fans directly, and the next slow collection fills the rest in.
+- No sample yet: the section withholds its first collection (its grant) until the sampler published a sample whose SMART rows hold a finished scan, at most 2 minutes after the agent started (`STARTUP_GRACE`). Without that wait the first report, collected next to the first sample, called the drives "not checked" until the next slow collection 5 to 15 minutes later. Once given, the grant stays given. If the grace runs out first, the SMART checks say why, the fan check reads the fans directly, and the next slow collection fills the rest in.
+
+### Kernel panics on macOS
+
+macOS keeps no machine check log a normal account can read. A hardware fault the system cannot recover from ends in a kernel panic, and the report of it is written to `/Library/Logs/DiagnosticReports` (older ones to its `Retired` folder), which admin accounts can list. `client/src/hardware_health/panics.rs` counts the panic reports (`*.panic`, and `.ips` files named `panic*` or `Kernel*`) modified within `HEALTH_THRESHOLDS.kernelPanics.windowDays` (30). A full and a base report of one panic count once. 1 panic is a warning, 3 or more are critical, because a panic can also come from a faulty driver. The reason names the count, `value` is the count with the unit `panics`. Shutdown stalls and other diagnostic reports do not count.
 
 ### Log scans
 
@@ -112,7 +119,7 @@ hardware_health::stability::publish(hardware_health::stability::Outcome::new(err
 | The run finished with `errors == 0` | `ok`          | "The last stability check found no errors."           |
 | The run finished with `errors > 0`  | `critical`    | "The last stability check found N error(s). `detail`" |
 
-`value` is the error count with the unit `errors`. `detail` is cut to 100 characters. Only the latest result is kept, so a later clean run clears the alert. The result lives in memory: after an agent restart the check is `unavailable` again, and an open incident stays as it is (see the no-data policy below) until a new result arrives. The section is delivered on change and collected in the slow tier, so a result shows up within one slow collection after `publish` is called. The check is a part of every report, so a machine that never ran a stability test shows one "Not checked" row.
+`value` is the error count with the unit `errors`. `detail` is cut to 100 characters. Only the latest result is kept, so a later clean run clears the alert. The result lives in memory and is restored at start from the stored benchmark results (`benchmark::health::restore`, the newest result with a verification outcome), so an agent restart does not turn a machine that passed into one that never ran the check. A run of the new process always wins over the restored result. The section is delivered on change and collected in the slow tier, so a result shows up within one slow collection after `publish` is called. The check is a part of every report, so a machine that never ran a stability test shows one "Not run yet" row with a link that runs it.
 
 Neither `publish` nor the check id needs a change in the benchmark files beyond that one call.
 
@@ -129,7 +136,7 @@ The rules go through the shared alert engine (`docs/spec/alerts.md`). `HEALTH_AL
 | `stabilityFailure` | `hardware_health:stabilityFailure` | `stabilityFailure` | Stability check failure  |
 
 - The three preferences are booleans, on by default (`false` switches one off). They live in the free-form alert preferences of the account, so no table or migration changes. `rule_key` is plain text.
-- Only a `critical` verdict breaches. `ok` and `warning` count as healthy. A verdict `unavailable`, a missing check, a section that is not `current` (older than three times its interval, denied, unreadable) is unknown. The no-data policy is `keep`: it neither opens nor resolves an incident.
+- Only a `critical` verdict breaches. `ok` and `warning` count as healthy. A verdict `unavailable` or `unsupported`, a missing check, a section that is not `current` (older than three times its interval, denied, unreadable) is unknown. The no-data policy is `keep`: it neither opens nor resolves an incident.
 - The rule fires on the first critical observation (`forDurationMs` is 0), because the agent already decided over a window. The title is the rule label and the body is the reason of the check, for example "Drive disk0 reports a SMART failure." Cooldown, quiet hours, maintenance, snoozes and recovery notices behave as for the other rules.
 - Server: `AlertEvaluator` reads the stored `hardwareHealth` section of every node of the account (`backend/src/monitor/alerts/health-observations.ts`). Disabling a preference, or turning server evaluation off, closes the open incidents silently.
 - Device: `createAlertMonitor` (`shared/src/workspace-panel.cts`) reads `health` of the local node, taken from the local sections of the desktop collector. It covers this machine only, because the summary feed carries no sections. A remote node is alerted by the server evaluator, which needs server evaluation to be on.

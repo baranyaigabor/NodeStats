@@ -5885,7 +5885,13 @@
                                                 "properties": {
                                                     "overall": {
                                                         "type": "string",
-                                                        "enum": ["ok", "warning", "critical", "unavailable"]
+                                                        "enum": [
+                                                            "ok",
+                                                            "warning",
+                                                            "critical",
+                                                            "unavailable",
+                                                            "unsupported"
+                                                        ]
                                                     },
                                                     "summary": {
                                                         "type": "object",
@@ -5902,6 +5908,11 @@
                                                                 "maximum": 16
                                                             },
                                                             "unavailable": {
+                                                                "type": "integer",
+                                                                "minimum": 0,
+                                                                "maximum": 16
+                                                            },
+                                                            "unsupported": {
                                                                 "type": "integer",
                                                                 "minimum": 0,
                                                                 "maximum": 16
@@ -5922,7 +5933,13 @@
                                                                 "verdict": {
                                                                     "default": "unavailable",
                                                                     "type": "string",
-                                                                    "enum": ["ok", "warning", "critical", "unavailable"]
+                                                                    "enum": [
+                                                                        "ok",
+                                                                        "warning",
+                                                                        "critical",
+                                                                        "unavailable",
+                                                                        "unsupported"
+                                                                    ]
                                                                 },
                                                                 "reason": { "type": "string", "maxLength": 160 },
                                                                 "value": { "type": "number" },
@@ -5945,7 +5962,8 @@
                                                                                     "ok",
                                                                                     "warning",
                                                                                     "critical",
-                                                                                    "unavailable"
+                                                                                    "unavailable",
+                                                                                    "unsupported"
                                                                                 ]
                                                                             },
                                                                             "reason": {

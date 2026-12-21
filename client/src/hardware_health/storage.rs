@@ -108,7 +108,7 @@ pub(crate) fn smart_check(snapshot: Option<&Snapshot>) -> Check {
     let reason = match verdict {
         Verdict::Critical => "A drive failed its SMART self-assessment.".to_owned(),
         Verdict::Warning => "A drive logged media errors.".to_owned(),
-        Verdict::Ok | Verdict::Unavailable => {
+        Verdict::Ok | Verdict::Unavailable | Verdict::Unsupported => {
             format!("{} drive(s) passed the SMART self-assessment.", items.len())
         }
     };

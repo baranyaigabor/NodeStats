@@ -16,6 +16,7 @@ import {
     eccVerdict,
     fanMetricKey,
     fanVerdict,
+    kernelPanicVerdict,
     overallVerdict,
     parseFanMetricKey,
     smartVerdict,
@@ -152,6 +153,32 @@ test('disk errors, the thermal level and a stopped fan escalate at their documen
     assert.equal(fanVerdict(0, 85), 'warning')
     assert.equal(fanVerdict(0, 95), 'critical')
     assert.equal(fanVerdict(2000, 95), 'ok')
+})
+
+test('kernel panics escalate at one and three within thirty days, like the agent', () => {
+    assert.deepEqual(HEALTH_THRESHOLDS.kernelPanics, { warnAtCount: 1, criticalAtCount: 3, windowDays: 30 })
+    assert.equal(kernelPanicVerdict(0), 'ok')
+    assert.equal(kernelPanicVerdict(1), 'warning')
+    assert.equal(kernelPanicVerdict(2), 'warning')
+    assert.equal(kernelPanicVerdict(3), 'critical')
+})
+
+test('an unsupported check is counted on its own and never decides the overall verdict', () => {
+    assert.equal(overallVerdict([{ verdict: 'ok' }, { verdict: 'unsupported' }]), 'ok')
+    assert.equal(overallVerdict([{ verdict: 'unsupported' }]), 'unavailable')
+    assert.deepEqual(summarizeChecks([{ verdict: 'ok' }, { verdict: 'unsupported' }, { verdict: 'unavailable' }]), {
+        ok: 1,
+        warning: 0,
+        critical: 0,
+        unavailable: 1,
+        unsupported: 1,
+    })
+    const golden = readGolden('hardware-health-warning.json')
+    const parsed = HardwareHealthSectionSchema.parse({
+        ...golden,
+        checks: [{ id: 'memoryEcc', verdict: 'unsupported', reason: 'macOS exposes no memory error counters.' }],
+    })
+    assert.equal(parsed.checks[0].verdict, 'unsupported')
 })
 
 test('the worst verdict wins, nothing at all is unavailable and unavailable outranks ok', () => {

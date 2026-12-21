@@ -88,6 +88,7 @@ fn snapshot(drives: Vec<Metric>, fans: &Fans, hottest_celsius: Option<f64>) -> S
         smart: drives,
         fans: fan_metrics(fans),
         hottest_celsius,
+        smart_pending: false,
     }
 }
 
@@ -284,4 +285,17 @@ fn the_section_registers_beside_the_other_providers() {
     let mut sections = Sections::new();
     register(&mut sections, &scheduler);
     assert_eq!(sections.names(), [SECTION]);
+}
+
+#[test]
+fn the_first_report_waits_for_a_settled_sample_or_the_startup_grace_and_then_stays_given() {
+    let provider = HardwareHealthSection::new();
+    let start = provider.started;
+    assert!(!provider.started_up(false, start));
+    assert!(!provider.started_up(false, start + STARTUP_GRACE / 2));
+    assert!(provider.started_up(true, start + Duration::from_secs(1)));
+    assert!(provider.started_up(false, start + Duration::from_secs(2)));
+
+    let late = HardwareHealthSection::new();
+    assert!(late.started_up(false, late.started + STARTUP_GRACE));
 }

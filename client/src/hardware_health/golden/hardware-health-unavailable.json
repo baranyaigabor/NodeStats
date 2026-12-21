@@ -52,6 +52,7 @@
         "critical": 0,
         "ok": 0,
         "unavailable": 9,
+        "unsupported": 0,
         "warning": 0
     }
 }

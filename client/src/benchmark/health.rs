@@ -2,6 +2,7 @@
 
 use super::{
     model::{Report, RunStatus},
+    store::Store,
     verify::Mismatch,
 };
 use crate::hardware_health::stability::{self, Outcome};
@@ -14,6 +15,14 @@ use crate::hardware_health::stability::{self, Outcome};
 pub(super) fn publish(report: &Report) {
     if let Some(outcome) = outcome_of(report) {
         stability::publish(outcome);
+    }
+}
+
+/// Hands the newest stored verification outcome to the health report, so a restart of the agent
+/// does not turn a machine that passed its stability check into one that never ran it.
+pub(crate) fn restore(store: &Store) {
+    if let Some(outcome) = store.reports().iter().find_map(outcome_of) {
+        stability::restore(outcome);
     }
 }
 

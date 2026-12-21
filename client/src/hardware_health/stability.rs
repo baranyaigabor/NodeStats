@@ -40,7 +40,15 @@ pub(crate) fn publish(outcome: Outcome) {
     *LAST.lock().unwrap_or_else(PoisonError::into_inner) = Some(outcome);
 }
 
-/// The outcome of the latest stability run, if any ran since the agent started.
+/// Remembers an outcome read back from the stored results after a restart, unless a run of this
+/// process already published a newer one.
+pub(crate) fn restore(outcome: Outcome) {
+    LAST.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get_or_insert(outcome);
+}
+
+/// The outcome of the latest stability run: of this process, or restored from the stored results.
 pub(crate) fn latest() -> Option<Outcome> {
     LAST.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
@@ -107,10 +115,12 @@ mod tests {
     }
 
     #[test]
-    fn a_published_outcome_is_the_latest_until_replaced() {
+    fn a_published_outcome_is_the_latest_until_replaced_and_a_restore_never_overrides_it() {
         publish(Outcome::new(0, ""));
         assert_eq!(latest(), Some(Outcome::new(0, "")));
         publish(Outcome::new(2, "memory"));
+        assert_eq!(latest(), Some(Outcome::new(2, "memory")));
+        restore(Outcome::new(0, "stored"));
         assert_eq!(latest(), Some(Outcome::new(2, "memory")));
     }
 }

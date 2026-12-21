@@ -54,8 +54,12 @@ pub(crate) struct BenchmarkSection {
 impl BenchmarkSection {
     /// A section over the benchmark directory of `state_dir`. Without one there is nothing to read.
     pub(crate) fn new(state_dir: Option<&Path>) -> Self {
+        let store = state_dir.map(Store::new);
+        if let Some(store) = &store {
+            super::health::restore(store);
+        }
         Self {
-            store: state_dir.map(Store::new),
+            store,
             swept: false,
             cached: None,
             live_seen: false,

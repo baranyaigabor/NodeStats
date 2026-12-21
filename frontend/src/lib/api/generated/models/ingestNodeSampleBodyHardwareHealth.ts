@@ -7,7 +7,7 @@
 
 export type IngestNodeSampleBodyHardwareHealth =
     | {
-          overall?: 'ok' | 'warning' | 'critical' | 'unavailable'
+          overall?: 'ok' | 'warning' | 'critical' | 'unavailable' | 'unsupported'
           summary?: {
               /**
                * @minimum 0
@@ -29,6 +29,11 @@ export type IngestNodeSampleBodyHardwareHealth =
                * @maximum 16
                */
               unavailable?: number
+              /**
+               * @minimum 0
+               * @maximum 16
+               */
+              unsupported?: number
           }
           /** @maxItems 16 */
           checks?: {
@@ -37,7 +42,7 @@ export type IngestNodeSampleBodyHardwareHealth =
                * @maxLength 32
                */
               id: string
-              verdict: 'ok' | 'warning' | 'critical' | 'unavailable'
+              verdict: 'ok' | 'warning' | 'critical' | 'unavailable' | 'unsupported'
               /** @maxLength 160 */
               reason?: string
               value?: number
@@ -50,7 +55,7 @@ export type IngestNodeSampleBodyHardwareHealth =
                    * @maxLength 64
                    */
                   name: string
-                  verdict: 'ok' | 'warning' | 'critical' | 'unavailable'
+                  verdict: 'ok' | 'warning' | 'critical' | 'unavailable' | 'unsupported'
                   /** @maxLength 160 */
                   reason?: string
                   value?: number

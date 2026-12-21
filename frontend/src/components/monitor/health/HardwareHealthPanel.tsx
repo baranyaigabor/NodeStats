@@ -1,7 +1,7 @@
 'use client'
 
 import { useMemo } from 'react'
-import { LuCircleAlert, LuCircleCheck, LuCircleHelp, LuTriangleAlert } from 'react-icons/lu'
+import { LuCircleAlert, LuCircleCheck, LuCircleHelp, LuCircleMinus, LuTriangleAlert } from 'react-icons/lu'
 import type { IconType } from 'react-icons'
 import { parseSectionPayload } from '@/lib/monitor/sections/section-payload'
 import { clock } from '../data'
@@ -29,6 +29,8 @@ function iconOf(verdict: HealthVerdict): IconType {
             return LuCircleAlert
         case 'unavailable':
             return LuCircleHelp
+        case 'unsupported':
+            return LuCircleMinus
         default: {
             const unreachable: never = verdict
             return unreachable

@@ -1,7 +1,9 @@
 /**
  * View model of the `hardwareHealth` section. Every check is one row with a verdict, the reason the agent gave
  * and, where it exists, a link to the panel that shows the details. A check that could not run is worded as not
- * checked and never as a pass, and a check id this version does not know is still listed with its own reason.
+ * checked and never as a pass, a check the platform has no source for is worded as not available, a stability check
+ * that never ran is worded as not run yet with the way to run it, and a check id this version does not know is still
+ * listed with its own reason.
  * @module
  */
 import type { z } from 'zod'
@@ -56,6 +58,8 @@ export interface HealthRowView {
     readonly reason: string
     readonly items: readonly HealthItemView[]
     readonly link?: HealthLinkView
+    /** Whether the check waits for the user to run it (the stability test), rather than being unable to run. */
+    readonly notRun: boolean
 }
 
 /** The card. */
@@ -74,6 +78,16 @@ const VERDICT_LABELS: Record<HealthVerdict, string> = {
     warning: 'Warning',
     critical: 'Critical',
     unavailable: 'Not checked',
+    unsupported: 'Not available',
+}
+
+/** Checks the user runs on purpose. Without a run they are not run yet, not unchecked. */
+const USER_RUN_CHECKS: readonly HealthCheckId[] = ['stabilityFailure']
+
+const NOT_RUN_LABEL = 'Not run yet'
+
+const RUN_LINKS: Partial<Record<HealthCheckId, HealthLinkView>> = {
+    stabilityFailure: { target: 'stability', label: 'Run the stability test' },
 }
 
 const CHECK_TITLES: Record<HealthCheckId, string> = {
@@ -120,8 +134,14 @@ function titleOf(id: string): string {
     return spaced.charAt(0).toUpperCase() + spaced.slice(1)
 }
 
+function isNotRun(check: HealthCheck): boolean {
+    return check.verdict === 'unavailable' && isKnownCheck(check.id) && USER_RUN_CHECKS.includes(check.id)
+}
+
 function linkOf(check: HealthCheck): HealthLinkView | undefined {
     if (!isKnownCheck(check.id)) return undefined
+    if (isNotRun(check)) return RUN_LINKS[check.id] ?? CHECK_LINKS[check.id]
+    if (check.verdict === 'unsupported') return undefined
     if (check.verdict === 'unavailable' && !LINKED_WHEN_NOT_CHECKED.includes(check.id)) return undefined
     return CHECK_LINKS[check.id]
 }
@@ -137,11 +157,13 @@ function itemView(item: HealthItem, index: number): HealthItemView {
 }
 
 function rowView(check: HealthCheck): HealthRowView {
+    const notRun = isNotRun(check)
     return {
         id: check.id,
         title: titleOf(check.id),
         verdict: check.verdict,
-        verdictLabel: verdictLabel(check.verdict),
+        verdictLabel: notRun ? NOT_RUN_LABEL : verdictLabel(check.verdict),
+        notRun,
         reason: check.reason ?? NO_REASON,
         items: (check.items ?? []).map(itemView),
         link: linkOf(check),
@@ -153,21 +175,31 @@ function orderOf(id: string): number {
     return position === -1 ? CHECK_ORDER.length : position
 }
 
+function passedHeadline(rows: readonly HealthRowView[]): string {
+    const notChecked = rows.filter((row) => row.verdict === 'unavailable' && !row.notRun).length
+    const unsupported = rows.filter((row) => row.verdict === 'unsupported').length
+    const notRun = rows.filter((row) => row.notRun).map((row) => row.title.toLowerCase())
+    const parts = [
+        notChecked === 0 ? 'Every check passed' : `Every check that could run passed, ${notChecked} not checked`,
+    ]
+    if (unsupported > 0) parts.push(`${unsupported} not available on this machine`)
+    if (notRun.length > 0) parts.push(`${notRun.join(', ')} not run yet`)
+    return parts.join(', ')
+}
+
 function headlineOf(overall: HealthVerdict, rows: readonly HealthRowView[]): string {
     const count = (verdict: HealthVerdict) => rows.filter((row) => row.verdict === verdict).length
     const critical = count('critical')
     const warning = count('warning')
-    const unavailable = count('unavailable')
     switch (overall) {
         case 'critical':
             return `${critical} critical ${critical === 1 ? 'problem' : 'problems'}`
         case 'warning':
             return `${warning} ${warning === 1 ? 'warning' : 'warnings'}`
         case 'ok':
-            return unavailable === 0
-                ? 'Every check passed'
-                : `Every check that could run passed, ${unavailable} not checked`
+            return passedHeadline(rows)
         case 'unavailable':
+        case 'unsupported':
             return 'No check could run on this machine'
         default: {
             const unreachable: never = overall

@@ -1,7 +1,11 @@
 import { z } from 'zod'
 
-/** Verdicts of one health check, from best to worst. `unavailable` is never a pass: it means the check could not run. */
-export const HEALTH_VERDICTS = ['ok', 'warning', 'critical', 'unavailable'] as const
+/**
+ * Verdicts of one health check. `unavailable` is never a pass: it means the check could not run. `unsupported` means the
+ * platform offers no source for the check at all (for example memory error counters on macOS): it is neither a pass nor a
+ * missing check, and an older reader that does not know it reads it as `unavailable`.
+ */
+export const HEALTH_VERDICTS = ['ok', 'warning', 'critical', 'unavailable', 'unsupported'] as const
 
 /** Checks of the `hardwareHealth` section. A check the agent adds later is carried as its own text id. */
 export const HEALTH_CHECK_IDS = [
@@ -47,6 +51,7 @@ export const HEALTH_THRESHOLDS = {
     diskIoErrors: { warnAtCount: 1, criticalAtCount: 25 },
     thermalState: { warnAtLevel: 2, criticalAtLevel: 3 },
     fanStoppedHot: { warnAtCelsius: 80, criticalAtCelsius: 90 },
+    kernelPanics: { warnAtCount: 1, criticalAtCount: 3, windowDays: 30 },
     eccWindowHours: 24,
     throttleWindowHours: 24,
 } as const
@@ -130,6 +135,7 @@ export const HealthSummarySchema = z.object({
     warning: count,
     critical: count,
     unavailable: count,
+    unsupported: count,
 })
 export type HealthSummary = z.infer<typeof HealthSummarySchema>
 
@@ -142,7 +148,13 @@ export const HardwareHealthSectionSchema = z.object({
 })
 export type HardwareHealthSection = z.infer<typeof HardwareHealthSectionSchema>
 
-const VERDICT_SEVERITY: Readonly<Record<HealthVerdict, number>> = { ok: 0, unavailable: 1, warning: 2, critical: 3 }
+const VERDICT_SEVERITY: Readonly<Record<HealthVerdict, number>> = {
+    ok: 0,
+    unsupported: 0,
+    unavailable: 1,
+    warning: 2,
+    critical: 3,
+}
 
 /**
  * Verdict of a battery from its capacity against the design capacity.
@@ -205,6 +217,16 @@ export function thermalStateVerdict(level: number): HealthVerdict {
 }
 
 /**
+ * Verdict of the kernel panics the system recorded within `kernelPanics.windowDays` (the machine check row on macOS).
+ * @param count Panics in the window.
+ */
+export function kernelPanicVerdict(count: number): HealthVerdict {
+    const { warnAtCount, criticalAtCount } = HEALTH_THRESHOLDS.kernelPanics
+    if (count >= criticalAtCount) return 'critical'
+    return count >= warnAtCount ? 'warning' : 'ok'
+}
+
+/**
  * Verdict of a fan: a stopped fan is only a problem while the machine is hot.
  * @param rpm Current fan speed.
  * @param hottestCelsius Hottest temperature sensor, when one is readable.
@@ -233,18 +255,19 @@ export function worstVerdict(verdicts: readonly HealthVerdict[]): HealthVerdict 
  * @param checks Checks of a report.
  */
 export function summarizeChecks(checks: readonly Pick<HealthCheck, 'verdict'>[]): Required<HealthSummary> {
-    const summary = { ok: 0, warning: 0, critical: 0, unavailable: 0 }
+    const summary = { ok: 0, warning: 0, critical: 0, unavailable: 0, unsupported: 0 }
     for (const { verdict: result } of checks) summary[result] += 1
     return summary
 }
 
 /**
- * The overall verdict of a report: the worst verdict among the checks that ran. Checks that could not run are
- * counted in the summary but do not turn a healthy machine yellow. A report without any check that ran is `unavailable`.
+ * The overall verdict of a report: the worst verdict among the checks that ran. Checks that could not run or that the
+ * platform does not support are counted in the summary but do not turn a healthy machine yellow. A report without any
+ * check that ran is `unavailable`.
  * @param checks Checks of a report.
  */
 export function overallVerdict(checks: readonly Pick<HealthCheck, 'verdict'>[]): HealthVerdict {
-    const ran = checks.filter(({ verdict: result }) => result !== 'unavailable')
+    const ran = checks.filter(({ verdict: result }) => result !== 'unavailable' && result !== 'unsupported')
     return ran.length === 0 ? 'unavailable' : worstVerdict(ran.map(({ verdict: result }) => result))
 }
 

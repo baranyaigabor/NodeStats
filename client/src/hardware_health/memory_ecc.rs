@@ -3,7 +3,7 @@
 //! Linux publishes the counters of the EDAC memory controllers under
 //! `/sys/devices/system/edac/mc/mc*`. A server with ECC memory shows corrected and uncorrected
 //! error counts there. macOS and Windows expose no such counters to a normal account, so the check
-//! says so instead of passing.
+//! is `unsupported` there: it says so instead of passing, and it is not a check that is missing.
 
 #[cfg(any(target_os = "linux", test))]
 mod edac;
@@ -52,6 +52,6 @@ impl EccMonitor {
     /// Reads the counters of this machine and judges them.
     #[cfg(not(target_os = "linux"))]
     pub(crate) fn check(&mut self, _now: Instant) -> Check {
-        Check::unavailable(CheckId::MemoryEcc, UNAVAILABLE)
+        Check::unsupported(CheckId::MemoryEcc, UNAVAILABLE)
     }
 }

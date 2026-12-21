@@ -93,6 +93,7 @@
         "critical": 8,
         "ok": 1,
         "unavailable": 0,
+        "unsupported": 0,
         "warning": 0
     }
 }

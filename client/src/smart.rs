@@ -8,6 +8,8 @@ use std::{env, path::PathBuf, time::Duration};
 use time::OffsetDateTime;
 
 const SCOPE: &str = "physical drive";
+/// The reason of the status row while the first scan has not finished.
+pub(crate) const WAITING_REASON: &str = "Waiting for the first SMART collection.";
 
 const DENIED_MARKERS: [&str; 4] = [
     "permission denied",
@@ -120,7 +122,7 @@ pub(crate) fn rows(reading: &Reading<Vec<Metric>>) -> Vec<Metric> {
     match reading.report.status {
         Status::Ok => {}
         Status::Stale => rows.push(unavailable("The last SMART collection is stale.")),
-        Status::Unknown => rows.push(unavailable("Waiting for the first SMART collection.")),
+        Status::Unknown => rows.push(unavailable(WAITING_REASON)),
         Status::Denied => rows.push(unavailable(
             "Access to the physical drives was denied. Run the collector with disk access.",
         )),

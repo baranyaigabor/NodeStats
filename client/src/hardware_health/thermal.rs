@@ -90,7 +90,9 @@ pub(crate) fn level_check(level: u8) -> Check {
         Verdict::Critical => {
             format!("The thermal state is {name}. The system is heavily throttled.")
         }
-        Verdict::Unavailable => "The thermal state could not be read.".to_owned(),
+        Verdict::Unavailable | Verdict::Unsupported => {
+            "The thermal state could not be read.".to_owned()
+        }
     };
     Check::new(CheckId::ThermalState, verdict, reason).measured(f64::from(level), "level")
 }

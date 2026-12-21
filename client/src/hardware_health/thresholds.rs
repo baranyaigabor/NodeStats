@@ -29,6 +29,15 @@ pub(crate) const THERMAL_CRITICAL_AT_LEVEL: u8 = 3;
 pub(crate) const FAN_STOPPED_WARN_AT_CELSIUS: f64 = 80.0;
 /// A stopped fan on a machine this hot is critical.
 pub(crate) const FAN_STOPPED_CRITICAL_AT_CELSIUS: f64 = 90.0;
+/// This many kernel panics in the panic window are a warning.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) const KERNEL_PANIC_WARN_AT_COUNT: u32 = 1;
+/// This many kernel panics in the panic window are critical.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) const KERNEL_PANIC_CRITICAL_AT_COUNT: u32 = 3;
+/// The window in which kernel panics count, in days.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) const KERNEL_PANIC_WINDOW_DAYS: u64 = 30;
 /// The window in which rising corrected memory errors count, in hours.
 #[cfg(target_os = "linux")]
 pub(crate) const ECC_WINDOW_HOURS: u64 = 24;
@@ -64,6 +73,18 @@ pub(crate) fn smart(passed: bool, media_errors: Option<f64>) -> Verdict {
     if !passed {
         Verdict::Critical
     } else if media_errors.is_some_and(|errors| errors > 0.0) {
+        Verdict::Warning
+    } else {
+        Verdict::Ok
+    }
+}
+
+/// The verdict of the kernel panics the system recorded within the panic window.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn kernel_panics(count: u32) -> Verdict {
+    if count >= KERNEL_PANIC_CRITICAL_AT_COUNT {
+        Verdict::Critical
+    } else if count >= KERNEL_PANIC_WARN_AT_COUNT {
         Verdict::Warning
     } else {
         Verdict::Ok
@@ -161,6 +182,14 @@ mod tests {
         assert_eq!(disk_io_errors(1), Verdict::Warning);
         assert_eq!(disk_io_errors(24), Verdict::Warning);
         assert_eq!(disk_io_errors(25), Verdict::Critical);
+    }
+
+    #[test]
+    fn kernel_panics_escalate_with_their_count() {
+        assert_eq!(kernel_panics(0), Verdict::Ok);
+        assert_eq!(kernel_panics(1), Verdict::Warning);
+        assert_eq!(kernel_panics(2), Verdict::Warning);
+        assert_eq!(kernel_panics(3), Verdict::Critical);
     }
 
     #[test]

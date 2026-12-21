@@ -42,6 +42,9 @@
 .health-rows > li[data-verdict='unavailable'] {
     border-left-color: #6b6d72;
 }
+.health-rows > li[data-verdict='unsupported'] {
+    border-left-color: #3f4145;
+}
 .health-row-head {
     display: flex;
     flex-wrap: wrap;
@@ -73,7 +76,8 @@
 .health-verdict[data-verdict='critical'] {
     color: #ffa99f;
 }
-.health-verdict[data-verdict='unavailable'] {
+.health-verdict[data-verdict='unavailable'],
+.health-verdict[data-verdict='unsupported'] {
     color: var(--muted-foreground);
 }
 .health-items {

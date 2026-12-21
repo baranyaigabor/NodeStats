@@ -1,7 +1,9 @@
 //! The wire model of the `hardwareHealth` section.
 //!
 //! Optional fields are left out when the check has no value for them. A check that could not run
-//! carries the verdict `unavailable` and a reason, and never counts as a pass.
+//! carries the verdict `unavailable` and a reason, and never counts as a pass. A check the platform
+//! offers no source for at all carries `unsupported`: it is not a gap that could close, so it is
+//! counted on its own and is neither a pass nor a missing check.
 
 use serde::Serialize;
 
@@ -20,12 +22,13 @@ pub(crate) enum Verdict {
     Warning,
     Critical,
     Unavailable,
+    Unsupported,
 }
 
 impl Verdict {
     fn severity(self) -> u8 {
         match self {
-            Self::Ok => 0,
+            Self::Ok | Self::Unsupported => 0,
             Self::Unavailable => 1,
             Self::Warning => 2,
             Self::Critical => 3,
@@ -140,6 +143,12 @@ impl Check {
         Self::new(id, Verdict::Unavailable, reason)
     }
 
+    /// A check this platform offers no source for, with the reason.
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    pub(crate) fn unsupported(id: CheckId, reason: impl AsRef<str>) -> Self {
+        Self::new(id, Verdict::Unsupported, reason)
+    }
+
     /// Adds the measured value that decided the verdict.
     pub(crate) fn measured(mut self, value: f64, unit: &'static str) -> Self {
         self.value = value.is_finite().then_some(value);
@@ -185,6 +194,7 @@ pub(crate) struct Summary {
     warning: u8,
     critical: u8,
     unavailable: u8,
+    unsupported: u8,
 }
 
 /// The payload of the `hardwareHealth` section.
@@ -201,8 +211,8 @@ impl Report {
     /// Assembles the report of `checks` observed at `observed_at` (RFC 3339).
     ///
     /// The overall verdict is the worst verdict among the checks that ran. Checks that could not
-    /// run are counted in the summary and do not turn a healthy machine yellow. A report in which
-    /// no check ran is `unavailable`.
+    /// run or that the platform does not support are counted in the summary and do not turn a
+    /// healthy machine yellow. A report in which no check ran is `unavailable`.
     pub(crate) fn assemble(checks: Vec<Check>, observed_at: String) -> Self {
         let mut summary = Summary::default();
         for check in &checks {
@@ -211,13 +221,14 @@ impl Report {
                 Verdict::Warning => &mut summary.warning,
                 Verdict::Critical => &mut summary.critical,
                 Verdict::Unavailable => &mut summary.unavailable,
+                Verdict::Unsupported => &mut summary.unsupported,
             };
             *counter = counter.saturating_add(1);
         }
         let ran = checks
             .iter()
             .map(Check::verdict)
-            .filter(|verdict| *verdict != Verdict::Unavailable)
+            .filter(|verdict| !matches!(verdict, Verdict::Unavailable | Verdict::Unsupported))
             .reduce(Verdict::worst);
         Self {
             overall: ran.unwrap_or(Verdict::Unavailable),
@@ -275,6 +286,27 @@ mod tests {
         let json = serde_json::to_value(&report).unwrap();
         assert_eq!(json["summary"]["ok"], 1);
         assert_eq!(json["summary"]["unavailable"], 1);
+    }
+
+    #[test]
+    fn an_unsupported_check_is_counted_on_its_own_and_never_decides_the_overall_verdict() {
+        let report = Report::assemble(
+            vec![
+                Check::new(CheckId::Smart, Verdict::Ok, "passed"),
+                Check::unsupported(CheckId::MemoryEcc, "no counters on this platform"),
+            ],
+            "2026-12-21T10:00:00Z".into(),
+        );
+        assert_eq!(report.overall(), Verdict::Ok);
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(json["checks"][1]["verdict"], "unsupported");
+        assert_eq!(json["summary"]["unsupported"], 1);
+        assert_eq!(json["summary"]["unavailable"], 0);
+        let only = Report::assemble(
+            vec![Check::unsupported(CheckId::MemoryEcc, "none")],
+            "2026-12-21T10:00:00Z".into(),
+        );
+        assert_eq!(only.overall(), Verdict::Unavailable);
     }
 
     #[test]

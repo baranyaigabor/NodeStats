@@ -107,6 +107,7 @@
         "critical": 0,
         "ok": 5,
         "unavailable": 1,
+        "unsupported": 0,
         "warning": 3
     }
 }

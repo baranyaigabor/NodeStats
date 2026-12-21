@@ -110,6 +110,7 @@ export function observeHealthRule(
         case 'warning':
             return { kind: 'healthy', at: now, detail: RECOVERED_DETAIL }
         case 'unavailable':
+        case 'unsupported':
             return { kind: 'unknown', at: now }
         default: {
             const unreachable: never = check.verdict

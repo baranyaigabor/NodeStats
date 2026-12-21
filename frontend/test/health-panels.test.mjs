@@ -79,7 +79,7 @@ test('the stability row links to the stability tab, also when no stability test 
     const unavailable = viewOf('hardware-health-unavailable').rows.find(({ id }) => id === 'stabilityFailure')
     const critical = viewOf('hardware-health-critical').rows.find(({ id }) => id === 'stabilityFailure')
 
-    assert.deepEqual(unavailable.link, { target: 'stability', label: 'Open the stability test' })
+    assert.deepEqual(unavailable.link, { target: 'stability', label: 'Run the stability test' })
     assert.equal(critical.link.target, 'stability')
 })
 
@@ -109,6 +109,55 @@ test('a healthy report that skipped some checks says how many were not checked',
     )
 
     assert.equal(view.headline, 'Every check that could run passed, 1 not checked')
+})
+
+test('a check the platform cannot provide is not available, and a stability test without a run is not run yet', () => {
+    const view = model.buildHealthView(
+        parse({
+            overall: 'ok',
+            checks: [
+                { id: 'smart', verdict: 'ok', reason: 'Passed.' },
+                { id: 'memoryEcc', verdict: 'unsupported', reason: 'macOS exposes no memory error counters.' },
+                {
+                    id: 'stabilityFailure',
+                    verdict: 'unavailable',
+                    reason: 'No stability check has run on this machine yet.',
+                },
+            ],
+        }),
+    )
+    const row = (id) => view.rows.find((candidate) => candidate.id === id)
+
+    assert.equal(row('memoryEcc').verdictLabel, 'Not available')
+    assert.equal(row('memoryEcc').link, undefined)
+    assert.equal(row('stabilityFailure').verdictLabel, 'Not run yet')
+    assert.equal(row('stabilityFailure').notRun, true)
+    assert.deepEqual(row('stabilityFailure').link, { target: 'stability', label: 'Run the stability test' })
+    assert.equal(view.headline, 'Every check passed, 1 not available on this machine, stability test not run yet')
+})
+
+test('a stability test that ran keeps its own link and verdict words', () => {
+    const view = model.buildHealthView(
+        parse({ overall: 'ok', checks: [{ id: 'stabilityFailure', verdict: 'ok', reason: 'No errors.' }] }),
+    )
+
+    assert.equal(view.rows[0].verdictLabel, 'Healthy')
+    assert.equal(view.rows[0].notRun, false)
+    assert.equal(view.rows[0].link.label, 'Open the stability test')
+    assert.equal(view.headline, 'Every check passed')
+})
+
+test('the card marks an unsupported check with its own word', () => {
+    const html = render({
+        overall: 'ok',
+        checks: [
+            { id: 'smart', verdict: 'ok', reason: 'Passed.' },
+            { id: 'memoryEcc', verdict: 'unsupported', reason: 'macOS exposes no memory error counters.' },
+        ],
+    })
+
+    assert.match(html, /data-check="memoryEcc" data-verdict="unsupported"/)
+    assert.match(html, /Not available/)
 })
 
 test('a check of a newer agent is listed after the known ones with a readable title', () => {
