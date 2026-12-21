@@ -60,7 +60,7 @@ test('Docker groups Compose services by project and keeps reported service and c
     assert.equal(findWorkload(children, 'frontend-1').name, 'cardy-development-frontend-1')
 })
 
-test('Docker preserves reported Compose project workload IDs without synthetic members', () => {
+test('Docker preserves reported Compose project workload IDs and attaches the real member containers', () => {
     const [{ children }] = workloadHierarchy([
         docker('dev-project', 'cardy-development', {
             level: 'Docker Compose project',
@@ -75,6 +75,9 @@ test('Docker preserves reported Compose project workload IDs without synthetic m
     const [development] = children
     assert.equal(development.item.id, 'dev-project')
     assert.equal(development.item.level, 'Docker Compose project')
-    assert.equal(development.item.members, undefined)
+    assert.deepEqual(
+        Array.from(development.item.members, ({ id }) => id),
+        ['frontend-1'],
+    )
     assert.equal(findWorkload(children, 'dev-project').id, 'dev-project')
 })

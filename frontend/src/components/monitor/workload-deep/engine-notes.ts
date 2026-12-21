@@ -1,3 +1,4 @@
+import type { MonitorWorkload } from '@fullstack-starter/shared'
 import type { SourceNote } from '../insights/source-status'
 import type { EngineAccess, WorkloadDeepReading } from './deep-sections'
 
@@ -49,11 +50,14 @@ export function describeEngineAccess(engine: string, access: EngineAccess): Sour
 }
 
 /**
- * Notes for every engine of the report that was not read.
+ * Notes for the engines of the report that were not read. A workload view only concerns the engine of the selected
+ * workload, so another engine that is not running, such as Kubernetes beside a Docker workload, is not worth a note.
  * @param reading The `workloadDeep` reading.
+ * @param kind Engine of the selected workload. Leave it out on a host level view to get a note for every engine.
  */
-export function engineNotes(reading: WorkloadDeepReading): SourceNote[] {
+export function engineNotes(reading: WorkloadDeepReading, kind?: MonitorWorkload['kind']): SourceNote[] {
     return (Object.keys(ENGINE_NAMES) as EngineKey[]).flatMap((key) => {
+        if (kind !== undefined && kind !== key) return []
         const access = reading.engines[key]
         const note = access === undefined ? undefined : describeEngineAccess(ENGINE_NAMES[key], access)
         return note ? [note] : []

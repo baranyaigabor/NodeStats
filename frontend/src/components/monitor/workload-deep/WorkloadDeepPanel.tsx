@@ -8,6 +8,7 @@ import type { NodeSection } from '@/lib/monitor/sections/section-model'
 import DeepClaims from './DeepClaims'
 import DeepContainers from './DeepContainers'
 import DeepImages from './DeepImages'
+import type { WorkloadTarget } from '../workload-hierarchy'
 import { claimsOf, containersOf, freshnessOf, generationsOf, imageRefsOf } from './deep-model'
 import { readImageFreshness, readWorkloadDeep, readWorkloadImages, type WorkloadDeepReading } from './deep-sections'
 import { summarizeDeep } from './deep-summary'
@@ -19,10 +20,10 @@ function statusOf(section: NodeSection): SectionStatus {
     return section.freshness === 'current' ? 'ok' : section.freshness
 }
 
-function ReadingNotices({ reading }: { reading: WorkloadDeepReading }) {
+function ReadingNotices({ reading, kind }: { reading: WorkloadDeepReading; kind: WorkloadTarget['kind'] }) {
     return (
         <>
-            {engineNotes(reading).map((note) => (
+            {engineNotes(reading, kind).map((note) => (
                 <InsightNotice key={note.title} tone={note.tone} title={note.title}>
                     {note.detail}
                 </InsightNotice>
@@ -88,7 +89,7 @@ export default function WorkloadDeepPanel({ sections, nowMs, workload }: Section
             {reading === undefined && deepSection && (
                 <SourceStatusNotice status={statusOf(deepSection)} subject='Container exits and volume usage' />
             )}
-            {reading && <ReadingNotices reading={reading} />}
+            {reading && <ReadingNotices reading={reading} kind={workload.kind} />}
             {reading && (
                 <InsightFacts
                     facts={[
