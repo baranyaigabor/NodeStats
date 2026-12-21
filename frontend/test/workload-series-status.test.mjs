@@ -82,3 +82,14 @@ test('without a container report the badge keeps its earlier rules', () => {
         online: true,
     })
 })
+
+const storageCard = loadTsModule(new URL('workload-storage-card.ts', monitor))
+
+test('the Storage card of a Docker container says it is the writable layer and the other cards keep their title', () => {
+    const container = storageCard.storageDetails(workload('redis'))
+    assert.equal(container.label, storageCard.WRITABLE_LAYER_LABEL)
+    assert.match(container.description, /writable layer/)
+    assert.equal(storageCard.storageDetails(workload('shop', { level: 'Docker Compose project' })).label, 'Storage')
+    assert.equal(storageCard.storageDetails(workload('Docker', { level: 'Docker runtime' })).capacity, true)
+    assert.equal(storageCard.storageDetails(workload('api', { kind: 'kubernetes' })).label, 'Storage')
+})

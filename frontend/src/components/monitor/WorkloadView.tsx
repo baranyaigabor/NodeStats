@@ -12,6 +12,7 @@ import { workloadStorageUsage } from './storage-data'
 import { useNodeSection } from '@/lib/monitor/sections/use-node-sections'
 import { readWorkloadDeep } from './workload-deep/deep-sections'
 import { containerOfWorkload, workloadStatus } from './workload-status'
+import { storageDetails } from './workload-storage-card'
 import WorkloadControls from './WorkloadControls'
 import { MemoryGrowthBadge } from './anomaly/MemoryGrowthChip'
 import dynamic from 'next/dynamic'
@@ -35,37 +36,6 @@ const resources = [
     { group: 'cpu', label: 'CPU', unit: 'cores' },
     { group: 'memory', label: 'Memory', unit: 'B' },
 ] as const
-
-function storageDetails(item: WorkloadTarget) {
-    switch (item.level) {
-        case 'Docker runtime':
-            return { capacity: true, description: 'Docker backing storage. Shared volumes may contain other files.' }
-        case 'Kubernetes cluster':
-            return { capacity: true, description: 'Pod ephemeral usage and allocatable storage on the node.' }
-        case 'Docker Compose project':
-        case 'Docker service':
-            return {
-                capacity: false,
-                description: 'Total container writable layers, excluding images, logs and volumes.',
-            }
-        case 'Kubernetes namespace':
-        case 'Kubernetes service':
-            return { capacity: false, description: 'Ephemeral storage used by the pods in this view.' }
-        case 'Kubernetes container':
-            return { capacity: false, description: 'Container writable layer and logs.' }
-    }
-    if (item.deployment) return { capacity: false, description: 'Ephemeral storage used by deployment pods.' }
-    if (!item.level) {
-        if (item.kind === 'docker')
-            return { capacity: false, description: 'Container writable layer, excluding images, logs and volumes.' }
-        if (item.kind === 'kubernetes')
-            return {
-                capacity: false,
-                description: 'Pod ephemeral storage, including logs and local ephemeral volumes.',
-            }
-    }
-    return { capacity: false, description: 'Storage usage reported by the collector for this workload.' }
-}
 
 export default function WorkloadView({
     active = true,
@@ -328,7 +298,7 @@ export default function WorkloadView({
                                 onClick={() => setResource('storage')}
                             >
                                 <span className='flex items-center gap-2 text-sm'>
-                                    <MetricIcon group='storage' compact /> Storage
+                                    <MetricIcon group='storage' compact /> {storage.label}
                                 </span>
                                 <strong>
                                     {fmt(storageValue, 'B')}

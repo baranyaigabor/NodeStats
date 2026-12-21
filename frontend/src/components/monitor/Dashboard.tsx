@@ -107,6 +107,7 @@ import {
     online,
     overview,
     primary,
+    readingDefinition,
     sensorGroupScrollDistance,
     type Folder,
     type Group,
@@ -219,11 +220,13 @@ function SensorGroup({
     group,
     list,
     selected,
+    platform,
     onPick,
 }: {
     group: Group
     list: Reading[]
     selected: string
+    platform?: string
     onPick: (key: string) => void
 }) {
     const [open, setOpen] = useState(false)
@@ -298,6 +301,7 @@ function SensorGroup({
                         <button
                             key={m.key}
                             aria-pressed={selected === m.key}
+                            title={readingDefinition(m.key, platform)}
                             onClick={() => onPick(m.key)}
                             className={'sensor-row' + (selected === m.key ? ' current' : '')}
                         >
@@ -853,6 +857,7 @@ function NodeView({
                                             group={group}
                                             list={list}
                                             selected={metric?.key}
+                                            platform={node.platform}
                                             onPick={(key) => {
                                                 setSelected(key)
                                                 graph.current?.scrollIntoView({ block: 'nearest' })

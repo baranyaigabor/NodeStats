@@ -70,3 +70,11 @@ test('a reading below one keeps two significant digits and a larger one keeps on
     assert.equal(data.fmt(362.4 * MIB, 'B/s'), '362.4 MiB/s')
     assert.equal(data.fmt(0.25, 'B'), '0.25 B')
 })
+
+test('the memory used reading of a Mac says it is not the Memory Used of Activity Monitor', () => {
+    assert.match(data.readingDefinition('memory.used', 'darwin'), /Activity Monitor/)
+    assert.match(data.readingDefinition('memory.used', 'macOS'), /app, wired and compressed/)
+    assert.equal(data.readingDefinition('memory.used', 'linux'), undefined)
+    assert.equal(data.readingDefinition('memory.used', undefined), undefined)
+    assert.equal(data.readingDefinition('memory.total', 'darwin'), undefined)
+})

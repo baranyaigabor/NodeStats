@@ -157,6 +157,20 @@ export function fmt(value: number | null | undefined, unit = '') {
     }
     return formatReadingNumber(value) + (unit ? (unit === '%' ? '' : ' ') + unit : '')
 }
+/** What `memory.used` counts on macOS, where it is not the value Activity Monitor calls Memory Used. */
+export const MACOS_MEMORY_USED_DEFINITION =
+    'Installed memory minus the memory macOS reports as available, so file cache counts as used. This is higher than the Memory Used of Activity Monitor, which counts app, wired and compressed memory only.'
+
+/**
+ * Says what a reading counts when its name alone would mislead.
+ * @param key Key of the reading.
+ * @param platform Platform of the node, such as `darwin`.
+ * @returns The definition, or `undefined` when the label says it all.
+ */
+export function readingDefinition(key: string, platform: string | undefined): string | undefined {
+    if (key === 'memory.used' && /darwin|mac/i.test(platform ?? '')) return MACOS_MEMORY_USED_DEFINITION
+    return undefined
+}
 export const online = (at: string | null, refreshIntervalMs?: number | null) =>
     !!at && Date.now() - Date.parse(at) < nodeOnlineTimeoutMs(refreshIntervalMs)
 export const clock = (at: string | number, day = false, subsecond = false) =>

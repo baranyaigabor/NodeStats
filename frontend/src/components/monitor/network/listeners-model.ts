@@ -297,12 +297,22 @@ export function summarizeListeners(rows: readonly ListenerRow[]): ListenerSummar
     }
 }
 
+const PERMISSION_TEXT =
+    'The sockets of processes the agent cannot inspect, such as processes of another user or of root, are left out of the list. They are not listed without an owner. Run the agent with more privileges to see them.'
+
 /** Sentences that explain why the list may be incomplete, one per reason the agent gave. */
 const PARTIAL_REASON_TEXT: Readonly<Record<string, string>> = {
-    permission:
-        'Some processes could not be inspected, so their sockets have no owner or are not listed. Run the agent with more privileges to see them.',
+    permission: PERMISSION_TEXT,
     otherNamespace: 'Processes in another network namespace are not covered.',
     truncated: 'The size or time bound of the agent was hit, so the list is cut.',
+}
+
+function reasonText(reading: ListenersReading, reason: string): string {
+    if (reason === 'permission' && reading.uninspectable !== undefined && reading.uninspectable > 0) {
+        const count = reading.uninspectable
+        return `${count} ${count === 1 ? 'process' : 'processes'} could not be inspected. ${PERMISSION_TEXT}`
+    }
+    return PARTIAL_REASON_TEXT[reason] ?? `The agent marked the list as partial (${reason}).`
 }
 
 /**
@@ -312,9 +322,7 @@ const PARTIAL_REASON_TEXT: Readonly<Record<string, string>> = {
  */
 export function describeCoverage(reading: ListenersReading): string[] {
     if (!reading.partial) return []
-    const known = reading.partialReasons.map(
-        (reason) => PARTIAL_REASON_TEXT[reason] ?? `The agent marked the list as partial (${reason}).`,
-    )
+    const known = reading.partialReasons.map((reason) => reasonText(reading, reason))
     return known.length > 0 ? known : ['The agent marked the list as partial.']
 }
 

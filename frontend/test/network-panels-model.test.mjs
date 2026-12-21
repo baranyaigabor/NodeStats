@@ -158,6 +158,23 @@ test('coverage explains every reason and the list that is shorter than the total
     assert.match(listeners.describeCoverage({ ...reading, partialReasons: ['newReason'] })[0], /newReason/)
 })
 
+test('a permission gap says the sockets of uninspectable processes are left out, with the count when the agent gives it', () => {
+    const reading = sections.readListeners(section('listeners', example('listeners')))
+    const [plain] = listeners.describeCoverage({ ...reading, partialReasons: ['permission'] })
+    assert.match(plain, /left out of the list/)
+    assert.match(plain, /not listed without an owner/)
+    assert.doesNotMatch(plain, /no owner or are not listed/)
+    const counted = sections.readListeners(
+        section('listeners', { ...example('listeners'), partialReasons: ['permission'], uninspectable: 3 }),
+    )
+    assert.equal(counted.uninspectable, 3)
+    assert.match(listeners.describeCoverage(counted)[0], /^3 processes could not be inspected/)
+    assert.match(listeners.describeCoverage({ ...counted, uninspectable: 1 })[0], /^1 process could not be inspected/)
+    assert.doesNotMatch(listeners.describeCoverage({ ...counted, uninspectable: 0 })[0], /could not be inspected\. /)
+    const older = sections.readListeners(section('listeners', example('listeners')))
+    assert.equal(older.uninspectable, undefined)
+})
+
 const meshReading = () => sections.readMeshVpn(section('meshVpn', example('meshVpn')))
 
 test('the mesh example keeps an unsupported adapter apart from a running one', () => {
