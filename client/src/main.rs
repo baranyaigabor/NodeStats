@@ -11,6 +11,7 @@ mod engine_access;
 mod engines;
 mod enroll;
 mod hardware;
+mod hardware_health;
 mod host;
 mod image_freshness;
 mod image_reference;

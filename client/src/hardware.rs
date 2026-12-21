@@ -14,6 +14,7 @@
 pub(crate) mod apple_silicon;
 #[cfg(any(target_os = "linux", test))]
 pub(crate) mod attributes;
+pub(crate) mod fans;
 pub(crate) mod gpu_details;
 pub(crate) mod power_devices;
 

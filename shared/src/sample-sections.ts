@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { AgentCapabilitiesSchema } from './monitor-capabilities.js'
+import { HardwareHealthSectionSchema } from './monitor-health.js'
 import { ProcessSampleSchema, SECTION_META_SHAPE, withSectionMeta } from './monitor-sections.js'
 import { AppleSiliconSectionSchema, GpuDetailsSectionSchema, PowerSectionSchema } from './sections/hardware.js'
 import {
@@ -49,6 +50,7 @@ export const SAMPLE_SECTION_SCHEMAS = {
     cleanupInventory: WORKLOAD_SECTION_SCHEMAS.cleanupInventory,
     imageFreshness: WORKLOAD_SECTION_SCHEMAS.imageFreshness,
     benchmark: WORKLOAD_SECTION_SCHEMAS.benchmark,
+    hardwareHealth: withSectionMeta(HardwareHealthSectionSchema),
 } as const
 
 export type SampleSectionName = keyof typeof SAMPLE_SECTION_SCHEMAS

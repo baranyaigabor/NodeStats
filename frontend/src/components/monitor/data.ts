@@ -76,6 +76,11 @@ export const groupNames: Record<Group, string> = {
     storage: 'Storage',
     system: 'System',
 }
+/**
+ * Builds the id of the element of a sensor group, so a link can scroll to it.
+ * @param group Group of the readings.
+ */
+export const sensorGroupElementId = (group: Group) => `sensor-group-${group}`
 export const overview: Group[] = ['cpu', 'gpu', 'memory', 'network', 'power', 'temperature', 'storage']
 export const SENSOR_GROUP_TOP_RATIO = 0.1
 export function sensorGroupScrollDistance(viewportTop: number, viewportHeight: number, groupTop: number) {
@@ -122,6 +127,7 @@ export function primary(group: Group, metrics: Reading[]) {
         )
     if (group === 'storage' || group === 'gpu')
         return measured.find((m) => m.key.endsWith('.usage') && m.unit === '%') || measured[0] || items[0]
+    if (group === 'temperature') return measured.find((m) => m.unit === '°C') || measured[0] || canonical || items[0]
     return measured[0] || canonical || items[0]
 }
 const readingNumberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 })

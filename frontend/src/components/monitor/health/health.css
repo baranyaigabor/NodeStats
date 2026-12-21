@@ -1,0 +1,111 @@
+.health-card {
+    gap: 12px;
+}
+.health-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
+    font-size: 13px;
+}
+.health-summary small {
+    color: var(--muted-foreground);
+    font-size: 11px;
+}
+.health-rows {
+    display: grid;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    border: 1px solid #333437;
+    border-radius: 7px;
+}
+.health-rows > li {
+    display: grid;
+    gap: 4px;
+    padding: 9px 11px;
+    border-left: 3px solid transparent;
+    font-size: 12px;
+}
+.health-rows > li + li {
+    border-top: 1px solid #333437;
+}
+.health-rows > li[data-verdict='ok'] {
+    border-left-color: #7fc79a;
+}
+.health-rows > li[data-verdict='warning'] {
+    border-left-color: #e8c25f;
+}
+.health-rows > li[data-verdict='critical'] {
+    border-left-color: #ee7b6f;
+}
+.health-rows > li[data-verdict='unavailable'] {
+    border-left-color: #6b6d72;
+}
+.health-row-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 12px;
+}
+.health-reason {
+    margin: 0;
+    color: var(--soft);
+    overflow-wrap: anywhere;
+}
+.health-verdict {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+}
+.health-verdict svg {
+    width: 14px;
+    height: 14px;
+}
+.health-verdict[data-verdict='ok'] {
+    color: #9fdcb4;
+}
+.health-verdict[data-verdict='warning'] {
+    color: #f1d584;
+}
+.health-verdict[data-verdict='critical'] {
+    color: #ffa99f;
+}
+.health-verdict[data-verdict='unavailable'] {
+    color: var(--muted-foreground);
+}
+.health-items {
+    display: grid;
+    gap: 3px;
+    margin: 0;
+    padding: 0 0 0 10px;
+    list-style: none;
+}
+.health-items > li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 10px;
+}
+.health-items small {
+    flex-basis: 100%;
+    color: var(--muted-foreground);
+    font-size: 10.5px;
+}
+.health-link {
+    justify-self: start;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--foreground);
+    font-size: 11px;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+}
+.health-link:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+}

@@ -111,6 +111,7 @@ import {
     overview,
     primary,
     readingDefinition,
+    sensorGroupElementId,
     sensorGroupScrollDistance,
     type Folder,
     type Group,
@@ -283,7 +284,7 @@ function SensorGroup({
 
     return (
         <Collapsible.Root asChild open={open} onOpenChange={setOpen}>
-            <section ref={section} className='sensor-group'>
+            <section ref={section} id={sensorGroupElementId(group)} className='sensor-group'>
                 <Collapsible.Trigger
                     className='sensor-toggle'
                     onClick={() => {
