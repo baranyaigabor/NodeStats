@@ -89,11 +89,25 @@ function metricGaps(
     return gaps
 }
 
+/** A card above a network chart: the name of the direction and the reading it plots. */
+export interface NetworkCard {
+    readonly name: string
+    readonly reading?: Reading
+}
+
+const NETWORK_CARD_COLUMNS: Readonly<Record<number, string>> = {
+    1: 'sm:grid-cols-1',
+    2: 'sm:grid-cols-2',
+    3: 'sm:grid-cols-3',
+    4: 'sm:grid-cols-4',
+}
+
 export default function Timeline({
     active = true,
     nodeId,
     local,
     showPing = !local,
+    networkCards,
     metric,
     metrics,
     refreshIntervalMs,
@@ -113,6 +127,8 @@ export default function Timeline({
     local: boolean
     /** Whether the network cards include the ping. A local view shows it only when a paired node measures it. */
     showPing?: boolean
+    /** Cards that replace the host network cards while a network metric is plotted, such as a workload's receive and send. */
+    networkCards?: readonly NetworkCard[]
     metric: Reading
     metrics: Reading[]
     refreshIntervalMs?: number
@@ -138,7 +154,7 @@ export default function Timeline({
         scope: '',
         points: [],
     })
-    const network = metric.group === 'network' ? networkReadings(metrics, showPing) : null
+    const network = metric.group === 'network' ? (networkCards ?? networkReadings(metrics, showPing)) : null
     const related = seriesReadings
         ? seriesReadings.filter(({ key }) => key !== metric.key)
         : overview
@@ -364,7 +380,7 @@ export default function Timeline({
             </div>
             {network && (
                 <div
-                    className={`grid grid-cols-2 gap-2 px-4 pb-2 sm:px-5 ${showPing ? 'sm:grid-cols-4' : 'sm:grid-cols-3'}`}
+                    className={`grid grid-cols-2 gap-2 px-4 pb-2 sm:px-5 ${NETWORK_CARD_COLUMNS[Math.min(network.length, 4)] ?? 'sm:grid-cols-4'}`}
                     aria-label='Network metrics'
                     role='group'
                 >

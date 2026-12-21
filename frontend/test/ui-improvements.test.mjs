@@ -1001,6 +1001,12 @@ test('WorkloadCharts groups child workloads, supports Others bucket, and NodeTas
             './chart-axis': compileModule('../src/components/monitor/chart-axis.ts'),
             './top-consumers': compileModule('../src/components/monitor/top-consumers.ts'),
             './workload-series': compileModule('../src/components/monitor/workload-series.ts'),
+            './child-rows': compileModule('../src/components/monitor/child-rows.ts', {
+                './workload-series': compileModule('../src/components/monitor/workload-series.ts'),
+            }),
+            './workload-network': compileModule('../src/components/monitor/workload-network.ts', {
+                '@fullstack-starter/shared': shared,
+            }),
             './timeRange': { isLiveRange: () => moving, timeRangeBounds: () => ({ start: 0, end: 1 }) },
         })
 
