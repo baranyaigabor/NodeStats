@@ -229,6 +229,7 @@ const renderTab = (props) =>
     renderToStaticMarkup(
         createElement(loadTab, {
             mode: 'stress',
+            nodeId: NODE,
             nodeName: 'Studio',
             local: false,
             runs: [],

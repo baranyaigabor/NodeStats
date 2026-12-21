@@ -4,7 +4,9 @@ use super::{
     control::{Cancel, ChannelLink, Control},
     cpu, disk,
     disk::Environment,
-    health, memory,
+    health,
+    live::LiveFile,
+    memory,
     model::{
         CaseKind, CaseResult, CaseStatus, Host, Limits, REPORT_VERSION, Report, RunMode, RunStatus,
         Settings, SettingsError,
@@ -147,7 +149,8 @@ impl<'a> Runner<'a> {
         }
         self.check_rest(&settings)?;
         self.store.sweep(&lock);
-        let report = self.execute(run_id, settings, cancel)?;
+        let live = self.store.live_file();
+        let report = self.execute(run_id, settings, cancel, &live)?;
         self.store.save(&report)?;
         Ok(Run {
             report,
@@ -187,6 +190,7 @@ impl<'a> Runner<'a> {
         run_id: &str,
         settings: Settings,
         cancel: &Cancel,
+        live: &LiveFile,
     ) -> Result<Report, RunError> {
         let started_at = now();
         let scratch = Scratch::create(&self.store.scratch_root(), run_id)?;
@@ -197,7 +201,14 @@ impl<'a> Runner<'a> {
         };
         let control = Control::new(cancel, self.limits.budget_for(&settings));
         let mut sensors = self.sensors.open();
-        let outcome = self.measure(&settings, &environment, &control, sensors.as_mut());
+        let publisher = stress::live::Publisher::new(live, run_id, &started_at, &settings);
+        let outcome = self.measure(
+            &settings,
+            &environment,
+            &control,
+            sensors.as_mut(),
+            &publisher,
+        );
         drop(scratch);
         let outcome = outcome?;
         let report = Report {
@@ -223,6 +234,7 @@ impl<'a> Runner<'a> {
         environment: &Environment<'_>,
         control: &Control<'_>,
         sensors: &mut dyn Sensors,
+        publisher: &stress::live::Publisher<'_>,
     ) -> Result<Measured, RunError> {
         let channel = self.channel.as_ref();
         match settings.mode {
@@ -242,6 +254,7 @@ impl<'a> Runner<'a> {
                     control,
                     sensors,
                     channel,
+                    live: Some(publisher),
                 };
                 if let Some(reason) = stress::refusal(&mut setup) {
                     return Err(RunError::Refused(reason));
@@ -334,7 +347,7 @@ fn host() -> Host {
 }
 
 /// The current time in UTC, to the second, so timestamps order as text.
-fn now() -> String {
+pub(super) fn now() -> String {
     let time = OffsetDateTime::now_utc();
     time.replace_nanosecond(0)
         .unwrap_or(time)

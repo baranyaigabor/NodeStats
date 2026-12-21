@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 /// The most points a stored series has.
 pub(crate) const MAX_SERIES_POINTS: usize = 1800;
+const ROUNDING: f64 = 10.0;
 
 /// Which part of the run a sample belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -147,6 +148,16 @@ impl Series {
                 .map(|sample| sample.other_cpu_percent)
                 .collect(),
         }
+    }
+
+    /// The same series with the throughput rounded to one decimal, which keeps a live record small.
+    pub(crate) fn rounded(mut self) -> Self {
+        for series in &mut self.throughput {
+            for value in series.values.iter_mut().flatten() {
+                *value = (*value * ROUNDING).round() / ROUNDING;
+            }
+        }
+        self
     }
 
     /// The same series with neighbouring points merged, repeatedly, until its JSON form fits

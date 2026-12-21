@@ -58,11 +58,27 @@ export async function temperatureKeysFor(local: boolean): Promise<string[]> {
  * @param signal Cancels the read when the view goes away.
  */
 export async function liveKeysFor(nodeId: string, local: boolean, signal?: AbortSignal): Promise<LiveKeys> {
+    const metrics = await liveMetricsFor(nodeId, local, signal)
+    return liveKeysOf(metrics ?? [])
+}
+
+/**
+ * The metrics of the live sample of a host: from the last sample of the collector for the local machine, from the
+ * live sample of the server for every other node.
+ * @param nodeId The node.
+ * @param local Whether the node is the local desktop machine.
+ * @param signal Cancels the read when the view goes away.
+ * @returns The metrics, or `undefined` when the desktop shell is not available.
+ */
+export async function liveMetricsFor(
+    nodeId: string,
+    local: boolean,
+    signal?: AbortSignal,
+): Promise<MonitorLive['metrics'] | undefined> {
     if (local) {
         const platform = desktopPlatform()
-        if (!platform) return { temperature: [], fan: [] }
-        return liveKeysOf((await platform.localSnapshot()).sample.metrics)
+        return platform ? (await platform.localSnapshot()).sample.metrics : undefined
     }
     const sample = await monitor<MonitorLive>(`/nodes/${encodeURIComponent(nodeId)}/live`, 'GET', undefined, signal)
-    return liveKeysOf(sample.metrics)
+    return sample.metrics
 }

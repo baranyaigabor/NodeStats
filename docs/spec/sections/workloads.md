@@ -290,10 +290,12 @@ could not be read (`denied`, `unknown`) is named in `unavailable` (`deployments`
 inventories, so a report that is not `complete` never means a removal. `engines` names the state of each engine as extra
 context.
 
-## `benchmark` (slow tier, 4.1)
+## `benchmark` (medium tier, 4.1)
 
-The section delivers the last finished run: `{ version, lastResult }` where `lastResult` is `null` until a run finished. It
-is sent on change, at the latest every 6 hours. A run is started on the command line today
+The section delivers the last finished run: `{ version, lastResult, live? }` where `lastResult` is `null` until a run finished.
+It is sent on change, at the latest every 6 hours, and it is on the medium tier so that the optional `live` field, the partial
+per-second series of a running stress test (at most the last 300 points, see [`benchmark.md`](../benchmark.md#live-series)),
+reaches the UI within seconds. The last result is cached and read from the store again when a run ends or after 5 minutes. A run is started on the command line today
 (`nodestats benchmark run [--json] [--run-id ID] [--cases cpu,memory,disk] [--threads N] [--memory-mib N] [--disk-mib N]
 [--max-seconds N]`) and over the control channel by `benchmark::job::execute` (capability `benchmark`, a write capability that
 read-only mode turns off). `nodestats benchmark compare BASE CANDIDATE [--json]` compares two stored results.

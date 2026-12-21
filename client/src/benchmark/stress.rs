@@ -9,6 +9,7 @@
 //! [`crate::benchmark::safety`].
 
 mod figures;
+pub(super) mod live;
 mod series;
 mod verdict;
 
@@ -32,6 +33,7 @@ use std::{
 
 use self::{
     figures::Baseline,
+    live::Publisher,
     series::{MAX_SERIES_POINTS, Phase, Sample},
 };
 pub(crate) use self::{
@@ -88,6 +90,7 @@ pub(super) struct Setup<'a> {
     pub control: &'a Control<'a>,
     pub sensors: &'a mut dyn Sensors,
     pub channel: Option<&'a ChannelLink>,
+    pub live: Option<&'a Publisher<'a>>,
 }
 
 /// The reason a stress run of `setup` must not start, or `None` when it may.
@@ -115,6 +118,7 @@ pub(super) fn run(mut setup: Setup<'_>) -> Outcome {
     let settings = setup.settings;
     let environment = setup.environment;
     let control = setup.control;
+    let live = setup.live;
     let mut monitor = monitor_of(&mut setup);
     let first = monitor.look();
     let baseline = Baseline {
@@ -131,12 +135,24 @@ pub(super) fn run(mut setup: Setup<'_>) -> Outcome {
         control,
         &shared,
         &mut monitor,
-        &mut samples,
+        Recording {
+            samples: &mut samples,
+            live,
+        },
     );
     let load_elapsed = started.elapsed();
     let stop = ending.stop();
     if wants_cool_down(ending, baseline) {
-        cool_down(control, &mut monitor, baseline, environment, &mut samples);
+        cool_down(
+            control,
+            &mut monitor,
+            baseline,
+            environment,
+            Recording {
+                samples: &mut samples,
+                live,
+            },
+        );
     }
     finish(Finish {
         settings,
@@ -175,7 +191,7 @@ fn run_load(
     control: &Control<'_>,
     shared: &Shared,
     monitor: &mut LoadMonitor<'_>,
-    samples: &mut Vec<Sample>,
+    recording: Recording<'_, '_>,
 ) -> Ending {
     let plan = Plan::of(settings);
     let expected = if settings.verify_results {
@@ -197,7 +213,7 @@ fn run_load(
             let job = &disk;
             scope.spawn(move || load::disk_worker(job, shared));
         }
-        let ending = sample_load(settings, control, shared, monitor, samples);
+        let ending = sample_load(settings, control, shared, monitor, recording);
         shared.halt.store(true, Ordering::Relaxed);
         ending
     })
@@ -224,8 +240,9 @@ fn sample_load(
     control: &Control<'_>,
     shared: &Shared,
     monitor: &mut LoadMonitor<'_>,
-    samples: &mut Vec<Sample>,
+    recording: Recording<'_, '_>,
 ) -> Ending {
+    let Recording { samples, live } = recording;
     let load_started = Instant::now();
     let seconds = u64::from(settings.duration_seconds);
     let mut previous = Snapshot::take(shared);
@@ -244,6 +261,7 @@ fn sample_load(
             .max(f64::EPSILON);
         let rates = current.rate_since(previous, elapsed, settings);
         samples.push(sample_of(Phase::Load, rates, &readings));
+        publish(live, samples);
         previous = current;
         previous_at = now;
         if let Some(reason) = monitor.verdict(&readings) {
@@ -258,8 +276,9 @@ fn cool_down(
     monitor: &mut LoadMonitor<'_>,
     baseline: Baseline,
     environment: &Environment<'_>,
-    samples: &mut Vec<Sample>,
+    recording: Recording<'_, '_>,
 ) {
+    let Recording { samples, live } = recording;
     let started = Instant::now();
     let target = baseline
         .celsius
@@ -279,9 +298,22 @@ fn cool_down(
             .zip(sample.hottest())
             .is_some_and(|(limit, now)| now <= limit);
         samples.push(sample);
+        publish(live, samples);
         if cooled {
             return;
         }
+    }
+}
+
+/// Where a run keeps its seconds, and the live record it refreshes with every new one.
+struct Recording<'a, 'p> {
+    samples: &'a mut Vec<Sample>,
+    live: Option<&'a Publisher<'p>>,
+}
+
+fn publish(live: Option<&Publisher<'_>>, samples: &[Sample]) {
+    if let Some(publisher) = live {
+        publisher.publish(samples);
     }
 }
 

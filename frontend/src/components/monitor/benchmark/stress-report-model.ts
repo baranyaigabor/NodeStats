@@ -25,6 +25,9 @@ export type StressChartRow = {
     thermalLevel: number | null
 }
 
+/** What the chart needs of the figures to give throughput as a share of the burst: the burst of every workload. */
+export type BurstSource = { readonly workloads: readonly { readonly case: string; readonly burst: number }[] }
+
 /** A moment of the run the chart marks with a vertical line. */
 export type ChartMarker = { second: number; label: string }
 
@@ -254,13 +257,14 @@ function valueAt(values: readonly (number | null)[], index: number): number | nu
 }
 
 /**
- * Lays the per-second series of a report out as rows of one chart. Point `i` ends `(i + 1) * intervalSeconds`
- * after the load started. Throughput is also given as a share of the burst of its workload, so workloads with
- * different units share one axis. A signal the machine could not read stays `null`.
- * @param series The series of the report.
- * @param figures The figures of the report, which carry the burst of every workload.
+ * Lays the per-second series of a report out as rows of one chart. Point `i` ends `offsetSeconds + (i + 1) *
+ * intervalSeconds` after the load started. Throughput is also given as a share of the burst of its workload, so
+ * workloads with different units share one axis. A signal the machine could not read stays `null`.
+ * @param series The series of the report, or the window of a running test.
+ * @param figures The figures that carry the burst of every workload.
+ * @param offsetSeconds The seconds between the load start and the first point, `0` for a whole report.
  */
-export function seriesToChartRows(series: BenchmarkSeries, figures: BenchmarkStressFigures): StressChartRow[] {
+export function seriesToChartRows(series: BenchmarkSeries, figures: BurstSource, offsetSeconds = 0): StressChartRow[] {
     const bursts = new Map(figures.workloads.map((workload) => [workload.case, workload.burst]))
     return Array.from({ length: series.points }, (_, index) => {
         const throughput: Record<string, number | null> = {}
@@ -274,7 +278,7 @@ export function seriesToChartRows(series: BenchmarkSeries, figures: BenchmarkStr
         const temperature: Record<string, number | null> = {}
         for (const entry of series.temperatureCelsius) temperature[entry.group] = valueAt(entry.values, index)
         return {
-            second: (index + 1) * series.intervalSeconds,
+            second: offsetSeconds + (index + 1) * series.intervalSeconds,
             coolDown: index >= series.loadPoints,
             throughput,
             percentOfBurst,
@@ -307,14 +311,24 @@ export function chartMarkers(report: BenchmarkStressReport): ChartMarker[] {
 }
 
 /**
- * The burst of every workload, as the reference lines of the chart in percent of burst, with the text for the legend.
- * @param report The stress part of a report.
+ * The burst of every workload as the text of the legend.
+ * @param workloads The workloads with their burst.
  */
-export function burstReferences(report: BenchmarkStressReport): { case: string; text: string }[] {
-    return report.figures.workloads.map((workload) => ({
+export function burstTexts(
+    workloads: readonly { case: string; unit: string; burst: number }[],
+): { case: string; text: string }[] {
+    return workloads.map((workload) => ({
         case: workload.case,
         text: `${sourceLabel(workload.case)} burst ${formatMetric(workload.burst, workload.unit)}`,
     }))
+}
+
+/**
+ * The burst of every workload of a report, as the text of the legend.
+ * @param report The stress part of a report.
+ */
+export function burstReferences(report: BenchmarkStressReport): { case: string; text: string }[] {
+    return burstTexts(report.figures.workloads)
 }
 
 /** Whether the series of a report has a fan reading in at least one second. */

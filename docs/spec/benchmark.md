@@ -56,7 +56,8 @@ A run settles from three sources, all through the same lifecycle:
 1. the optional `output.benchmark` report of the command result, in the same transaction as the result (the agent of this
    repository sends it with every run that measured, also a cancelled or failed one with the numbers it has);
 2. the `benchmark` sample section (`lastResult`), which is how the numbers of a run reach the server. The agent delivers the
-   section on change, in its slow tier (every 5 to 15 minutes by default), so the numbers can arrive minutes after the run;
+   section on change, in its medium tier (10 s by default), re-reading the stored result as soon as the run ends, so the numbers arrive
+   within seconds of the run; while a stress run measures, the section also carries the optional [`live`](#live-series) record;
 3. the state of the command on a periodic pass (every 2 s): a lost dispatch, an expired command, a failed or cancelled command,
    an agent restart, a lease that ran out and a cancellation the agent never confirmed.
 
@@ -347,19 +348,131 @@ The panel `frontend/src/components/monitor/benchmark/BenchmarkPanel.tsx` is a re
 (`benchmark-panel.ts`, one line in `sections/panels.ts`; see [`frontend-panels.md`](frontend-panels.md)). It reads the
 `benchmark` section, so it is drawn once the host has reported that section, and a host with an older agent does not show it.
 The declaration sets `requiresServer`: the local desktop machine ("This machine") is not a node of a server, so its frame says
-"Requires a connected server and a paired agent." and the panel never loads or calls the server. The declaration sets no `requiresCapability` on purpose: the registry would hide the panel on a host
-that does not offer the capability, while the history must stay readable and the start button must say why it is disabled.
-The frame, title and section status come from the registry. It shows:
+"Requires a connected server and a paired agent." and the panel never loads or calls the server. The declaration sets no
+`requiresCapability` on purpose: the registry would hide the panel on a host that does not offer the capability, while the
+history must stay readable and the start button must say why it is disabled. The frame, title and section status come from the
+registry.
 
-- the start button, which opens the confirmation (tests, time budget, load statement) and is disabled with an explanation when
-  the host does not allow benchmarks, runs an agent without control channel support, is not connected, has not reported yet or
-  already has an active run;
-- progress of the active run (time used of the budget, "Cancelling…" after a cancel) with a cancel button;
-- the history table: start time, status, test version, duration, outcome or failure reason, first figures, settings and I/O mode;
-- the comparison: tick runs, add the latest result of another host, a bar chart per metric with the best run marked, the settings
-  of every compared run, and a "not comparable" message for a mix of test versions.
+The panel has three tabs, **Benchmark**, **Stress** and **Stability** (`BenchmarkTabs.tsx`). Every run is sorted into a tab by
+its report, its test version and its requested settings (`benchmark-modes.ts`), so the history of one tab never mixes the
+kinds of test and a stress run is never compared with a standard run. Another panel can open a tab (`benchmark-tab-intent.ts`).
 
-The history is read every 2 s while a run is active and every 15 s otherwise, only while the workspace is visible.
+**Benchmark tab.** The standard test: the start button and its confirmation (tests, time budget, load statement), the progress of
+the active run with a cancel button, the history table (start time, status, test version, duration, outcome or failure reason,
+first figures, settings and I/O mode), the comparison (tick runs, add the latest result of another host, a bar chart per metric
+with the best run marked, the settings of every compared run and a "not comparable" message for a mix of test versions), the
+trend and the schedule.
+
+**Start dialog (Stress and Stability).** `LoadStartDialog.tsx` is the confirmation of a load run. The user picks the length (stress:
+5, 15 or 30 minutes; stability: 5 minutes), the workloads, result verification and whether a start on battery is allowed. The
+dialog states in words what the run does: the longest duration with the cool-down, the load of every workload, the heat, the safety
+rules that stop the run by themselves and what Stop does. It also shows what the host is doing right now, read from the live
+sample of the node (`/nodes/:id/live` for a remote host, the last sample of the collector for this machine) every 5 s while the
+dialog is open, with no endpoint of its own (`host-load.ts`, `useHostLoad.ts`):
+
+- the **production warning** when containers or services run: "N containers or services run on this host", with the network
+  throughput when it reaches 64 KiB/s, and the sentence that the test competes with them and must not be run on a production
+  host. "Traffic" is approximated by the network throughput of the host (`network.download` plus `network.upload`); the warning
+  itself follows the running workloads (`monitorWorkloads`, Kubernetes deployments excluded). The service map and the listeners
+  are not read;
+- a second warning when the processor is already 25 % busy or more;
+- "This host looks idle" when neither applies, and "could not be read" when the live sample is missing. An unreadable host is never
+  called idle. Nothing in the dialog blocks the start: the warning informs, the confirmation decides.
+
+**Start gate.** The start button stays visible and is disabled with the reason when the host does not allow the load (the separate
+`allow_stress` switch, with a link to the agent settings on this machine), has not reported its capabilities, runs an agent without
+the load modes, is not connected, still rests after the last load run (10 minutes, counted from the newest run that measured) or
+already has an active run. A refusal for rest from the server shows the remaining time instead of the raw error.
+
+**Live view.** While a load run is active (`LoadRunLive.tsx`) the tab shows the phase (queued, load, cool-down, writing the report,
+stopping), the time used and left, a progress bar, a Stop button and a chart. The time-based phase is the fallback; a live record
+that says the cool-down has begun overrides it, so a run that stopped its load early reads as cooling down. A stress run shows the
+live record described in [Live series](#live-series): the throughput of every workload as a share of its burst with the 100 %
+burst line and the 90 % throttle line, the temperature per sensor group and the fan on their own axes, a vertical marker for every
+throttle point and for the start of the cool-down, and one sentence per workload (burst, no throttling so far or throttling since
+a second). When the window starts after the first second, the view says that the chart shows the last 5 minutes. A record that did
+not change for 45 s, measured on the browser clock from the moment the change was seen, is marked stale. A record of another run
+is ignored. Without a record (an agent without the live series, a stability run, a run before its first publication) the chart
+falls back to the temperature and fan of the metric history of the host and says that the throughput comes with the report.
+
+**Reports.** The stress report (`StressReportView.tsx`) shows the figures table (burst, sustained, sustained ratio, time to throttle,
+peak and steady temperature, thermal state reached, recovery time, fan response, interference), the verdict, the stop reason
+in words when the run was stopped, the interference warning and the same chart as the live view with the final series. The stability report
+(`StabilityReportView.tsx`) shows pass or fail, the verified counts, the first locations of every error by worker, pattern or disk,
+the pinning note and, for memory, that the check covers a part of the memory and is no replacement for memtest86.
+
+**History and overlay.** Each load tab lists the runs of its own mode with their outcome and first figures (`LoadHistory.tsx`),
+opens the newest report and shows how a run was stopped or refused. The Stress tab lays up to 4 finished runs of one test
+version over each other (`StressOverlay.tsx`), second by second with the union of the seconds when the intervals differ. The
+overlay compares the runs of this host only; a cross-node overlay is not part of the panel.
+
+**Health link.** The hardware health report links its `stabilityFailure` check to the Stability tab of the host
+(`health-links.ts` requests the tab and reveals the panel).
+
+The history is read every 2 s while a run is active and every 15 s otherwise, only while the workspace is visible. The `benchmark`
+section is read for the live record with the section hooks of the panel.
+
+## Live series
+
+A stress run publishes the course of the run while it measures, so the UI can draw it live instead of waiting for the report. The
+contract is an optional, backward compatible `live` field of the `benchmark` section (`BenchmarkLiveSchema` in
+`shared/src/sections/benchmark-load.ts`, `BenchmarkSectionSchema` in `shared/src/sections/workloads.ts`):
+
+```json
+{
+    "version": 1,
+    "lastResult": {},
+    "live": {
+        "runId": "…",
+        "mode": "stress",
+        "phase": "load",
+        "startedAt": "…",
+        "updatedAt": "…",
+        "elapsedSeconds": 84,
+        "plannedLoadSeconds": 300,
+        "windowStartSeconds": 0,
+        "workloads": [{ "case": "cpu", "unit": "Mops/s", "burst": 190.5, "timeToThrottleSeconds": 62 }],
+        "series": {
+            "intervalSeconds": 1,
+            "points": 84,
+            "loadPoints": 84,
+            "throughput": [{ "case": "cpu", "unit": "Mops/s", "values": [] }],
+            "temperatureCelsius": [{ "group": "cpu", "values": [] }],
+            "thermalLevel": [],
+            "fanRpm": [],
+            "otherCpuPercent": []
+        }
+    }
+}
+```
+
+- **Window.** `series` has at most 300 points (`BENCHMARK_LIVE_WINDOW_POINTS`), the newest ones, on the same columnar layout as the
+  report series (`intervalSeconds`, `points`, `loadPoints`, one array per signal, `null` for a reading the machine cannot give).
+  `windowStartSeconds` is the number of seconds before the first point of the window, so point `i` is at second
+  `windowStartSeconds + (i + 1) * intervalSeconds`. A run shorter than 300 s has `windowStartSeconds` 0. `elapsedSeconds` counts the
+  cool-down too. Throughput is rounded to one decimal.
+- **Phase.** `load` or `coolDown`, taken from the last point of the window. `loadPoints` of the window is the part still in the load
+  phase.
+- **Figures so far.** `workloads` holds the burst of a workload (the median of its first 10 s) once 10 s of load have been
+  measured; before that the array is empty. `timeToThrottleSeconds` is present once the rolling 10 s median fell under 90 % of the
+  burst. It is provisional: it is computed on partial data and disappears again when the speed recovers.
+- **Delivery.** The agent writes `<state>/benchmark/live.json` atomically at every second sample (about every 2 s) while a stress run
+  measures and removes it when the run ends or fails, and the store sweeps a leftover file at the next start. A file whose
+  modification time is older than 30 s, one above 256 KiB and an unreadable one are ignored. The `benchmark` section reads this file on
+  every collection and puts it in the payload as `live`. A full window with every signal stays under 32 KiB; the section limit is
+  256 KiB.
+- **Tier.** The `benchmark` section is a **medium tier** section (10 s by default, 2 s at the shortest; delivered `onChange`), no
+  longer slow, because a section keeps its tier for good and the live record must reach the UI within seconds. An idle machine pays
+  nothing for it: the last result is cached and read from the store again only when a run ends (the live record was seen and is
+  gone) or after 5 minutes.
+- **Paths.** The record travels in the existing paths only: for a remote node in the `benchmark` section sample (parsed with
+  `SAMPLE_SECTION_SCHEMAS.benchmark`, read through `GET /nodes/:id/sections/benchmark`), for this machine in the `benchmark` section
+  of the local sample of `desktop-local` (`localSectionTransport`). The server only reads `lastResult` of the section, so it needed
+  no change.
+- **Tolerance.** A `live` that does not match the schema (too many points, wrong types) reads as absent and never hides `lastResult`;
+  an agent without the field sends none, and a client without the field ignores it.
+- **Scope.** Only the stress mode publishes a record. A stability run does not, so its live view shows the progress and the
+  readings from the metric history only. The UI shows a record only when its `runId` is the active run and its `mode` is `stress`.
 
 ## Local transport
 

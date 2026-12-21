@@ -41,6 +41,7 @@ function newestWithReport(runs: readonly BenchmarkRun[]): BenchmarkRun | undefin
  * The start button stays visible when the host does not allow the load and then says why and links to the agent
  * settings.
  * @param props.mode The kind of test of the tab.
+ * @param props.nodeId The host.
  * @param props.nodeName Display name of the host.
  * @param props.capabilities What the host allows, as the server last reported it.
  * @param props.local Whether the host is the local desktop machine.
@@ -50,6 +51,7 @@ function newestWithReport(runs: readonly BenchmarkRun[]): BenchmarkRun | undefin
  */
 export default function LoadTab({
     mode,
+    nodeId,
     nodeName,
     capabilities,
     local,
@@ -58,6 +60,7 @@ export default function LoadTab({
     allRuns,
 }: {
     mode: LoadMode
+    nodeId: string
     nodeName: string
     capabilities: NodeCapabilityStatus | undefined
     local: boolean
@@ -159,6 +162,7 @@ export default function LoadTab({
             )}
             <LoadStartDialog
                 open={confirming}
+                nodeId={nodeId}
                 mode={mode}
                 nodeName={nodeName}
                 local={local}

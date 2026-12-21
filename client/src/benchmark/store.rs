@@ -1,6 +1,7 @@
 //! The results and the run lock of the benchmark, kept in the agent state directory.
 
 use super::{
+    live::{self, LiveFile, LiveReport},
     model::Report,
     scratch::{create_private_dir, sweep},
 };
@@ -74,6 +75,16 @@ impl Store {
         self.root.join("scratch")
     }
 
+    /// The place the live record of a run is written to. Dropping it removes the record.
+    pub(super) fn live_file(&self) -> LiveFile {
+        LiveFile::new(&self.root)
+    }
+
+    /// The live record of the run that is measuring right now, when there is one.
+    pub(crate) fn live(&self) -> Option<LiveReport> {
+        live::read(&live::path_in(&self.root))
+    }
+
     fn results_dir(&self) -> PathBuf {
         self.root.join("results")
     }
@@ -128,6 +139,7 @@ impl Store {
     /// Removes the leftovers of earlier runs. The lock proves no run is in progress.
     pub(super) fn sweep(&self, _lock: &RunLock) -> usize {
         self.remove_temporary_results();
+        let _ = fs::remove_file(live::path_in(&self.root));
         sweep(&self.scratch_root())
     }
 
