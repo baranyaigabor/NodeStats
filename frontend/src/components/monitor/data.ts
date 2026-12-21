@@ -159,7 +159,7 @@ export function fmt(value: number | null | undefined, unit = '') {
 }
 /** What `memory.used` counts on macOS, where it is not the value Activity Monitor calls Memory Used. */
 export const MACOS_MEMORY_USED_DEFINITION =
-    'Installed memory minus the memory macOS reports as available, so file cache counts as used. This is higher than the Memory Used of Activity Monitor, which counts app, wired and compressed memory only.'
+    'Active, wired, compressed and speculative memory pages as macOS counts them. Close to the Memory Used of Activity Monitor (app, wired and compressed memory), but it also counts file cache that is in active use.'
 
 /**
  * Says what a reading counts when its name alone would mislead.
