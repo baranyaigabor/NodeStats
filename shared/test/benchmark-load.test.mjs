@@ -11,6 +11,7 @@ import {
     BENCHMARK_STOP_REASONS,
     BenchmarkRequestSettingsSchema,
     BenchmarkRunReportSchema,
+    BenchmarkSectionSchema,
     RunBenchmarkArgsSchema,
     benchmarkBudgetMs,
     benchmarkStopReason,
@@ -105,4 +106,48 @@ test('a stress run is never compared with a standard run', () => {
     assert.equal(comparison.comparable, false)
     assert.equal(comparison.reason, 'testVersion')
     assert.deepEqual(comparison.metrics, [])
+})
+
+const liveRecord = (overrides = {}) => ({
+    runId: 'live-run',
+    mode: 'stress',
+    phase: 'load',
+    startedAt: '2026-12-21T10:00:00Z',
+    updatedAt: '2026-12-21T10:00:14Z',
+    elapsedSeconds: 14,
+    plannedLoadSeconds: 300,
+    windowStartSeconds: 0,
+    workloads: [{ case: 'cpu', unit: 'Mops/s', burst: 100.5 }],
+    series: {
+        intervalSeconds: 1,
+        points: 2,
+        loadPoints: 2,
+        throughput: [{ case: 'cpu', unit: 'Mops/s', values: [100.4, null] }],
+        temperatureCelsius: [{ group: 'cpu', values: [55.5, 56] }],
+        thermalLevel: [0, 0],
+        fanRpm: [null, 2300],
+        otherCpuPercent: [1.5, 2],
+    },
+    ...overrides,
+})
+
+test('the benchmark section carries the live record of a running stress test and drops no field of it', () => {
+    const record = liveRecord()
+    const section = BenchmarkSectionSchema.parse({ version: 1, lastResult: null, live: record })
+    assert.deepEqual(JSON.parse(JSON.stringify(section.live)), record)
+})
+
+test('a benchmark section from before the live record still parses', () => {
+    const section = BenchmarkSectionSchema.parse({ version: 1, lastResult: null })
+    assert.equal(section.live, undefined)
+})
+
+test('a live record that is too long or malformed reads as absent and keeps the last result', () => {
+    const lastResult = golden('stress-macos.json')
+    const tooLong = liveRecord()
+    tooLong.series.thermalLevel = new Array(301).fill(0)
+    const malformed = BenchmarkSectionSchema.parse({ version: 1, lastResult, live: tooLong })
+    assert.equal(malformed.live, undefined)
+    assert.equal(malformed.lastResult?.runId, lastResult.runId)
+    assert.equal(BenchmarkSectionSchema.parse({ live: liveRecord({ phase: 'later' }) }).live, undefined)
 })

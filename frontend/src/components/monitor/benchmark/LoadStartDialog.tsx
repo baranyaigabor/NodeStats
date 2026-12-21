@@ -12,6 +12,7 @@ import {
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { formatDuration } from '../operation-format'
+import HostLoadNotes from './HostLoadNotes'
 import {
     STRESS_DURATION_MINUTES,
     WORKLOAD_OPTIONS,
@@ -23,6 +24,7 @@ import {
     type LoadChoice,
     type LoadMode,
 } from './load-choice'
+import { useHostLoad } from './useHostLoad'
 
 const TITLES: Record<LoadMode, string> = {
     stress: 'Run a stress test on',
@@ -93,11 +95,13 @@ function DurationPicker({ choice, onChange }: { choice: LoadChoice; onChange: (s
 }
 
 function StartForm({
+    nodeId,
     nodeName,
     mode,
     local,
     onConfirm,
 }: {
+    nodeId: string
     nodeName: string
     mode: LoadMode
     local: boolean
@@ -105,6 +109,7 @@ function StartForm({
 }) {
     const [choice, setChoice] = useState<LoadChoice>(() => defaultLoadChoice(mode))
     const statement = loadStartStatement(nodeName, choice, local)
+    const hostLoad = useHostLoad(nodeId, local, true)
     return (
         <>
             <AlertDialogHeader>
@@ -114,6 +119,7 @@ function StartForm({
                 <AlertDialogDescription>{DESCRIPTIONS[mode]}</AlertDialogDescription>
             </AlertDialogHeader>
             <div className='grid max-h-[60vh] gap-3 overflow-y-auto pr-1 text-xs'>
+                <HostLoadNotes state={hostLoad} />
                 <DurationPicker
                     choice={choice}
                     onChange={(durationSeconds) => setChoice({ ...choice, durationSeconds })}
@@ -179,7 +185,10 @@ function StartForm({
  * the results are verified and whether a start on battery power is allowed, together with the longest the run can
  * take including the cool-down, the load, the heat and noise and what Stop does. Nothing starts before the confirm
  * button is pressed.
+ * The dialog also reads what the host does right now from its live sample and says so: the containers and services
+ * that run with a production warning, how busy the processor already is, or that the host looks idle.
  * @param open Whether the dialog is shown.
+ * @param nodeId The host.
  * @param mode The kind of test.
  * @param nodeName Display name of the host.
  * @param local Whether the host is the machine the app runs on.
@@ -188,6 +197,7 @@ function StartForm({
  */
 export default function LoadStartDialog({
     open,
+    nodeId,
     mode,
     nodeName,
     local,
@@ -195,6 +205,7 @@ export default function LoadStartDialog({
     onConfirm,
 }: {
     open: boolean
+    nodeId: string
     mode: LoadMode
     nodeName: string
     local: boolean
@@ -204,7 +215,7 @@ export default function LoadStartDialog({
     return (
         <AlertDialog open={open} onOpenChange={onOpenChange}>
             <AlertDialogContent className='data-[size=default]:sm:max-w-lg'>
-                <StartForm nodeName={nodeName} mode={mode} local={local} onConfirm={onConfirm} />
+                <StartForm nodeId={nodeId} nodeName={nodeName} mode={mode} local={local} onConfirm={onConfirm} />
             </AlertDialogContent>
         </AlertDialog>
     )

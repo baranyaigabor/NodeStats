@@ -3,6 +3,9 @@ import { z } from 'zod'
 /** Largest number of points of the per-second series a stress report carries. */
 export const BENCHMARK_MAX_SERIES_POINTS = 1800
 
+/** Largest number of points of the live series: the last seconds of a running stress test. */
+export const BENCHMARK_LIVE_WINDOW_POINTS = 300
+
 /** Most mismatches a verification keeps with their location. Further ones are only counted. */
 export const BENCHMARK_MAX_RECORDED_MISMATCHES = 32
 
@@ -137,6 +140,66 @@ export const BenchmarkStressReportSchema = z.object({
     verdict: z.string().max(400),
 })
 export type BenchmarkStressReport = z.infer<typeof BenchmarkStressReportSchema>
+
+/** The parts of a running stress test: the load phase and the cool-down after it. */
+export const BENCHMARK_LIVE_PHASES = ['load', 'coolDown'] as const
+export const BenchmarkLivePhaseSchema = z.enum(BENCHMARK_LIVE_PHASES)
+export type BenchmarkLivePhase = z.infer<typeof BenchmarkLivePhaseSchema>
+
+/**
+ * The reference speed and the throttle point of one workload of a running stress test. `burst` is the median of the
+ * first ten seconds and appears once ten seconds were measured. `timeToThrottleSeconds` is the second since the load
+ * started after which the speed stayed under 90% of the burst, as far as the run can tell, and may disappear again
+ * when the speed recovers.
+ */
+export const BenchmarkLiveWorkloadSchema = z.object({
+    case: LoadCaseSchema,
+    unit: z.string().min(1).max(16),
+    burst: z.number().min(0),
+    timeToThrottleSeconds: seconds.optional(),
+})
+export type BenchmarkLiveWorkload = z.infer<typeof BenchmarkLiveWorkloadSchema>
+
+const liveSeries = <Item extends z.ZodType>(item: Item) => z.array(item).max(BENCHMARK_LIVE_WINDOW_POINTS)
+
+/**
+ * The state of a stress test that is measuring right now. The series is the last `BENCHMARK_LIVE_WINDOW_POINTS`
+ * seconds at one second per point: point `i` ends `windowStartSeconds + i + 1` seconds after the load started.
+ * `elapsedSeconds` counts the cool-down too. The record is refreshed every few seconds and is only meaningful while
+ * `updatedAt` is recent.
+ */
+export const BenchmarkLiveSchema = z.object({
+    runId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+    mode: BenchmarkModeSchema,
+    phase: BenchmarkLivePhaseSchema,
+    startedAt: z.iso.datetime({ offset: true }),
+    updatedAt: z.iso.datetime({ offset: true }),
+    elapsedSeconds: seconds,
+    plannedLoadSeconds: seconds,
+    windowStartSeconds: seconds,
+    workloads: z.array(BenchmarkLiveWorkloadSchema).max(LoadCaseSchema.options.length),
+    series: z.object({
+        intervalSeconds: z.number().int().min(1).max(86_400),
+        points: z.number().int().min(0).max(BENCHMARK_LIVE_WINDOW_POINTS),
+        loadPoints: z.number().int().min(0).max(BENCHMARK_LIVE_WINDOW_POINTS),
+        throughput: z
+            .array(
+                z.object({
+                    case: LoadCaseSchema,
+                    unit: z.string().min(1).max(16),
+                    values: liveSeries(z.number().nullable()),
+                }),
+            )
+            .max(LoadCaseSchema.options.length),
+        temperatureCelsius: z
+            .array(z.object({ group: z.enum(SENSOR_GROUPS), values: liveSeries(z.number().nullable()) }))
+            .max(SENSOR_GROUPS.length),
+        thermalLevel: liveSeries(z.number().int().min(0).max(3).nullable()),
+        fanRpm: liveSeries(unsignedInteger.nullable()),
+        otherCpuPercent: liveSeries(z.number().nullable()),
+    }),
+})
+export type BenchmarkLive = z.infer<typeof BenchmarkLiveSchema>
 
 /** Whether the operating system let the agent pin each worker to its own core. */
 export const BENCHMARK_PINNING_STATES = ['pinned', 'partial', 'unsupported'] as const

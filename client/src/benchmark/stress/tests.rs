@@ -1,11 +1,15 @@
 use super::{
     figures::{self, Baseline, Figures, ThermalReached, median, time_to_throttle},
+    live::Publisher,
     series::{MAX_SERIES_POINTS, Phase, Sample, Series},
     verdict::{duration, verdict},
 };
 use crate::benchmark::{
-    model::CaseKind,
+    live::{LIVE_WINDOW_POINTS, LiveFile, LivePhase},
+    model::{CaseKind, RunMode, Settings, Workload},
     safety::{SensorGroup, StopReason, ThermalSource},
+    store::Store,
+    tests::tiny_settings,
 };
 
 fn sample(phase: Phase, cpu: Option<f64>, celsius: Option<f32>) -> Sample {
@@ -288,4 +292,122 @@ fn durations_read_as_minutes_and_seconds() {
     assert_eq!(duration(120), "2 min");
     assert_eq!(duration(200), "3 min 20 s");
     assert_eq!(duration(0), "0 s");
+}
+
+const RUN: &str = "live-run";
+const STARTED: &str = "2026-12-21T10:00:00Z";
+
+fn stress_settings(seconds: u32) -> Settings {
+    Settings {
+        mode: RunMode::Stress,
+        duration_seconds: seconds,
+        workloads: vec![Workload::Cpu],
+        ..tiny_settings()
+    }
+    .normalized()
+}
+
+#[test]
+fn the_live_record_names_no_burst_before_the_first_ten_seconds_are_in() {
+    let settings = stress_settings(300);
+    let file = LiveFile::new(std::path::Path::new("."));
+    let publisher = Publisher::new(&file, RUN, STARTED, &settings);
+    let report = publisher.report(&load(&steady(100.0, 9)));
+    assert!(report.workloads.is_empty());
+    assert_eq!(report.elapsed_seconds, 9);
+    assert_eq!(report.planned_load_seconds, 300);
+    assert_eq!(report.phase, LivePhase::Load);
+    assert_eq!(report.window_start_seconds, 0);
+    assert_eq!(report.series.points, 9);
+}
+
+#[test]
+fn the_live_record_carries_the_burst_and_the_throttle_point_found_so_far() {
+    let settings = stress_settings(300);
+    let file = LiveFile::new(std::path::Path::new("."));
+    let publisher = Publisher::new(&file, RUN, STARTED, &settings);
+    let mut speeds = steady(100.0, 60);
+    speeds.extend(steady(70.0, 60));
+    let report = publisher.report(&load(&speeds));
+    let workload = &report.workloads[0];
+    assert_eq!(workload.case, CaseKind::Cpu);
+    assert_eq!(workload.unit, "Mops/s");
+    assert_eq!(workload.burst, 100.0);
+    assert!((60..=70).contains(&workload.time_to_throttle_seconds.unwrap()));
+    let steady_report = publisher.report(&load(&steady(100.0, 60)));
+    assert_eq!(steady_report.workloads[0].time_to_throttle_seconds, None);
+}
+
+#[test]
+fn the_live_record_keeps_only_the_last_window_of_seconds() {
+    let settings = stress_settings(900);
+    let file = LiveFile::new(std::path::Path::new("."));
+    let publisher = Publisher::new(&file, RUN, STARTED, &settings);
+    let report = publisher.report(&load(&steady(100.0, 400)));
+    assert_eq!(report.elapsed_seconds, 400);
+    assert_eq!(report.window_start_seconds, 400 - LIVE_WINDOW_POINTS as u32);
+    assert_eq!(report.series.points as usize, LIVE_WINDOW_POINTS);
+    assert_eq!(report.series.interval_seconds, 1);
+    assert_eq!(report.series.throughput[0].values.len(), LIVE_WINDOW_POINTS);
+    assert_eq!(report.workloads[0].burst, 100.0);
+}
+
+#[test]
+fn the_live_record_names_the_cool_down_phase_and_rounds_the_throughput() {
+    let settings = stress_settings(300);
+    let file = LiveFile::new(std::path::Path::new("."));
+    let publisher = Publisher::new(&file, RUN, STARTED, &settings);
+    let mut samples = load(&steady(123.456_789, 12));
+    samples.push(sample(Phase::CoolDown, None, Some(50.0)));
+    let report = publisher.report(&samples);
+    assert_eq!(report.phase, LivePhase::CoolDown);
+    assert_eq!(report.series.load_points, 12);
+    assert_eq!(report.series.throughput[0].values[0], Some(123.5));
+    assert_eq!(report.series.throughput[0].values[12], None);
+}
+
+#[test]
+fn the_record_is_written_on_every_second_sample_and_removed_with_the_file() {
+    let state = tempfile::tempdir().unwrap();
+    let store = Store::new(state.path());
+    let settings = stress_settings(300);
+    let file = store.live_file();
+    let publisher = Publisher::new(&file, RUN, STARTED, &settings);
+    publisher.publish(&load(&steady(100.0, 1)));
+    assert_eq!(store.live(), None);
+    publisher.publish(&load(&steady(100.0, 2)));
+    let written = store.live().expect("a record after two seconds");
+    assert_eq!(written.run_id, RUN);
+    assert_eq!(written.elapsed_seconds, 2);
+    drop(file);
+    assert_eq!(store.live(), None);
+}
+
+#[test]
+fn a_full_live_window_of_every_signal_stays_far_below_the_section_limit() {
+    let settings = Settings {
+        workloads: vec![Workload::Cpu, Workload::Memory, Workload::Disk],
+        ..stress_settings(900)
+    }
+    .normalized();
+    let file = LiveFile::new(std::path::Path::new("."));
+    let publisher = Publisher::new(&file, RUN, STARTED, &settings);
+    let samples: Vec<Sample> = (0..900_u32)
+        .map(|second| Sample {
+            phase: Phase::Load,
+            cpu: Some(1_234.567_891 + f64::from(second) / 7.0),
+            memory: Some(20_345.678_912 - f64::from(second) / 3.0),
+            disk: Some(2_345.678_912 + f64::from(second) / 11.0),
+            cpu_celsius: Some(71.234_56),
+            gpu_celsius: Some(64.123_45),
+            soc_celsius: Some(68.987_65),
+            thermal_level: Some(1),
+            fan_rpm: Some(4321),
+            other_cpu_percent: Some(3.456_78),
+        })
+        .collect();
+    let bytes = serde_json::to_vec(&publisher.report(&samples))
+        .unwrap()
+        .len();
+    assert!(bytes < 32 * 1024, "{bytes}");
 }

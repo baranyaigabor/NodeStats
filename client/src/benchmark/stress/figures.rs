@@ -12,7 +12,7 @@ use crate::benchmark::{
 };
 use serde::{Deserialize, Serialize};
 
-const BURST_SECONDS: usize = 10;
+pub(super) const BURST_SECONDS: usize = 10;
 const SUSTAINED_SECONDS: usize = 60;
 const ROLLING_SECONDS: usize = 10;
 const THROTTLE_RATIO: f64 = 0.9;
@@ -285,6 +285,6 @@ pub(crate) fn median(values: impl Iterator<Item = f64>) -> Option<f64> {
     })
 }
 
-fn round(value: f64) -> f64 {
+pub(super) fn round(value: f64) -> f64 {
     (value * ROUNDING).round() / ROUNDING
 }

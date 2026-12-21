@@ -1,6 +1,7 @@
 import {
     BENCHMARK_COOL_DOWN_MS,
     BENCHMARK_DEFAULT_LOAD_SECONDS,
+    type BenchmarkLive,
     type BenchmarkRun,
     type MonitorSeries,
 } from '@fullstack-starter/shared'
@@ -44,8 +45,25 @@ const PHASE_LABELS: Record<LivePhase, string> = {
  * since the run started and the load phase the run was requested with. A run that was asked to stop says so.
  * @param run The queued or running run.
  * @param nowMs The current time.
+ * @param live The live record of the run, when the agent publishes one. It tells the cool-down apart when the load
+ * ended before its planned time, for example after an automatic stop.
  */
-export function liveProgress(run: BenchmarkRun, nowMs: number): LiveProgress {
+export function liveProgress(run: BenchmarkRun, nowMs: number, live?: BenchmarkLive): LiveProgress {
+    const progress = timedProgress(run, nowMs)
+    return live?.phase === 'coolDown' && progress.phase === 'load' ? coolingDown(progress) : progress
+}
+
+function coolingDown(progress: LiveProgress): LiveProgress {
+    return {
+        ...progress,
+        phase: 'coolDown',
+        phaseLabel: PHASE_LABELS.coolDown,
+        remainingMs: null,
+        label: `${formatDuration(progress.elapsedMs)} elapsed, the load ended early and the machine is cooling down`,
+    }
+}
+
+function timedProgress(run: BenchmarkRun, nowMs: number): LiveProgress {
     const base = { elapsedMs: 0, remainingMs: null, fraction: null }
     if (run.cancelRequested) {
         const elapsedMs = run.startedAt ? Math.max(0, nowMs - Date.parse(run.startedAt)) : 0

@@ -5,7 +5,7 @@ import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, X
 import { type BenchmarkRun } from '@fullstack-starter/shared'
 import { buildAxis, extentOf } from '../chart-axis'
 import { overlayBlockedMessage, overlayChart, overlayOptions, overlayRuns, type OverlayRow } from './load-history'
-import { secondLabel } from './StressCharts'
+import { secondLabel } from './StressSeriesChart'
 
 const OVERLAY_COLORS = ['#ff8248', '#63e0a2', '#8bbbe9', '#f5c451'] as const
 

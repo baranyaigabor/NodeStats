@@ -8,6 +8,7 @@ import LoadRunLive from './LoadRunLive'
 import LoadTab from './LoadTab'
 import StandardTab from './StandardTab'
 import { partitionRuns, runModeOf, type BenchmarkTab } from './benchmark-modes'
+import { BENCHMARK_SECTION } from './benchmark-section'
 import { subscribeBenchmarkTab, takeBenchmarkTab } from './benchmark-tab-intent'
 import { isRestingRefusal } from './load-history'
 import { useBenchmark } from './useBenchmark'
@@ -28,10 +29,18 @@ const FALLBACK_HOST_NAME = 'this host'
  * @param props.nodeId The host.
  * @param props.nodeName Display name of the host, used in the confirmation.
  * @param props.capabilities What the host allows, as the server last reported it.
+ * @param props.sections The latest sections of the host, of which the `benchmark` section carries the live record of a stress test.
  * @param props.active Whether the workspace is visible and should keep the history fresh.
  * @param props.local Whether the host is the local desktop machine, which is benchmarked through the desktop shell.
  */
-export default function BenchmarkPanel({ nodeId, nodeName, capabilities, active, local = false }: SectionPanelProps) {
+export default function BenchmarkPanel({
+    nodeId,
+    nodeName,
+    capabilities,
+    sections,
+    active,
+    local = false,
+}: SectionPanelProps) {
     const [tab, setTab] = useState<BenchmarkTab>(() => takeBenchmarkTab(nodeId) ?? 'standard')
     const benchmark = useBenchmark(nodeId, active, local)
     const allRuns = benchmark.history.status === 'ready' ? benchmark.history.runs : undefined
@@ -65,6 +74,7 @@ export default function BenchmarkPanel({ nodeId, nodeName, capabilities, active,
                         nodeId={nodeId}
                         local={local}
                         run={benchmark.activeRun}
+                        section={sections[BENCHMARK_SECTION]}
                         busy={benchmark.busy}
                         onStop={(runId) => void benchmark.cancel(runId)}
                     />
@@ -95,6 +105,7 @@ export default function BenchmarkPanel({ nodeId, nodeName, capabilities, active,
                 {tab === 'stress' && (
                     <LoadTab
                         mode='stress'
+                        nodeId={nodeId}
                         nodeName={host}
                         capabilities={capabilities}
                         local={local}
@@ -106,6 +117,7 @@ export default function BenchmarkPanel({ nodeId, nodeName, capabilities, active,
                 {tab === 'stability' && (
                     <LoadTab
                         mode='stability'
+                        nodeId={nodeId}
                         nodeName={host}
                         capabilities={capabilities}
                         local={local}

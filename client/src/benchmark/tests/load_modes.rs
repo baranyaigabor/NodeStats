@@ -10,7 +10,13 @@ use crate::benchmark::{
     sensors::SensorSource,
     store::Store,
 };
-use std::{fs, path::Path, thread, time::Duration};
+use std::{
+    fs,
+    path::Path,
+    sync::{Arc, Mutex},
+    thread,
+    time::Duration,
+};
 
 const MIB: u64 = 1 << 20;
 
@@ -471,4 +477,60 @@ fn a_frame_report_keeps_its_series_small() {
     let framed = run.report.for_frame();
     assert_eq!(framed.stress.as_ref().unwrap().series.points, 2);
     assert_eq!(framed.run_id, run.report.run_id);
+}
+
+#[test]
+fn a_stress_run_publishes_its_live_record_while_it_measures_and_removes_it_afterwards() {
+    let state = tempfile::tempdir().unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sensors = {
+        let seen = Arc::clone(&seen);
+        let path = state.path().to_path_buf();
+        ScriptedSource::new(move |_| {
+            if let Some(live) = Store::new(&path).live() {
+                seen.lock().unwrap().push(live);
+            }
+            calm_readings()
+        })
+    };
+    let run = dispatch(
+        state.path(),
+        rested(),
+        &sensors,
+        "live",
+        stress_settings(vec![Workload::Cpu], 5),
+    )
+    .unwrap();
+    completed(&run.report);
+    let seen = seen.lock().unwrap();
+    let last = seen.last().expect("a record while the run measured");
+    assert_eq!(last.run_id, "live");
+    assert_eq!(last.mode, RunMode::Stress);
+    assert_eq!(last.planned_load_seconds, 5);
+    assert!(last.elapsed_seconds >= 2);
+    assert_eq!(last.series.points, last.elapsed_seconds);
+    assert!(
+        seen.windows(2)
+            .all(|pair| pair[0].elapsed_seconds <= pair[1].elapsed_seconds)
+    );
+    assert_eq!(Store::new(state.path()).live(), None);
+    assert!(!state.path().join("benchmark/live.json").exists());
+}
+
+#[test]
+fn a_refused_stress_run_leaves_no_live_record() {
+    let state = tempfile::tempdir().unwrap();
+    let sensors = ScriptedSource::constant(Readings {
+        on_battery: Some(true),
+        ..calm_readings()
+    });
+    let refused = dispatch(
+        state.path(),
+        rested(),
+        &sensors,
+        "refused",
+        stress_settings(vec![Workload::Cpu], 2),
+    );
+    assert!(matches!(refused, Err(RunError::Refused(_))));
+    assert!(!state.path().join("benchmark/live.json").exists());
 }

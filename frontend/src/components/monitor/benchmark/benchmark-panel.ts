@@ -1,9 +1,9 @@
 import { BenchmarkSectionSchema } from '@fullstack-starter/shared'
 import { appliesWhenReported } from '../sections/panel-applicability'
 import { definePanel } from '../sections/section-types'
+import { BENCHMARK_SECTION } from './benchmark-section'
 
-/** Name of the section the agent reports its last benchmark result in. */
-export const BENCHMARK_SECTION = 'benchmark'
+export { BENCHMARK_SECTION }
 
 /**
  * Panel to start, follow, cancel, list, compare and trend benchmark runs. It applies once the host reports the

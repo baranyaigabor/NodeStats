@@ -9,6 +9,7 @@ import {
     type ServiceMapSection,
 } from '../monitor-service-map.js'
 import {
+    BenchmarkLiveSchema,
     BenchmarkModeSchema,
     BenchmarkStabilityReportSchema,
     BenchmarkStressReportSchema,
@@ -337,10 +338,15 @@ export function benchmarkResultsComparable(base: BenchmarkReport, candidate: Ben
     )
 }
 
-/** Payload of the `benchmark` section (slow tier): the last finished run, `null` until one finished. */
+/**
+ * Payload of the `benchmark` section (medium tier): the last finished run, `null` until one finished, and `live`
+ * while a stress test is measuring. A `live` field this reader does not understand reads as absent, so it never
+ * hides the last result.
+ */
 export const BenchmarkSectionSchema = z.object({
     version: z.number().int().min(1).optional(),
     lastResult: BenchmarkReportSchema.nullable().optional(),
+    live: BenchmarkLiveSchema.optional().catch(undefined),
 })
 export type BenchmarkSection = z.infer<typeof BenchmarkSectionSchema>
 

@@ -2,15 +2,23 @@
 
 import { LuLoaderCircle, LuSquare } from 'react-icons/lu'
 import { BENCHMARK_DEFAULT_LOAD_SECONDS, type BenchmarkRun } from '@fullstack-starter/shared'
+import type { NodeSection } from '@/lib/monitor/sections/section-model'
 import { formatDuration } from '../operation-format'
 import { runModeOf } from './benchmark-modes'
+import { liveFindings, liveWindowCutsTheStart } from './live-record'
 import { liveProgress } from './load-live'
-import { LiveReadingsChart } from './StressCharts'
+import { LiveReadingsChart, LiveThroughputChart } from './StressCharts'
 import { useLiveReadings } from './useLiveReadings'
+import { useLiveRecord } from './useLiveRecord'
 import { useNow } from './useNow'
 
 const LIVE_NOTE_STRESS =
-    'The throughput, the burst reference and the throttle point appear in the report when the run ends: the agent measures them every second and delivers them with the report.'
+    'The throughput, the burst reference and the throttle point appear here as soon as the agent reports them, about every 10 seconds. An agent without the live series shows them in the report when the run ends.'
+
+const STALE_NOTE =
+    'The agent has not refreshed the live figures for a while. The run may still be going: the report follows when it ends.'
+
+const WINDOW_NOTE = 'The chart shows the last 5 minutes of the run.'
 
 const NO_READINGS =
     'This host reports no temperature or fan reading to chart. The report shows the throughput when the run ends.'
@@ -22,6 +30,7 @@ const NO_READINGS =
  * @param nodeId The node.
  * @param local Whether the node is the local desktop machine.
  * @param run The queued or running run.
+ * @param section The `benchmark` section of the node, which carries the live record of a stress test.
  * @param busy Whether another request is in flight.
  * @param onStop Called when the user presses Stop.
  */
@@ -29,18 +38,21 @@ export default function LoadRunLive({
     nodeId,
     local,
     run,
+    section,
     busy,
     onStop,
 }: {
     nodeId: string
     local: boolean
     run: BenchmarkRun
+    section: NodeSection | undefined
     busy: boolean
     onStop: (runId: string) => void
 }) {
     const now = useNow(1000, true)
-    const progress = liveProgress(run, now)
-    const readings = useLiveReadings(nodeId, local, run.status === 'running' ? run : undefined)
+    const { record, stale } = useLiveRecord(section, run, now)
+    const progress = liveProgress(run, now, record)
+    const readings = useLiveReadings(nodeId, local, run.status === 'running' && !record ? run : undefined)
     const percent = progress.fraction === null ? null : Math.round(progress.fraction * 100)
     const mode = runModeOf(run)
     const workloads = run.requestedSettings.workloads?.join(', ')
@@ -86,13 +98,27 @@ export default function LoadRunLive({
                 {workloads ? ` of ${workloads}` : ''}, load phase of{' '}
                 {formatDuration((run.requestedSettings.durationSeconds ?? BENCHMARK_DEFAULT_LOAD_SECONDS) * 1000)}.
             </p>
-            {readings.rows.length > 0 && <LiveReadingsChart rows={readings.rows} />}
-            {!readings.available && (
+            {record && <LiveThroughputChart live={record} />}
+            {record && (
+                <ul className='grid gap-0.5 text-xs text-[#e2e3e8]' data-testid='live-findings'>
+                    {liveFindings(record).map((finding) => (
+                        <li key={finding}>{finding}</li>
+                    ))}
+                </ul>
+            )}
+            {record && liveWindowCutsTheStart(record) && <p className='text-xs text-muted-foreground'>{WINDOW_NOTE}</p>}
+            {record && stale && (
+                <p role='status' className='text-xs text-amber-300' data-testid='live-stale'>
+                    {STALE_NOTE}
+                </p>
+            )}
+            {!record && readings.rows.length > 0 && <LiveReadingsChart rows={readings.rows} />}
+            {!record && !readings.available && (
                 <p className='text-xs text-muted-foreground' data-testid='live-unavailable'>
                     {NO_READINGS}
                 </p>
             )}
-            {mode === 'stress' && <p className='text-xs text-muted-foreground'>{LIVE_NOTE_STRESS}</p>}
+            {!record && mode === 'stress' && <p className='text-xs text-muted-foreground'>{LIVE_NOTE_STRESS}</p>}
         </div>
     )
 }

@@ -389,6 +389,95 @@ export type IngestNodeSampleBodyBenchmark =
                   verdict: string
               }
           } | null
+          live?: {
+              /** @pattern ^[A-Za-z0-9_-]{1,64}$ */
+              runId: string
+              mode: 'standard' | 'stress' | 'stability'
+              phase: 'load' | 'coolDown'
+              /** @pattern ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|([+-](?:[01]\d|2[0-3]):[0-5]\d)))$ */
+              startedAt: string
+              /** @pattern ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|([+-](?:[01]\d|2[0-3]):[0-5]\d)))$ */
+              updatedAt: string
+              /**
+               * @minimum 0
+               * @maximum 86400
+               */
+              elapsedSeconds: number
+              /**
+               * @minimum 0
+               * @maximum 86400
+               */
+              plannedLoadSeconds: number
+              /**
+               * @minimum 0
+               * @maximum 86400
+               */
+              windowStartSeconds: number
+              /** @maxItems 3 */
+              workloads: {
+                  case: 'cpu' | 'memory' | 'disk'
+                  /**
+                   * @minLength 1
+                   * @maxLength 16
+                   */
+                  unit: string
+                  /** @minimum 0 */
+                  burst: number
+                  /**
+                   * @minimum 0
+                   * @maximum 86400
+                   */
+                  timeToThrottleSeconds?: number
+              }[]
+              series: {
+                  /**
+                   * @minimum 1
+                   * @maximum 86400
+                   */
+                  intervalSeconds: number
+                  /**
+                   * @minimum 0
+                   * @maximum 300
+                   */
+                  points: number
+                  /**
+                   * @minimum 0
+                   * @maximum 300
+                   */
+                  loadPoints: number
+                  /** @maxItems 3 */
+                  throughput: {
+                      case: 'cpu' | 'memory' | 'disk'
+                      /**
+                       * @minLength 1
+                       * @maxLength 16
+                       */
+                      unit: string
+                      /** @maxItems 300 */
+                      values: (number | null)[]
+                  }[]
+                  /** @maxItems 3 */
+                  temperatureCelsius: {
+                      group: 'cpu' | 'gpu' | 'soc'
+                      /** @maxItems 300 */
+                      values: (number | null)[]
+                  }[]
+                  /**
+                   * @maxItems 300
+                   * @items.minimum 0
+                   * @items.maximum 3
+                   */
+                  thermalLevel: (number | null)[]
+                  /**
+                   * @maxItems 300
+                   * @items.minimum 0
+                   * @items.maximum 9007199254740991
+                   */
+                  fanRpm: (number | null)[]
+                  /** @maxItems 300 */
+                  otherCpuPercent: (number | null)[]
+              }
+          }
           tier?: 'fast' | 'medium' | 'slow'
           status?: 'ok' | 'stale' | 'unknown' | 'denied' | 'unsupported'
           /** @pattern ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|([+-](?:[01]\d|2[0-3]):[0-5]\d)))$ */
