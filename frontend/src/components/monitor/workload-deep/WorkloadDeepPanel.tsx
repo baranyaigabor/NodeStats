@@ -57,7 +57,7 @@ function Block({ title, children }: { title: string; children: ReactNode }) {
  * recreated, how full its persistent volume claims are where that was measured, and whether its images are current
  * in their registry when that opt-in check is on.
  */
-export default function WorkloadDeepPanel({ sections, nowMs, workload }: SectionPanelProps) {
+export default function WorkloadDeepPanel({ sections, nowMs, workload, local }: SectionPanelProps) {
     const deepSection = sections.workloadDeep
     const reading = useMemo(() => readWorkloadDeep(deepSection), [deepSection])
     const freshness = useMemo(() => readImageFreshness(sections.imageFreshness), [sections.imageFreshness])
@@ -126,7 +126,13 @@ export default function WorkloadDeepPanel({ sections, nowMs, workload }: Section
                 </Block>
             )}
             <Block title='Image freshness'>
-                <DeepImages reading={freshness} images={images} mapped={mappedImages} nowMs={nowMs} />
+                <DeepImages
+                    reading={freshness}
+                    images={images}
+                    mapped={mappedImages}
+                    nowMs={nowMs}
+                    local={local === true}
+                />
             </Block>
         </div>
     )

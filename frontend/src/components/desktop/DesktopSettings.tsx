@@ -30,6 +30,7 @@ import { Combobox } from '@/components/ui/combobox'
 import { NumberStepper } from '@/components/ui/number-stepper'
 import { ExternalLinksSection } from './ExternalLinks'
 import { AlertDeliverySource } from './AlertDeliverySource'
+import { AgentSettings } from './AgentSettings'
 import { AlertSettings } from './AlertSettings'
 import { AlertSnooze } from './AlertSnooze'
 import { NotificationChannels } from './NotificationChannels'
@@ -528,6 +529,7 @@ export default function DesktopSettings() {
                             </Button>
                         </div>
                     )}
+                    <AgentSettings />
                 </section>
             )}
             <ExternalLinksSection signedIn={Boolean(user)} />

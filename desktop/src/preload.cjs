@@ -50,6 +50,10 @@ contextBridge.exposeInMainWorld('nodeStatsDesktop', {
     onNotificationFailure: (listener) => subscribe('desktop:notification-failed', listener),
     syncCollector: (account, enabled, taskManagement, workloadManagement) =>
         ipcRenderer.invoke('desktop:collector', account, enabled, taskManagement, workloadManagement),
+    agentSettings: {
+        read: () => ipcRenderer.invoke('desktop:agent-settings-read'),
+        apply: (patch) => ipcRenderer.invoke('desktop:agent-settings-apply', patch),
+    },
     setLocalCollection: (enabled) => ipcRenderer.invoke('desktop:local-collection', enabled),
     setLocalRefreshInterval: (intervalMs) => ipcRenderer.invoke('desktop:local-refresh-interval', intervalMs),
     onLocalRefreshInterval: (listener) => subscribe('desktop:local-refresh-interval', listener),

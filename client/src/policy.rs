@@ -1,12 +1,15 @@
 //! One capability policy shared by every entry point.
 //!
 //! Sources, highest priority first: global read-only, command-line switches, environment,
-//! `config.toml` in the state directory and the defaults of the entry point. New capabilities are
-//! off by default. Read-only is sticky: once any source sets it, no other source clears it.
+//! `config.toml` in the state directory, `desktop-settings.toml` next to it and the defaults of the
+//! entry point. New capabilities are off by default. Read-only is sticky: once any source sets it,
+//! no other source clears it.
 //! A configuration that cannot be read or parsed fails closed, which forces read-only.
 
+#[cfg(test)]
+use crate::config;
 use crate::{
-    config::{self, ConfigState, FileConfig, Sampling},
+    config::{ConfigState, FileConfig, Layers, Sampling},
     engines::{EngineKind, EngineState, Reachability, SystemReachability},
     hardware::power_devices::nut::NutSettings,
     network_config::NetworkSettings,
@@ -127,7 +130,8 @@ pub(crate) struct Flags {
 }
 
 impl Flags {
-    fn layer(self) -> FileConfig {
+    /// The switches as a configuration layer.
+    pub(crate) fn layer(self) -> FileConfig {
         FileConfig {
             read_only: self.read_only.then_some(true),
             allow_task_management: self.allow_task_management.then_some(true),
@@ -265,8 +269,23 @@ impl Policy {
     ///
     /// `env` carries the parsed environment or the reason it was malformed. A malformed layer or
     /// configuration file forces read-only so no write capability can come from a broken source.
+    #[cfg(test)]
     pub(crate) fn resolve(
         entry: EntryPoint,
+        file: &ConfigState,
+        env: &Result<FileConfig, String>,
+        flags: Flags,
+    ) -> Self {
+        Self::resolve_layered(entry, &ConfigState::Missing, file, env, flags)
+    }
+
+    /// Resolves the layers for one entry point, including the settings file of the desktop app.
+    ///
+    /// That file ranks below `config.toml`. When it is broken it contributes nothing and the
+    /// other layers stay valid.
+    pub(crate) fn resolve_layered(
+        entry: EntryPoint,
+        overlay: &ConfigState,
         file: &ConfigState,
         env: &Result<FileConfig, String>,
         flags: Flags,
@@ -274,6 +293,10 @@ impl Policy {
         let mut grants = Grants::for_entry(entry);
         let mut read_only = false;
         let mut invalid = None;
+        if let ConfigState::Loaded(layer) = overlay {
+            grants.apply(layer);
+            read_only |= layer.read_only == Some(true);
+        }
         match file {
             ConfigState::Missing => {}
             ConfigState::Loaded(layer) => {
@@ -406,6 +429,7 @@ struct Cached {
     nut: Option<NutSettings>,
     loaded_at: Instant,
     logged: Option<String>,
+    logged_overlay: Option<String>,
 }
 
 /// A live view of the policy that follows `config.toml` changes.
@@ -428,13 +452,22 @@ impl PolicyHandle {
         lookup: &dyn Fn(&str) -> Option<String>,
     ) -> Arc<Self> {
         let env = FileConfig::from_env(lookup);
-        let file = read_config(state_dir.as_deref());
+        let layers = read_layers(state_dir.as_deref());
+        let file = layers.merged();
         let sampling = Sampling::resolve(&file, &env);
         let network = Arc::new(NetworkSettings::resolve(&file));
         let nut = NutSettings::resolve(&file, &env);
-        let policy = Arc::new(Policy::resolve(entry, &file, &env, flags));
+        let policy = Arc::new(Policy::resolve_layered(
+            entry,
+            &layers.overlay,
+            &layers.file,
+            &env,
+            flags,
+        ));
         let mut logged = None;
+        let mut logged_overlay = None;
         log_invalid(&policy, &mut logged);
+        log_invalid_overlay(&layers.overlay, &mut logged_overlay);
         Arc::new(Self {
             entry,
             state_dir,
@@ -447,6 +480,7 @@ impl PolicyHandle {
                 nut,
                 loaded_at: Instant::now(),
                 logged,
+                logged_overlay,
             }),
         })
     }
@@ -505,9 +539,17 @@ impl PolicyHandle {
     }
 
     fn reload(&self, cached: &mut Cached) {
-        let file = read_config(self.state_dir.as_deref());
-        let policy = Policy::resolve(self.entry, &file, &self.env, self.flags);
+        let layers = read_layers(self.state_dir.as_deref());
+        let file = layers.merged();
+        let policy = Policy::resolve_layered(
+            self.entry,
+            &layers.overlay,
+            &layers.file,
+            &self.env,
+            self.flags,
+        );
         log_invalid(&policy, &mut cached.logged);
+        log_invalid_overlay(&layers.overlay, &mut cached.logged_overlay);
         cached.sampling = Sampling::resolve(&file, &self.env);
         cached.network = Arc::new(NetworkSettings::resolve(&file));
         cached.nut = NutSettings::resolve(&file, &self.env);
@@ -516,8 +558,29 @@ impl PolicyHandle {
     }
 }
 
-fn read_config(state_dir: Option<&Path>) -> ConfigState {
-    state_dir.map_or(ConfigState::Missing, config::load)
+fn read_layers(state_dir: Option<&Path>) -> Layers {
+    state_dir.map_or(
+        Layers {
+            overlay: ConfigState::Missing,
+            file: ConfigState::Missing,
+        },
+        Layers::load,
+    )
+}
+
+fn log_invalid_overlay(overlay: &ConfigState, logged: &mut Option<String>) {
+    let reason = match overlay {
+        ConfigState::Invalid(reason) => Some(reason.clone()),
+        ConfigState::Missing | ConfigState::Loaded(_) => None,
+    };
+    if reason != *logged {
+        if let Some(reason) = &reason {
+            eprintln!("The desktop settings are ignored: {reason}.");
+        } else if logged.is_some() {
+            eprintln!("The desktop settings are valid again.");
+        }
+        *logged = reason;
+    }
 }
 
 fn log_invalid(policy: &Policy, logged: &mut Option<String>) {
@@ -614,5 +677,7 @@ pub(crate) mod testing {
     }
 }
 
+#[cfg(test)]
+mod overlay_tests;
 #[cfg(test)]
 mod tests;

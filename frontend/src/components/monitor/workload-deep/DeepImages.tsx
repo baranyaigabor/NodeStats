@@ -1,3 +1,4 @@
+import { AgentSettingsLink } from '@/components/desktop/AgentSettingsLink'
 import { InsightNotice, InsightPill } from '../insights/InsightParts'
 import { formatDateTime, formatSeconds, formatSince } from '../insights/insight-format'
 import { judgeFreshness } from './deep-model'
@@ -27,17 +28,20 @@ function ImageRow({ image, nowMs }: { image: FreshnessImage; nowMs: number }) {
  * @param props.mapped What the workload inventory names for this workload: `undefined` when it is not reported, an empty
  * list when it names no image for the workload.
  * @param props.nowMs Time of this render.
+ * @param props.local Whether the workload runs on the local desktop machine, whose agent has settings in the app.
  */
 export default function DeepImages({
     reading,
     images,
     mapped,
     nowMs,
+    local,
 }: {
     reading: ImageFreshnessReading | undefined
     images: readonly FreshnessImage[]
     mapped: readonly WorkloadImageRef[] | undefined
     nowMs: number
+    local: boolean
 }) {
     if (reading === undefined) {
         return (
@@ -51,6 +55,12 @@ export default function DeepImages({
             <InsightNotice tone='info' title='Registry check is off'>
                 The agent never asks a registry unless <code>registry_check.enabled</code> is set in its{' '}
                 <code>config.toml</code>. Freshness is unknown until then.
+                {local && (
+                    <>
+                        {' '}
+                        <AgentSettingsLink group='image-freshness' />
+                    </>
+                )}
             </InsightNotice>
         )
     }

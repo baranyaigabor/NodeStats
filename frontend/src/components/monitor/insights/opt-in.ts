@@ -6,6 +6,7 @@
  */
 import { TRAFFIC_SUMMARY_CONFIG_KEY, type NodeCapabilityStatus } from '@fullstack-starter/shared'
 import { hasSectionData, type NodeSection } from '@/lib/monitor/sections/section-model'
+import type { AgentSettingsGroupId } from '@/lib/native/agent-settings'
 
 /** Policy capabilities that switch an opt-in reading on, with the `config.toml` key that sets each one. */
 export const OPT_IN_CONFIG_KEYS = {
@@ -14,6 +15,14 @@ export const OPT_IN_CONFIG_KEYS = {
     auditEvents: 'allow_audit_events',
     trafficSummary: TRAFFIC_SUMMARY_CONFIG_KEY,
 } as const
+
+/** The group of the desktop agent settings that switches each capability on. */
+export const OPT_IN_SETTINGS_GROUPS: Readonly<Record<keyof typeof OPT_IN_CONFIG_KEYS, AgentSettingsGroupId>> = {
+    networkInventory: 'network',
+    vpnInventory: 'network',
+    auditEvents: 'audit',
+    trafficSummary: 'network',
+}
 
 /** A policy capability that gates a network section. */
 export type OptInCapability = keyof typeof OPT_IN_CONFIG_KEYS
@@ -47,6 +56,8 @@ export interface GapExplanation {
     readonly state: 'off' | 'waiting' | 'unreported' | 'denied' | 'unsupported'
     readonly title: string
     readonly detail: string
+    /** Group of the desktop agent settings that fixes it. Set only for the local desktop machine. */
+    readonly settings?: AgentSettingsGroupId
 }
 
 /** What the explanation needs to know about the section. */
@@ -103,7 +114,7 @@ function legacyDetail(capability: OptInCapability, localAgent: LocalAgent | unde
     return `This host reports no capability view. ${reporter} older than ${MIN_INVENTORY_AGENT_VERSION} never does, and it cannot report this inventory. Update ${updated} to ${MIN_INVENTORY_AGENT_VERSION} or newer first. Then, if it stays missing: ${configHint(capability, localAgent)}`
 }
 
-function missingExplanation({ capability, flag, subject, localAgent }: GapInput): GapExplanation {
+function describeMissing({ capability, flag, subject, localAgent }: GapInput): GapExplanation {
     switch (flag) {
         case 'off':
             return {
@@ -134,6 +145,13 @@ function missingExplanation({ capability, flag, subject, localAgent }: GapInput)
             return unreachable
         }
     }
+}
+
+function missingExplanation(input: GapInput): GapExplanation {
+    const explanation = describeMissing(input)
+    const switchable = explanation.state === 'off' || explanation.state === 'unreported'
+    if (input.localAgent === undefined || !switchable) return explanation
+    return { ...explanation, settings: OPT_IN_SETTINGS_GROUPS[input.capability] }
 }
 
 /**
