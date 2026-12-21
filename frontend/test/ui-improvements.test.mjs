@@ -628,6 +628,7 @@ test('panel-data and Timeline helpers follow configured per-node refresh interva
         './ChartMetricsExport': () => null,
         './chart-markers': compileModule('../src/components/monitor/chart-markers.ts'),
         './chart-axis': compileModule('../src/components/monitor/chart-axis.ts'),
+        './paired-ping': compileModule('../src/components/monitor/paired-ping.ts'),
         react: {
             useEffect: () => {},
             useMemo: (fn) => fn(),

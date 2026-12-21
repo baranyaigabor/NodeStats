@@ -64,6 +64,8 @@ import { parseDriftHostEvents } from './drift-events'
 import { operationEvent, sampleEvents, workspaceHostEventHistory, type HostEventHistory } from './host-events'
 import { timeRangeBounds } from './timeRange'
 import { useWorkspaceVisibility } from './useWorkspaceVisibility'
+import { readingsWithPing, showsPing } from './paired-ping'
+import { usePairedPing } from './use-paired-ping'
 import { notifyNodeRefreshChange, openTaskManagerWindow } from '@/lib/task-manager-window'
 import {
     AlertDialog,
@@ -458,8 +460,10 @@ function NodeView({
             clearTimeout(timer)
         }
     }, [node.id, isLocal, effectiveRefreshMs, active])
-    const readings = (sample?.metrics ?? []).filter(
-        (reading) => !reading.key.startsWith('workload.') && (!local || reading.key !== 'network.ping'),
+    const pairedPing = usePairedPing(local ? paired?.nodeId : undefined, active, effectiveRefreshMs)
+    const showPing = showsPing(isLocal, paired !== undefined)
+    const readings = readingsWithPing(sample?.metrics ?? [], isLocal, pairedPing).filter(
+        (reading) => !reading.key.startsWith('workload.'),
     )
     const hostReadings = readings.filter(({ key }) => !key.startsWith('storage.smart.'))
     const metrics = local ? hostReadings.map(withCoreDisplayLabel) : hostReadings
@@ -744,6 +748,7 @@ function NodeView({
                                     active={active}
                                     nodeId={node.id}
                                     local={isLocal}
+                                    showPing={showPing}
                                     metric={metric}
                                     metrics={metrics}
                                     refreshIntervalMs={effectiveRefreshMs}
