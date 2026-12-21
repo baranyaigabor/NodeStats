@@ -444,6 +444,31 @@ test('a server backed panel of the local machine says what it requires and never
     assert.match(remote, /data-body="loading"/)
 })
 
+test('a server backed panel with a local transport is drawn on the local machine and keeps the local scope', () => {
+    const created = registry.createPanelRegistry([
+        panel({
+            id: 'cleanup-panel',
+            title: 'Cleanup panel',
+            requiresServer: true,
+            localTransport: true,
+        }),
+        panel({ id: 'server-panel', title: 'Server panel', requiresServer: true }),
+    ])
+    const paired = { nodeId: 'paired-1' }
+    for (const extra of [{}, { paired }]) {
+        const local = host({
+            placement: 'node',
+            registry: created,
+            ...scope({ nodeId: 'this-machine', local: true, ...extra }),
+        })
+        const cleanup = local.slice(local.indexOf('Cleanup panel'), local.indexOf('Server panel'))
+        assert.match(cleanup, /data-body="loading"/)
+        assert.doesNotMatch(cleanup, /Requires a connected server/)
+    }
+    const unpaired = host({ placement: 'node', registry: created, ...scope({ nodeId: 'this-machine', local: true }) })
+    assert.match(unpaired.slice(unpaired.indexOf('Server panel')), /Requires a connected server and a paired agent\./)
+})
+
 test('on the local machine a server backed panel reads the paired node and stays in the frame of the shown node', () => {
     let loads = 0
     const created = registry.createPanelRegistry([

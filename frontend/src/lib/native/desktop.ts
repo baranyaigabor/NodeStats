@@ -6,6 +6,11 @@ import {
     MONITOR_REFRESH_MAX_MS,
     MONITOR_REFRESH_MIN_MS,
     sameMonitorHost,
+    type CleanupInventoryChange,
+    type CleanupItemStatus,
+    type CleanupJobMode,
+    type CleanupJobStatus,
+    type CleanupResourceKind,
     type MonitorLive,
     type MonitorNode,
     type MonitorSeries,
@@ -216,6 +221,45 @@ export type AlertChannelState = {
 }
 export type AlertChannelStates = Record<AlertChannel, AlertChannelState>
 
+/** A selected cleanup object as the desktop shell takes it: its id and the runtime object the user saw. */
+export type LocalCleanupRef = { id: string; instance: string }
+
+/** One object of a local cleanup job as the desktop shell records it. */
+export type LocalCleanupItemRecord = {
+    id: string
+    kind: CleanupResourceKind
+    name: string
+    instance: string
+    status: CleanupItemStatus
+    attempts: number
+    retryable: boolean
+    estimatedBytes: number | null
+    reclaimedBytes: number | null
+    reclaimedExact: boolean
+    message: string | null
+}
+
+/** A local cleanup job as the desktop shell records it. The app derives totals and labels from the items. */
+export type LocalCleanupJobRecord = {
+    id: string
+    mode: CleanupJobMode
+    status: CleanupJobStatus
+    dryRunId: string | null
+    approvedJobId: string | null
+    failure: { code: string; message: string } | null
+    items: LocalCleanupItemRecord[]
+    canApprove: boolean
+    approvableUntil: string | null
+    createdAt: string
+    startedAt: string | null
+    finishedAt: string | null
+}
+
+/** What the desktop shell answers to a dry run or an execution: the job, or the changes that refused it. */
+export type LocalCleanupAnswer =
+    | { status: 'job'; job: LocalCleanupJobRecord }
+    | { status: 'changed'; message: string; changes: CleanupInventoryChange[] }
+
 interface DesktopPlatform {
     copyWorkspaceLink?(url: string): Promise<void>
     saveMetricsExport(name: string, text: string): Promise<boolean | void>
@@ -269,6 +313,9 @@ interface DesktopPlatform {
     localWorkloadActions?(target: string, operation?: WorkloadOperation): Promise<WorkloadActions>
     localTasks(): Promise<MonitorTasks>
     forceQuitLocalTask(pid: MonitorTaskTarget['pid'], started: MonitorTaskTarget['started']): Promise<void>
+    localCleanupJobs?(): Promise<LocalCleanupJobRecord[]>
+    localCleanupDryRun?(items: LocalCleanupRef[]): Promise<LocalCleanupAnswer>
+    localCleanupExecute?(dryRunId: string, items: LocalCleanupRef[]): Promise<LocalCleanupAnswer>
     openTaskManager?(target: TaskManagerWindowTarget): Promise<void>
     collectorStatus(): Promise<CollectorStatus>
     onCollectorStatus(listener: (status: CollectorStatus) => void): () => void

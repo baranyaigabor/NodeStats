@@ -1,18 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
     type CleanupInventoryChange,
     type CleanupInventoryView,
     type CleanupJob,
     type CleanupResourceView,
 } from '@fullstack-starter/shared'
-import {
-    InventoryChangedError,
-    approveCleanupDryRun,
-    readCleanupInventory,
-    readCleanupJobs,
-    retryCleanupJob,
-    startCleanupDryRun,
-} from './cleanup-client'
+import { InventoryChangedError, cleanupTransportFor } from './cleanup-client'
 import {
     activeJobOf,
     dropChanged,
@@ -70,8 +63,10 @@ function mergeJob(jobs: readonly CleanupJob[], job: CleanupJob): CleanupJob[] {
  * request keeps the refusal so the wizard can show what changed, and nothing of one node is shown for another.
  * @param nodeId The node to follow.
  * @param active Whether the workspace is visible and should poll.
+ * @param local Whether the node is the local desktop machine, which is cleaned through the desktop shell and not the server.
  */
-export function useCleanup(nodeId: string, active: boolean): CleanupController {
+export function useCleanup(nodeId: string, active: boolean, local = false): CleanupController {
+    const transport = useMemo(() => cleanupTransportFor(nodeId, local), [nodeId, local])
     const [snapshot, setSnapshot] = useState<Snapshot>({ nodeId, inventory: { status: 'loading' }, jobs: undefined })
     const [viewedState, setViewedState] = useState<Viewed>({ nodeId, jobId: undefined })
     const [chosen, setChosen] = useState<Chosen>({ nodeId, selection: {} })
@@ -87,8 +82,8 @@ export function useCleanup(nodeId: string, active: boolean): CleanupController {
         let latest: CleanupJob[] = []
         async function read() {
             const [inventory, jobs] = await Promise.allSettled([
-                readCleanupInventory(nodeId, controller.signal),
-                readCleanupJobs(nodeId, controller.signal),
+                transport.readInventory(controller.signal),
+                transport.readJobs(controller.signal),
             ])
             if (controller.signal.aborted) return
             if (jobs.status === 'fulfilled') latest = jobs.value
@@ -122,7 +117,7 @@ export function useCleanup(nodeId: string, active: boolean): CleanupController {
             controller.abort()
             clearTimeout(timer)
         }
-    }, [nodeId, active])
+    }, [nodeId, active, transport])
 
     const current = snapshot.nodeId === nodeId ? snapshot : undefined
     const inventory: InventoryState = current?.inventory ?? { status: 'loading' }
@@ -178,14 +173,14 @@ export function useCleanup(nodeId: string, active: boolean): CleanupController {
             setChosen({ nodeId, selection: dropChanged(selection, selectionDrift(selection, view)) }),
         clearSelection: () => setChosen({ nodeId, selection: {} }),
         startDryRun: () =>
-            run(() => startCleanupDryRun(nodeId, { items: selectionItems(selection) }), 'Could not start the dry run.'),
+            run(() => transport.startDryRun({ items: selectionItems(selection) }), 'Could not start the dry run.'),
         approve: (dryRun) =>
             run(
-                () => approveCleanupDryRun(nodeId, { dryRunId: dryRun.id }),
+                () => transport.approve({ dryRunId: dryRun.id }),
                 'Could not approve the cleanup.',
                 () => setChosen({ nodeId, selection: {} }),
             ),
-        retry: (job) => run(() => retryCleanupJob(nodeId, job.id), 'Could not retry the failed items.'),
+        retry: (job) => run(() => transport.retry(job.id), 'Could not retry the failed items.'),
         open: (id) => {
             setRefused(null)
             setActionError('')

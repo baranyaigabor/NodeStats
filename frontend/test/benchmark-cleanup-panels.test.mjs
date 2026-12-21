@@ -39,6 +39,11 @@ test('both panels work through the server, so the local machine gets an explanat
     assert.equal(cleanupPanel.requiresServer, true)
 })
 
+test('only the cleanup panel brings a local transport, so the benchmark keeps asking for a server on the local machine', () => {
+    assert.equal(cleanupPanel.localTransport, true)
+    assert.equal(benchmarkPanel.localTransport, undefined)
+})
+
 test('the benchmark panel applies once the host reported its section and stays out for a host that never did', () => {
     const reported = { [BENCHMARK_SECTION]: section(BENCHMARK_SECTION, { payload: { version: 1, lastResult: null } }) }
     assert.equal(applies(benchmarkPanel, reported), true)

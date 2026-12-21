@@ -88,6 +88,12 @@ export interface SectionPanelDefinition {
      */
     readonly requiresServer?: boolean
     /**
+     * Whether the panel also works on the local desktop machine without a server, through its own transport to the
+     * desktop shell. The panel then keeps the local machine as its scope, also while a paired server node exists,
+     * and the frame does not ask for a server.
+     */
+    readonly localTransport?: boolean
+    /**
      * Decides whether the panel belongs on this node. A panel that does not apply is not drawn at all, not even
      * its frame, so a Linux server shows no Apple Silicon panel. The host asks only once the sections are read,
      * and a panel without this check always shows.

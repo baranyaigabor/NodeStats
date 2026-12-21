@@ -4,7 +4,7 @@
  * cannot use the local data. The same machine is usually also a node of the account the app is signed in to, and
  * that node carries the sections, the capability view and the stored history those panels need. This module decides
  * which scope a panel reads: the local machine for everything the collector answers itself, the paired node for the
- * panels that declare `requiresServer`.
+ * panels that declare `requiresServer`, except the panels that bring their own local transport.
  * @module
  */
 import type { NodeCapabilityStatus } from '@fullstack-starter/shared'
@@ -46,10 +46,14 @@ export function serverBackedScope<Scope extends PairableScope>(scope: Scope): Sc
 }
 
 /**
- * Whether a panel reads the paired server node instead of the node the host detail shows.
+ * Whether a panel reads the paired server node instead of the node the host detail shows. A panel with a local
+ * transport keeps the local machine.
  * @param definition Declaration of the panel.
  * @param scope Scope of the host detail.
  */
-export function readsPairedHost(definition: { readonly requiresServer?: boolean }, scope: PairableScope): boolean {
-    return definition.requiresServer === true && pairedHostOf(scope) !== undefined
+export function readsPairedHost(
+    definition: { readonly requiresServer?: boolean; readonly localTransport?: boolean },
+    scope: PairableScope,
+): boolean {
+    return definition.requiresServer === true && definition.localTransport !== true && pairedHostOf(scope) !== undefined
 }
