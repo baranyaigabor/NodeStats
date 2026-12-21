@@ -15,6 +15,7 @@ fn collected(listeners: Vec<Listener>) -> Collected {
     Collected {
         listeners,
         reasons: BTreeSet::new(),
+        uninspectable: None,
     }
 }
 
@@ -162,6 +163,24 @@ fn reasons_make_the_report_partial_and_are_listed() {
         section["partialReasons"],
         json!(["permission", "otherNamespace"])
     );
+}
+
+#[test]
+fn the_uninspectable_count_is_reported_only_when_a_reader_counted_it() {
+    let unknown = render(Ok(collected(Vec::new()))).unwrap();
+    assert!(unknown.get("uninspectableProcesses").is_none());
+    let mut counted = collected(Vec::new());
+    counted.uninspectable = Some(0);
+    assert_eq!(
+        render(Ok(counted)).unwrap()["uninspectableProcesses"],
+        json!(0)
+    );
+    let mut some = collected(vec![listener(22, Protocol::Tcp, "0.0.0.0", None)]);
+    some.uninspectable = Some(3);
+    some.reasons.insert(PartialReason::Permission);
+    let section = render(Ok(finish(some))).unwrap();
+    assert_eq!(section["uninspectableProcesses"], json!(3));
+    assert_eq!(section["partialReasons"], json!(["permission"]));
 }
 
 #[test]

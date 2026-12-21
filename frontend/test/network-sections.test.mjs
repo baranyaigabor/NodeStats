@@ -106,3 +106,12 @@ test('the documented list bounds are enforced', () => {
     const checks = Array.from({ length: limits.uptimeChecks + 1 }, (_, index) => ({ name: `check ${index}` }))
     assert.equal(shared.uptimeChecksSectionSchema.safeParse({ checks }).success, false)
 })
+
+test('the optional uninspectable process count of the listeners is a non negative integer', () => {
+    const parse = (value) => shared.listenersSectionSchema.safeParse({ uninspectableProcesses: value })
+    assert.equal(parse(0).success, true)
+    assert.equal(parse(7).success, true)
+    assert.equal(shared.listenersSectionSchema.safeParse({}).success, true)
+    assert.equal(parse(-1).success, false)
+    assert.equal(parse(1.5).success, false)
+})
