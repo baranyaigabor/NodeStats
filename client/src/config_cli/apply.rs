@@ -22,7 +22,7 @@ use std::{
 use toml::{Table, Value as Toml};
 
 #[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 
 const HEADER: &str = "# Written by the NodeStats desktop app. Changes made here are overwritten.\n# Keys in config.toml, the environment and command-line switches take precedence.\n\n";
 
@@ -479,8 +479,16 @@ fn store(state_dir: &Path, table: &Table) -> Result<(), Problem> {
         .map_err(|error| Problem::new("", format!("could not write the settings: {error}")))
 }
 
+fn create_private_dir(dir: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder.create(dir)
+}
+
 fn write_atomic(dir: &Path, path: &Path, text: &str) -> io::Result<()> {
-    fs::create_dir_all(dir)?;
+    create_private_dir(dir)?;
     let mut file = tempfile::Builder::new()
         .prefix(".desktop-settings")
         .suffix(".tmp")

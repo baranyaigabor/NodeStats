@@ -225,11 +225,11 @@ The settings file is read again every two seconds like `config.toml`, so a chang
 The app reads and writes it only through the collector binary:
 
 ```sh
-nodestats config show --state-dir <dir> [--entry host|desktop-local] [--json]
-echo '{"vpn": {"wireguard": false}}' | nodestats config apply --state-dir <dir> [--entry host|desktop-local]
+nodestats config show [--state-dir <dir>] [--entry host|desktop-local] [--json]
+echo '{"vpn": {"wireguard": false}}' | nodestats config apply [--state-dir <dir>] [--entry host|desktop-local]
 ```
 
-Both accept the switches the agent was started with (`--allow-task-management`, `--allow-workload-management`, `--read-only`) so the reported sources match the running agent, and print one JSON document.
+Without `--state-dir` (or `NODESTATS_STATE_DIR`) both use the default directory of this user. Both accept the switches the agent was started with (`--allow-task-management`, `--allow-workload-management`, `--read-only`) so the reported sources match the running agent, and print one JSON document.
 
 - `show` lists every key with its `group`, `kind`, `layers` (`overlay`, `file`, `env`, `flag`), `effective` value, `source` (a layer or `default`), `locked`, `editable`, `restartRequired`, `raisesPrivilegeWhen` and, for numbers, `bounds`. It also reports the state of both files, the policy `revision`, the limits of uptime checks and the checks the agent rejected. `allow_remote_exec` and `allow_updater` are never listed.
 - `apply` reads a JSON merge patch shaped like the file. A `null` removes a key or table. Every key is validated, numbers are clamped into the range the agent uses (listed under `clamped`) and nothing is written unless all keys pass. Rejections come back per key in `errors` with exit code 1, for example `uptime.check[2]` or `nut.port`. A successful write is atomic, mode 0600, and the response carries the new `state`.

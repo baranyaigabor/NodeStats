@@ -25,6 +25,7 @@ const {
 
 const { createCollector, collectorExecutable } = require('./collector.cjs')
 const { createAccountRequests } = require('./account-requests.cjs')
+const { createAgentSettings } = require('./agent-settings.cjs')
 const { createAccountSession, createSessionVerifier } = require('./account-session.cjs')
 const { createLocalCollector } = require('./local-collector.cjs')
 const { createOverlayController } = require('./overlay-controller.cjs')
@@ -192,6 +193,53 @@ const localCollector = createLocalCollector({
     },
     server: apiOrigin,
 })
+
+let pairedCollectorRequest = null
+
+const agentSettings = createAgentSettings({
+    executable: collectorExecutable(app, root),
+    userData: () => app.getPath('userData'),
+    server: apiOrigin,
+    pairedFlags: () => ({
+        taskManagement: pairedCollectorRequest?.taskManagement === true,
+        workloadManagement: pairedCollectorRequest?.workloadManagement === true,
+    }),
+    confirm: async ({ title, message, detail }) => {
+        const { response } = await dialog.showMessageBox(mainWindow, {
+            type: 'warning',
+            buttons: ['Cancel', 'Allow'],
+            defaultId: 0,
+            cancelId: 0,
+            noLink: true,
+            title,
+            message,
+            detail,
+        })
+        return response === 1
+    },
+})
+
+async function syncPairedCollector(user, enabled, taskManagement, workloadManagement) {
+    pairedCollectorRequest = user === null ? null : { user, enabled, taskManagement, workloadManagement }
+    if (user !== null && enabled) {
+        await agentSettings
+            .syncAccount(user)
+            .catch((error) => console.error('Could not copy the agent settings to the account collector', error))
+    }
+    return collector.sync(user, enabled, taskManagement, workloadManagement)
+}
+
+async function restartCollectorsForSettings({ local, paired }) {
+    if (local && localCollector.isEnabled()) {
+        localCollector.setEnabled(false)
+        localCollector.setEnabled(true)
+    }
+    if (paired && pairedCollectorRequest?.enabled) {
+        const { user, enabled, taskManagement, workloadManagement } = pairedCollectorRequest
+        await collector.stop()
+        await collector.sync(user, enabled, taskManagement, workloadManagement)
+    }
+}
 
 function deliverPanelIntent(intent) {
     if (!linksReady || !mainWindow || mainWindow.isDestroyed()) return false
@@ -383,7 +431,7 @@ function clearAccount() {
 
 const accountRequests = createAccountRequests({
     pairCollector: ({ user, enabled, taskManagement, workloadManagement }) =>
-        collector.sync(user, enabled, taskManagement, workloadManagement),
+        syncPairedCollector(user, enabled, taskManagement, workloadManagement),
     setLocalWorkloadManagement: (enabled) => localCollector.setWorkloadManagement(enabled),
     onError: (error) => console.error('Could not restore the account requests', error),
 })
@@ -714,12 +762,26 @@ ipcMain.handle('desktop:collector', async (event, user, enabled, taskManagement,
     )
         throw new Error('Invalid collector settings')
     accountRequests.rememberCollector(user === null ? null : { user, enabled, taskManagement, workloadManagement })
-    return collector.sync(user, enabled, taskManagement, workloadManagement)
+    return syncPairedCollector(user, enabled, taskManagement, workloadManagement)
 })
 ipcMain.handle('desktop:collector-status', async (event) => {
     authorize(event)
     await requireAccount()
     return collector.status()
+})
+async function agentSettingsAccount() {
+    if (accountSession.status() === 'signed-out') return null
+    return requireAccount().catch(() => null)
+}
+ipcMain.handle('desktop:agent-settings-read', async (event) => {
+    authorize(event)
+    return agentSettings.read(await agentSettingsAccount())
+})
+ipcMain.handle('desktop:agent-settings-apply', async (event, patch) => {
+    authorize(event)
+    const result = await agentSettings.apply(await agentSettingsAccount(), patch)
+    if (result.ok) await restartCollectorsForSettings(result.restart)
+    return result
 })
 ipcMain.handle('desktop:local-collection', (event, enabled) => {
     authorize(event)

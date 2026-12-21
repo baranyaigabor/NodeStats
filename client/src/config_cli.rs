@@ -48,9 +48,10 @@ struct ShowArgs {
 /// Which agent the settings belong to.
 #[derive(Args)]
 struct Target {
-    /// The state directory that holds `config.toml` and `desktop-settings.toml`.
-    #[arg(long)]
-    state_dir: PathBuf,
+    /// The state directory that holds `config.toml` and `desktop-settings.toml`. Without it the
+    /// default directory of this user is used, the one the desktop app's own collector uses.
+    #[arg(long, env = "NODESTATS_STATE_DIR")]
+    state_dir: Option<PathBuf>,
     /// The entry point whose defaults apply. The desktop app's own collector is `desktop-local`.
     #[arg(long, value_enum, default_value = "host")]
     entry: Entry,
@@ -82,10 +83,12 @@ pub(super) struct Inputs {
     pub lookup: Lookup,
 }
 
-impl From<Target> for Inputs {
-    fn from(target: Target) -> Self {
-        Self {
-            state_dir: target.state_dir,
+impl TryFrom<Target> for Inputs {
+    type Error = anyhow::Error;
+
+    fn try_from(target: Target) -> Result<Self> {
+        Ok(Self {
+            state_dir: crate::resolve_state_dir(target.state_dir)?,
             entry: match target.entry {
                 Entry::Host => EntryPoint::Host,
                 Entry::DesktopLocal => EntryPoint::DesktopLocal,
@@ -96,7 +99,7 @@ impl From<Target> for Inputs {
                 allow_workload_management: target.allow_workload_management,
             },
             lookup: Box::new(|name| std::env::var(name).ok()),
-        }
+        })
     }
 }
 
@@ -106,7 +109,7 @@ pub(crate) fn run(args: ConfigArgs) -> Result<bool> {
     match args.command {
         ConfigCommand::Show(args) => {
             let compact = args.json;
-            let document = show::document(&args.target.into());
+            let document = show::document(&args.target.try_into()?);
             print(&document, compact)?;
             Ok(true)
         }
@@ -117,7 +120,7 @@ pub(crate) fn run(args: ConfigArgs) -> Result<bool> {
                 .take(crate::config::MAX_CONFIG_BYTES + 1)
                 .read_to_string(&mut patch)
                 .context("Reading the patch from standard input")?;
-            let outcome = apply::run(&target.into(), &patch);
+            let outcome = apply::run(&target.try_into()?, &patch);
             print(&outcome.body, true)?;
             Ok(outcome.ok)
         }
