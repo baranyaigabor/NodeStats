@@ -43,6 +43,7 @@ export type IngestNodeSampleBodyBenchmark =
                   logicalCores: number
               }
               settings: {
+                  mode?: 'standard' | 'stress' | 'stability'
                   /**
                    * @minItems 1
                    * @maxItems 3
@@ -78,6 +79,15 @@ export type IngestNodeSampleBodyBenchmark =
                    * @maximum 9007199254740991
                    */
                   randomReads: number
+                  /**
+                   * @minimum 0
+                   * @maximum 9007199254740991
+                   */
+                  durationSeconds?: number
+                  /** @maxItems 4 */
+                  workloads?: ('cpu' | 'memory' | 'disk' | 'combined')[]
+                  verifyResults?: boolean
+                  allowOnBattery?: boolean
               }
               /** @maxItems 3 */
               cases: {
@@ -118,6 +128,266 @@ export type IngestNodeSampleBodyBenchmark =
                   /** @maxLength 64 */
                   checksum?: string
               }[]
+              stress?: {
+                  stopReason?:
+                      | 'cancelled'
+                      | 'timeBudget'
+                      | 'temperature'
+                      | 'thermalCritical'
+                      | 'speedLimit'
+                      | 'onBattery'
+                      | 'lowMemory'
+                      | 'lowDisk'
+                      | 'channelLost'
+                  /**
+                   * @minimum 0
+                   * @maximum 86400
+                   */
+                  loadSeconds: number
+                  /**
+                   * @minimum 0
+                   * @maximum 86400
+                   */
+                  coolDownSeconds: number
+                  figures: {
+                      /** @maxItems 3 */
+                      workloads: {
+                          case: 'cpu' | 'memory' | 'disk'
+                          /**
+                           * @minLength 1
+                           * @maxLength 16
+                           */
+                          unit: string
+                          /** @minimum 0 */
+                          burst: number
+                          /** @minimum 0 */
+                          sustained: number
+                          /** @minimum 0 */
+                          sustainedRatioPercent: number
+                          /**
+                           * @minimum 0
+                           * @maximum 86400
+                           */
+                          timeToThrottleSeconds?: number
+                      }[]
+                      /** @maxItems 3 */
+                      temperatures: {
+                          group: 'cpu' | 'gpu' | 'soc'
+                          peakCelsius: number
+                          steadyCelsius: number
+                      }[]
+                      thermalStateReached?: {
+                          source: 'macosThermalState' | 'linuxThrottleCounter' | 'windowsSpeedLimit'
+                          /**
+                           * @minimum 0
+                           * @maximum 3
+                           */
+                          level: number
+                      }
+                      fan?: {
+                          /**
+                           * @minimum 0
+                           * @maximum 9007199254740991
+                           */
+                          idleRpm: number
+                          /**
+                           * @minimum 0
+                           * @maximum 9007199254740991
+                           */
+                          peakRpm: number
+                          /**
+                           * @minimum 0
+                           * @maximum 9007199254740991
+                           */
+                          steadyRpm: number
+                      }
+                      recovery?: {
+                          /**
+                           * @minimum 0
+                           * @maximum 86400
+                           */
+                          seconds: number
+                          recovered: boolean
+                      }
+                      interference?: {
+                          /** @minimum 0 */
+                          sharePercent: number
+                          /** @minimum 0 */
+                          averagePercent: number
+                          warning: boolean
+                      }
+                  }
+                  series: {
+                      /**
+                       * @minimum 1
+                       * @maximum 86400
+                       */
+                      intervalSeconds: number
+                      /**
+                       * @minimum 0
+                       * @maximum 1800
+                       */
+                      points: number
+                      /**
+                       * @minimum 0
+                       * @maximum 1800
+                       */
+                      loadPoints: number
+                      /** @maxItems 3 */
+                      throughput: {
+                          case: 'cpu' | 'memory' | 'disk'
+                          /**
+                           * @minLength 1
+                           * @maxLength 16
+                           */
+                          unit: string
+                          /** @maxItems 1800 */
+                          values: (number | null)[]
+                      }[]
+                      /** @maxItems 3 */
+                      temperatureCelsius: {
+                          group: 'cpu' | 'gpu' | 'soc'
+                          /** @maxItems 1800 */
+                          values: (number | null)[]
+                      }[]
+                      /**
+                       * @maxItems 1800
+                       * @items.minimum 0
+                       * @items.maximum 3
+                       */
+                      thermalLevel: (number | null)[]
+                      /**
+                       * @maxItems 1800
+                       * @items.minimum 0
+                       * @items.maximum 9007199254740991
+                       */
+                      fanRpm: (number | null)[]
+                      /** @maxItems 1800 */
+                      otherCpuPercent: (number | null)[]
+                  }
+                  verification?: {
+                      passed: boolean
+                      /**
+                       * @minimum 0
+                       * @maximum 9007199254740991
+                       */
+                      totalMismatches: number
+                      /** @maxItems 3 */
+                      cases: {
+                          case: 'cpu' | 'memory' | 'disk'
+                          /**
+                           * @minimum 0
+                           * @maximum 9007199254740991
+                           */
+                          mismatches: number
+                      }[]
+                      /** @maxItems 32 */
+                      recorded: {
+                          case: 'cpu' | 'memory' | 'disk'
+                          /**
+                           * @minimum 0
+                           * @maximum 9007199254740991
+                           */
+                          worker?: number
+                          /**
+                           * @minimum 0
+                           * @maximum 9007199254740991
+                           */
+                          offset?: number
+                          /** @maxLength 512 */
+                          pattern?: string
+                          /** @maxLength 32 */
+                          expected: string
+                          /** @maxLength 32 */
+                          actual: string
+                      }[]
+                  }
+                  /** @maxLength 400 */
+                  verdict: string
+              }
+              stability?: {
+                  stopReason?:
+                      | 'cancelled'
+                      | 'timeBudget'
+                      | 'temperature'
+                      | 'thermalCritical'
+                      | 'speedLimit'
+                      | 'onBattery'
+                      | 'lowMemory'
+                      | 'lowDisk'
+                      | 'channelLost'
+                  /**
+                   * @minimum 0
+                   * @maximum 86400
+                   */
+                  durationSeconds: number
+                  verification: {
+                      passed: boolean
+                      /**
+                       * @minimum 0
+                       * @maximum 9007199254740991
+                       */
+                      totalMismatches: number
+                      /** @maxItems 3 */
+                      cases: {
+                          case: 'cpu' | 'memory' | 'disk'
+                          /**
+                           * @minimum 0
+                           * @maximum 9007199254740991
+                           */
+                          mismatches: number
+                      }[]
+                      /** @maxItems 32 */
+                      recorded: {
+                          case: 'cpu' | 'memory' | 'disk'
+                          /**
+                           * @minimum 0
+                           * @maximum 9007199254740991
+                           */
+                          worker?: number
+                          /**
+                           * @minimum 0
+                           * @maximum 9007199254740991
+                           */
+                          offset?: number
+                          /** @maxLength 512 */
+                          pattern?: string
+                          /** @maxLength 32 */
+                          expected: string
+                          /** @maxLength 32 */
+                          actual: string
+                      }[]
+                  }
+                  pinning: 'pinned' | 'partial' | 'unsupported'
+                  /**
+                   * @minimum 0
+                   * @maximum 9007199254740991
+                   */
+                  cpuWorkers: number
+                  /**
+                   * @minimum 0
+                   * @maximum 9007199254740991
+                   */
+                  memoryBytes: number
+                  /**
+                   * @minimum 0
+                   * @maximum 9007199254740991
+                   */
+                  diskBytes: number
+                  /** @maxItems 16 */
+                  patterns: {
+                      /** @maxLength 64 */
+                      pattern: string
+                      /**
+                       * @minimum 0
+                       * @maximum 9007199254740991
+                       */
+                      passes: number
+                  }[]
+                  peakCelsius?: number
+                  /** @maxLength 400 */
+                  verdict: string
+              }
           } | null
           tier?: 'fast' | 'medium' | 'slow'
           status?: 'ok' | 'stale' | 'unknown' | 'denied' | 'unsupported'

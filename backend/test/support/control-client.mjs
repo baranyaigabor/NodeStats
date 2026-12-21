@@ -23,6 +23,7 @@ export function capabilityReport(overrides = {}) {
         processKill: true,
         logRead: true,
         benchmark: false,
+        stress: false,
         updater: false,
         cleanup: false,
         remoteExec: false,

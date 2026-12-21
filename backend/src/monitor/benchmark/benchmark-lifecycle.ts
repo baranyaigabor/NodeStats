@@ -1,13 +1,20 @@
 import {
     BENCHMARK_CANCEL_GRACE_MS,
+    BENCHMARK_HEARTBEAT_INTERVAL_MS,
+    BENCHMARK_HEARTBEAT_LEASE_MS,
     BENCHMARK_LEASE_GRACE_MS,
+    BENCHMARK_STOP_FAILURE_CODES,
     benchmarkFailureReason,
+    benchmarkModeOf,
+    benchmarkStopReason,
+    benchmarkVerificationFailed,
     type BenchmarkFailure,
     type BenchmarkRunReport,
     type BenchmarkRunState,
     type BenchmarkRequestSettings,
     type ControlJobState,
 } from '@fullstack-starter/shared'
+import { PRESENCE_TTL_MS } from '../control/control.constants.js'
 
 /** Time after which a queued run without any command is given up, because its dispatch was lost. */
 export const BENCHMARK_DISPATCH_GRACE_MS = 120_000
@@ -54,6 +61,7 @@ export type RunCommand = {
     ackedAt: Date | null
     finishedAt: Date | null
     reportRejected: boolean
+    nodeSeenAt?: Date | null
 }
 
 const ACTIVE: readonly BenchmarkRunState[] = ['queued', 'running']
@@ -75,6 +83,15 @@ const FAILURE_MESSAGES: Record<string, string> = {
     cancelledByUser: 'The run was cancelled.',
     cancelUnconfirmed: 'The cancellation was requested but the agent never confirmed it.',
     timeBudget: 'The run used up its time budget.',
+    benchmarkVerificationFailed: 'The machine computed or stored a result wrongly.',
+    benchmarkResting: 'The machine has not rested long enough since its last stress or stability run.',
+    benchmarkTemperature: 'The agent stopped the run because the machine got too hot.',
+    benchmarkThermal: 'The agent stopped the run because the operating system reported a critical thermal state.',
+    benchmarkSpeedLimit: 'The agent stopped the run because the processor was held far below its speed.',
+    benchmarkBattery: 'The agent stopped the run because the machine switched to battery power.',
+    benchmarkMemory: 'The agent stopped the run because the machine ran low on memory.',
+    benchmarkDisk: 'The agent stopped the run because the disk ran low on free space.',
+    benchmarkChannelLost: 'The agent stopped the run because it lost the control channel.',
 }
 
 const CORRECTABLE_CODES: readonly string[] = [
@@ -122,9 +139,73 @@ function parsedTime(value: string, fallback: Date): Date {
     return Number.isNaN(parsed.getTime()) ? fallback : parsed
 }
 
-/** The lease of a run that started at `startedAt`: its budget plus the time to deliver the report. */
+/**
+ * The latest end of the lease of a run that started at `startedAt`: its budget plus the time to deliver the report.
+ * A run that holds a load for minutes never gets that far on a single grant, see {@link usesHeartbeat}.
+ */
 export function leaseFor(startedAt: Date, maxDurationMs: number): Date {
     return new Date(startedAt.getTime() + maxDurationMs + BENCHMARK_LEASE_GRACE_MS)
+}
+
+/**
+ * True for the runs whose lease is renewed in small steps while the agent is connected: the stress and stability
+ * runs, which are long enough that a lost agent must not hold the node for the whole budget.
+ */
+export function usesHeartbeat(run: Pick<BenchmarkRunRecord, 'requestedSettings'>): boolean {
+    return benchmarkModeOf(run.requestedSettings) !== 'standard'
+}
+
+function firstLease(run: BenchmarkRunRecord, startedAt: Date): Date {
+    const latest = leaseFor(startedAt, run.maxDurationMs)
+    if (!usesHeartbeat(run)) return latest
+    return new Date(Math.min(latest.getTime(), startedAt.getTime() + BENCHMARK_HEARTBEAT_LEASE_MS))
+}
+
+function agentConnected(command: RunCommand, now: Date): boolean {
+    return command.nodeSeenAt != null && now.getTime() - command.nodeSeenAt.getTime() <= PRESENCE_TTL_MS
+}
+
+/**
+ * Renews the lease of a heartbeat run, at most every heartbeat interval, while the control channel of the agent
+ * is alive and the hard limit of the run is not reached, and expires it otherwise.
+ */
+function settledByLease(run: BenchmarkRunRecord, command: RunCommand, now: Date): RunPatch | null {
+    if (run.leaseUntil === null) return null
+    if (usesHeartbeat(run) && agentConnected(command, now)) {
+        const hardLimit = leaseFor(run.startedAt ?? run.createdAt, run.maxDurationMs)
+        if (now.getTime() < hardLimit.getTime()) {
+            const renewed = Math.min(hardLimit.getTime(), now.getTime() + BENCHMARK_HEARTBEAT_LEASE_MS)
+            const gained = renewed - run.leaseUntil.getTime()
+            return gained >= BENCHMARK_HEARTBEAT_INTERVAL_MS ? { leaseUntil: new Date(renewed) } : null
+        }
+    }
+    return run.leaseUntil.getTime() <= now.getTime() ? ended('failed', 'leaseExpired', now) : null
+}
+
+function settledFromReportStatus(run: BenchmarkRunRecord, report: BenchmarkRunReport): RunPatch {
+    const reason = benchmarkStopReason(report)
+    const stopCode = reason === null ? null : BENCHMARK_STOP_FAILURE_CODES[reason]
+    const message = benchmarkFailureReason(report)
+    switch (report.status) {
+        case 'completed':
+            return { status: 'succeeded', failure: null }
+        case 'cancelled': {
+            const code = run.cancelRequestedAt !== null ? 'cancelledByUser' : (stopCode ?? 'timeBudget')
+            return { status: code === 'cancelledByUser' ? 'cancelled' : 'failed', failure: failure(code, message) }
+        }
+        case 'failed': {
+            const code = benchmarkVerificationFailed(report)
+                ? 'benchmarkVerificationFailed'
+                : stopCode && stopCode !== 'cancelledByUser' && stopCode !== 'timeBudget'
+                  ? stopCode
+                  : 'benchmarkFailed'
+            return { status: 'failed', failure: failure(code, message) }
+        }
+        default: {
+            const unreachable: never = report.status
+            return unreachable
+        }
+    }
 }
 
 /**
@@ -144,24 +225,7 @@ export function settleFromReport(run: BenchmarkRunRecord, report: BenchmarkRunRe
         finishedAt,
         leaseUntil: null,
     }
-    switch (report.status) {
-        case 'completed':
-            return { ...common, status: 'succeeded', failure: null }
-        case 'cancelled': {
-            const requested = run.cancelRequestedAt !== null
-            return {
-                ...common,
-                status: requested ? 'cancelled' : 'failed',
-                failure: failure(requested ? 'cancelledByUser' : 'timeBudget', benchmarkFailureReason(report)),
-            }
-        }
-        case 'failed':
-            return { ...common, status: 'failed', failure: failure('benchmarkFailed', benchmarkFailureReason(report)) }
-        default: {
-            const unreachable: never = report.status
-            return unreachable
-        }
-    }
+    return { ...common, ...settledFromReportStatus(run, report) }
 }
 
 function settledByCommand(run: BenchmarkRunRecord, command: RunCommand, now: Date): RunPatch | null {
@@ -196,7 +260,7 @@ function settledByCommand(run: BenchmarkRunRecord, command: RunCommand, now: Dat
 
 function started(run: BenchmarkRunRecord, command: RunCommand, now: Date): RunPatch {
     const startedAt = command.startedAt ?? command.ackedAt ?? now
-    return { status: 'running', startedAt, leaseUntil: leaseFor(startedAt, run.maxDurationMs) }
+    return { status: 'running', startedAt, leaseUntil: firstLease(run, startedAt) }
 }
 
 function finishedWithoutNumbers(run: BenchmarkRunRecord, command: RunCommand, at: Date): RunPatch {
@@ -240,8 +304,7 @@ export function settleFromCommand(run: BenchmarkRunRecord, command: RunCommand |
     const unconfirmed =
         run.cancelRequestedAt !== null && now.getTime() - run.cancelRequestedAt.getTime() >= BENCHMARK_CANCEL_GRACE_MS
     if (unconfirmed) return ended('cancelled', 'cancelUnconfirmed', now)
-    const expired = run.leaseUntil !== null && run.leaseUntil.getTime() <= now.getTime()
-    return expired ? ended('failed', 'leaseExpired', now) : null
+    return settledByLease(run, command, now)
 }
 
 /** The note a cancellation request leaves on an active run, or `null` when it was requested before. */

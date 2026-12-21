@@ -2,15 +2,19 @@ import { randomUUID } from 'node:crypto'
 import { ConflictException, HttpException, HttpStatus, Injectable, NotFoundException } from '@nestjs/common'
 import {
     BENCHMARK_ACTIVE_RUNS_PER_ACCOUNT,
-    BENCHMARK_RUN_BUDGET_MS,
+    BENCHMARK_MIN_REST_MS,
+    benchmarkBudgetMs,
+    benchmarkModeOf,
     compareBenchmarkRuns,
     type BenchmarkComparison,
     type BenchmarkHistory,
+    type BenchmarkRequestSettings,
     type BenchmarkRun,
     type BenchmarkStartInput,
     type ControlCommandRequest,
 } from '@fullstack-starter/shared'
 import { missingRefusal } from '../control/capability-errors.js'
+import type { PoolClient } from 'pg'
 import { CommandService } from '../control/command-service.js'
 import { NodeControlStore } from '../control/node-control-store.js'
 import { isActive, requestCancel } from './benchmark-lifecycle.js'
@@ -50,6 +54,7 @@ export class BenchmarkService {
             if (!(await this.nodes.loadForUser(client, userId, nodeId))) throw missingRefusal('Node not found')
             const prior = await this.store.find(client, nodeId, runId)
             if (prior) return { record: prior, created: false }
+            await this.requireRest(client, nodeId, settings, new Date())
             if (await this.store.hasActiveOnNode(client, nodeId)) {
                 throw new ConflictException({
                     message: 'A benchmark is already queued or running on this node',
@@ -67,7 +72,7 @@ export class BenchmarkService {
                 userId,
                 nodeId,
                 requestedSettings: settings,
-                maxDurationMs: BENCHMARK_RUN_BUDGET_MS,
+                maxDurationMs: benchmarkBudgetMs(settings),
                 createdAt: new Date(),
             })
         })
@@ -83,6 +88,23 @@ export class BenchmarkService {
             throw error
         }
         return toBenchmarkRun(record)
+    }
+
+    private async requireRest(
+        client: PoolClient,
+        nodeId: string,
+        settings: BenchmarkRequestSettings,
+        now: Date,
+    ): Promise<void> {
+        if (benchmarkModeOf(settings) === 'standard') return
+        const last = await this.store.lastLoadFinishedAt(client, nodeId)
+        if (!last) return
+        const restingMs = BENCHMARK_MIN_REST_MS - (now.getTime() - last.getTime())
+        if (restingMs <= 0) return
+        throw new ConflictException({
+            message: `The machine rests after its last stress or stability run. Try again in ${Math.ceil(restingMs / 60_000)} min`,
+            code: 'BENCHMARK_RESTING',
+        })
     }
 
     /**

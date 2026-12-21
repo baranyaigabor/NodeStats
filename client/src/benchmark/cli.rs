@@ -4,13 +4,15 @@ use super::{
     compare::{self, Comparison},
     control::Cancel,
     interrupt::cancel_on_interrupt,
-    model::{CaseKind, CaseResult, Report, RunStatus, Settings},
+    model::{CaseKind, CaseResult, Limits, Report, RunMode, RunStatus, Settings, Workload},
     runner::{Runner, host_limits},
     scratch::VolumeSpace,
+    stability::StabilityReport,
     store::Store,
+    stress::StressReport,
 };
 use anyhow::{Context, Result, bail};
-use clap::{Args, Subcommand};
+use clap::{Args, Subcommand, ValueEnum};
 use std::{
     fmt::Write,
     path::PathBuf,
@@ -20,6 +22,7 @@ use std::{
 
 const MIB: u64 = 1 << 20;
 const MAX_SECONDS: u64 = 3600;
+const MAX_DURATION_ARG: u32 = 6 * 3600;
 
 /// Arguments of `nodestats benchmark`.
 #[derive(Args)]
@@ -56,11 +59,48 @@ struct RunArgs {
     /// The size of the disk test file, in MiB.
     #[arg(long)]
     disk_mib: Option<u64>,
+    /// What to measure: `standard`, the sustained load test `stress` or the correctness check
+    /// `stability`.
+    #[arg(long, value_enum, default_value_t = ModeArg::Standard)]
+    mode: ModeArg,
+    /// The seconds of the load phase of a stress or stability run.
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=i64::from(MAX_DURATION_ARG)))]
+    duration: Option<u32>,
+    /// The workloads of a stress or stability run: cpu, memory, disk and combined.
+    #[arg(long, value_delimiter = ',', value_parser = parse_workload)]
+    workloads: Vec<Workload>,
+    /// Verify the results of a stress run. A stability run always does.
+    #[arg(long)]
+    verify: bool,
+    /// Start a load run although the machine runs on battery power.
+    #[arg(long)]
+    allow_on_battery: bool,
+    /// The seconds that must pass between two load runs.
+    #[arg(long)]
+    min_rest_seconds: Option<u64>,
     /// Stop the whole run after this many seconds.
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..=MAX_SECONDS))]
     max_seconds: Option<u64>,
     #[arg(long, env = "NODESTATS_STATE_DIR")]
     state_dir: Option<PathBuf>,
+}
+
+/// The modes of the command line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+enum ModeArg {
+    Standard,
+    Stress,
+    Stability,
+}
+
+impl ModeArg {
+    fn mode(self) -> RunMode {
+        match self {
+            Self::Standard => RunMode::Standard,
+            Self::Stress => RunMode::Stress,
+            Self::Stability => RunMode::Stability,
+        }
+    }
 }
 
 #[derive(Args)]
@@ -83,6 +123,18 @@ fn parse_case(name: &str) -> Result<CaseKind, String> {
         .ok_or_else(|| format!("unknown test `{name}`, use cpu, memory or disk"))
 }
 
+fn parse_workload(name: &str) -> Result<Workload, String> {
+    [
+        Workload::Cpu,
+        Workload::Memory,
+        Workload::Disk,
+        Workload::Combined,
+    ]
+    .into_iter()
+    .find(|workload| workload.name() == name)
+    .ok_or_else(|| format!("unknown workload `{name}`, use cpu, memory, disk or combined"))
+}
+
 /// Runs the subcommand.
 pub(crate) fn execute(args: BenchmarkArgs) -> Result<()> {
     match args.action {
@@ -97,7 +149,8 @@ fn run_benchmark(args: RunArgs) -> Result<()> {
     if let Some(seconds) = args.max_seconds {
         limits.max_duration = Duration::from_secs(seconds);
     }
-    let settings = settings_from(&args, Settings::standard(&limits));
+    allow_long_load_runs(&mut limits, &args);
+    let settings = settings_from(&args, base_settings(args.mode.mode(), &limits));
     let run_id = args.run_id.clone().unwrap_or_else(generated_run_id);
     let cancel = Cancel::default();
     cancel_on_interrupt(&cancel);
@@ -116,10 +169,33 @@ fn run_benchmark(args: RunArgs) -> Result<()> {
     }
 }
 
+fn allow_long_load_runs(limits: &mut Limits, args: &RunArgs) {
+    limits.max_stress_duration = Duration::from_secs(u64::from(MAX_DURATION_ARG));
+    if let Some(seconds) = args.min_rest_seconds {
+        limits.min_rest = Duration::from_secs(seconds);
+    }
+}
+
+fn base_settings(mode: RunMode, limits: &Limits) -> Settings {
+    match mode {
+        RunMode::Standard => Settings::standard(limits),
+        RunMode::Stress => Settings::stress(limits),
+        RunMode::Stability => Settings::stability(limits),
+    }
+}
+
 fn settings_from(args: &RunArgs, mut settings: Settings) -> Settings {
-    if !args.cases.is_empty() {
+    if !args.cases.is_empty() && settings.mode.is_standard() {
         settings.cases = args.cases.clone();
     }
+    if let Some(seconds) = args.duration {
+        settings.duration_seconds = seconds;
+    }
+    if !args.workloads.is_empty() {
+        settings.workloads = args.workloads.clone();
+    }
+    settings.verify_results |= args.verify;
+    settings.allow_on_battery = args.allow_on_battery;
     if let Some(threads) = args.threads {
         settings.threads = threads;
     }
@@ -129,7 +205,7 @@ fn settings_from(args: &RunArgs, mut settings: Settings) -> Settings {
     if let Some(mib) = args.disk_mib {
         settings.disk_bytes = mib.saturating_mul(MIB);
     }
-    settings
+    settings.normalized()
 }
 
 fn generated_run_id() -> String {
@@ -159,8 +235,9 @@ fn compare_results(args: CompareArgs) -> Result<()> {
 /// The human readable form of a result.
 pub(super) fn render_report(report: &Report, replayed: bool) -> String {
     let mut text = format!(
-        "Benchmark {} (test version {}): {:?}{}\n",
+        "Benchmark {} ({} mode, test version {}): {:?}{}\n",
         report.run_id,
+        report.settings.mode.name(),
         report.test_version,
         report.status,
         if replayed { ", stored result" } else { "" }
@@ -168,7 +245,54 @@ pub(super) fn render_report(report: &Report, replayed: bool) -> String {
     for case in &report.cases {
         render_case(&mut text, case);
     }
+    if let Some(stress) = &report.stress {
+        render_stress(&mut text, stress);
+    }
+    if let Some(stability) = &report.stability {
+        render_stability(&mut text, stability);
+    }
     text
+}
+
+fn render_stress(text: &mut String, stress: &StressReport) {
+    let _ = writeln!(text, "  {}", stress.verdict);
+    for workload in &stress.figures.workloads {
+        let _ = writeln!(
+            text,
+            "    {}: burst {:.1}, sustained {:.1} {} ({:.0}%)",
+            workload.case.name(),
+            workload.burst,
+            workload.sustained,
+            workload.unit,
+            workload.sustained_ratio_percent
+        );
+    }
+    for temperature in &stress.figures.temperatures {
+        let _ = writeln!(
+            text,
+            "    {:?} temperature: peak {:.0} \u{b0}C, steady {:.0} \u{b0}C",
+            temperature.group, temperature.peak_celsius, temperature.steady_celsius
+        );
+    }
+}
+
+fn render_stability(text: &mut String, stability: &StabilityReport) {
+    let _ = writeln!(text, "  {}", stability.verdict);
+    for mismatch in &stability.verification.recorded {
+        let _ = writeln!(
+            text,
+            "    {} mismatch at {}: expected {}, found {}",
+            mismatch.case.name(),
+            mismatch.offset.map_or_else(
+                || mismatch
+                    .worker
+                    .map_or_else(String::new, |worker| format!("worker {worker}")),
+                |offset| format!("byte {offset}")
+            ),
+            mismatch.expected,
+            mismatch.actual
+        );
+    }
 }
 
 fn render_case(text: &mut String, case: &CaseResult) {

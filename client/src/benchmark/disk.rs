@@ -175,7 +175,7 @@ fn random_reads<R: Read + Seek>(
     Ok(())
 }
 
-fn fill_deterministically(block: &mut [u8]) {
+pub(super) fn fill_deterministically(block: &mut [u8]) {
     let mut state = FILL_SEED;
     for word in block.chunks_mut(size_of::<u64>()) {
         state = next_random(state);
@@ -184,14 +184,14 @@ fn fill_deterministically(block: &mut [u8]) {
     }
 }
 
-fn next_random(mut state: u64) -> u64 {
+pub(super) fn next_random(mut state: u64) -> u64 {
     state ^= state << FIRST_SHIFT;
     state ^= state >> SECOND_SHIFT;
     state ^= state << THIRD_SHIFT;
     state
 }
 
-fn to_usize(bytes: u64) -> Result<usize, Abort> {
+pub(super) fn to_usize(bytes: u64) -> Result<usize, Abort> {
     usize::try_from(bytes)
         .map_err(|_| Abort::Skipped("the block size does not fit the address space".to_owned()))
 }

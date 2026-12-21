@@ -5,8 +5,11 @@
  * OpenAPI spec version: 1.0.0
  */
 import type { CancelBenchmarkRun202RequestedSettingsCasesItem } from './cancelBenchmarkRun202RequestedSettingsCasesItem'
+import type { CancelBenchmarkRun202RequestedSettingsMode } from './cancelBenchmarkRun202RequestedSettingsMode'
+import type { CancelBenchmarkRun202RequestedSettingsWorkloadsItem } from './cancelBenchmarkRun202RequestedSettingsWorkloadsItem'
 
 export type CancelBenchmarkRun202RequestedSettings = {
+    mode?: CancelBenchmarkRun202RequestedSettingsMode
     /**
      * @minItems 1
      * @maxItems 3
@@ -19,7 +22,7 @@ export type CancelBenchmarkRun202RequestedSettings = {
     cpuIterations?: number
     /**
      * @minimum 1
-     * @maximum 8
+     * @maximum 64
      */
     threads?: number
     /**
@@ -42,4 +45,16 @@ export type CancelBenchmarkRun202RequestedSettings = {
      * @maximum 100000
      */
     randomReads?: number
+    /**
+     * @minimum 10
+     * @maximum 1800
+     */
+    durationSeconds?: number
+    /**
+     * @minItems 1
+     * @maxItems 4
+     */
+    workloads?: CancelBenchmarkRun202RequestedSettingsWorkloadsItem[]
+    verifyResults?: boolean
+    allowOnBattery?: boolean
 }

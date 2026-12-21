@@ -11,6 +11,7 @@ export type GetNodeControl200CapabilitiesEffective = {
     kubernetesControl: boolean
     logRead: boolean
     benchmark: boolean
+    stress: boolean
     updater: boolean
     cleanup: boolean
     networkInventory?: boolean

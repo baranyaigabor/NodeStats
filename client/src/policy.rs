@@ -36,6 +36,9 @@ pub(crate) enum Capability {
     ProcessKill,
     LogRead,
     Benchmark,
+    /// Runs the sustained load test and the stability check, which load the machine far longer than
+    /// the standard benchmark.
+    Stress,
     Updater,
     Cleanup,
     RemoteExec,
@@ -54,6 +57,7 @@ impl Capability {
             | Self::DockerControl
             | Self::KubernetesControl
             | Self::Benchmark
+            | Self::Stress
             | Self::Updater
             | Self::Cleanup
             | Self::RemoteExec => true,
@@ -80,6 +84,7 @@ impl Capability {
             Self::TaskManagement
             | Self::WorkloadManagement
             | Self::Benchmark
+            | Self::Stress
             | Self::Updater
             | Self::Cleanup
             | Self::RemoteExec
@@ -100,6 +105,7 @@ impl Capability {
             Self::ProcessKill => "processKill",
             Self::LogRead => "logRead",
             Self::Benchmark => "benchmark",
+            Self::Stress => "stress",
             Self::Updater => "updater",
             Self::Cleanup => "cleanup",
             Self::RemoteExec => "remoteExec",
@@ -152,6 +158,7 @@ pub(crate) struct Grants {
     pub process_kill: bool,
     pub log_read: bool,
     pub benchmark: bool,
+    pub stress: bool,
     pub updater: bool,
     pub cleanup: bool,
     pub remote_exec: bool,
@@ -187,6 +194,7 @@ impl Grants {
             Capability::ProcessKill => self.process_kill,
             Capability::LogRead => self.log_read,
             Capability::Benchmark => self.benchmark,
+            Capability::Stress => self.stress,
             Capability::Updater => self.updater,
             Capability::Cleanup => self.cleanup,
             Capability::RemoteExec => self.remote_exec,
@@ -206,6 +214,7 @@ impl Grants {
             Capability::ProcessKill => self.process_kill = value,
             Capability::LogRead => self.log_read = value,
             Capability::Benchmark => self.benchmark = value,
+            Capability::Stress => self.stress = value,
             Capability::Updater => self.updater = value,
             Capability::Cleanup => self.cleanup = value,
             Capability::RemoteExec => self.remote_exec = value,
@@ -242,6 +251,7 @@ impl Grants {
             (Capability::ProcessKill, layer.allow_process_kill),
             (Capability::LogRead, layer.allow_log_read),
             (Capability::Benchmark, layer.allow_benchmark),
+            (Capability::Stress, layer.allow_stress),
             (Capability::Updater, layer.allow_updater),
             (Capability::Cleanup, layer.allow_cleanup),
             (Capability::NetworkInventory, layer.allow_network_inventory),

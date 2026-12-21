@@ -103,7 +103,9 @@ fn the_text_report_lists_every_metric_and_the_io_mode() {
     );
     finished.cases[0].reason = None;
     let text = render_report(&finished, true);
-    assert!(text.contains("Benchmark text (test version 1): Completed, stored result"));
+    assert!(
+        text.contains("Benchmark text (standard mode, test version 1): Completed, stored result")
+    );
     assert!(text.contains("singleThread: 12.5 MiB/s"));
     assert!(text.contains("I/O mode: buffered (not supported)"));
 }

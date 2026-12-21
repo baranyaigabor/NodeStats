@@ -7,7 +7,9 @@
 import type { GetBenchmarkRun200ReportCasesItem } from './getBenchmarkRun200ReportCasesItem'
 import type { GetBenchmarkRun200ReportHost } from './getBenchmarkRun200ReportHost'
 import type { GetBenchmarkRun200ReportSettings } from './getBenchmarkRun200ReportSettings'
+import type { GetBenchmarkRun200ReportStability } from './getBenchmarkRun200ReportStability'
 import type { GetBenchmarkRun200ReportStatus } from './getBenchmarkRun200ReportStatus'
+import type { GetBenchmarkRun200ReportStress } from './getBenchmarkRun200ReportStress'
 
 /**
  * @nullable
@@ -34,4 +36,6 @@ export type GetBenchmarkRun200Report = {
     settings: GetBenchmarkRun200ReportSettings
     /** @maxItems 3 */
     cases: GetBenchmarkRun200ReportCasesItem[]
+    stress?: GetBenchmarkRun200ReportStress
+    stability?: GetBenchmarkRun200ReportStability
 } | null

@@ -87,9 +87,12 @@ impl Manager {
             self.target.display_url()
         );
         let reported = &mut self.reported;
+        let link = self.environment.link.clone();
         let ended = session::run(socket, &self.environment, &mut || {
+            link.set_up(true);
             announce(reported, Reported::Up, &message);
         });
+        self.environment.link.set_up(false);
         self.settle(ended)
     }
 

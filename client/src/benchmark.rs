@@ -10,16 +10,26 @@
 //! The command line is `nodestats benchmark run --json`. The `benchmark` section delivers the
 //! last result, and [`job`] is the authorized entry for a run started over the control channel.
 
+mod block_pattern;
 mod compare;
 mod control;
 mod cpu;
 mod direct_io;
 mod disk;
 mod interrupt;
+mod load;
 mod memory;
+mod monitor;
 mod outcome;
+pub(crate) mod safety;
 mod scratch;
+mod sensors;
+mod stability;
 mod store;
+mod stress;
+mod verified_file;
+mod verify;
+mod workers;
 
 pub(crate) mod cli;
 pub(crate) mod job;
@@ -28,7 +38,7 @@ pub(crate) mod runner;
 pub(crate) mod section;
 
 pub(crate) use self::{
-    control::Cancel,
+    control::{Cancel, ChannelLink},
     scratch::VolumeSpace,
     store::{Store, validate_run_id},
 };

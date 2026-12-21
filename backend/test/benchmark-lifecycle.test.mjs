@@ -8,6 +8,7 @@ import {
     requestCancel,
     settleFromCommand,
     settleFromReport,
+    usesHeartbeat,
 } from '../dist/monitor/benchmark/benchmark-lifecycle.js'
 
 const RUN = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -234,4 +235,178 @@ test('a cancellation is noted once and only on active runs', () => {
     assert.deepEqual(patch, { cancelRequestedAt: after(1000) })
     assert.equal(requestCancel(run({ status: 'running', cancelRequestedAt: after(500) }), after(1000)), null)
     assert.equal(requestCancel(run({ status: 'succeeded' }), after(1000)), null)
+})
+
+const STRESS_BUDGET_MS = 360_000
+const stressRun = (overrides = {}) =>
+    run({
+        requestedSettings: { mode: 'stress', durationSeconds: 30 },
+        maxDurationMs: STRESS_BUDGET_MS,
+        ...overrides,
+    })
+
+const alive = (at) => ({ nodeSeenAt: at })
+
+const stressReport = (stress, status = 'completed') =>
+    report({
+        status,
+        testVersion: 'stress-1',
+        settings: { mode: 'stress', cases: ['cpu'], durationSeconds: 30, workloads: ['cpu'] },
+        stress,
+    })
+
+const stressPart = (overrides = {}) => ({
+    loadSeconds: 30,
+    coolDownSeconds: 0,
+    figures: { workloads: [], temperatures: [] },
+    series: {
+        intervalSeconds: 1,
+        points: 0,
+        loadPoints: 0,
+        throughput: [],
+        temperatureCelsius: [],
+        thermalLevel: [],
+        fanRpm: [],
+        otherCpuPercent: [],
+    },
+    verdict: 'Did not throttle',
+    ...overrides,
+})
+
+test('only the load modes hold their lease open with a heartbeat', () => {
+    assert.equal(usesHeartbeat(run()), false)
+    assert.equal(usesHeartbeat(run({ requestedSettings: { mode: 'standard' } })), false)
+    assert.equal(usesHeartbeat(stressRun()), true)
+    assert.equal(usesHeartbeat(run({ requestedSettings: { mode: 'stability' } })), true)
+})
+
+test('a load run starts with a short lease that never exceeds its hard limit', () => {
+    const patch = settleFromCommand(stressRun(), command('running', { startedAt: after(2000) }), after(3000))
+    assert.deepEqual(patch.leaseUntil, after(2000 + 90_000))
+    const short = stressRun({ maxDurationMs: 10_000 })
+    const capped = settleFromCommand(short, command('running', { startedAt: after(2000) }), after(3000))
+    assert.deepEqual(capped.leaseUntil, leaseFor(after(2000), 10_000))
+})
+
+test('the lease of a load run is renewed every thirty seconds while the agent is connected', () => {
+    const running = stressRun({ status: 'running', startedAt: after(2000), leaseUntil: after(92_000) })
+    assert.equal(settleFromCommand(running, command('running', alive(after(10_000))), after(10_000)), null)
+    const renewed = settleFromCommand(running, command('running', alive(after(40_000))), after(40_000))
+    assert.deepEqual(renewed.leaseUntil, after(130_000))
+    const next = merged(running, renewed)
+    assert.equal(settleFromCommand(next, command('running', alive(after(50_000))), after(50_000)), null)
+})
+
+test('the renewed lease stops at the hard limit of the run', () => {
+    const hardLimit = leaseFor(after(2000), STRESS_BUDGET_MS)
+    const running = stressRun({
+        status: 'running',
+        startedAt: after(2000),
+        leaseUntil: new Date(hardLimit.getTime() - 40_000),
+    })
+    const now = new Date(hardLimit.getTime() - 20_000)
+    const renewed = settleFromCommand(running, command('running', alive(now)), now)
+    assert.deepEqual(renewed.leaseUntil, hardLimit)
+    const late = new Date(hardLimit.getTime() + 1000)
+    assert.equal(
+        settleFromCommand(merged(running, renewed), command('running', alive(late)), late).failure.code,
+        'leaseExpired',
+    )
+})
+
+test('a load run whose agent went silent ends when its lease runs out', () => {
+    const running = stressRun({ status: 'running', startedAt: after(2000), leaseUntil: after(92_000) })
+    assert.equal(
+        settleFromCommand(running, command('running', alive(after(85_000))), after(91_000)).leaseUntil !== undefined,
+        true,
+    )
+    const lost = settleFromCommand(running, command('running', alive(after(20_000))), after(200_000))
+    assert.equal(lost.status, 'failed')
+    assert.equal(lost.failure.code, 'leaseExpired')
+    const never = settleFromCommand(running, command('running'), after(93_000))
+    assert.equal(never.failure.code, 'leaseExpired')
+})
+
+test('a standard run keeps its single lease whatever the agent does', () => {
+    const running = run({ status: 'running', startedAt: after(2000), leaseUntil: after(122_000) })
+    assert.equal(settleFromCommand(running, command('running', alive(after(60_000))), after(60_000)), null)
+})
+
+test('a safety stop of the agent becomes the failure code of its reason', () => {
+    const running = stressRun({ status: 'running', startedAt: after(2000), leaseUntil: after(100_000) })
+    const reasons = {
+        temperature: 'benchmarkTemperature',
+        thermalCritical: 'benchmarkThermal',
+        speedLimit: 'benchmarkSpeedLimit',
+        onBattery: 'benchmarkBattery',
+        lowMemory: 'benchmarkMemory',
+        lowDisk: 'benchmarkDisk',
+        channelLost: 'benchmarkChannelLost',
+    }
+    for (const [reason, code] of Object.entries(reasons)) {
+        const patch = settleFromReport(
+            running,
+            stressReport(stressPart({ stopReason: reason }), 'cancelled'),
+            after(40_000),
+        )
+        assert.equal(patch.status, 'failed', reason)
+        assert.equal(patch.failure.code, code, reason)
+        assert.equal(patch.testVersion, 'stress-1')
+        assert.ok(patch.report.stress, reason)
+    }
+})
+
+test('a run stopped by its time budget or by the user keeps the earlier codes', () => {
+    const running = stressRun({ status: 'running', startedAt: after(2000), leaseUntil: after(100_000) })
+    const budget = settleFromReport(
+        running,
+        stressReport(stressPart({ stopReason: 'timeBudget' }), 'cancelled'),
+        after(40_000),
+    )
+    assert.equal(budget.failure.code, 'timeBudget')
+    const requested = merged(running, { cancelRequestedAt: after(10_000) })
+    const cancelled = settleFromReport(
+        requested,
+        stressReport(stressPart({ stopReason: 'cancelled' }), 'cancelled'),
+        after(40_000),
+    )
+    assert.equal(cancelled.status, 'cancelled')
+    assert.equal(cancelled.failure.code, 'cancelledByUser')
+})
+
+test('a wrong result fails the run with the verification code and keeps the report', () => {
+    const running = run({
+        status: 'running',
+        startedAt: after(2000),
+        leaseUntil: after(100_000),
+        requestedSettings: { mode: 'stability' },
+    })
+    const stability = {
+        durationSeconds: 10,
+        verification: { passed: false, totalMismatches: 2, cases: [{ case: 'memory', mismatches: 2 }], recorded: [] },
+        pinning: 'unsupported',
+        cpuWorkers: 4,
+        memoryBytes: 1024,
+        diskBytes: 1024,
+        patterns: [],
+        verdict: 'Unstable',
+    }
+    const patch = settleFromReport(
+        running,
+        report({ status: 'failed', testVersion: 'stability-1', stability }),
+        after(30_000),
+    )
+    assert.equal(patch.status, 'failed')
+    assert.equal(patch.failure.code, 'benchmarkVerificationFailed')
+    assert.equal(patch.report.stability.verification.totalMismatches, 2)
+})
+
+test('a failed command passes the refusal code of the agent through', () => {
+    const queued = stressRun()
+    for (const code of ['benchmarkResting', 'benchmarkBattery', 'benchmarkMemory']) {
+        const patch = settleFromCommand(queued, command('failed', { failureCode: code }), after(5000))
+        assert.equal(patch.status, 'failed')
+        assert.equal(patch.failure.code, code)
+        assert.notEqual(patch.failure.message, 'The agent reported an error.')
+    }
 })

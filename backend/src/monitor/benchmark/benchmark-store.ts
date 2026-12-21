@@ -43,6 +43,7 @@ type CommandColumns = {
     command_started_at: Date | null
     command_acked_at: Date | null
     command_finished_at: Date | null
+    node_seen_at: Date | null
 }
 
 const PATCH_COLUMNS: Record<Exclude<keyof RunPatch, 'failure' | 'report'>, string> = {
@@ -95,6 +96,7 @@ function toCommand(row: CommandColumns): RunCommand | null {
         ackedAt: row.command_acked_at,
         finishedAt: row.command_finished_at,
         reportRejected: false,
+        nodeSeenAt: row.node_seen_at,
     }
 }
 
@@ -227,6 +229,16 @@ export class BenchmarkStore {
         return Boolean(rowCount)
     }
 
+    /** The time the newest load run of the node that measured something finished, or `null` when there is none. */
+    async lastLoadFinishedAt(db: Queryable, nodeId: string): Promise<Date | null> {
+        const { rows } = await db.query<{ finished_at: Date | null }>(
+            `SELECT max(r.finished_at) AS finished_at FROM monitor_benchmark_run r
+             WHERE r.node_id = $1 AND r.report IS NOT NULL AND r.requested_settings->>'mode' IN ('stress','stability')`,
+            [nodeId],
+        )
+        return rows[0]?.finished_at ?? null
+    }
+
     /** Changes columns of one run. The caller holds the row lock. */
     async update(db: Queryable, nodeId: string, id: string, patch: RunPatch): Promise<void> {
         const { assignments, values } = patchValues(patch)
@@ -261,8 +273,9 @@ export class BenchmarkStore {
         const { rows } = await db.query<RunRow & CommandColumns>(
             `SELECT ${COLUMNS}, c.state AS command_state, c.failure_code AS command_failure_code,
                     c.result AS command_result, c.started_at AS command_started_at, c.acked_at AS command_acked_at,
-                    c.finished_at AS command_finished_at
+                    c.finished_at AS command_finished_at, n.control_seen_at AS node_seen_at
              FROM monitor_benchmark_run r
+             JOIN monitor_node n ON n.id = r.node_id
              LEFT JOIN monitor_command c
                  ON c.node_id = r.node_id AND c.request_key = r.id::text AND c.kind = 'runBenchmark'
              WHERE ${ACTIVE_SQL} ORDER BY r.created_at LIMIT $1`,
@@ -276,8 +289,9 @@ export class BenchmarkStore {
         const { rows } = await db.query<CommandColumns>(
             `SELECT c.state AS command_state, c.failure_code AS command_failure_code, c.result AS command_result,
                     c.started_at AS command_started_at, c.acked_at AS command_acked_at,
-                    c.finished_at AS command_finished_at
-             FROM monitor_command c WHERE c.node_id = $1 AND c.request_key = $2 AND c.kind = 'runBenchmark'`,
+                    c.finished_at AS command_finished_at, n.control_seen_at AS node_seen_at
+             FROM monitor_command c JOIN monitor_node n ON n.id = c.node_id
+             WHERE c.node_id = $1 AND c.request_key = $2 AND c.kind = 'runBenchmark'`,
             [nodeId, runId],
         )
         return rows[0] ? toCommand(rows[0]) : null

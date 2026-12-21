@@ -7,7 +7,9 @@
 import type { CancelBenchmarkRun202ReportCasesItem } from './cancelBenchmarkRun202ReportCasesItem'
 import type { CancelBenchmarkRun202ReportHost } from './cancelBenchmarkRun202ReportHost'
 import type { CancelBenchmarkRun202ReportSettings } from './cancelBenchmarkRun202ReportSettings'
+import type { CancelBenchmarkRun202ReportStability } from './cancelBenchmarkRun202ReportStability'
 import type { CancelBenchmarkRun202ReportStatus } from './cancelBenchmarkRun202ReportStatus'
+import type { CancelBenchmarkRun202ReportStress } from './cancelBenchmarkRun202ReportStress'
 
 /**
  * @nullable
@@ -34,4 +36,6 @@ export type CancelBenchmarkRun202Report = {
     settings: CancelBenchmarkRun202ReportSettings
     /** @maxItems 3 */
     cases: CancelBenchmarkRun202ReportCasesItem[]
+    stress?: CancelBenchmarkRun202ReportStress
+    stability?: CancelBenchmarkRun202ReportStability
 } | null

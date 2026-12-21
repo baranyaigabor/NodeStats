@@ -11,9 +11,9 @@ use super::{
 };
 use std::{hint::black_box, time::Instant};
 
-const CHUNK_BYTES: usize = 8 << 20;
+pub(super) const CHUNK_BYTES: usize = 8 << 20;
 const PASSES: u64 = 4;
-const WORD_BYTES: usize = size_of::<u64>();
+pub(super) const WORD_BYTES: usize = size_of::<u64>();
 const UNIT: &str = "MiB/s";
 
 /// Measures write, read and copy bandwidth.
@@ -40,7 +40,7 @@ fn measure(settings: &Settings, control: &Control) -> Result<Measured, Abort> {
     })
 }
 
-fn allocate(bytes: u64) -> Result<Vec<u8>, Abort> {
+pub(super) fn allocate(bytes: u64) -> Result<Vec<u8>, Abort> {
     let length = usize::try_from(bytes)
         .map_err(|_| Abort::Skipped("the memory size does not fit the address space".to_owned()))?;
     let mut buffer = Vec::new();
@@ -80,7 +80,7 @@ fn read_passes(buffer: &[u8], control: &Control) -> Result<u64, Abort> {
     Ok(sum)
 }
 
-fn sum_words(chunk: &[u8]) -> u64 {
+pub(super) fn sum_words(chunk: &[u8]) -> u64 {
     chunk
         .as_chunks::<WORD_BYTES>()
         .0

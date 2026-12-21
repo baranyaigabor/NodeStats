@@ -1,5 +1,12 @@
 import { z } from 'zod'
 import {
+    BenchmarkModeSchema,
+    BenchmarkStopReasonSchema,
+    BenchmarkWorkloadSchema,
+    BENCHMARK_WORKLOADS,
+    type BenchmarkMode,
+} from './sections/benchmark-load.js'
+import {
     BENCHMARK_CASES,
     BenchmarkCaseSchema,
     BenchmarkCaseStatusSchema,
@@ -14,6 +21,32 @@ import {
  * it, so the server uses it as the budget of every run.
  */
 export const BENCHMARK_RUN_BUDGET_MS = 120_000
+
+/** The shortest and the longest load phase of a stress or stability run, in seconds. */
+export const BENCHMARK_MIN_LOAD_SECONDS = 10
+export const BENCHMARK_MAX_LOAD_SECONDS = 1800
+
+/** The load phase of a stress or stability run that names no duration, as the agent defaults it. */
+export const BENCHMARK_DEFAULT_LOAD_SECONDS = 300
+
+/** The longest cool-down after a stress run. It ends earlier once the machine is back near its starting temperature. */
+export const BENCHMARK_COOL_DOWN_MS = 300_000
+
+/** Time a load run gets on top of its load phase and cool-down to start, stop and write its report. */
+export const BENCHMARK_LOAD_SLACK_MS = 30_000
+
+/** Time that must pass between the end of one load run of a node and the start of the next. */
+export const BENCHMARK_MIN_REST_MS = 600_000
+
+/** The agent holds the lease of a running load run open by this long after every sign of life of its channel. */
+export const BENCHMARK_HEARTBEAT_LEASE_MS = 90_000
+
+/** The lease of a running load run is extended at this interval while the control channel of the agent is alive. */
+export const BENCHMARK_HEARTBEAT_INTERVAL_MS = 30_000
+
+/** The version lines of the load modes. Results of different lines are never compared with each other. */
+export const BENCHMARK_STRESS_TEST_VERSION = 'stress-1'
+export const BENCHMARK_STABILITY_TEST_VERSION = 'stability-1'
 
 /** Time after the budget that an agent gets to deliver the report before the run counts as lost. */
 export const BENCHMARK_LEASE_GRACE_MS = 60_000
@@ -35,6 +68,7 @@ export const BENCHMARK_REPORT_VERSION = 1
 
 /** Limits of the agent. It refuses settings beyond them and never clamps, so the server refuses them first. */
 export const BENCHMARK_MAX_THREADS = 8
+export const BENCHMARK_MAX_LOAD_THREADS = 64
 export const BENCHMARK_MIN_MEMORY_BYTES = 1_048_576
 export const BENCHMARK_MAX_MEMORY_BYTES = 536_870_912
 export const BENCHMARK_MAX_DISK_BYTES = 1_073_741_824
@@ -54,28 +88,87 @@ function diskSettingsAreAligned(settings: { diskBytes?: number; blockBytes?: num
 
 const ALIGNMENT_MESSAGE = 'The disk size must be a multiple of the block size and the block size a multiple of 4096'
 
+const LOAD_ONLY_FIELDS = ['durationSeconds', 'workloads', 'verifyResults', 'allowOnBattery'] as const
+
 const requestSettings = z
     .object({
+        mode: BenchmarkModeSchema,
         cases: z
             .array(BenchmarkCaseSchema)
             .min(1)
             .max(BENCHMARK_CASES.length)
             .refine((cases) => new Set(cases).size === cases.length, 'A test is selected twice'),
         cpuIterations: z.number().int().min(1).max(4_000_000_000),
-        threads: z.number().int().min(1).max(BENCHMARK_MAX_THREADS),
+        threads: z.number().int().min(1).max(BENCHMARK_MAX_LOAD_THREADS),
         memoryBytes: z.number().int().min(BENCHMARK_MIN_MEMORY_BYTES).max(BENCHMARK_MAX_MEMORY_BYTES),
         diskBytes: z.number().int().min(BENCHMARK_BLOCK_ALIGNMENT_BYTES).max(BENCHMARK_MAX_DISK_BYTES),
         blockBytes: z.number().int().min(BENCHMARK_BLOCK_ALIGNMENT_BYTES).max(16_777_216),
         randomReads: z.number().int().min(0).max(100_000),
+        durationSeconds: z.number().int().min(BENCHMARK_MIN_LOAD_SECONDS).max(BENCHMARK_MAX_LOAD_SECONDS),
+        workloads: z
+            .array(BenchmarkWorkloadSchema)
+            .min(1)
+            .max(BENCHMARK_WORKLOADS.length)
+            .refine((workloads) => new Set(workloads).size === workloads.length, 'A workload is selected twice'),
+        verifyResults: z.boolean(),
+        allowOnBattery: z.boolean(),
     })
     .partial()
 
+type RequestShape = z.infer<typeof requestSettings>
+
+/** The mode a request asks for. A request without a mode is the standard test. */
+export function benchmarkModeOf(settings: { mode?: BenchmarkMode }): BenchmarkMode {
+    return settings.mode ?? 'standard'
+}
+
+function modeIssue(settings: RequestShape): string | null {
+    if (benchmarkModeOf(settings) === 'standard') {
+        const stray = LOAD_ONLY_FIELDS.find((field) => settings[field] !== undefined)
+        if (stray) return `The setting ${stray} needs the stress or the stability mode`
+        return settings.threads !== undefined && settings.threads > BENCHMARK_MAX_THREADS
+            ? `The standard test runs at most ${BENCHMARK_MAX_THREADS} threads`
+            : null
+    }
+    return settings.cases === undefined ? null : 'The stress and stability modes choose their tests with workloads'
+}
+
 /**
  * What a run does. Every field is optional in a request: the agent fills in its standard test for the host.
- * The bounds are the limits of the agent, which refuses settings outside them.
+ * The bounds are the limits of the agent, which refuses settings outside them. The load settings only belong to
+ * the stress and stability modes and the tests of those modes follow from their workloads.
  */
-export const BenchmarkRequestSettingsSchema = requestSettings.refine(diskSettingsAreAligned, ALIGNMENT_MESSAGE)
+export const BenchmarkRequestSettingsSchema = requestSettings
+    .refine(diskSettingsAreAligned, ALIGNMENT_MESSAGE)
+    .superRefine((settings, context) => {
+        const issue = modeIssue(settings)
+        if (issue) context.addIssue({ code: 'custom', message: issue })
+    })
 export type BenchmarkRequestSettings = z.infer<typeof BenchmarkRequestSettingsSchema>
+
+/**
+ * The most a run of these settings may last: the load phase plus the cool-down and the slack of a load run, or the
+ * budget of the standard test. The agent bounds the run with the same figure.
+ *
+ * @param settings The requested or the effective settings.
+ * @returns The budget in milliseconds.
+ */
+export function benchmarkBudgetMs(settings: { mode?: BenchmarkMode; durationSeconds?: number }): number {
+    const load = (settings.durationSeconds ?? BENCHMARK_DEFAULT_LOAD_SECONDS) * 1000
+    const mode = benchmarkModeOf(settings)
+    switch (mode) {
+        case 'standard':
+            return BENCHMARK_RUN_BUDGET_MS
+        case 'stress':
+            return load + BENCHMARK_COOL_DOWN_MS + BENCHMARK_LOAD_SLACK_MS
+        case 'stability':
+            return load + BENCHMARK_LOAD_SLACK_MS
+        default: {
+            const unreachable: never = mode
+            return unreachable
+        }
+    }
+}
 
 /** The effective settings a report states. Tolerant of a missing field, the agent normally sends all of them. */
 export const BenchmarkReportedSettingsSchema = AgentBenchmarkSettingsSchema.partial()
@@ -93,6 +186,10 @@ export const RunBenchmarkArgsSchema = z
     .object({ runId: z.uuid(), ...requestSettings.shape })
     .strict()
     .refine(diskSettingsAreAligned, ALIGNMENT_MESSAGE)
+    .superRefine((args, context) => {
+        const issue = modeIssue(args)
+        if (issue) context.addIssue({ code: 'custom', message: issue })
+    })
 
 /** Arguments of the `cancelBenchmark` command. */
 export const CancelBenchmarkArgsSchema = z.object({ runId: z.uuid() }).strict()
@@ -128,7 +225,30 @@ export const BENCHMARK_FAILURE_CODES = [
     'capabilityRevoked',
     'cancelledByUser',
     'cancelUnconfirmed',
+    'timeBudget',
+    'benchmarkVerificationFailed',
+    'benchmarkResting',
+    'benchmarkTemperature',
+    'benchmarkThermal',
+    'benchmarkSpeedLimit',
+    'benchmarkBattery',
+    'benchmarkMemory',
+    'benchmarkDisk',
+    'benchmarkChannelLost',
 ] as const
+
+/** The failure code of a run the agent stopped on its own for a safety reason, by the reason it reports. */
+export const BENCHMARK_STOP_FAILURE_CODES = {
+    cancelled: 'cancelledByUser',
+    timeBudget: 'timeBudget',
+    temperature: 'benchmarkTemperature',
+    thermalCritical: 'benchmarkThermal',
+    speedLimit: 'benchmarkSpeedLimit',
+    onBattery: 'benchmarkBattery',
+    lowMemory: 'benchmarkMemory',
+    lowDisk: 'benchmarkDisk',
+    channelLost: 'benchmarkChannelLost',
+} as const satisfies Record<z.infer<typeof BenchmarkStopReasonSchema>, (typeof BENCHMARK_FAILURE_CODES)[number]>
 
 export const BenchmarkFailureSchema = z.object({
     code: z.string().min(1).max(64),
@@ -323,6 +443,17 @@ export function compareBenchmarkRuns(runs: readonly BenchmarkComparable[]): Benc
         differingSettings: [...differing].sort(),
         mixedIoModes: sameVersion && modes.size > 1,
     }
+}
+
+/** Why a load run stopped early, from its report, or `null` for a run that ended as planned or is a standard run. */
+export function benchmarkStopReason(report: BenchmarkRunReport): z.infer<typeof BenchmarkStopReasonSchema> | null {
+    return report.stress?.stopReason ?? report.stability?.stopReason ?? null
+}
+
+/** Whether the report of a load run found results that were wrong. */
+export function benchmarkVerificationFailed(report: BenchmarkRunReport): boolean {
+    const verification = report.stress?.verification ?? report.stability?.verification
+    return verification !== undefined && !verification.passed
 }
 
 /** Short reason shown for a run that has none of its own: how the run ended in words. */

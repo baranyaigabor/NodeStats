@@ -69,6 +69,14 @@ function setup({ account = 'user-1', entryFlags = {}, answers } = {}) {
                     effective: overlay.allow_cleanup === true,
                 },
                 {
+                    key: 'allow_stress',
+                    editable: true,
+                    locked: false,
+                    raisesPrivilegeWhen: true,
+                    restartRequired: false,
+                    effective: overlay.allow_stress === true,
+                },
+                {
                     key: 'read_only',
                     editable: true,
                     locked: false,
@@ -312,6 +320,21 @@ test('enabling a write capability needs the native confirmation, which names the
         assert.equal(harness.confirmations.length, 1)
         assert.match(harness.confirmations[0].detail, /Delete unused Docker images/)
         assert.doesNotMatch(harness.confirmations[0].detail, /traffic/i)
+    } finally {
+        harness.cleanup()
+    }
+})
+
+test('enabling the stress tests asks for its own confirmation that warns about the load', async () => {
+    const harness = setup()
+    try {
+        const result = await harness.settings.apply(null, { allow_stress: true })
+        assert.equal(result.ok, true)
+        assert.equal(harness.confirmations.length, 1)
+        assert.match(harness.confirmations[0].detail, /stress and stability tests/)
+        assert.match(harness.confirmations[0].detail, /for minutes/)
+        await harness.settings.apply(null, { allow_stress: false })
+        assert.equal(harness.confirmations.length, 1)
     } finally {
         harness.cleanup()
     }

@@ -73,6 +73,7 @@ fn report_has_exactly_the_shape_of_the_contract() {
                 "processKill": false,
                 "logRead": false,
                 "benchmark": false,
+                "stress": false,
                 "updater": false,
                 "cleanup": false,
                 "remoteExec": false,
@@ -92,6 +93,7 @@ fn report_has_exactly_the_shape_of_the_contract() {
                 "kubernetesControl": false,
                 "logRead": false,
                 "benchmark": false,
+                "stress": false,
                 "updater": false,
                 "cleanup": false
             },

@@ -7,7 +7,9 @@
 import type { StartBenchmarkRun202ReportCasesItem } from './startBenchmarkRun202ReportCasesItem'
 import type { StartBenchmarkRun202ReportHost } from './startBenchmarkRun202ReportHost'
 import type { StartBenchmarkRun202ReportSettings } from './startBenchmarkRun202ReportSettings'
+import type { StartBenchmarkRun202ReportStability } from './startBenchmarkRun202ReportStability'
 import type { StartBenchmarkRun202ReportStatus } from './startBenchmarkRun202ReportStatus'
+import type { StartBenchmarkRun202ReportStress } from './startBenchmarkRun202ReportStress'
 
 /**
  * @nullable
@@ -34,4 +36,6 @@ export type StartBenchmarkRun202Report = {
     settings: StartBenchmarkRun202ReportSettings
     /** @maxItems 3 */
     cases: StartBenchmarkRun202ReportCasesItem[]
+    stress?: StartBenchmarkRun202ReportStress
+    stability?: StartBenchmarkRun202ReportStability
 } | null

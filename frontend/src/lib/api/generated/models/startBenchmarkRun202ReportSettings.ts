@@ -5,8 +5,11 @@
  * OpenAPI spec version: 1.0.0
  */
 import type { StartBenchmarkRun202ReportSettingsCasesItem } from './startBenchmarkRun202ReportSettingsCasesItem'
+import type { StartBenchmarkRun202ReportSettingsMode } from './startBenchmarkRun202ReportSettingsMode'
+import type { StartBenchmarkRun202ReportSettingsWorkloadsItem } from './startBenchmarkRun202ReportSettingsWorkloadsItem'
 
 export type StartBenchmarkRun202ReportSettings = {
+    mode?: StartBenchmarkRun202ReportSettingsMode
     /**
      * @minItems 1
      * @maxItems 3
@@ -42,4 +45,13 @@ export type StartBenchmarkRun202ReportSettings = {
      * @maximum 9007199254740991
      */
     randomReads?: number
+    /**
+     * @minimum 0
+     * @maximum 9007199254740991
+     */
+    durationSeconds?: number
+    /** @maxItems 4 */
+    workloads?: StartBenchmarkRun202ReportSettingsWorkloadsItem[]
+    verifyResults?: boolean
+    allowOnBattery?: boolean
 }

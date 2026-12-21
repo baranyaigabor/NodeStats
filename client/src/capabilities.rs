@@ -30,6 +30,7 @@ pub(crate) struct Effective {
     pub kubernetes_control: bool,
     pub log_read: bool,
     pub benchmark: bool,
+    pub stress: bool,
     pub updater: bool,
     pub cleanup: bool,
 }
@@ -48,6 +49,7 @@ impl Effective {
             log_read: policy.allows(Capability::LogRead)
                 && (reachable(EngineKind::Docker) || reachable(EngineKind::Kubernetes)),
             benchmark: policy.allows(Capability::Benchmark),
+            stress: policy.allows(Capability::Stress),
             updater: policy.allows(Capability::Updater),
             cleanup: policy.allows(Capability::Cleanup),
         }

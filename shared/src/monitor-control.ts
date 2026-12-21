@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { CancelBenchmarkArgsSchema, RunBenchmarkArgsSchema } from './monitor-benchmark.js'
+import { CancelBenchmarkArgsSchema, RunBenchmarkArgsSchema, benchmarkModeOf } from './monitor-benchmark.js'
 import { CleanupArgsSchema } from './monitor-cleanup.js'
 import { AgentCapabilitiesSchema, NodeCapabilityStatusSchema, type ControlCapability } from './monitor-capabilities.js'
 import {
@@ -371,7 +371,7 @@ export function capabilityForCommand(command: ControlCommandRequest): ControlCap
         case 'selfUpdate':
             return 'updater'
         case 'runBenchmark':
-            return 'benchmark'
+            return benchmarkModeOf(command.args) === 'standard' ? 'benchmark' : 'stress'
         case 'cancelBenchmark':
             return null
         case 'cleanup':
