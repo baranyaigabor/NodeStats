@@ -6,7 +6,7 @@ import { fmt } from '../data'
 import { InsightFacts, InsightPill } from '../insights/InsightParts'
 import { MISSING_VALUE } from '../sections/section-status-model'
 import type { GraphLayout, PlacedEdge } from './graph-layout'
-import { connectionsOf, nodeTitle, trafficParts, type CompareOverlay, type TrafficPart } from './map-model'
+import { connectionsOf, namespaceOf, nodeTitle, trafficParts, type CompareOverlay, type TrafficPart } from './map-model'
 import { connectionsLabel } from './map-traffic'
 
 const LISTED_INSTANCES = 20
@@ -85,7 +85,7 @@ function NodeFacts({ node, overlay }: { node: ServiceMapNode; overlay: CompareOv
                     { label: 'Kind', value: node.kind ?? MISSING_VALUE },
                     { label: 'Engine', value: node.engine ?? MISSING_VALUE },
                     { label: 'Cluster', value: node.cluster ?? MISSING_VALUE },
-                    { label: 'Namespace', value: node.namespace ?? MISSING_VALUE },
+                    { label: 'Namespace', value: namespaceOf(node) ?? MISSING_VALUE },
                 ]}
             />
             <p className='insight-mono insight-muted map-node-id'>{node.id}</p>

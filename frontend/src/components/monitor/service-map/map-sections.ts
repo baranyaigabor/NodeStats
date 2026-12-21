@@ -14,6 +14,7 @@ import {
 import { parseSectionPayload } from '@/lib/monitor/sections/section-payload'
 import type { NodeSection } from '@/lib/monitor/sections/section-model'
 import { parseEntries } from '../insights/tolerant'
+import { namespaceOf } from './map-model'
 
 const SECTION_STATES: Readonly<Record<NodeSection['freshness'], ServiceMapState>> = {
     current: 'ok',
@@ -43,7 +44,9 @@ export function readServiceMapSection(section: NodeSection | undefined): NodeSer
         freshness: null,
         engines,
         graph: {
-            nodes: nodes.entries,
+            nodes: nodes.entries.map(({ namespace, ...rest }) =>
+                namespaceOf({ namespace }) === undefined ? rest : { ...rest, namespace },
+            ),
             edges: edges.entries,
             trafficAccess: wire.trafficAccess ?? null,
             trafficWindow: wire.trafficWindow ?? null,

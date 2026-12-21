@@ -6,7 +6,6 @@ import { fmt } from '../data'
 import { NODE_HEIGHT, NODE_WIDTH, type GraphLayout, type PlacedEdge, type PlacedNode } from './graph-layout'
 import {
     EMPTY_OVERLAY,
-    busiestNode,
     describeEdge,
     emphasisOf,
     nodeSubtitle,
@@ -19,6 +18,7 @@ import {
 } from './map-model'
 import { ARROW_DIRECTIONS, firstNodeId, neighborInDirection } from './map-navigation'
 import NodeFinder, { FINDER_MIN_NODES } from './NodeFinder'
+import { useElementSize } from './use-element-size'
 import {
     PAN_STEP,
     ZOOM_STEP,
@@ -29,14 +29,14 @@ import {
     panBy,
     revealViewport,
     zoomAt,
-    type LayoutRect,
     type ViewPoint,
     type ViewSize,
     type Viewport,
 } from './viewport'
 import './service-map.css'
 
-const VIEW: ViewSize = { width: 960, height: 520 }
+/** Size of the drawing area until it is measured, and where it cannot be measured. */
+const DEFAULT_VIEW: ViewSize = { width: 960, height: 520 }
 const TITLE_LENGTH = 24
 const SUBTITLE_LENGTH = 30
 const RESET_VIEWPORT: Viewport = { x: 0, y: 0, scale: 1 }
@@ -53,14 +53,9 @@ function trafficText(parts: readonly TrafficPart[]): string {
         .join(' · ')
 }
 
-function startingPoint(layout: GraphLayout): LayoutRect | undefined {
-    const placed = busiestNode(layout)
-    return placed === undefined ? undefined : { x: placed.x, y: placed.y, width: NODE_WIDTH, height: NODE_HEIGHT }
-}
-
-function clientToView(svg: SVGSVGElement, clientX: number, clientY: number): ViewPoint {
+function clientToView(svg: SVGSVGElement, clientX: number, clientY: number, view: ViewSize): ViewPoint {
     const matrix = svg.getScreenCTM()
-    if (matrix === null) return { x: VIEW.width / 2, y: VIEW.height / 2 }
+    if (matrix === null) return { x: view.width / 2, y: view.height / 2 }
     const point = new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse())
     return { x: point.x, y: point.y }
 }
@@ -200,24 +195,41 @@ export default function ServiceMapGraph({
     lastKnown: boolean
 }) {
     const content = useMemo(() => ({ width: layout.width, height: layout.height }), [layout.width, layout.height])
-    const [viewport, setViewport] = useState<Viewport>(() => initialViewport(content, VIEW, startingPoint(layout)))
+    const svgRef = useRef<SVGSVGElement>(null)
+    const view = useElementSize(svgRef, DEFAULT_VIEW)
+    const viewRef = useRef(view)
+    const [viewport, setMeasuredViewport] = useState<Viewport>(() => initialViewport(content, view))
+    const [startedIn, setStartedIn] = useState(view)
+    const [moved, setMoved] = useState(false)
+    const setViewport = useCallback((next: Viewport | ((current: Viewport) => Viewport)) => {
+        setMoved(true)
+        setMeasuredViewport(next)
+    }, [])
     const [focusId, setFocusId] = useState<string | undefined>(() => selectedId ?? firstNodeId(layout))
     const [seenSelectedId, setSeenSelectedId] = useState(selectedId)
-    const svgRef = useRef<SVGSVGElement>(null)
     const drag = useRef<{ x: number; y: number } | undefined>(undefined)
     const emphasis = useMemo(() => emphasisOf(layout, selectedId), [layout, selectedId])
+
+    if (!moved && (view.width !== startedIn.width || view.height !== startedIn.height)) {
+        setStartedIn(view)
+        setMeasuredViewport(initialViewport(content, view))
+    }
+
+    useEffect(() => {
+        viewRef.current = view
+    }, [view])
 
     useEffect(() => {
         const element = svgRef.current
         if (element === null) return undefined
         const onWheel = (event: WheelEvent) => {
             event.preventDefault()
-            const focus = clientToView(element, event.clientX, event.clientY)
+            const focus = clientToView(element, event.clientX, event.clientY, viewRef.current)
             setViewport((current) => zoomAt(current, event.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP, focus))
         }
         element.addEventListener('wheel', onWheel, { passive: false })
         return () => element.removeEventListener('wheel', onWheel)
-    }, [])
+    }, [setViewport])
 
     const moveFocus = useCallback(
         (id: string) => {
@@ -225,19 +237,19 @@ export default function ServiceMapGraph({
             const placed = layout.byId.get(id)
             if (placed === undefined) return
             setViewport((current) =>
-                isVisible(current, { x: placed.x, y: placed.y, width: NODE_WIDTH, height: NODE_HEIGHT }, VIEW)
+                isVisible(current, { x: placed.x, y: placed.y, width: NODE_WIDTH, height: NODE_HEIGHT }, view)
                     ? current
-                    : centerOn(current, { x: placed.x, y: placed.y, width: NODE_WIDTH, height: NODE_HEIGHT }, VIEW),
+                    : centerOn(current, { x: placed.x, y: placed.y, width: NODE_WIDTH, height: NODE_HEIGHT }, view),
             )
             svgRef.current?.querySelector<SVGGElement>(`[data-node="${CSS.escape(id)}"]`)?.focus()
         },
-        [layout],
+        [layout, view, setViewport],
     )
 
     const find = (placed: PlacedNode) => {
         const box = { x: placed.x, y: placed.y, width: NODE_WIDTH, height: NODE_HEIGHT }
         setFocusId(placed.node.id)
-        setViewport((current) => revealViewport(current, box, VIEW))
+        setViewport((current) => revealViewport(current, box, view))
         onSelect(placed.node.id)
     }
 
@@ -247,7 +259,7 @@ export default function ServiceMapGraph({
     }
 
     const zoom = (factor: number) =>
-        setViewport((current) => zoomAt(current, factor, { x: VIEW.width / 2, y: VIEW.height / 2 }))
+        setViewport((current) => zoomAt(current, factor, { x: view.width / 2, y: view.height / 2 }))
 
     const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
         const direction = ARROW_DIRECTIONS[event.key]
@@ -270,7 +282,7 @@ export default function ServiceMapGraph({
         } else if (event.key === 'Escape') onSelect(undefined)
         else if (event.key === '+' || event.key === '=') zoom(ZOOM_STEP)
         else if (event.key === '-') zoom(1 / ZOOM_STEP)
-        else if (event.key === '0') setViewport(fitViewport(content, VIEW))
+        else if (event.key === '0') setViewport(fitViewport(content, view))
     }
 
     const onPointerDown = (event: PointerEvent<SVGSVGElement>) => {
@@ -303,7 +315,7 @@ export default function ServiceMapGraph({
             >
                 <svg
                     ref={svgRef}
-                    viewBox={`0 0 ${VIEW.width} ${VIEW.height}`}
+                    viewBox={`0 0 ${view.width} ${view.height}`}
                     role='presentation'
                     onPointerDown={onPointerDown}
                     onPointerMove={onPointerMove}
@@ -323,7 +335,7 @@ export default function ServiceMapGraph({
                             <path d='M0 0 L10 5 L0 10 z' />
                         </marker>
                     </defs>
-                    <rect className='map-background' width={VIEW.width} height={VIEW.height} />
+                    <rect className='map-background' width={view.width} height={view.height} />
                     <g transform={`translate(${viewport.x} ${viewport.y}) scale(${viewport.scale})`}>
                         {layout.edges.map((placed) => (
                             <EdgeView key={placed.key} placed={placed} emphasis={emphasis} overlay={overlay} />
@@ -343,7 +355,7 @@ export default function ServiceMapGraph({
                 </svg>
                 <Controls
                     onZoom={zoom}
-                    onFit={() => setViewport(fitViewport(content, VIEW))}
+                    onFit={() => setViewport(fitViewport(content, view))}
                     onReset={() => setViewport(RESET_VIEWPORT)}
                 />
             </div>
