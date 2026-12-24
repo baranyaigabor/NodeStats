@@ -1101,7 +1101,10 @@ fn the_hello_advertises_process_action_when_its_executor_is_registered() {
     );
     server.connected();
     let hello = server.frame("hello");
-    assert_eq!(hello["features"], json!(["processAction.v1"]));
+    assert_eq!(
+        hello["features"],
+        json!(["cleanupBundles.v1", "processAction.v1"])
+    );
 }
 
 #[test]

@@ -189,15 +189,15 @@ enum Incoming {
     Violation(String),
 }
 
-
 impl Session<'_> {
     fn establish(&mut self) -> Result<Link, EndReason> {
         let environment = self.environment;
         let report = environment.capabilities.report();
-        let mut features = vec![FEATURE_CLEANUP_BUNDLES];
+        let mut features = Vec::new();
         if environment.logs.is_some() {
             features.push(FEATURE_LOG_STREAM);
         }
+        features.push(FEATURE_CLEANUP_BUNDLES);
         if environment
             .dispatcher
             .kinds()
