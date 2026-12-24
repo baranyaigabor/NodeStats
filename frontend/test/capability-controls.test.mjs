@@ -194,25 +194,51 @@ function renderForceQuit(capabilities) {
         '@fullstack-starter/shared': shared,
     })
     let stateCall = 0
-    const NodeTasks = compileModule('../src/components/monitor/NodeTasks.tsx', {
-        react: {
-            useCallback: (fn) => fn,
-            useEffect: () => {},
-            useMemo: (fn) => fn(),
-            useState: (initial) => {
-                const index = stateCall++
-                if (index === 0) return [snapshot, () => {}]
-                return [typeof initial === 'function' ? initial() : initial, () => {}]
-            },
+    const reactMock = {
+        useCallback: (fn) => fn,
+        useEffect: () => {},
+        useMemo: (fn) => fn(),
+        useState: (initial) => {
+            const index = stateCall++
+            if (index === 0) return [snapshot, () => {}]
+            return [typeof initial === 'function' ? initial() : initial, () => {}]
         },
-        'react-icons/lu': makeNamedModule('Lu'),
+    }
+    const icons = makeNamedModule('Lu')
+    const button = { Button: (props) => jsx('button', props) }
+    const alertDialog = makeNamedModule('AlertDialog')
+    const taskModel = compileModule('../src/components/monitor/tasks/task-model.ts')
+    const ProcessTransfer = compileModule('../src/components/monitor/tasks/ProcessTransfer.tsx', {
+        '../data': data,
+    }).default
+    const TaskTable = compileModule('../src/components/monitor/tasks/TaskTable.tsx', {
+        'react-icons/lu': icons,
+        '@/components/ui/button': button,
+        '../data': data,
+        './ProcessTransfer': ProcessTransfer,
+        './task-model': taskModel,
+    }).default
+    const TaskDetailsPanel = compileModule('../src/components/monitor/tasks/TaskDetailsPanel.tsx', {
+        'react-icons/lu': icons,
+        '@/components/ui/button': button,
+        '../data': data,
+        './ProcessTransfer': ProcessTransfer,
+        './task-model': taskModel,
+    }).default
+    const TaskActionDialogs = compileModule('../src/components/monitor/tasks/TaskActionDialogs.tsx', {
+        '@/components/ui/alert-dialog': alertDialog,
+    }).default
+    const NodeTasks = compileModule('../src/components/monitor/NodeTasks.tsx', {
+        react: reactMock,
+        'react-icons/lu': icons,
         '@fullstack-starter/shared': shared,
         '@/lib/native/desktop': { desktopPlatform: () => undefined },
-        '@/lib/task-manager-window': { subscribeNodeRefreshChange: () => () => {} },
-        '@/components/ui/button': { Button: (props) => jsx('button', props) },
-        '@/components/ui/alert-dialog': makeNamedModule('AlertDialog'),
         './data': data,
         './TaskManagerHostMetrics': () => null,
+        './tasks/TaskActionDialogs': TaskActionDialogs,
+        './tasks/TaskDetailsPanel': TaskDetailsPanel,
+        './tasks/TaskTable': TaskTable,
+        './tasks/task-model': taskModel,
     }).default
     const tree = renderTree(
         NodeTasks({
