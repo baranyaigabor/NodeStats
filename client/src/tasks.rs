@@ -29,6 +29,10 @@ pub const LEGACY_TASK_LIMIT: usize = 200;
 mod linux_resources;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(all(test, not(target_os = "windows")))]
+#[allow(dead_code)]
+#[path = "windows/process_network.rs"]
+mod windows_process_network_tests;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[derive(Clone, Copy, Default)]
@@ -163,6 +167,8 @@ pub struct Tasks {
     resources: macos::Collector,
     #[cfg(target_os = "windows")]
     gpu: crate::windows::process_gpu::ProcessGpu,
+    #[cfg(target_os = "windows")]
+    network: crate::windows::process_network::ProcessNetwork,
     #[cfg(unix)]
     users: HashMap<u32, String>,
     #[cfg(windows)]
@@ -459,6 +465,8 @@ impl Tasks {
             resources: Default::default(),
             #[cfg(target_os = "windows")]
             gpu: Default::default(),
+            #[cfg(target_os = "windows")]
+            network: Default::default(),
             #[cfg(unix)]
             users: HashMap::new(),
             #[cfg(windows)]
@@ -552,6 +560,8 @@ impl Tasks {
         let resources = self.resources.read(&identities);
         #[cfg(target_os = "windows")]
         let gpu = self.gpu.read();
+        #[cfg(target_os = "windows")]
+        let network = self.network.read(&identities);
 
         let processes = sorted_entries
             .into_iter()
@@ -578,10 +588,21 @@ impl Tasks {
                         .map(|value| value.min(MAX_JS_SAFE_INT));
                 }
                 #[cfg(target_os = "windows")]
-                if let (Some(gpu), Some(process)) =
-                    (&gpu, self.system.process(Pid::from_u32(entry.pid)))
                 {
-                    entry.gpu_percent = gpu.usage(entry.pid, process.start_time()).map(f64::from);
+                    if let (Some(gpu), Some(process)) =
+                        (&gpu, self.system.process(Pid::from_u32(entry.pid)))
+                    {
+                        entry.gpu_percent =
+                            gpu.usage(entry.pid, process.start_time()).map(f64::from);
+                    }
+                    if let (Some(network), Some(&started)) =
+                        (&network, identities_by_pid.get(&entry.pid))
+                        && let Some(rate) = network.rate(entry.pid, started)
+                    {
+                        entry.network_received_per_sec =
+                            Some(rate.received_per_sec.min(MAX_JS_SAFE_INT));
+                        entry.network_sent_per_sec = Some(rate.sent_per_sec.min(MAX_JS_SAFE_INT));
+                    }
                 }
                 entry.user = owner.and_then(|owner| self.owner_name(owner));
                 entry

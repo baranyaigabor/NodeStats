@@ -25,8 +25,37 @@ TaskSnapshot {
 - **Sorting and safety cap:** rows are sorted by `cpu` descending, `memory` descending, then `pid` ascending. Only if the
   count exceeds `MAX_PROCESSES` (`4096`) are rows dropped and `truncated` set to `true`.
 - **Resource counters:** per-process disk I/O totals and deltas (`ProcessIo::sample`) and platform resource readings (GPU and
-  network on Linux/macOS, GPU on Windows) are requested for the kept rows whose kernel start identity was read. On Linux, the
+  network on Linux/macOS, GPU and ETW network on Windows) are requested for the kept rows whose kernel start identity was read. On Linux, the
   existing descriptor scan budget (`100 ms`) bounds work so the busiest rows (first after sorting) are read first.
+
+## Windows per-process network (ETW)
+
+`client/src/windows/process_network.rs` mirrors `client/src/windows/process_gpu.rs` to populate the existing
+`networkReceivedPerSec` and `networkSentPerSec` fields on Windows without changing the snapshot wire format:
+
+- **Source:** real-time ETW session named `NodeStatsProcessNetwork` subscribed to `Microsoft-Windows-Kernel-Network`
+  (`{7dd42a49-5329-4832-8dfd-43d979153a88}`) with keywords `0x10` (IPv4) and `0x20` (IPv6). Parses TCP and UDP send/receive
+  data events (`10, 11, 26, 27, 42, 43, 58, 59`) carrying little-endian `PID` (`u32`, offset `0`) and `size` (`u32`, offset `4`).
+  Control events (connect, disconnect, accept, retransmit) are ignored so traffic is not double-counted.
+- **Lifecycle:** starts lazily on the first `ProcessNetwork::read` call, refreshes every `1 s`, expires cached snapshots after
+  `3 s`, stops the session cleanly after `65 s` without reads (`ACTIVE_FOR`, matching `process_gpu.rs` and macOS remote idle),
+  and stops any leftover `NodeStatsProcessNetwork` session from a prior crash before starting a new one. Dropping `ProcessNetwork`
+  signals the worker to stop and tear down the ETW session.
+- **PID + start identity:** events and rates are keyed by `(pid, started)` using the `GetProcessTimes` creation `FILETIME`
+  identity. Session `WNODE_HEADER.ClientContext` is set to `2` (system time / `FILETIME`, 100 ns ticks) so events whose timestamp
+  precedes the current process's creation time are dropped, preventing delayed events or reused PIDs from being misattributed.
+- **Privileges and unavailability:** starting a real-time ETW session requires administrator rights, membership in
+  `Performance Log Users`, or a system service account. If `ControlTraceW`, `StartTraceW`, or `EnableTraceEx2` fails with
+  `ERROR_ACCESS_DENIED` (`5`) or `ERROR_PRIVILEGE_NOT_HELD` (`1314`), `ProcessNetwork` transitions once to
+  `Availability::Unavailable(UnavailableReason::NeedsAdmin)`, logs the transition, and exposes
+  `unavailable_reason() == Some("Needs administrator rights")` for diagnostics/future UI instead of silently dropping data.
+  Other session errors are surfaced as `ETW session unavailable (error <code>)` and retried every `30 s`.
+- **Partial readings (lost events):** each interval queries `EVENT_TRACE_PROPERTIES` (`EventsLost`, `LogBuffersLost`,
+  `RealTimeBuffersLost`) combined with the consumer's `EVENT_TRACE_LOGFILEW.EventsLost` via `max` to avoid double-counting.
+  When the per-interval delta is non-zero (including after a counter reset), `NetworkSnapshot::partial()` is `true` and
+  `lost_events()` reports the dropped count.
+- **Windows 11 verification status:** provider GUID, event IDs, payload offsets, `ClientContext = 2` timestamp units, and
+  elevated service vs. unelevated desktop behavior must still be verified on a real Windows 11 host.
 
 ## Start identity (`started`)
 
