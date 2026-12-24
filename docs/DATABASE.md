@@ -57,10 +57,11 @@ to a UTC minute or hour. History bins are aligned to UTC too, independent of the
 transaction that holds the advisory lock `519250022`, so several backend replicas never move the same rows:
 
 1. delete expired pairing requests;
-2. move raw samples older than the hot window into minute buckets (batches of 600 samples);
-3. move minute buckets older than the warm window into hour buckets (batches of 20,000 rows);
-4. move legacy `monitor_minute` documents older than the warm window into hour buckets (batches of 500);
-5. delete hour buckets older than the cold window.
+2. delete `monitor_backfill_receipt` rows older than 48 hours (batches of 5,000);
+3. move raw samples older than the hot window into minute buckets (batches of 600 samples);
+4. move minute buckets older than the warm window into hour buckets (batches of 20,000 rows);
+5. move legacy `monitor_minute` documents older than the warm window into hour buckets (batches of 500);
+6. delete hour buckets older than the cold window.
 
 A transfer deletes its source rows and merges them into the destination bucket in the same transaction. That gives
 the guarantees the history relies on:
@@ -70,6 +71,14 @@ the guarantees the history relies on:
 - a late sample whose minute or hour was already transferred is merged into the existing bucket (sum, count,
   minimum, maximum and distribution), never rejected and never counted twice;
 - a window across a tier boundary returns each reading exactly once.
+
+### Backfill receipts
+
+Migration `0023_backfill_receipts` adds `monitor_backfill_receipt(node_id, segment_id, received_at)` with primary key
+`(node_id, segment_id)`, foreign key `node_id -> monitor_node(id) ON DELETE CASCADE`, and index
+`monitor_backfill_receipt_received_idx` on `received_at`. Each accepted `POST /api/monitor/samples/backfill` segment
+inserts its receipt in the same transaction as its `monitor_sample` inserts, preventing post-rollup double counting
+when a segment is replayed within the 48-hour retention window.
 
 ### Percentiles
 

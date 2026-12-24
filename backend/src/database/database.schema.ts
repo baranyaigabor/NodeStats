@@ -297,6 +297,21 @@ export const monitorSample = pgTable(
     (table) => [primaryKey({ columns: [table.nodeId, table.at] }), index('monitor_sample_time_idx').on(table.at)],
 )
 
+export const monitorBackfillReceipt = pgTable(
+    'monitor_backfill_receipt',
+    {
+        nodeId: uuid('node_id')
+            .notNull()
+            .references(() => monitorNode.id, { onDelete: 'cascade' }),
+        segmentId: text('segment_id').notNull(),
+        receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
+    },
+    (table) => [
+        primaryKey({ columns: [table.nodeId, table.segmentId] }),
+        index('monitor_backfill_receipt_received_idx').on(table.receivedAt),
+    ],
+)
+
 export const monitorMinute = pgTable(
     'monitor_minute',
     {

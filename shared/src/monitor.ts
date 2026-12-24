@@ -42,9 +42,40 @@ export const MonitorSampleSchema = z
     .refine(({ metrics }) => new Set(metrics.map((metric) => metric.key)).size === metrics.length, {
         message: 'Metric keys must be unique in a sample',
     })
+export const MONITOR_BACKFILL_MAX_SAMPLES = 60
+export const MONITOR_BACKFILL_MAX_AGE_MS = 86_400_000
+export const MONITOR_BACKFILL_MAX_FUTURE_MS = 60_000
+export const MonitorBackfillSampleSchema = z
+    .object({
+        at: z.iso.datetime({ offset: true }),
+        metrics: z.array(MonitorMetricSchema).min(1).max(4096),
+    })
+    .strict()
+    .refine(({ metrics }) => new Set(metrics.map((metric) => metric.key)).size === metrics.length, {
+        message: 'Metric keys must be unique in a sample',
+    })
+export const MonitorBackfillRequestSchema = z
+    .object({
+        segmentId: z
+            .string()
+            .min(1)
+            .max(128)
+            .regex(/^[a-zA-Z0-9_-]+$/),
+        samples: z.array(MonitorBackfillSampleSchema).min(1).max(MONITOR_BACKFILL_MAX_SAMPLES),
+    })
+    .strict()
+export const MonitorBackfillResultSchema = z.object({
+    status: z.enum(['accepted', 'duplicate']),
+    stored: z.number().int().min(0),
+    duplicate: z.number().int().min(0),
+    rejected: z.number().int().min(0),
+})
 export type MonitorIdentity = z.infer<typeof MonitorIdentitySchema>
 export type MonitorMetric = z.infer<typeof MonitorMetricSchema>
 export type MonitorSample = z.infer<typeof MonitorSampleSchema>
+export type MonitorBackfillSample = z.infer<typeof MonitorBackfillSampleSchema>
+export type MonitorBackfillRequest = z.infer<typeof MonitorBackfillRequestSchema>
+export type MonitorBackfillResult = z.infer<typeof MonitorBackfillResultSchema>
 export const MONITOR_REFRESH_MIN_MS = 10
 export const MONITOR_REFRESH_MAX_MS = 60_000
 export const MONITOR_REFRESH_DEFAULT_MS = 2_000

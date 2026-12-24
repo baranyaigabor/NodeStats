@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { IDLE_ADVANCE_MS, expectedUntil, leadingGapMs, replayStream } from '../dist/monitor/energy/energy-replay.js'
+import { integrateEnergy } from '../dist/monitor/energy/energy-integrator.js'
+import { priceEnergy } from '../dist/monitor/energy/energy-cost.js'
+import { trackNode } from '../dist/monitor/energy/energy-tracker.js'
 import { HourBook } from '../dist/monitor/energy/hour-book.js'
 import { describeEffectiveSource, resolveWindow, periodsFor } from '../dist/monitor/energy/energy-report.js'
 import { parsePowerMetrics, resolveSource } from '../dist/monitor/energy/power-source.js'
@@ -197,4 +200,120 @@ test('default windows end now and periods follow the account zone', () => {
     ]
     assert.equal(periodsFor(budapest, day).timeZone, 'Europe/Budapest')
     assert.equal(periodsFor(budapest, day).periods.length, 31)
+})
+
+test('late backfilled samples behind the energy cursor keep reduced coverage and partial status instead of a wrong total', async () => {
+    const startMs = Date.parse('2026-06-01T10:00:00Z')
+    const outageStartMs = startMs + 600 * SECOND
+    const outageEndMs = outageStartMs + 2 * HOUR
+    const resumedEndMs = outageEndMs + 600 * SECOND
+    const nodeId = '11111111-1111-4111-8111-111111111111'
+    const storedHours = new Map()
+    let cursor = {
+        node_id: nodeId,
+        source_key: 'power.system.load',
+        kind: 'power',
+        at: new Date(outageStartMs),
+        value: 100,
+        expected_until: new Date(outageStartMs),
+        tracked_from: new Date(startMs),
+    }
+    const rawSamples = []
+    for (let t = startMs; t <= outageStartMs; t += 2 * SECOND) rawSamples.push({ atMs: t, value: 100 })
+    for (let t = outageEndMs; t <= resumedEndMs; t += 2 * SECOND) rawSamples.push({ atMs: t, value: 100 })
+
+    // Seed initial pre-outage energy hour matching the cursor.
+    storedHours.set(startMs, {
+        bucketStartMs: startMs,
+        energyWh: (100 * 600) / 3600,
+        coveredSeconds: 600,
+        expectedSeconds: 600,
+    })
+
+    const client = {
+        async query(sql, params = []) {
+            const q = sql.replace(/\s+/g, ' ').trim()
+            if (q.startsWith('SELECT pg_try_advisory_xact_lock')) return { rowCount: 1, rows: [{ acquired: true }] }
+            if (q.includes('FROM monitor_energy_cursor')) return { rowCount: 1, rows: [{ ...cursor }] }
+            if (q.includes('UNION ALL') && q.includes('monitor_sample')) {
+                const afterMs = params[2].getTime()
+                const toMs = params[3].getTime()
+                const rows = rawSamples
+                    .filter((row) => row.atMs > afterMs && row.atMs <= toMs)
+                    .sort((a, b) => a.atMs - b.atMs)
+                    .map((row) => ({ tier: 'raw', at: new Date(row.atMs), total: row.value, samples: 1 }))
+                return { rowCount: rows.length, rows }
+            }
+            if (q.startsWith('INSERT INTO monitor_energy_hour')) {
+                const starts = params[1]
+                const energies = params[2]
+                const covered = params[3]
+                const expected = params[4]
+                for (let i = 0; i < starts.length; i++) {
+                    const key = starts[i].getTime()
+                    const prev = storedHours.get(key) ?? {
+                        bucketStartMs: key,
+                        energyWh: 0,
+                        coveredSeconds: 0,
+                        expectedSeconds: 0,
+                    }
+                    storedHours.set(key, {
+                        bucketStartMs: key,
+                        energyWh: prev.energyWh + energies[i],
+                        coveredSeconds: prev.coveredSeconds + covered[i],
+                        expectedSeconds: prev.expectedSeconds + expected[i],
+                    })
+                }
+                return { rowCount: starts.length, rows: [] }
+            }
+            if (q.startsWith('INSERT INTO monitor_energy_cursor')) {
+                cursor = {
+                    node_id: params[0],
+                    source_key: params[1],
+                    kind: params[2],
+                    at: params[3],
+                    value: params[4],
+                    expected_until: params[5],
+                    tracked_from: params[6],
+                }
+                return { rowCount: 1, rows: [] }
+            }
+            throw new Error(`Unexpected SQL: ${q}`)
+        },
+    }
+
+    const node = { id: nodeId, metrics: [system], refreshIntervalMs: 2000, overrideKey: null }
+    await trackNode(client, node, resumedEndMs + 20_000)
+
+    const beforeBackfill = priceEnergy(
+        [...storedHours.values()],
+        [{ startMs, endMs: startMs + 24 * HOUR }],
+        [{ effectiveFromMs: startMs, pricePerKwh: 0.5 }],
+    )
+    assert.equal(beforeBackfill.total.partial, true)
+    near(beforeBackfill.total.coveredSeconds, 1200, 'covered seconds before backfill')
+    near(beforeBackfill.total.expectedSeconds, 2 * 3600 + 1200, 'expected seconds before backfill')
+    assert.ok(beforeBackfill.total.coverage < 0.2)
+
+    // Backfill outage samples after the cursor has already moved past the outage.
+    for (let t = outageStartMs + 10 * SECOND; t < outageEndMs; t += 10 * SECOND)
+        rawSamples.push({ atMs: t, value: 100 })
+    const backfilledOnly = integrateEnergy(
+        'power',
+        { atMs: cursor.at.getTime(), value: cursor.value },
+        rawSamples.filter((row) => row.atMs > outageStartMs && row.atMs < outageEndMs),
+        GAP,
+    )
+    assert.equal(backfilledOnly.slices.length, 0)
+
+    await trackNode(client, node, resumedEndMs + 25_000)
+
+    const afterBackfill = priceEnergy(
+        [...storedHours.values()],
+        [{ startMs, endMs: startMs + 24 * HOUR }],
+        [{ effectiveFromMs: startMs, pricePerKwh: 0.5 }],
+    )
+    assert.deepEqual(afterBackfill.total, beforeBackfill.total)
+    assert.equal(afterBackfill.total.partial, true)
+    assert.ok(afterBackfill.total.energyWh < 50)
 })
