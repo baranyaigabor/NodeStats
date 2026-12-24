@@ -729,6 +729,15 @@ function NodeView({
                             onZoomOut={onZoomOut}
                             renderEvents={renderEvents}
                             onMetricChange={setSelected}
+                            onShowProcessesAt={
+                                showTaskControl
+                                    ? (timestampMs) =>
+                                          openTaskManagerWindow(node, isLocal, {
+                                              tab: 'history',
+                                              at: new Date(timestampMs).toISOString(),
+                                          })
+                                    : undefined
+                            }
                             markers={isLocal ? throttleMarkers : undefined}
                         />
                     ) : (
@@ -761,6 +770,15 @@ function NodeView({
                                     onZoom={onZoom}
                                     onZoomOut={onZoomOut}
                                     onMetricChange={setSelected}
+                                    onShowProcessesAt={
+                                        showTaskControl
+                                            ? (timestampMs) =>
+                                                  openTaskManagerWindow(node, isLocal, {
+                                                      tab: 'history',
+                                                      at: new Date(timestampMs).toISOString(),
+                                                  })
+                                            : undefined
+                                    }
                                     markers={isLocal ? throttleMarkers : undefined}
                                 />
                             ) : metric ? (

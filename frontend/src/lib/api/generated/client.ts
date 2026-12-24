@@ -81,6 +81,8 @@ import type {
     GetNodeEnergyParams,
     GetNodeHistory200,
     GetNodeHistoryParams,
+    GetNodeProcessHistory200,
+    GetNodeProcessHistoryParams,
     GetNodeSection200,
     GetNodeSeries200,
     GetNodeSeriesParams,
@@ -2660,6 +2662,36 @@ export const getNodeDrift = async (
     options?: Parameters<typeof generatedApiRequest>[1],
 ): Promise<GetNodeDrift200> => {
     return generatedApiRequest<GetNodeDrift200>(getGetNodeDriftUrl(id, params), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getGetNodeProcessHistoryUrl = (id: string, params: GetNodeProcessHistoryParams) => {
+    const normalizedParams = new URLSearchParams()
+
+    Object.entries(params || {}).forEach(([key, value]) => {
+        if (value !== undefined) {
+            normalizedParams.append(key, value === null ? 'null' : String(value))
+        }
+    })
+
+    const stringifiedParams = normalizedParams.toString()
+
+    return stringifiedParams.length > 0
+        ? `/api/monitor/nodes/${id}/processes/history?${stringifiedParams}`
+        : `/api/monitor/nodes/${id}/processes/history`
+}
+
+/**
+ * @summary List the busiest processes for a node across a time range, and optional per-minute series for one entry
+ */
+export const getNodeProcessHistory = async (
+    id: string,
+    params: GetNodeProcessHistoryParams,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetNodeProcessHistory200> => {
+    return generatedApiRequest<GetNodeProcessHistory200>(getGetNodeProcessHistoryUrl(id, params), {
         ...options,
         method: 'GET',
     })

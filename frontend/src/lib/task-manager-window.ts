@@ -34,9 +34,17 @@ export function subscribeNodeRefreshChange(
     }
 }
 
+export type TaskManagerTab = 'processes' | 'startup' | 'history'
+
+export interface OpenTaskManagerOptions {
+    tab?: TaskManagerTab
+    at?: string
+}
+
 export function buildTaskManagerUrl(
     node: Pick<NodeInfo, 'id' | 'name' | 'platform' | 'osVersion' | 'arch' | 'refreshIntervalMs'>,
     local: boolean,
+    options?: OpenTaskManagerOptions,
 ) {
     const params = new URLSearchParams({
         node: node.id,
@@ -47,12 +55,15 @@ export function buildTaskManagerUrl(
     if (node.osVersion) params.set('osVersion', node.osVersion)
     if (node.arch) params.set('arch', node.arch)
     if (node.refreshIntervalMs != null) params.set('refreshMs', String(node.refreshIntervalMs))
+    if (options?.tab) params.set('tab', options.tab)
+    if (options?.at) params.set('at', options.at)
     return '/tasks?' + params.toString()
 }
 
 export function openTaskManagerWindow(
     node: Pick<NodeInfo, 'id' | 'name' | 'platform' | 'osVersion' | 'arch' | 'refreshIntervalMs'>,
     local: boolean,
+    options?: OpenTaskManagerOptions,
 ) {
     const desktop = desktopPlatform()
     if (desktop?.openTaskManager) {
@@ -64,11 +75,13 @@ export function openTaskManagerWindow(
             osVersion: node.osVersion,
             arch: node.arch,
             refreshIntervalMs: node.refreshIntervalMs ?? null,
+            ...(options?.tab ? { tab: options.tab } : {}),
+            ...(options?.at ? { at: options.at } : {}),
         })
         return
     }
     if (typeof window === 'undefined') return
-    const url = buildTaskManagerUrl(node, local)
+    const url = buildTaskManagerUrl(node, local, options)
     const target = 'nodestats-tasks-' + node.id
     const opened = window.open(url, target, 'popup=yes,width=1140,height=780,resizable=yes,scrollbars=yes')
     if (opened) {

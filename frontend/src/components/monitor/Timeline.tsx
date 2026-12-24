@@ -120,6 +120,7 @@ export default function Timeline({
     onZoomOut,
     renderEvents,
     onMetricChange,
+    onShowProcessesAt,
     markers,
 }: {
     active?: boolean
@@ -146,6 +147,7 @@ export default function Timeline({
         historyStatus?: 'loading' | 'unavailable',
     ) => React.ReactNode
     onMetricChange: (key: string) => void
+    onShowProcessesAt?: (timestampMs: number) => void
     markers?: readonly MarkerSource[]
 }) {
     const [batch, setBatch] = useState<Batch | null>(null)
@@ -154,6 +156,7 @@ export default function Timeline({
         scope: '',
         points: [],
     })
+    const [focusedTimeMs, setFocusedTimeMs] = useState<number | null>(null)
     const network = metric.group === 'network' ? (networkCards ?? networkReadings(metrics, showPing)) : null
     const related = seriesReadings
         ? seriesReadings.filter(({ key }) => key !== metric.key)
@@ -345,6 +348,7 @@ export default function Timeline({
         [markers, batch, activeLivePoints, start, end, gapMs],
     )
     const color = colors[metric.group]
+    const isHostCpuOrMemory = metric.group === 'cpu' || metric.group === 'memory'
     const networkLabel = network?.find(({ reading }) => reading?.key === metric.key)?.name
     const resolutionLabel = batch ? describeHistoryResolution(batch.resolutionSeconds, batch.tier) : 'History'
 
@@ -426,7 +430,21 @@ export default function Timeline({
                     }}
                 >
                     <ResponsiveContainer width='100%' height='100%' minWidth={0} minHeight={120}>
-                        <AreaChart data={data} margin={{ top: 9, right: 34, bottom: 0, left: 0 }} accessibilityLayer>
+                        <AreaChart
+                            data={data}
+                            margin={{ top: 9, right: 34, bottom: 0, left: 0 }}
+                            accessibilityLayer
+                            onMouseMove={(state) => {
+                                const label = state?.activeLabel
+                                const parsed = typeof label === 'number' ? label : Number(label)
+                                if (Number.isFinite(parsed)) setFocusedTimeMs(parsed)
+                            }}
+                            onClick={(state) => {
+                                const label = state?.activeLabel
+                                const parsed = typeof label === 'number' ? label : Number(label)
+                                if (Number.isFinite(parsed)) setFocusedTimeMs(parsed)
+                            }}
+                        >
                             <defs>
                                 <linearGradient id='chart-fill' x1='0' y1='0' x2='0' y2='1'>
                                     <stop offset='0%' stopColor={color} stopOpacity='.25' />
@@ -591,6 +609,20 @@ export default function Timeline({
                     <span className='text-muted-foreground'>
                         Click twice or drag to zoom in · Right-click to zoom out
                     </span>
+                )}
+                {isHostCpuOrMemory && onShowProcessesAt && data.length > 0 && (
+                    <button
+                        type='button'
+                        className='inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-xs font-medium text-foreground hover:bg-accent'
+                        onClick={() => {
+                            const fallback = data.at(-1)?.t ?? end
+                            const chosen = focusedTimeMs ?? fallback
+                            onShowProcessesAt(Math.floor(chosen / 60_000) * 60_000)
+                        }}
+                    >
+                        <LuClock3 className='size-3 text-primary' aria-hidden='true' />
+                        <span>Show processes at this time</span>
+                    </button>
                 )}
                 <span className='bucket'>
                     <LuClock3 />

@@ -89,9 +89,19 @@ export function withSectionMeta<Shape extends z.ZodRawShape>(schema: z.ZodObject
     return schema.extend(SECTION_META_SHAPE)
 }
 
-/** Bounded top-N snapshot of the busiest processes. Never a diff: a missing process is not an exited one. */
+/** Selection rule used by the agent when building a `processSample` snapshot. */
+export const ProcessSampleSelectionSchema = z.object({
+    cpu: z.number().int().min(1).max(200),
+    memory: z.number().int().min(1).max(200),
+    disk: z.number().int().min(1).max(200),
+    network: z.number().int().min(1).max(200),
+})
+export type ProcessSampleSelection = z.infer<typeof ProcessSampleSelectionSchema>
+
+/** Bounded snapshot of the busiest processes. Never a diff: a missing process is not an exited one. */
 export const ProcessSampleSchema = z.object({
     limit: z.number().int().min(1).max(200).optional(),
+    selection: ProcessSampleSelectionSchema.optional(),
     processes: z.array(MonitorTaskProcessSchema).max(200),
 })
 export type ProcessSample = z.infer<typeof ProcessSampleSchema>

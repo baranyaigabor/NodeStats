@@ -23,6 +23,7 @@ import TaskManagerHostMetrics from './TaskManagerHostMetrics'
 import TaskActionDialogs from './tasks/TaskActionDialogs'
 import TaskDetailsPanel from './tasks/TaskDetailsPanel'
 import TaskTable from './tasks/TaskTable'
+import TaskHistoryTab from './tasks/TaskHistoryTab'
 import TaskStartupTab from './tasks/TaskStartupTab'
 import {
     TASK_MANAGER_REFRESH_MS,
@@ -62,10 +63,14 @@ export default function NodeTasks({
     node,
     local,
     standalone = false,
+    initialTab = 'processes',
+    initialHistoryAt,
 }: {
     node: NodeInfo
     local: boolean
     standalone?: boolean
+    initialTab?: 'processes' | 'startup' | 'history'
+    initialHistoryAt?: string
 }) {
     const nodeEndpoint = '/nodes/' + encodeURIComponent(node.id)
     const endpoint = nodeEndpoint + '/tasks'
@@ -89,7 +94,10 @@ export default function NodeTasks({
     const [selectedSamples, setSelectedSamples] = useState<ProcessHistorySample[]>([])
     const liveHistoryRef = useRef<ProcessLiveHistory | null>(null)
     const historyNodeIdRef = useRef<string>(node.id)
-    const [activeTab, setActiveTab] = useState<'processes' | 'startup'>('processes')
+    const [activeTab, setActiveTab] = useState<'processes' | 'history' | 'startup'>(initialTab)
+    useEffect(() => {
+        if (initialTab) setActiveTab(initialTab)
+    }, [initialTab, initialHistoryAt])
     const job = snapshot?.job
     const busy = sending || job?.status === 'queued' || job?.status === 'sent'
     const quitGate = capabilityGate(snapshot?.capabilities, 'processKill')
@@ -355,6 +363,7 @@ export default function NodeTasks({
                 {(
                     [
                         ['processes', 'Processes'],
+                        ['history', 'History'],
                         ['startup', 'Startup'],
                     ] as const
                 ).map(([tab, label]) => (
@@ -374,7 +383,9 @@ export default function NodeTasks({
                 ))}
             </nav>
 
-            {activeTab === 'startup' ? (
+            {activeTab === 'history' ? (
+                <TaskHistoryTab node={node} local={local} initialAt={initialHistoryAt} />
+            ) : activeTab === 'startup' ? (
                 <TaskStartupTab node={node} local={local} remoteCapabilities={snapshot?.capabilities} />
             ) : (
                 <>
