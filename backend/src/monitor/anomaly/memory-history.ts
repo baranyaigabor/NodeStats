@@ -1,8 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common'
-import type { MonitorSample } from '@fullstack-starter/shared'
+import { sectionIsCurrent, type MonitorSample } from '@fullstack-starter/shared'
 import { bucketStart, memoryHistoryPolicyFromEnvironment, type MemoryHistoryPolicy } from './memory-history-policy.js'
 import {
-    processMemoryReadings,
+    sampleProcessMemoryReadings,
     sampleProcesses,
     workloadMemoryReadings,
     type MemoryReading,
@@ -67,8 +67,10 @@ export class MemoryHistory {
     private async readingsOf(nodeId: string, sample: MonitorSample): Promise<MemoryReading[]> {
         const workloads = workloadMemoryReadings(sample.metrics, this.policy.maxSubjectsPerNode)
         const processes = sampleProcesses(sample)
-        if (!processes.length) return workloads
+        const hasWatchedSection = Boolean(sample.watchedProcesses && sectionIsCurrent(sample.watchedProcesses))
+        if (!processes.length && !hasWatchedSection) return workloads
         const watched = await this.store.watchedProcesses(nodeId)
-        return [...workloads, ...processMemoryReadings(processes, watched)]
+        if (!watched.size) return workloads
+        return [...workloads, ...sampleProcessMemoryReadings(sample, watched)]
     }
 }

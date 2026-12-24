@@ -18,6 +18,7 @@ import {
     uptimeChecksSectionSchema,
 } from './sections/network.js'
 import { StartupItemsSectionSchema } from './sections/startup-items.js'
+import { WatchedProcessesSectionSchema } from './sections/watched-processes.js'
 import { WORKLOAD_SECTION_SCHEMAS } from './sections/workloads.js'
 
 /**
@@ -34,6 +35,7 @@ import { WORKLOAD_SECTION_SCHEMAS } from './sections/workloads.js'
 export const SAMPLE_SECTION_SCHEMAS = {
     capabilities: withSectionMeta(AgentCapabilitiesSchema),
     processSample: withSectionMeta(ProcessSampleSchema),
+    watchedProcesses: WatchedProcessesSectionSchema,
     cpuTopology: CpuTopologySectionSchema,
     osLimits: OsLimitsSectionSchema,
     failedServices: FailedServicesSectionSchema,

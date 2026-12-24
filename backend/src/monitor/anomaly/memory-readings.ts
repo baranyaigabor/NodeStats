@@ -5,6 +5,7 @@ import {
     type MonitorMetric,
     type MonitorSample,
     type ProcessSample,
+    type WatchedProcessEntry,
 } from '@fullstack-starter/shared'
 
 /** One known memory reading of a workload or process taken from a sample. */
@@ -119,4 +120,49 @@ export function sampleProcesses(sample: MonitorSample): readonly NamedProcess[] 
     const section = sample.processSample
     if (section && sectionIsCurrent(section)) return section.processes
     return sample.tasks?.processes ?? []
+}
+
+/**
+ * Reads memory bytes for watched processes from a current `watchedProcesses` section.
+ * Returns a map of watch names that were authoritatively covered by the section (including entries
+ * with `instances: 0`, which map to `null` so callers do not fall back to a stale snapshot).
+ */
+export function watchedProcessMemoryReadings(
+    entries: readonly WatchedProcessEntry[],
+    watched: ReadonlySet<string>,
+): { readings: MemoryReading[]; covered: Set<string> } {
+    const readings: MemoryReading[] = []
+    const covered = new Set<string>()
+    for (const entry of entries) {
+        if (!watched.has(entry.name)) continue
+        covered.add(entry.name)
+        if (entry.instances <= 0 || !Number.isFinite(entry.memory) || entry.memory < 0) continue
+        readings.push({
+            subject: { kind: 'process', id: processSubjectId(entry.name), name: entry.name.slice(0, NAME_LIMIT) },
+            bytes: entry.memory,
+            epoch: entry.newestStarted ?? entry.oldestStarted ?? '',
+            limitBytes: null,
+            replicas: null,
+        })
+    }
+    return { readings, covered }
+}
+
+/**
+ * Reads watched process memory from a sample, preferring the current `watchedProcesses` section
+ * so quiet processes outside `processSample` are tracked, and falling back to `processSample` (or
+ * `tasks`) for older agents or watch names not yet covered by `watchedProcesses`.
+ */
+export function sampleProcessMemoryReadings(sample: MonitorSample, watched: ReadonlySet<string>): MemoryReading[] {
+    if (!watched.size) return []
+    const watchedSection = sample.watchedProcesses
+    if (watchedSection && sectionIsCurrent(watchedSection)) {
+        const { readings, covered } = watchedProcessMemoryReadings(watchedSection.processes, watched)
+        const remaining = new Set([...watched].filter((name) => !covered.has(name)))
+        if (!remaining.size) return readings
+        const processes = sampleProcesses(sample)
+        return processes.length ? [...readings, ...processMemoryReadings(processes, remaining)] : readings
+    }
+    const processes = sampleProcesses(sample)
+    return processes.length ? processMemoryReadings(processes, watched) : []
 }

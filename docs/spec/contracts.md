@@ -119,7 +119,7 @@ Optional top-level sample fields written by the agent scheduler (WP1):
 
 | Section                                                                                                       | Delivery                                | `intervalMs` with the default sampling |
 | ------------------------------------------------------------------------------------------------------------- | --------------------------------------- | -------------------------------------- |
-| `processSample`, `memoryBreakdown`, `powerSources`, `gpuDetails`, `power`                                     | every medium collection                 | `10000`                                |
+| `processSample`, `watchedProcesses`, `memoryBreakdown`, `powerSources`, `gpuDetails`, `power`                 | every medium collection                 | `10000`                                |
 | `appleSilicon`                                                                                                | every fast collection                   | `1000`                                 |
 | `osLimits`                                                                                                    | every slow collection                   | `300000`                               |
 | `uptimeChecks`                                                                                                | on change, refreshed every minute       | `60000`                                |
@@ -131,6 +131,7 @@ Optional top-level sample fields written by the agent scheduler (WP1):
 A longer sampling interval only raises the value of an `OnChange` section when it exceeds the refresh period. At the longest medium interval (120 s) `uptimeChecks` advertises `120000` while `meshVpn` stays at `300000`.
 
 - `processSample` is a partial snapshot (top N by CPU), never a diff. The server must never infer that a process exited from its absence. The full on-demand Task Manager list stays a separate path.
+- `watchedProcesses` is a non-partial medium-tier section gated by `allow_task_management`. Live `POST /api/monitor/samples` responses include an optional `processWatches: string[]` field (max 20 deduplicated names, up to 120 characters each, omitted when empty) gathered from `monitor_anomaly_watch` and extensible providers (`MonitorService.registerProcessWatchProvider`). Older agents ignore `processWatches`. While no watches are active the agent skips collection and omits the section; when watches are cleared after having been reported, the agent emits one `{ complete: true, processes: [] }`. For each active watch name the agent scans every process returned by `Tasks::snapshot()`, matching exact `name` or `appName` (case-insensitive on macOS and Windows, case-sensitive on Linux; no globs, regex, or command line matching), and reports `{ name, instances, cpu, memory, oldestStarted?, newestStarted?, starts }` with `complete: !snapshot.truncated`. `cpu` is summed `%` (100 = 1 core), `memory` is summed bytes, `oldestStarted`/`newestStarted` are numeric min/max kernel start identities, and `starts` counts newly seen `(pid, started)` identities since the previous collection without double-counting already-seen pairs.
 - Packages that add telemetry add a named section through the agent section provider API and the backend section sink (see "Adding a sample section").
 
 ## Adding a sample section
@@ -192,10 +193,11 @@ The hooks run once per accepted sample inside the transaction that holds the nod
 
 ### Built-in sections
 
-| Section         | Sink                         | Stored in                                                                                                                                                                                       |
-| --------------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `capabilities`  | `CapabilitiesSink`           | `monitor_node.capabilities` (without metadata). An older `reportedAt` never replaces a newer one.                                                                                               |
-| `processSample` | none, the shared schema only | The generic section store. The retention override keeps it for 15 minutes (`NODESTATS_SECTION_RETENTION_OVERRIDES`), because revoked task sharing only shows as the section no longer arriving. |
+| Section            | Sink                                                           | Stored in                                                                                                                                                                                       |
+| ------------------ | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `capabilities`     | `CapabilitiesSink`                                             | `monitor_node.capabilities` (without metadata). An older `reportedAt` never replaces a newer one.                                                                                               |
+| `processSample`    | none, the shared schema only                                   | The generic section store. The retention override keeps it for 15 minutes (`NODESTATS_SECTION_RETENTION_OVERRIDES`), because revoked task sharing only shows as the section no longer arriving. |
+| `watchedProcesses` | none, the shared schema only (`WatchedProcessesSectionSchema`) | The generic section store. Also read by `MemoryHistory` so watched quiet processes outside `processSample` keep recording memory bytes.                                                         |
 
 ## Status cache location
 
@@ -284,6 +286,6 @@ Owned by the event sections work package. The full specifications are `docs/spec
 
 Owned by the memory anomaly work package; the full specification is `docs/spec/anomaly.md`.
 
-- The server keeps a bounded memory history per workload and per explicitly watched process, fed by the ingest path from the known `workload.*.memory.used` readings and from `processSample` (or the Task Manager list). Unknown readings are never stored and a missing process is never an exit.
+- The server keeps a bounded memory history per workload and per explicitly watched process, fed by the ingest path from the known `workload.*.memory.used` readings and from `watchedProcesses` (preferred when current, falling back to `processSample` or the Task Manager list for older agents). Unknown readings are never stored and a missing process is never an exit.
 - A process series is keyed by the process start identifier (`started`), so a restart starts a new series.
 - Retention and caps are configuration: `NODESTATS_ANOMALY_RETENTION_HOURS`, `NODESTATS_ANOMALY_SAMPLE_SECONDS`, `NODESTATS_ANOMALY_MAX_POINTS` and `NODESTATS_ANOMALY_SUBJECTS_PER_NODE`.

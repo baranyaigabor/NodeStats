@@ -82,6 +82,7 @@ export const MonitorIngestResultSchema = z.object({
     task: MonitorTaskCommandSchema.optional(),
     workloadCommand: WorkloadCommandSchema.optional(),
     taskList: z.literal('full').optional(),
+    processWatches: z.array(z.string().min(1).max(120)).max(20).optional(),
 })
 
 export type MonitorTaskTotals = z.infer<typeof MonitorTaskTotalsSchema>

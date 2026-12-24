@@ -81,6 +81,9 @@ function createBackfillHarness({ refreshIntervalMs = null } = {}) {
                 rawSamples.set(key, params[2])
                 return { rowCount: 1, rows: [] }
             }
+            if (q.startsWith('SELECT process_name FROM monitor_anomaly_watch')) {
+                return { rowCount: 0, rows: [] }
+            }
             if (q.startsWith('UPDATE monitor_node')) {
                 sideEffects.nodeUpdates++
                 nodeState.sample_at = params[1].toISOString()

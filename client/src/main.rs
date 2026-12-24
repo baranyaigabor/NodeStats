@@ -43,6 +43,7 @@ mod system_inventory;
 mod tasks;
 mod update;
 mod uptime_checks;
+mod watched_processes;
 #[cfg(target_os = "windows")]
 mod windows;
 mod workload_control;
@@ -833,6 +834,7 @@ struct IngestResponse {
     workload_command: Option<workload_control::Command>,
     refresh_interval_ms: Option<u64>,
     task_list: Option<String>,
+    process_watches: Option<Vec<String>>,
 }
 
 fn wants_full_task_list(response: &IngestResponse) -> bool {
@@ -977,7 +979,9 @@ fn run(options: RunOptions) -> Result<()> {
     });
     let host = matches!(platform_name(), "linux" | "macos" | "windows")
         && workload_name(workload_for_tasks).is_none();
-    let (mut registry, engines) = sections::standard_with_engines(&scheduler, &policy, host);
+    let process_watches = Arc::new(watched_processes::ProcessWatchList::new());
+    let (mut registry, engines) =
+        sections::standard_with_engines(&scheduler, &policy, host, Arc::clone(&process_watches));
     let control = control::ControlChannel::start(
         control_settings(
             &identity,
@@ -1114,6 +1118,7 @@ fn run(options: RunOptions) -> Result<()> {
                 if let Ok(body) = serde_json::from_reader::<_, IngestResponse>(
                     response.into_reader().take(65_536),
                 ) {
+                    process_watches.set(body.process_watches.clone().unwrap_or_default());
                     let next_interval = body
                         .refresh_interval_ms
                         .map(clamp_sample_interval)
@@ -1714,9 +1719,16 @@ mod tests {
         let with_other_list: super::IngestResponse =
             serde_json::from_str(r#"{"ok":true,"taskList":"legacy"}"#).unwrap();
         assert!(!super::wants_full_task_list(&with_other_list));
+        let with_watches: super::IngestResponse =
+            serde_json::from_str(r#"{"ok":true,"processWatches":["postgres","node"]}"#).unwrap();
+        assert_eq!(
+            with_watches.process_watches.as_deref(),
+            Some(&["postgres".to_owned(), "node".to_owned()][..])
+        );
         let default_refresh: super::IngestResponse =
             serde_json::from_str(r#"{"ok":true}"#).unwrap();
         assert_eq!(default_refresh.refresh_interval_ms, None);
+        assert_eq!(default_refresh.process_watches, None);
         assert!(!super::wants_full_task_list(&default_refresh));
     }
 

@@ -29,6 +29,7 @@ import type { IngestNodeSampleBodyStartupItems } from './ingestNodeSampleBodySta
 import type { IngestNodeSampleBodyTaskList } from './ingestNodeSampleBodyTaskList'
 import type { IngestNodeSampleBodyTasks } from './ingestNodeSampleBodyTasks'
 import type { IngestNodeSampleBodyUptimeChecks } from './ingestNodeSampleBodyUptimeChecks'
+import type { IngestNodeSampleBodyWatchedProcesses } from './ingestNodeSampleBodyWatchedProcesses'
 import type { IngestNodeSampleBodyWorkloadControl } from './ingestNodeSampleBodyWorkloadControl'
 import type { IngestNodeSampleBodyWorkloadDeep } from './ingestNodeSampleBodyWorkloadDeep'
 
@@ -47,6 +48,7 @@ export type IngestNodeSampleBody = {
     backlog?: IngestNodeSampleBodyBacklog
     capabilities?: IngestNodeSampleBodyCapabilities
     processSample?: IngestNodeSampleBodyProcessSample
+    watchedProcesses?: IngestNodeSampleBodyWatchedProcesses
     cpuTopology?: IngestNodeSampleBodyCpuTopology
     osLimits?: IngestNodeSampleBodyOsLimits
     failedServices?: IngestNodeSampleBodyFailedServices

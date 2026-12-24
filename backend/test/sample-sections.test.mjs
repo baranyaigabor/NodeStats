@@ -82,6 +82,7 @@ test('the sample schema composes the registered sections and keeps their metadat
     assert.deepEqual(Object.keys(SAMPLE_SECTION_SCHEMAS), [
         'capabilities',
         'processSample',
+        'watchedProcesses',
         'cpuTopology',
         'osLimits',
         'failedServices',
