@@ -11,6 +11,8 @@ import type {
     ApproveNodePairingBody,
     AuthorizeNativeAuth201,
     AuthorizeNativeAuthBody,
+    BackfillNodeSamples201,
+    BackfillNodeSamplesBody,
     CancelBenchmarkRun202,
     CancelDesktopOAuthParams,
     ClearAlertMute200,
@@ -660,6 +662,39 @@ export const ingestNodeSample = async (
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
         body: JSON.stringify(ingestNodeSampleBody),
+    })
+}
+
+export const getBackfillNodeSamplesUrl = () => {
+    return `/api/monitor/samples/backfill`
+}
+
+/**
+ * @summary Replay buffered telemetry samples from an outage
+ */
+export const backfillNodeSamples = async (
+    backfillNodeSamplesBody: BackfillNodeSamplesBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<BackfillNodeSamples201> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<BackfillNodeSamples201>(getBackfillNodeSamplesUrl(), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(backfillNodeSamplesBody),
     })
 }
 

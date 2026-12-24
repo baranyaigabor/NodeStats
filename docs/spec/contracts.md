@@ -213,6 +213,18 @@ Owned by the time series work package. Tier metadata is added to history respons
 
 Storage: hot `monitor_sample` (raw, 15 to 60 minutes, default 60), warm `monitor_rollup_minute` (1 minute, 1 to 30 days, default 7), cold `monitor_rollup_hour` (1 hour, 90 to 730 days, default 90). Settings are `NODESTATS_RETENTION_RAW_MINUTES`, `NODESTATS_RETENTION_MINUTE_DAYS` and `NODESTATS_RETENTION_HOUR_DAYS`. Details are in `docs/DATABASE.md`.
 
+### Sample backfill
+
+`POST /api/monitor/samples/backfill` accepts buffered outage samples authenticated with the node credential (`Authorization: Bearer <node token>`). It uses its own per-node rate limit bucket (`node-backfill-<nodeId>`) separate from `POST /api/monitor/samples` and shares the 2 MB JSON body limit.
+
+- Request (`MonitorBackfillRequestSchema`): `{ segmentId, samples }` where `segmentId` matches `^[a-zA-Z0-9_-]{1,128}$` and `samples` contains 1 to 60 strict entries `{ at, metrics }` (no `tasks`, `workloadControl`, `desktopApp`, or sections).
+- Response (`MonitorBackfillResultSchema`, `201`): `{ status: "accepted" | "duplicate", stored, duplicate, rejected }`.
+- Idempotency: a single transaction inserts `(node_id, segment_id, received_at)` into `monitor_backfill_receipt` with `ON CONFLICT DO NOTHING`. Replaying a known segment returns `{ status: "duplicate", stored: 0, duplicate: samples.length, rejected: 0 }` and writes nothing, even after raw `monitor_sample` rows have been rolled up. Receipts are pruned after 48 hours.
+- Per-sample window: each sample older than 24 hours or more than 60 seconds in the future increments `rejected` without failing valid siblings. Valid samples are filtered through the same `filterSampleReadings` helper as live `ingest` (gating workload metrics to one sample per 10-second bucket) and inserted with `ON CONFLICT DO NOTHING` (conflicts increment `duplicate`).
+- Zero side effects: backfill never updates `monitor_node` (`last_seen`, `sample_at`, `metrics`, `task_state`), `lastHistoryWrite`, `memoryHistory`, sections, alerts, or commands.
+- Energy reporting: the energy worker cursor does not rewind for late/backfilled readings; energy periods covering an outage keep reporting reduced `coverage` and `partial: true`.
+- Compatibility: older servers return `404` for the endpoint; older agents keep calling only `POST /api/monitor/samples`.
+
 History responses (`GET /api/monitor/nodes/{id}/history` and `/history/batch`):
 
 - Windows of up to 90 days are accepted (`range` or `from` and `to`). The Prometheus proxy keeps its own 30 day limit.

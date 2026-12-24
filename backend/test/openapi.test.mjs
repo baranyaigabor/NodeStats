@@ -12,6 +12,7 @@ test('Nest routes and checked-in OpenAPI document agree', async () => {
         Object.keys(methods).map((method) => `${method} ${path}`),
     )
     assert.ok(routes.includes('post /api/monitor/samples'))
+    assert.ok(routes.includes('post /api/monitor/samples/backfill'))
     assert.ok(routes.includes('patch /api/users/me'))
     assert.ok(routes.includes('post /api/native-auth/exchange'))
     assert.ok(routes.includes('get /api/native-auth/oauth/{flow}'))

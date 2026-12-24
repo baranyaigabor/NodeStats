@@ -24,6 +24,12 @@ export const LEGACY_BATCH_ROWS = 500
 /** Most hour bucket rows that one cleanup deletes. */
 export const EXPIRY_BATCH_ROWS = 10_000
 
+/** Hours a backfill segment receipt is kept before pruning. */
+export const BACKFILL_RECEIPT_RETENTION_HOURS = 48
+
+/** Most backfill segment receipts that one cleanup pass deletes. */
+export const BACKFILL_RECEIPT_PRUNE_BATCH = 5_000
+
 /**
  * One bounded unit of retention work. It runs inside a transaction that holds the retention lock and
  * returns how many source rows it consumed, so zero means there was nothing to do.
@@ -74,9 +80,26 @@ export const expirePairings: RollupStep = async (client) => {
     return 0
 }
 
+/**
+ * Deletes backfill segment receipts older than 48 hours in bounded batches. Reports the deleted rows so a large
+ * backlog is drained by quick follow-up passes.
+ */
+export const expireBackfillReceipts: RollupStep = async (client) => {
+    const { rowCount } = await client.query(
+        `DELETE FROM monitor_backfill_receipt WHERE ctid IN (
+             SELECT ctid FROM monitor_backfill_receipt
+             WHERE received_at < now() - make_interval(hours => $1)
+             LIMIT $2
+         )`,
+        [BACKFILL_RECEIPT_RETENTION_HOURS, BACKFILL_RECEIPT_PRUNE_BATCH],
+    )
+    return rowCount ?? 0
+}
+
 /** Retention steps in the order they run. */
 export const rollupSteps: readonly RollupStep[] = [
     expirePairings,
+    expireBackfillReceipts,
     expireAlertRecords,
     expireMemoryHistory,
     rollRawIntoMinutes,

@@ -48,6 +48,13 @@ export class RateLimitGuard implements CanActivate {
                 principal = 'node-' + node
                 scaledNodeId = node
             }
+        } else if (request.method === 'POST' && request.path === '/api/monitor/samples/backfill') {
+            // Keep backfill replay in its own per-node bucket so it can never starve live sample ingest.
+            const digest = nodeCredentialHash(request.headers.authorization)
+            const node = digest && this.nodeQuota.principal(digest)
+            if (node) {
+                principal = 'node-backfill-' + node
+            }
         } else if (request.method === 'GET') {
             const nodeMatch =
                 /^\/api\/monitor\/nodes\/([0-9a-f-]{36})\/(live|tasks|workload-actions|history(?:\/batch)?)$/i.exec(

@@ -16,6 +16,7 @@ import {
 } from '@nestjs/common'
 import { AllowAnonymous, OptionalAuth, Session, type UserSession } from '@thallesp/nestjs-better-auth'
 import {
+    MonitorBackfillRequestSchema,
     MonitorIdentitySchema,
     MonitorMetricSchema,
     MonitorSampleSchema,
@@ -77,6 +78,12 @@ export class MonitorController {
     @Post('samples')
     ingest(@Headers('authorization') authorization: string | undefined, @Body() body: unknown) {
         return this.monitor.ingest(authorization, parse(MonitorSampleSchema, body))
+    }
+
+    @AllowAnonymous()
+    @Post('samples/backfill')
+    backfill(@Headers('authorization') authorization: string | undefined, @Body() body: unknown) {
+        return this.monitor.backfill(authorization, parse(MonitorBackfillRequestSchema, body))
     }
 
     // Let the quota guard count anonymous requests before this handler returns 401.

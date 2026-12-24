@@ -10,6 +10,8 @@ import {
 import { randomBytes, randomInt } from 'node:crypto'
 import type { PoolClient } from 'pg'
 import {
+    MONITOR_BACKFILL_MAX_AGE_MS,
+    MONITOR_BACKFILL_MAX_FUTURE_MS,
     MonitorWorkloadLevelSchema,
     deduplicateMonitorNodes,
     supportsTaskManager,
@@ -18,8 +20,11 @@ import {
     monitorWorkloadControl,
     monitorWorkloadStorage,
     sameMonitorHost,
+    type MonitorBackfillRequest,
+    type MonitorBackfillResult,
     type MonitorHistoryRange,
     type MonitorIdentity,
+    type MonitorMetric,
     type MonitorSample,
     type MonitorTasks,
     type MonitorTaskTarget,
@@ -46,6 +51,34 @@ import { retentionPolicyFromEnvironment } from './rollup/retention-policy.js'
 const treeColumns = `id,name,platform,workload,hostname,arch,os_version AS "osVersion",folder_id AS "folderId",position,refresh_interval_ms AS "refreshIntervalMs",last_seen AS "lastSeen",capabilities AS "capabilityReport",capabilities_seen_at AS "capabilitiesSeenAt",control_seen_at AS "controlSeenAt",COALESCE(task_state->'desktopApp' = 'true'::jsonb,false) AS "desktopApp"`
 
 const controlColumns = 'user_id,capabilities,capabilities_seen_at,control_seen_at,last_seen'
+
+/**
+ * Filters sample metrics into the numeric readings map stored in `monitor_sample.readings`.
+ * Null readings are omitted and workload metrics are gated by `includeWorkloads`.
+ */
+export function filterSampleReadings(
+    metrics: readonly MonitorMetric[],
+    includeWorkloads: boolean,
+): Record<string, number> {
+    const readings: Record<string, number> = {}
+    for (const { key, value, scope } of metrics) {
+        if (value === null) continue
+        if (
+            key.startsWith('workload.') &&
+            !(
+                includeWorkloads &&
+                (/[.](allocated|host)$/.test(key) ||
+                    (key.endsWith('.used') && monitorWorkloadStorage.test(key)) ||
+                    (/[.](cpu|memory)[.]used$/.test(key) &&
+                        (scope === 'Kubernetes deployment' || MonitorWorkloadLevelSchema.safeParse(scope).success)))
+            )
+        ) {
+            continue
+        }
+        readings[key] = value
+    }
+    return readings
+}
 
 @Injectable()
 export class MonitorService {
@@ -231,21 +264,7 @@ export class MonitorService {
                 const includeWorkloads =
                     !node.sample_at ||
                     Math.floor(sampleTime / 10_000) > Math.floor(new Date(node.sample_at).getTime() / 10_000)
-                const readings = Object.fromEntries(
-                    sample.metrics
-                        .filter(
-                            ({ key, value, scope }) =>
-                                value !== null &&
-                                (!key.startsWith('workload.') ||
-                                    (includeWorkloads &&
-                                        (/[.](allocated|host)$/.test(key) ||
-                                            (key.endsWith('.used') && monitorWorkloadStorage.test(key)) ||
-                                            (/[.](cpu|memory)[.]used$/.test(key) &&
-                                                (scope === 'Kubernetes deployment' ||
-                                                    MonitorWorkloadLevelSchema.safeParse(scope).success))))),
-                        )
-                        .map(({ key, value }) => [key, value]),
-                )
+                const readings = filterSampleReadings(sample.metrics, includeWorkloads)
                 const inserted = await client.query(
                     'INSERT INTO monitor_sample(node_id,at,readings) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
                     [node.id, timestamp, readings],
@@ -290,6 +309,71 @@ export class MonitorService {
                 ...(handoff.task ? { task: handoff.task } : {}),
                 ...(handoff.workloadCommand ? { workloadCommand: handoff.workloadCommand } : {}),
             }
+        })
+    }
+
+    /**
+     * Replays buffered outage samples for an authenticated node with strict idempotency via
+     * `monitor_backfill_receipt` and zero side effects on live state, alerts, commands, or sections.
+     */
+    async backfill(authorization: string | undefined, payload: MonitorBackfillRequest): Promise<MonitorBackfillResult> {
+        const tokenHash = nodeCredentialHash(authorization)
+        if (!tokenHash) throw new UnauthorizedException('Invalid node credential')
+        return this.transaction(async (client) => {
+            const {
+                rows: [node],
+            } = await client.query<{ id: string; refresh_interval_ms: number | null }>(
+                'SELECT id,refresh_interval_ms FROM monitor_node WHERE token_hash=$1 FOR KEY SHARE',
+                [tokenHash],
+            )
+            if (!node) {
+                this.nodeQuota.forget(tokenHash)
+                throw new UnauthorizedException('Invalid node credential')
+            }
+            this.nodeQuota.remember(tokenHash, node.id, node.refresh_interval_ms ?? null)
+            const receipt = await client.query(
+                `INSERT INTO monitor_backfill_receipt(node_id,segment_id,received_at)
+                 VALUES ($1,$2,now())
+                 ON CONFLICT (node_id,segment_id) DO NOTHING`,
+                [node.id, payload.segmentId],
+            )
+            if (!receipt.rowCount) {
+                return {
+                    status: 'duplicate',
+                    stored: 0,
+                    duplicate: payload.samples.length,
+                    rejected: 0,
+                }
+            }
+            const now = Date.now()
+            let stored = 0
+            let duplicate = 0
+            let rejected = 0
+            const seenWorkloadBuckets = new Set<number>()
+            for (const sample of payload.samples) {
+                const timestamp = new Date(sample.at)
+                const sampleTime = timestamp.getTime()
+                const age = now - sampleTime
+                if (
+                    !Number.isFinite(sampleTime) ||
+                    age < -MONITOR_BACKFILL_MAX_FUTURE_MS ||
+                    age > MONITOR_BACKFILL_MAX_AGE_MS
+                ) {
+                    rejected++
+                    continue
+                }
+                const workloadBucket = Math.floor(sampleTime / 10_000)
+                const includeWorkloads = !seenWorkloadBuckets.has(workloadBucket)
+                if (includeWorkloads) seenWorkloadBuckets.add(workloadBucket)
+                const readings = filterSampleReadings(sample.metrics, includeWorkloads)
+                const inserted = await client.query(
+                    'INSERT INTO monitor_sample(node_id,at,readings) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
+                    [node.id, timestamp, readings],
+                )
+                if (inserted.rowCount) stored++
+                else duplicate++
+            }
+            return { status: 'accepted', stored, duplicate, rejected }
         })
     }
 
