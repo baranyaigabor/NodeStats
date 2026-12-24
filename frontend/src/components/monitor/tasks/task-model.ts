@@ -9,6 +9,28 @@ export type CopiedField = 'exe' | 'command'
 export type TaskJobStatus = NonNullable<MonitorTasks['job']>['status']
 export type TaskTarget = MonitorTaskTarget & { name: string }
 
+export interface TaskTotals {
+    count: number
+    running: number
+    sleeping: number
+    cpu: number
+    memory: number
+}
+
+/**
+ * Extends the shared `MonitorTasks` wire type with optional TM1/TM3 summary fields so the UI works
+ * identically against older servers (without `totals`/`truncated`) and newer ones.
+ */
+export type MonitorTasksSnapshot = MonitorTasks & {
+    totals?: Partial<TaskTotals>
+    truncated?: boolean
+}
+
+export interface ResolvedTaskTotals extends TaskTotals {
+    shownCount: number
+    truncated: boolean
+}
+
 export interface TaskPlatformMeta {
     windows: boolean
     ioLabel: string
@@ -86,6 +108,34 @@ export function getTaskPlatformMeta(platform?: string): TaskPlatformMeta {
 
 export function getJobMessage(status: TaskJobStatus): string {
     return jobMessages[status]
+}
+
+export function getSearchPlaceholder(local: boolean): string {
+    return local ? 'Filter name, app, PID, user, status, path, command…' : 'Filter name, app, PID, user, status…'
+}
+
+function finiteNonNegative(value: unknown): number | undefined {
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
+}
+
+/**
+ * Reads real process totals from TM1/TM3 responses when provided, falling back field-by-field to
+ * the computed array summary for older servers.
+ */
+export function resolveTaskTotals(
+    snapshot: MonitorTasksSnapshot | undefined,
+    summary: TaskSummary,
+): ResolvedTaskTotals {
+    const raw = snapshot?.totals
+    return {
+        count: finiteNonNegative(raw?.count) ?? summary.count,
+        running: finiteNonNegative(raw?.running) ?? summary.running,
+        sleeping: finiteNonNegative(raw?.sleeping) ?? summary.sleeping,
+        cpu: finiteNonNegative(raw?.cpu) ?? summary.totalCpu,
+        memory: finiteNonNegative(raw?.memory) ?? summary.totalMem,
+        shownCount: snapshot?.processes.length ?? summary.count,
+        truncated: snapshot?.truncated === true,
+    }
 }
 
 export function hashTone(seed: string): string {
@@ -225,28 +275,41 @@ export function summarizeProcesses(processes: readonly MonitorTaskProcess[]): Ta
     }
 }
 
+export function matchesProcessFilter(
+    item: MonitorTaskProcess,
+    normalizedQuery: string,
+    category: FilterCategory,
+    includeDetails = true,
+): boolean {
+    if (category === 'active' && item.cpu < 1 && item.status !== 'Running') return false
+    if (category === 'apps' && !item.appName && !item.canQuit) return false
+    if (category === 'memory' && item.memory < HEAVY_MEMORY_BYTES) return false
+    if (category === 'io' && (item.diskRead ?? 0) === 0 && (item.diskWritten ?? 0) === 0) return false
+    if (!normalizedQuery) return true
+    if (
+        item.name.toLowerCase().includes(normalizedQuery) ||
+        (item.appName?.toLowerCase().includes(normalizedQuery) ?? false) ||
+        String(item.pid).includes(normalizedQuery) ||
+        (item.user?.toLowerCase().includes(normalizedQuery) ?? false) ||
+        (item.status?.toLowerCase().includes(normalizedQuery) ?? false)
+    ) {
+        return true
+    }
+    if (!includeDetails) return false
+    return (
+        (item.exe?.toLowerCase().includes(normalizedQuery) ?? false) ||
+        (item.command?.toLowerCase().includes(normalizedQuery) ?? false)
+    )
+}
+
 export function filterProcesses(
     processes: readonly MonitorTaskProcess[],
     filter: string,
     category: FilterCategory,
+    includeDetails = true,
 ): MonitorTaskProcess[] {
     const query = filter.trim().toLowerCase()
-    return processes.filter((item) => {
-        if (category === 'active' && item.cpu < 1 && item.status !== 'Running') return false
-        if (category === 'apps' && !item.appName && !item.canQuit) return false
-        if (category === 'memory' && item.memory < HEAVY_MEMORY_BYTES) return false
-        if (category === 'io' && (item.diskRead ?? 0) === 0 && (item.diskWritten ?? 0) === 0) return false
-        if (!query) return true
-        return (
-            item.name.toLowerCase().includes(query) ||
-            (item.appName?.toLowerCase().includes(query) ?? false) ||
-            String(item.pid).includes(query) ||
-            (item.user?.toLowerCase().includes(query) ?? false) ||
-            (item.status?.toLowerCase().includes(query) ?? false) ||
-            (item.exe?.toLowerCase().includes(query) ?? false) ||
-            (item.command?.toLowerCase().includes(query) ?? false)
-        )
-    })
+    return processes.filter((item) => matchesProcessFilter(item, query, category, includeDetails))
 }
 
 export function sortProcesses(
@@ -309,8 +372,9 @@ export function filterAndSortProcesses(
     category: FilterCategory,
     sortBy: SortKey,
     sortDir: SortDir,
+    includeDetails = true,
 ): MonitorTaskProcess[] {
-    return sortProcesses(filterProcesses(processes, filter, category), sortBy, sortDir)
+    return sortProcesses(filterProcesses(processes, filter, category, includeDetails), sortBy, sortDir)
 }
 
 export function buildFilterPills(count: number, apps: number, ioLabel: string): TaskFilterPill[] {

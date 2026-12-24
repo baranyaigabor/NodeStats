@@ -5,6 +5,8 @@ import type { CapabilityGate, MonitorTaskProcess } from '@fullstack-starter/shar
 import { Button } from '@/components/ui/button'
 import { fmt } from '../data'
 import ProcessTransfer from './ProcessTransfer'
+import TaskLiveChart from './TaskLiveChart'
+import type { ProcessHistorySample } from './task-live-history'
 import {
     formatRunTime,
     processDisplayName,
@@ -20,6 +22,7 @@ export interface TaskDetailsPanelProps {
     quitGate: CapabilityGate
     actionDisabled: boolean
     copiedField: CopiedField | null
+    liveSamples?: readonly ProcessHistorySample[]
     onCopy: (field: CopiedField, value: string) => void
     onRequestForceQuit: (target: TaskTarget) => void
     onClose: () => void
@@ -31,6 +34,7 @@ export default function TaskDetailsPanel({
     quitGate,
     actionDisabled,
     copiedField,
+    liveSamples = [],
     onCopy,
     onRequestForceQuit,
     onClose,
@@ -116,6 +120,8 @@ export default function TaskDetailsPanel({
                     </div>
                 </div>
             </div>
+
+            <TaskLiveChart samples={liveSamples} processName={processDisplayName(item)} />
 
             {(item.exe || item.command) && (
                 <div className='mt-2.5 grid gap-2'>

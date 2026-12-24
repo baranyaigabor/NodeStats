@@ -186,6 +186,54 @@ test('filterProcesses filters by category and case-insensitive trimmed query', (
     assert.deepEqual(pids(model.filterProcesses(list, 'idle', 'all')), [3])
     assert.deepEqual(pids(model.filterProcesses(list, 'renderer', 'all')), [202])
     assert.deepEqual(pids(model.filterProcesses(list, '/applications/', 'all')), [202])
+
+    // Remote scope excludes exe and command.
+    assert.deepEqual(pids(model.filterProcesses(list, 'renderer', 'all', false)), [])
+    assert.deepEqual(pids(model.filterProcesses(list, '/applications/', 'all', false)), [])
+    assert.deepEqual(pids(model.filterProcesses(list, 'chrome', 'all', false)), [202])
+})
+
+test('resolveTaskTotals prefers valid server totals and flags truncation only when true', () => {
+    const fallback = model.summarizeProcesses([
+        makeProcess({ pid: 1, status: 'Running', cpu: 10, memory: 100 }),
+        makeProcess({ pid: 2, status: 'Sleeping', cpu: 20, memory: 200 }),
+    ])
+
+    const legacy = plain(model.resolveTaskTotals({ available: true, job: null, processes: [{}, {}] }, fallback))
+    assert.deepEqual(legacy, {
+        count: 2,
+        running: 1,
+        sleeping: 1,
+        cpu: 30,
+        memory: 300,
+        shownCount: 2,
+        truncated: false,
+    })
+
+    const withTotals = plain(
+        model.resolveTaskTotals(
+            {
+                available: true,
+                job: null,
+                processes: [{}, {}],
+                totals: { count: 842, running: 12, sleeping: 830, cpu: 145.5, memory: 99_000 },
+                truncated: true,
+            },
+            fallback,
+        ),
+    )
+    assert.deepEqual(withTotals, {
+        count: 842,
+        running: 12,
+        sleeping: 830,
+        cpu: 145.5,
+        memory: 99_000,
+        shownCount: 2,
+        truncated: true,
+    })
+
+    assert.match(model.getSearchPlaceholder(true), /path.*command/i)
+    assert.doesNotMatch(model.getSearchPlaceholder(false), /path|command/i)
 })
 
 test('sort helpers order columns, break ties, and keep unavailable readings last', () => {
