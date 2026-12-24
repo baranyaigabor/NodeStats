@@ -765,6 +765,32 @@ export const monitorCleanupItem = pgTable(
     ],
 )
 
+export const monitorCleanupProtection = pgTable(
+    'monitor_cleanup_protection',
+    {
+        id: uuid('id').primaryKey().defaultRandom(),
+        userId: text('user_id')
+            .notNull()
+            .references(() => user.id, { onDelete: 'cascade' }),
+        nodeId: uuid('node_id')
+            .notNull()
+            .references(() => monitorNode.id, { onDelete: 'cascade' }),
+        kind: text('kind').notNull(),
+        value: text('value').notNull(),
+        label: text('label'),
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    },
+    (table) => [
+        unique('monitor_cleanup_protection_node_kind_value_unique').on(table.nodeId, table.kind, table.value),
+        index('monitor_cleanup_protection_node_idx').on(table.nodeId, table.createdAt),
+        check(
+            'monitor_cleanup_protection_kind_valid',
+            sql`${table.kind} IN ('item','imageRepository','composeProjectVolume')`,
+        ),
+        check('monitor_cleanup_protection_value_valid', sql`length(${table.value}) BETWEEN 1 AND 300`),
+    ],
+)
+
 const nodeReference = () =>
     uuid('node_id')
         .notNull()

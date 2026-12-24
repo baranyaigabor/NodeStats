@@ -24,13 +24,15 @@ const resource = (name, overrides = {}) => ({
 })
 const refOf = ({ id, instance: seen }) => ({ id, instance: seen })
 
-function fakeCollector({ resources = [resource('a'), resource('b')], answer } = {}) {
+function fakeCollector({ resources = [resource('a'), resource('b')], answer, protections = [] } = {}) {
     const calls = []
     const saved = new Map()
+    const savedProtections = new Map(protections.map((entry) => [entry.id, entry]))
     let release
     return {
         calls,
         saved,
+        savedProtections,
         hold: () => new Promise((resolve) => (release = resolve)),
         release: () => release?.(),
         cleanupInventory: () => (resources ? { resources } : undefined),
@@ -56,6 +58,19 @@ function fakeCollector({ resources = [resource('a'), resource('b')], answer } = 
         },
         saveCleanupJob: (job) => saved.set(job.id, JSON.parse(JSON.stringify(job))),
         cleanupJobs: () => [...saved.values()].reverse(),
+        cleanupProtections: () => [...savedProtections.values()].reverse(),
+        saveCleanupProtection: (protection) => {
+            for (const [id, entry] of savedProtections) {
+                if (entry.kind === protection.kind && entry.value === protection.value) {
+                    const updated = { ...entry, label: protection.label ?? entry.label }
+                    savedProtections.set(id, updated)
+                    return updated
+                }
+            }
+            savedProtections.set(protection.id, protection)
+            return protection
+        },
+        deleteCleanupProtection: (id) => savedProtections.delete(id),
     }
 }
 
@@ -108,14 +123,18 @@ test('a selection that moved is answered with the changes and never reaches the 
         refOf(resource('used')),
         refOf(resource('log', { kind: 'systemLog' })),
         refOf(resource('readonly')),
-        refOf(resource('kept')),
     ]
     const answer = await local.dryRun(refs)
     assert.equal(answer.status, 'changed')
     assert.deepEqual(
         answer.changes.map(({ change }) => change),
-        ['missing', 'recreated', 'inUse', 'notSelectable', 'notSelectable', 'notSelectable'],
+        ['missing', 'recreated', 'inUse', 'notSelectable', 'notSelectable'],
     )
+    const keptAnswer = await local.dryRun([refOf(resource('kept'))])
+    assert.equal(keptAnswer.status, 'protected')
+    assert.equal(keptAnswer.code, 'PROTECTED')
+    assert.deepEqual(keptAnswer.protectedIds, [resource('kept').id])
+    assert.equal(keptAnswer.items[0].source, 'label')
     assert.equal(collector.calls.length, 0)
 })
 
@@ -230,7 +249,7 @@ test('reasons are read at most three at a time, a long one is dropped and contro
     ])
     assert.match(cleaned, /• a \(image\): first; bad text$/m)
     assert.doesNotMatch(cleaned, /x{201}/)
-    assert.doesNotMatch(cleaned, /\u0007/)
+    assert.equal(cleaned.includes('\u0007'), false)
 })
 
 test('a reason of exactly 200 characters is kept', async () => {
@@ -519,4 +538,87 @@ test('the local history keeps at most fifty cleanup jobs, newest first, and repl
         history.close()
         rmSync(dir, { recursive: true, force: true })
     }
+})
+
+test('local protections persist in sqlite, enforce PROTECTED on dry run and execute, and refuse invalid rules', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'nodestats-local-protections-'))
+    const history = openLocalHistory(join(dir, 'local-history.sqlite'))
+    try {
+        const apiImage = resource('api:latest', {
+            facts: { repository: 'api', tag: 'latest', pullable: true },
+        })
+        const shopVol = resource('shop_db', {
+            id: 'docker/local/-/volume/shop_db',
+            kind: 'volume',
+            facts: { composeProject: 'shop' },
+        })
+        const plain = resource('scratch:1', {
+            facts: { repository: 'scratch', tag: '1', pullable: true },
+        })
+        const collector = fakeCollector({ resources: [apiImage, shopVol, plain] })
+        collector.cleanupProtections = () => history.cleanupProtections()
+        collector.saveCleanupProtection = (entry) => history.saveCleanupProtection(entry)
+        collector.deleteCleanupProtection = (id) => history.deleteCleanupProtection(id)
+
+        const { local, dialogs } = setup({ collector })
+        const repoPin = local.addProtection({ kind: 'imageRepository', value: 'api', label: 'Every image of api' })
+        const volPin = local.addProtection({ kind: 'composeProjectVolume', value: 'shop' })
+        const sameRepoPin = local.addProtection({ kind: 'imageRepository', value: 'api' })
+        assert.equal(sameRepoPin.id, repoPin.id)
+        assert.equal(sameRepoPin.label, 'Every image of api')
+        assert.equal(local.protections().length, 2)
+
+        assert.throws(() => local.addProtection({ kind: 'item', value: 'bad-id' }), /Invalid cleanup protection/)
+        assert.throws(() => local.addProtection({ kind: 'unknown', value: 'api' }), /Invalid cleanup protection/)
+
+        const dryRefused = await local.dryRun([refOf(apiImage), refOf(shopVol)])
+        assert.equal(dryRefused.status, 'protected')
+        assert.equal(dryRefused.code, 'PROTECTED')
+        assert.deepEqual(dryRefused.protectedIds, [apiImage.id, shopVol.id])
+        assert.equal(collector.calls.length, 0)
+
+        // Dry run succeeds for unpinned object, then pinning BEFORE execute blocks removal without opening dialog
+        const dryRun = (await local.dryRun([refOf(plain)])).job
+        const itemPin = local.addProtection({ kind: 'item', value: plain.id, label: plain.name })
+        const execRefused = await local.execute(dryRun.id, [refOf(plain)])
+        assert.equal(execRefused.status, 'protected')
+        assert.equal(execRefused.code, 'PROTECTED')
+        assert.deepEqual(execRefused.protectedIds, [plain.id])
+        assert.equal(dialogs.length, 0)
+        assert.equal(collector.calls.filter(({ dryRun: only }) => !only).length, 0)
+
+        // Unpinning immediately allows execution
+        assert.equal(local.removeProtection(itemPin.id), true)
+        assert.equal(local.removeProtection(volPin.id), true)
+        assert.equal(local.removeProtection(repoPin.id), true)
+        assert.equal(local.protections().length, 0)
+        const executed = await local.execute(dryRun.id, [refOf(plain)])
+        assert.equal(executed.status, 'job')
+        assert.equal(executed.job.status, 'succeeded')
+    } finally {
+        history.close()
+        rmSync(dir, { recursive: true, force: true })
+    }
+})
+
+test('a pin added while the native confirmation dialog is open still blocks removal', async () => {
+    const plain = resource('a')
+    const collector = fakeCollector({ resources: [plain] })
+    let local
+    const confirm = async () => {
+        local.addProtection({ kind: 'item', value: plain.id })
+        return true
+    }
+    let counter = 0
+    local = createLocalCleanup({
+        collector,
+        confirm,
+        now: () => 1_800_000_000_000,
+        newId: () => `pin-race-${++counter}`,
+    })
+    const dryRun = (await local.dryRun([refOf(plain)])).job
+    const answer = await local.execute(dryRun.id, [refOf(plain)])
+    assert.equal(answer.status, 'protected')
+    assert.equal(answer.code, 'PROTECTED')
+    assert.equal(collector.calls.filter(({ dryRun: only }) => !only).length, 0)
 })

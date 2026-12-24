@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common'
 import {
     CLEANUP_JOBS_PER_NODE,
+    CLEANUP_MAX_PROTECTIONS_PER_NODE,
     CleanupInventoryResourceSchema,
     CleanupKindTotalsSchema,
     CleanupProjectFactsSchema,
@@ -9,6 +10,9 @@ import {
     type CleanupItemStatus,
     type CleanupJobMode,
     type CleanupJobStatus,
+    type CleanupProtection,
+    type CleanupProtectionInput,
+    type CleanupProtectionKind,
     type CleanupResourceKind,
     type ControlJobState,
 } from '@fullstack-starter/shared'
@@ -70,6 +74,24 @@ type InventoryRow = {
     resources: unknown
     projects: unknown
     repositories: unknown
+}
+
+type ProtectionRow = {
+    id: string
+    kind: CleanupProtectionKind
+    value: string
+    label: string | null
+    created_at: Date
+}
+
+function toProtection(row: ProtectionRow): CleanupProtection {
+    return {
+        id: row.id,
+        kind: row.kind,
+        value: row.value,
+        label: row.label,
+        createdAt: row.created_at.toISOString(),
+    }
 }
 
 type CommandColumns = {
@@ -429,5 +451,72 @@ export class CleanupStore {
             [nodeId, jobId],
         )
         return rows[0] ? toCommand(rows[0]) : null
+    }
+
+    /** Explicit pins and pattern protections configured for one node of the account, newest first. */
+    async protections(db: Queryable, userId: string, nodeId: string): Promise<CleanupProtection[]> {
+        const { rows } = await db.query<ProtectionRow>(
+            `SELECT id, kind, value, label, created_at
+             FROM monitor_cleanup_protection
+             WHERE user_id = $1 AND node_id = $2
+             ORDER BY created_at DESC, id DESC
+             LIMIT $3`,
+            [userId, nodeId, CLEANUP_MAX_PROTECTIONS_PER_NODE],
+        )
+        return rows.map(toProtection)
+    }
+
+    /** Count of explicit pins and pattern protections stored for a node. */
+    async countProtections(db: Queryable, userId: string, nodeId: string): Promise<number> {
+        const { rows } = await db.query<{ count: string }>(
+            `SELECT count(*)::text AS count FROM monitor_cleanup_protection WHERE user_id = $1 AND node_id = $2`,
+            [userId, nodeId],
+        )
+        return Number(rows[0]?.count ?? 0)
+    }
+
+    /** Adds or updates a protection rule for one node. Returns the stored row. */
+    async addProtection(
+        db: Queryable,
+        userId: string,
+        nodeId: string,
+        input: CleanupProtectionInput,
+    ): Promise<CleanupProtection> {
+        const { rows } = await db.query<ProtectionRow>(
+            `INSERT INTO monitor_cleanup_protection (user_id, node_id, kind, value, label)
+             VALUES ($1, $2, $3, $4, $5)
+             ON CONFLICT (node_id, kind, value) DO UPDATE SET
+                 label = COALESCE(EXCLUDED.label, monitor_cleanup_protection.label)
+             WHERE monitor_cleanup_protection.user_id = EXCLUDED.user_id
+             RETURNING id, kind, value, label, created_at`,
+            [userId, nodeId, input.kind, input.value, input.label ?? null],
+        )
+        return toProtection(rows[0]!)
+    }
+
+    /** Finds whether a protection rule already exists for `(userId, nodeId, kind, value)`. */
+    async findProtectionByRule(
+        db: Queryable,
+        userId: string,
+        nodeId: string,
+        kind: CleanupProtectionKind,
+        value: string,
+    ): Promise<CleanupProtection | undefined> {
+        const { rows } = await db.query<ProtectionRow>(
+            `SELECT id, kind, value, label, created_at
+             FROM monitor_cleanup_protection
+             WHERE user_id = $1 AND node_id = $2 AND kind = $3 AND value = $4`,
+            [userId, nodeId, kind, value],
+        )
+        return rows[0] && toProtection(rows[0])
+    }
+
+    /** Deletes one protection rule belonging to the account and node. Returns `true` when deleted. */
+    async deleteProtection(db: Queryable, userId: string, nodeId: string, protectionId: string): Promise<boolean> {
+        const { rowCount } = await db.query(
+            `DELETE FROM monitor_cleanup_protection WHERE user_id = $1 AND node_id = $2 AND id = $3`,
+            [userId, nodeId, protectionId],
+        )
+        return Boolean(rowCount)
     }
 }

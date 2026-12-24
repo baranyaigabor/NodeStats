@@ -4,6 +4,9 @@ import {
     CleanupInventoryViewSchema,
     CleanupJobListSchema,
     CleanupJobSchema,
+    CleanupProtectionInputSchema,
+    CleanupProtectionListSchema,
+    CleanupProtectionSchema,
     CleanupRetryInputSchema,
 } from '@fullstack-starter/shared'
 import type { OperationDocument, OperationFactory } from '../energy/energy-openapi.js'
@@ -25,6 +28,12 @@ function withRefusals(operation: OperationDocument): OperationDocument {
  */
 export function cleanupOperations(operation: OperationFactory, idParameter: object): Record<string, OperationDocument> {
     const jobParameter = { name: 'jobId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }
+    const protectionParameter = {
+        name: 'protectionId',
+        in: 'path',
+        required: true,
+        schema: { type: 'string', format: 'uuid' },
+    }
     return {
         'get /api/monitor/nodes/{id}/cleanup/inventory': {
             ...operation(
@@ -33,6 +42,42 @@ export function cleanupOperations(operation: OperationFactory, idParameter: obje
                 CleanupInventoryViewSchema,
             ),
             parameters: [idParameter],
+        },
+        'get /api/monitor/nodes/{id}/cleanup/protections': {
+            ...operation(
+                'listCleanupProtections',
+                'List the explicit object pins and pattern protections configured for a node',
+                CleanupProtectionListSchema,
+            ),
+            parameters: [idParameter],
+        },
+        'post /api/monitor/nodes/{id}/cleanup/protections': {
+            ...withRefusals(
+                operation(
+                    'addCleanupProtection',
+                    'Pin a cleanup object or add a repository/project volume protection pattern for a node',
+                    CleanupProtectionSchema,
+                    CleanupProtectionInputSchema,
+                    undefined,
+                    201,
+                ),
+            ),
+            parameters: [idParameter],
+        },
+        'delete /api/monitor/nodes/{id}/cleanup/protections/{protectionId}': {
+            operationId: 'deleteCleanupProtection',
+            tags: operation(
+                'deleteCleanupProtection',
+                'Remove one cleanup protection rule from a node',
+                CleanupProtectionSchema,
+            ).tags,
+            summary: 'Remove one cleanup protection rule from a node',
+            parameters: [idParameter, protectionParameter],
+            responses: {
+                '204': { description: 'Cleanup protection removed' },
+                '401': operation('deleteCleanupProtection', '', CleanupProtectionSchema).responses['401']!,
+                '404': operation('deleteCleanupProtection', '', CleanupProtectionSchema).responses['404']!,
+            },
         },
         'get /api/monitor/nodes/{id}/cleanup/jobs': {
             ...operation('listCleanupJobs', 'List the cleanup jobs of a node, newest first', CleanupJobListSchema),

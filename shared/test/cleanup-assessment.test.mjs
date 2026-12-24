@@ -13,8 +13,14 @@ import {
     CLEANUP_RULE_CODES,
     CleanupAssessmentSchema,
     CleanupInventoryResourceSchema,
+    CleanupProtectedRefusalSchema,
+    CleanupProtectionInputSchema,
     assessCleanupInventory,
+    cleanupImageRepository,
+    cleanupIsProtected,
     cleanupSelectionBlock,
+    matchCleanupProtection,
+    matchCleanupProtections,
 } from '../dist/index.js'
 
 const HOUR = 3_600_000
@@ -520,4 +526,115 @@ test('the protected blocked reason is the server words for a refused selection',
     assert.equal(cleanupSelectionBlock(kept), CLEANUP_PROTECTED_REASON)
     const plain = resource('volume', 'plain', { createdAt: ago(DAY) })
     assert.equal(cleanupSelectionBlock(plain), null)
+})
+
+test('exact user pins protect matching objects with reason Pinned by user and block lowering', () => {
+    const cache = resource('buildCache', 'old-cache', {
+        createdAt: ago(50 * DAY),
+        lastUsedAt: ago(41 * DAY),
+    })
+    const other = resource('buildCache', 'other-cache', {
+        createdAt: ago(50 * DAY),
+        lastUsedAt: ago(41 * DAY),
+    })
+    const pin = { id: '11111111-1111-4111-8111-111111111111', kind: 'item', value: cache.id }
+    const assessments = assessCleanupInventory({ resources: [cache, other] }, { now: NOW, protections: [pin] })
+    const pinned = assessments.get(cache.id)
+    assert.equal(pinned.level, 'protected')
+    assert.equal(pinned.recommended, false)
+    assert.equal(pinned.reasons[0].code, 'userPin')
+    assert.equal(pinned.reasons[0].direction, 'protect')
+    assert.equal(pinned.reasons[0].text, 'Pinned by user')
+    assert.equal(reasonOf(pinned, 'staleCache'), undefined)
+    assert.equal(cleanupSelectionBlock(cache, [pin]), 'Pinned by user')
+    assert.equal(cleanupIsProtected(cache, [pin]), true)
+    assert.deepEqual(matchCleanupProtection(cache, [pin]), {
+        source: 'pin',
+        code: 'userPin',
+        reason: 'Pinned by user',
+        protectionId: pin.id,
+    })
+
+    const unpinned = assessments.get(other.id)
+    assert.equal(unpinned.level, 'safe')
+    assert.equal(unpinned.recommended, true)
+    assert.equal(cleanupSelectionBlock(other, [pin]), null)
+})
+
+test('imageRepository pattern pins protect every image of a repository, including v1 images without facts', () => {
+    const v2 = image('api', 'v2', { pullable: true, createdAt: ago(60 * DAY) })
+    const v1 = resource('image', 'api:latest', undefined)
+    const other = image('worker', 'latest', { pullable: true, createdAt: ago(60 * DAY) })
+    const pattern = { id: '22222222-2222-4222-8222-222222222222', kind: 'imageRepository', value: 'api' }
+    assert.equal(cleanupImageRepository(v2), 'api')
+    assert.equal(cleanupImageRepository(v1), 'api')
+    assert.equal(cleanupImageRepository(resource('volume', 'api')), null)
+
+    const assessments = assessCleanupInventory({ resources: [v2, v1, other] }, { now: NOW, protections: [pattern] })
+    for (const target of [v2, v1]) {
+        const result = assessments.get(target.id)
+        assert.equal(result.level, 'protected', target.id)
+        assert.equal(result.recommended, false, target.id)
+        assert.equal(result.reasons[0].code, 'userPattern', target.id)
+        assert.equal(result.reasons[0].text, 'Protected by pattern: every image of api', target.id)
+        assert.equal(cleanupSelectionBlock(target, [pattern]), 'Protected by pattern: every image of api')
+    }
+    assert.equal(assessments.get(other.id).level, 'low')
+    assert.equal(assessments.get(other.id).recommended, true)
+})
+
+test('composeProjectVolume pattern pins protect only volumes of that compose project', () => {
+    const vol = volume('shop_data', { composeProject: 'shop', createdAt: ago(60 * DAY) })
+    const otherVol = volume('blog_data', { composeProject: 'blog', createdAt: ago(60 * DAY) })
+    const ctr = container('shop-web-1', { composeProject: 'shop', writableBytes: 0, finishedAt: ago(30 * DAY) })
+    const pattern = { id: '33333333-3333-4333-8333-333333333333', kind: 'composeProjectVolume', value: 'shop' }
+    const assessments = assessCleanupInventory(
+        { resources: [vol, otherVol, ctr] },
+        { now: NOW, protections: [pattern] },
+    )
+    assert.equal(assessments.get(vol.id).level, 'protected')
+    assert.equal(assessments.get(vol.id).reasons[0].text, 'Protected by pattern: every volume of project shop')
+    assert.equal(assessments.get(otherVol.id).level, 'medium')
+    assert.notEqual(assessments.get(ctr.id).level, 'protected')
+})
+
+test('multiple protections stack ordered pin, pattern, label', () => {
+    const kept = image('api', 'keep', { pullable: true, keep: true, createdAt: ago(60 * DAY) })
+    const protections = [
+        { id: '22222222-2222-4222-8222-222222222222', kind: 'imageRepository', value: 'api' },
+        { id: '11111111-1111-4111-8111-111111111111', kind: 'item', value: kept.id },
+    ]
+    const matches = matchCleanupProtections(kept, protections)
+    assert.deepEqual(
+        matches.map((match) => match.source),
+        ['pin', 'pattern', 'label'],
+    )
+    const [assessment] = [...assessCleanupInventory({ resources: [kept] }, { now: NOW, protections }).values()]
+    assert.deepEqual(
+        assessment.reasons.slice(0, 3).map((reason) => reason.code),
+        ['userPin', 'userPattern', 'keepLabel'],
+    )
+})
+
+test('protection input and refusal schemas validate contract shapes', () => {
+    const id = 'docker/local/_/image/api:latest'
+    assert.equal(CleanupProtectionInputSchema.safeParse({ kind: 'item', value: id, label: 'api:latest' }).success, true)
+    assert.equal(CleanupProtectionInputSchema.safeParse({ kind: 'item', value: 'not-an-id' }).success, false)
+    assert.equal(CleanupProtectionInputSchema.safeParse({ kind: 'imageRepository', value: 'api' }).success, true)
+    assert.equal(CleanupProtectionInputSchema.safeParse({ kind: 'composeProjectVolume', value: 'shop' }).success, true)
+    assert.equal(
+        CleanupProtectionInputSchema.safeParse({ kind: 'imageRepository', value: 'api', extra: true }).success,
+        false,
+    )
+    assert.equal(
+        CleanupProtectedRefusalSchema.safeParse({
+            code: 'PROTECTED',
+            message: 'Protected',
+            protectedIds: [id],
+            items: [
+                { id, source: 'pin', reason: 'Pinned by user', protectionId: '11111111-1111-4111-8111-111111111111' },
+            ],
+        }).success,
+        true,
+    )
 })

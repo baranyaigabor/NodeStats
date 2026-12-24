@@ -2,6 +2,8 @@ import {
     cleanupBlockedReason,
     type CleanupAssessment,
     type CleanupInventoryResource,
+    type CleanupProtection,
+    type CleanupProtectionSource,
     type CleanupRiskLevel,
 } from './monitor-cleanup.js'
 import {
@@ -92,7 +94,21 @@ export type CleanupAssessmentInput = {
 }
 
 /** What only the caller knows. The time is epoch milliseconds, so every age is computed from one clock. */
-export type CleanupAssessmentContext = { now: number }
+export type CleanupAssessmentContext = {
+    now: number
+    protections?: readonly CleanupProtectionRule[]
+}
+
+/** Minimal protection rule shape used for matching inventory objects. */
+export type CleanupProtectionRule = Pick<CleanupProtection, 'id' | 'kind' | 'value'>
+
+/** Details of why an object is protected. */
+export type CleanupProtectionMatch = {
+    source: CleanupProtectionSource
+    code: 'userPin' | 'userPattern' | 'keepLabel'
+    reason: string
+    protectionId: string | null
+}
 
 const LEVELS_BY_RISK: readonly RiskLevel[] = ['safe', 'low', 'medium', 'high']
 
@@ -109,22 +125,108 @@ function stepDown(level: RiskLevel): RiskLevel {
 }
 
 /**
- * Whether an object is protected by its label. Protected objects are never selectable and never recommended.
+ * Extracts the image repository name of an image resource, falling back to parsing `resource.name` when the
+ * agent did not send `facts.repository` (for example section version 1).
  * @param resource The inventory object.
  */
-export function cleanupIsProtected(resource: Pick<CleanupInventoryResource, 'facts'>): boolean {
-    return resource.facts?.keep === true
+export function cleanupImageRepository(
+    resource: Pick<CleanupInventoryResource, 'kind' | 'name' | 'facts'>,
+): string | null {
+    if (resource.kind !== 'image') return null
+    if (resource.facts?.repository) return resource.facts.repository
+    return parseReference(resource.name).repository || null
 }
 
 /**
- * Why an object cannot be selected, or `null` when it can. A protected object is refused with the same words the
- * server uses for every other refusal of the selection.
+ * Returns every protection that matches the given resource, ordered strongest first (exact pin, pattern, label).
  * @param resource The inventory object.
+ * @param protections Optional explicit pins and pattern rules configured for the node.
+ */
+export function matchCleanupProtections(
+    resource: Pick<CleanupInventoryResource, 'id' | 'kind' | 'name' | 'facts'>,
+    protections: readonly CleanupProtectionRule[] = [],
+): CleanupProtectionMatch[] {
+    const matches: CleanupProtectionMatch[] = []
+    for (const protection of protections) {
+        if (protection.kind === 'item' && protection.value === resource.id) {
+            matches.push({
+                source: 'pin',
+                code: 'userPin',
+                reason: 'Pinned by user',
+                protectionId: protection.id,
+            })
+        }
+    }
+    const repository = cleanupImageRepository(resource)
+    for (const protection of protections) {
+        if (protection.kind === 'imageRepository' && repository !== null && repository === protection.value) {
+            matches.push({
+                source: 'pattern',
+                code: 'userPattern',
+                reason: clip(`Protected by pattern: every image of ${protection.value}`),
+                protectionId: protection.id,
+            })
+        } else if (
+            protection.kind === 'composeProjectVolume' &&
+            resource.kind === 'volume' &&
+            resource.facts?.composeProject === protection.value
+        ) {
+            matches.push({
+                source: 'pattern',
+                code: 'userPattern',
+                reason: clip(`Protected by pattern: every volume of project ${protection.value}`),
+                protectionId: protection.id,
+            })
+        }
+    }
+    if (resource.facts?.keep === true) {
+        matches.push({
+            source: 'label',
+            code: 'keepLabel',
+            reason: CLEANUP_PROTECTED_REASON,
+            protectionId: null,
+        })
+    }
+    return matches
+}
+
+/**
+ * Returns the primary protection matching the resource (exact pin, then pattern, then keep label), or `null`.
+ * @param resource The inventory object.
+ * @param protections Optional explicit pins and pattern rules configured for the node.
+ */
+export function matchCleanupProtection(
+    resource: Pick<CleanupInventoryResource, 'id' | 'kind' | 'name' | 'facts'>,
+    protections: readonly CleanupProtectionRule[] = [],
+): CleanupProtectionMatch | null {
+    return matchCleanupProtections(resource, protections)[0] ?? null
+}
+
+/**
+ * Whether an object is protected by an exact pin, a pattern pin, or the `nodestats.cleanup=keep` label.
+ * Protected objects are never selectable and never recommended.
+ * @param resource The inventory object.
+ * @param protections Optional explicit pins and pattern rules configured for the node.
+ */
+export function cleanupIsProtected(
+    resource: Pick<CleanupInventoryResource, 'id' | 'kind' | 'name' | 'facts'>,
+    protections: readonly CleanupProtectionRule[] = [],
+): boolean {
+    return matchCleanupProtection(resource, protections) !== null
+}
+
+/**
+ * Why an object cannot be selected, or `null` when it can. A protected object is refused with the reason of its
+ * strongest protection (pin, pattern, or keep label).
+ * @param resource The inventory object.
+ * @param protections Optional explicit pins and pattern rules configured for the node.
  */
 export function cleanupSelectionBlock(
-    resource: Pick<CleanupInventoryResource, 'kind' | 'inUse' | 'executable' | 'facts'>,
+    resource: Pick<CleanupInventoryResource, 'id' | 'kind' | 'name' | 'inUse' | 'executable' | 'facts'>,
+    protections: readonly CleanupProtectionRule[] = [],
 ): string | null {
-    return cleanupIsProtected(resource) ? CLEANUP_PROTECTED_REASON : cleanupBlockedReason(resource)
+    const protection = matchCleanupProtection(resource, protections)
+    return protection ? protection.reason : cleanupBlockedReason(resource)
 }
 
 type Subject = {
@@ -156,6 +258,7 @@ type ProjectCount = { running: number; stopped: number }
 
 type Scope = {
     now: number
+    protections: readonly CleanupProtectionRule[]
     subjects: readonly Subject[]
     /** Containers of a compose project, `null` when the project list cannot tell. */
     projectOf(name: string): ProjectCount | null
@@ -246,7 +349,7 @@ function newestStamp(subject: Subject): number | null {
     return stamps.length === 0 ? null : Math.max(...stamps)
 }
 
-function buildScope(input: CleanupAssessmentInput, now: number): Scope {
+function buildScope(input: CleanupAssessmentInput, now: number, protections: readonly CleanupProtectionRule[]): Scope {
     const subjects = input.resources.map(toSubject)
     const projectList = input.projects ?? null
     const projects = new Map((projectList ?? []).map((project) => [project.name, project]))
@@ -268,6 +371,7 @@ function buildScope(input: CleanupAssessmentInput, now: number): Scope {
     }
     return {
         now,
+        protections,
         subjects,
         projectOf(name) {
             const project = projects.get(name)
@@ -785,6 +889,8 @@ type Ranked = {
 
 function assessOne(subject: Subject, scope: Scope): CleanupAssessment {
     const base = baselineOf(subject)
+    const protections = matchCleanupProtections(subject.resource, scope.protections)
+    const isProtected = protections.length > 0
     const fired: { rule: Rule; hit: Hit }[] = []
     for (const rule of RULES) {
         if (rule.kinds !== 'any' && !rule.kinds.includes(subject.kind)) continue
@@ -794,7 +900,7 @@ function assessOne(subject: Subject, scope: Scope): CleanupAssessment {
     const raised = fired.filter(({ rule }) => rule.direction === 'raise')
     // Lowering applies only when nothing raised the object, its recoverability is known and it is not protected.
     const lowered =
-        raised.length === 0 && base.recoverability !== 'unknown' && !subject.keep
+        raised.length === 0 && base.recoverability !== 'unknown' && !isProtected
             ? fired.filter(({ rule }) => rule.direction === 'lower')
             : []
 
@@ -805,13 +911,18 @@ function assessOne(subject: Subject, scope: Scope): CleanupAssessment {
     if (lowered.length > 0) level = stepDown(level)
     // A volume holds data that cannot come back, so no rule takes it below medium.
     if (subject.kind === 'volume') level = maxLevel(level, 'medium')
-    const finalLevel: CleanupRiskLevel = subject.keep ? 'protected' : level
+    const finalLevel: CleanupRiskLevel = isProtected ? 'protected' : level
 
     const ranked: Ranked[] = []
-    if (subject.keep) {
+    for (const [index, protection] of protections.entries()) {
         ranked.push({
-            weight: 0,
-            reason: { code: 'keepLabel', direction: 'protect', strength: 'fact', text: CLEANUP_PROTECTED_REASON },
+            weight: protections.length - index,
+            reason: {
+                code: protection.code,
+                direction: 'protect',
+                strength: 'fact',
+                text: clip(protection.reason),
+            },
         })
     }
     for (const { rule, hit } of [...raised, ...lowered]) {
@@ -848,7 +959,7 @@ function assessOne(subject: Subject, scope: Scope): CleanupAssessment {
         DISRUPTION_ORDER.find((candidate) => raised.some(({ rule }) => rule.disruption === candidate)) ??
         (subject.facts === undefined ? 'unknown' : 'none')
 
-    const selectable = cleanupSelectionBlock(subject.resource) === null
+    const selectable = cleanupSelectionBlock(subject.resource, scope.protections) === null
     const recommended = selectable && (finalLevel === 'safe' || finalLevel === 'low')
 
     return {
@@ -874,7 +985,7 @@ export function assessCleanupInventory(
     inventory: CleanupAssessmentInput,
     context: CleanupAssessmentContext,
 ): Map<string, CleanupAssessment> {
-    const scope = buildScope(inventory, context.now)
+    const scope = buildScope(inventory, context.now, context.protections ?? [])
     const assessments = new Map<string, CleanupAssessment>()
     for (const subject of scope.subjects) assessments.set(subject.resource.id, assessOne(subject, scope))
     return assessments

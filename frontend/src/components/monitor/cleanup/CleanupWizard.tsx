@@ -8,6 +8,7 @@ import CleanupChanges from './CleanupChanges'
 import CleanupInventory from './CleanupInventory'
 import CleanupJobHistory from './CleanupJobHistory'
 import CleanupJobView from './CleanupJobView'
+import { CleanupProtectedAlert } from './CleanupProtections'
 import { cleanupGate } from './cleanup-gate'
 import { canSelectFrom, jobDrift, selectionNames, selectionSummary, selectionText } from './cleanup-model'
 import { useCleanup } from './useCleanup'
@@ -64,6 +65,7 @@ export default function CleanupWizard({ nodeId, nodeName, capabilities, active, 
                             drift={jobDrift(viewed, view)}
                             view={view}
                             refusal={cleanup.refusal}
+                            protectedRefusal={cleanup.protectedRefusal}
                             onApprove={() => setApproving(true)}
                             onRetry={() => void cleanup.retry(viewed)}
                             onBack={cleanup.back}
@@ -100,6 +102,13 @@ export default function CleanupWizard({ nodeId, nodeName, capabilities, active, 
                                             </button>
                                         }
                                     />
+                                    <CleanupProtectedAlert
+                                        title={
+                                            cleanup.protectedRefusal?.message ?? 'Protected objects cannot be removed.'
+                                        }
+                                        items={cleanup.protectedRefusal?.items ?? []}
+                                        names={selectionNames(cleanup.selection)}
+                                    />
                                     <CleanupChanges
                                         testId='cleanup-refusal'
                                         title={cleanup.refusal?.message ?? 'The inventory changed.'}
@@ -110,9 +119,13 @@ export default function CleanupWizard({ nodeId, nodeName, capabilities, active, 
                                 <CleanupInventory
                                     view={view}
                                     selection={cleanup.selection}
+                                    protections={cleanup.protections}
+                                    pinBusy={cleanup.pinBusy}
                                     disabled={!gate.enabled}
                                     onToggle={cleanup.toggle}
                                     onSelect={cleanup.replaceSelection}
+                                    onAddProtection={(input) => void cleanup.addProtection(input)}
+                                    onRemoveProtection={(id) => void cleanup.removeProtection(id)}
                                 />
                                 <div className='flex flex-wrap items-center justify-between gap-2 border-t border-[#262830] px-3.5 py-3'>
                                     <p

@@ -12,12 +12,14 @@ import {
     type CleanupInventoryResource,
     type CleanupInventoryView,
     type CleanupJob,
+    type CleanupProtection,
+    type CleanupProtectionInput,
 } from '@fullstack-starter/shared'
 import { parseSectionPayload } from '@/lib/monitor/sections/section-payload'
 import type { NodeSection } from '@/lib/monitor/sections/section-model'
 import type { LocalCleanupAnswer, LocalCleanupJobRecord, LocalCleanupRef, LocalCleanupRisk } from '@/lib/native/desktop'
 import { approvableItems } from './cleanup-model'
-import { InventoryChangedError, type CleanupTransport } from './cleanup-transport'
+import { InventoryChangedError, ProtectedError, type CleanupTransport } from './cleanup-transport'
 
 /** Id the app gives the local machine in the jobs it shows, which are not jobs of a server node. */
 export const LOCAL_CLEANUP_NODE_ID = '00000000-0000-4000-8000-000000000001'
@@ -34,6 +36,9 @@ export interface LocalCleanupPlatform {
         items: LocalCleanupRef[],
         risks?: LocalCleanupRisk[],
     ): Promise<LocalCleanupAnswer>
+    localCleanupProtections?(): Promise<CleanupProtection[]>
+    localCleanupAddProtection?(input: CleanupProtectionInput): Promise<CleanupProtection>
+    localCleanupRemoveProtection?(id: string): Promise<boolean>
 }
 
 /** What the local transport reads of the world around it, replaceable in tests. */
@@ -66,7 +71,11 @@ function fingerprint(resources: readonly CleanupInventoryResource[]): string {
  * @param section The section, or `undefined` while none was read.
  * @param nowMs Current time in epoch milliseconds.
  */
-export function localInventoryView(section: NodeSection | undefined, nowMs: number): CleanupInventoryView {
+export function localInventoryView(
+    section: NodeSection | undefined,
+    nowMs: number,
+    protections: readonly Pick<CleanupProtection, 'id' | 'kind' | 'value'>[] = [],
+): CleanupInventoryView {
     const payload = parseSectionPayload(section, CleanupInventoryPayloadSchema)
     if (section === undefined || payload === undefined) {
         return {
@@ -87,7 +96,7 @@ export function localInventoryView(section: NodeSection | undefined, nowMs: numb
     // The same assessment the server attaches, computed here so the desktop works without a server.
     const assessments = assessCleanupInventory(
         { resources: payload.resources, projects: payload.projects, repositories: payload.repositories },
-        { now: nowMs },
+        { now: nowMs, protections },
     )
     return {
         state: stale ? 'stale' : 'available',
@@ -99,7 +108,7 @@ export function localInventoryView(section: NodeSection | undefined, nowMs: numb
         systemLog: payload.systemLog,
         summary: payload.summary,
         resources: payload.resources.map((resource) => {
-            const blockedReason = stale ? 'The inventory is stale' : cleanupSelectionBlock(resource)
+            const blockedReason = stale ? 'The inventory is stale' : cleanupSelectionBlock(resource, protections)
             const selectable = blockedReason === null
             const assessment = assessments.get(resource.id) ?? null
             return {
@@ -137,6 +146,7 @@ export function localJobOf(record: LocalCleanupJobRecord, busy: boolean): Cleanu
 }
 
 function jobOf(answer: LocalCleanupAnswer): CleanupJob {
+    if (answer.status === 'protected') throw new ProtectedError(answer.message, answer.protectedIds, answer.items)
     if (answer.status === 'changed') throw new InventoryChangedError(answer.message, answer.changes)
     return localJobOf(answer.job, false)
 }
@@ -171,13 +181,27 @@ export function createLocalCleanupTransport({ platform, readInventory, now }: Lo
         return job
     }
 
+    async function readProtections(): Promise<CleanupProtection[]> {
+        if (!platform?.localCleanupProtections) return []
+        return platform.localCleanupProtections()
+    }
+
     return {
         async readInventory(signal) {
             if (!platform?.localCleanupJobs) throw new Error(LOCAL_CLEANUP_UNSUPPORTED)
-            const section = await readInventory(signal)
-            return localInventoryView(section, now())
+            const [section, protections] = await Promise.all([readInventory(signal), readProtections()])
+            return localInventoryView(section, now(), protections)
         },
         readJobs,
+        readProtections: () => readProtections(),
+        async addProtection(input) {
+            if (!platform?.localCleanupAddProtection) throw new Error(LOCAL_CLEANUP_UNSUPPORTED)
+            return platform.localCleanupAddProtection(input)
+        },
+        async removeProtection(id) {
+            if (!platform?.localCleanupRemoveProtection) throw new Error(LOCAL_CLEANUP_UNSUPPORTED)
+            await platform.localCleanupRemoveProtection(id)
+        },
         startDryRun,
         async approve({ dryRunId }: CleanupApprovalInput, risks?: readonly LocalCleanupRisk[]) {
             if (!platform?.localCleanupExecute) throw new Error(LOCAL_CLEANUP_UNSUPPORTED)

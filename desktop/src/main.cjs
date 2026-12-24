@@ -901,6 +901,18 @@ ipcMain.handle('desktop:local-cleanup-execute', (event, dryRunId, items, risks) 
     authorize(event)
     return localCleanup.execute(dryRunId, items, risks)
 })
+ipcMain.handle('desktop:local-cleanup-protections', (event) => {
+    authorize(event)
+    return localCleanup.protections()
+})
+ipcMain.handle('desktop:local-cleanup-add-protection', (event, input) => {
+    authorize(event)
+    return localCleanup.addProtection(input)
+})
+ipcMain.handle('desktop:local-cleanup-remove-protection', (event, id) => {
+    authorize(event)
+    return localCleanup.removeProtection(id)
+})
 function nativeConfirm(actionLabel) {
     return async ({ title, message, detail }) => {
         const options = {

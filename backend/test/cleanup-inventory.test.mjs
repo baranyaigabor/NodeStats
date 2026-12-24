@@ -5,7 +5,12 @@ import {
     CleanupInventoryResourceSchema,
     CleanupInventoryViewSchema,
 } from '@fullstack-starter/shared'
-import { inventoryRevision, inventoryView, selectionChanges } from '../dist/monitor/cleanup/cleanup-inventory.js'
+import {
+    inventoryRevision,
+    inventoryView,
+    protectedSelectionItems,
+    selectionChanges,
+} from '../dist/monitor/cleanup/cleanup-inventory.js'
 import { CleanupStore } from '../dist/monitor/cleanup/cleanup-store.js'
 
 const NOW = new Date('2026-12-21T12:00:00.000Z')
@@ -183,4 +188,125 @@ test('the store keeps the projects and repositories of a version 2 inventory and
     )
     assert.equal(legacy.projects, undefined)
     assert.equal(legacy.repositories, undefined)
+})
+
+test('user pins and pattern protections block inventory selection and return structured PROTECTED entries', () => {
+    const img = resource('image', 'api:latest', {
+        repository: 'api',
+        tag: 'latest',
+        pullable: true,
+        createdAt: ago(60 * DAY),
+    })
+    const vol = resource('volume', 'shop_data', { composeProject: 'shop', createdAt: ago(60 * DAY) })
+    const cache = resource('buildCache', 'cache-1', { createdAt: ago(60 * DAY), lastUsedAt: ago(41 * DAY) })
+    const kept = resource('image', 'app:keep', { pullable: true, keep: true, createdAt: ago(60 * DAY) })
+    const inv = stored([img, vol, cache, kept])
+    const protections = [
+        { id: '11111111-1111-4111-8111-111111111111', kind: 'imageRepository', value: 'api' },
+        { id: '22222222-2222-4222-8222-222222222222', kind: 'composeProjectVolume', value: 'shop' },
+        { id: '33333333-3333-4333-8333-333333333333', kind: 'item', value: cache.id },
+    ]
+    const view = inventoryView(inv, NOW, protections)
+    assert.equal(CleanupInventoryViewSchema.safeParse(view).success, true)
+    const byId = new Map(view.resources.map((item) => [item.id, item]))
+    assert.equal(byId.get(img.id).selectable, false)
+    assert.equal(byId.get(img.id).blockedReason, 'Protected by pattern: every image of api')
+    assert.equal(byId.get(img.id).assessment.level, 'protected')
+    assert.equal(byId.get(vol.id).selectable, false)
+    assert.equal(byId.get(vol.id).blockedReason, 'Protected by pattern: every volume of project shop')
+    assert.equal(byId.get(cache.id).selectable, false)
+    assert.equal(byId.get(cache.id).blockedReason, 'Pinned by user')
+    assert.equal(byId.get(kept.id).blockedReason, CLEANUP_PROTECTED_REASON)
+
+    const found = protectedSelectionItems(
+        [img, vol, cache, kept, { id: 'docker/local/_/image/missing:1' }].map(({ id }) => ({ id })),
+        inv,
+        protections,
+    )
+    assert.deepEqual(found, [
+        {
+            id: img.id,
+            source: 'pattern',
+            reason: 'Protected by pattern: every image of api',
+            protectionId: '11111111-1111-4111-8111-111111111111',
+        },
+        {
+            id: vol.id,
+            source: 'pattern',
+            reason: 'Protected by pattern: every volume of project shop',
+            protectionId: '22222222-2222-4222-8222-222222222222',
+        },
+        {
+            id: cache.id,
+            source: 'pin',
+            reason: 'Pinned by user',
+            protectionId: '33333333-3333-4333-8333-333333333333',
+        },
+        {
+            id: kept.id,
+            source: 'label',
+            reason: CLEANUP_PROTECTED_REASON,
+            protectionId: null,
+        },
+    ])
+
+    // Exact pin protects even when the object is missing from the current inventory
+    const missingPin = {
+        id: '44444444-4444-4444-8444-444444444444',
+        kind: 'item',
+        value: 'docker/local/_/image/missing:1',
+    }
+    assert.deepEqual(protectedSelectionItems([{ id: missingPin.value }], inv, [missingPin]), [
+        {
+            id: missingPin.value,
+            source: 'pin',
+            reason: 'Pinned by user',
+            protectionId: missingPin.id,
+        },
+    ])
+})
+
+test('CleanupStore scopes protection reads, writes, and deletes by account and node', async () => {
+    const calls = []
+    const db = {
+        query: async (sql, params) => {
+            calls.push({ sql, params })
+            if (sql.includes('RETURNING')) {
+                return {
+                    rows: [
+                        {
+                            id: '11111111-1111-4111-8111-111111111111',
+                            kind: params[2],
+                            value: params[3],
+                            label: params[4],
+                            created_at: NOW,
+                        },
+                    ],
+                }
+            }
+            if (sql.startsWith('DELETE')) return { rowCount: 1 }
+            return {
+                rows: [
+                    {
+                        id: '11111111-1111-4111-8111-111111111111',
+                        kind: 'item',
+                        value: 'docker/local/_/image/api:1',
+                        label: 'api:1',
+                        created_at: NOW,
+                    },
+                ],
+            }
+        },
+    }
+    const store = new CleanupStore(undefined)
+    const added = await store.addProtection(db, 'user-a', 'node-1', {
+        kind: 'item',
+        value: 'docker/local/_/image/api:1',
+        label: 'api:1',
+    })
+    assert.equal(added.createdAt, NOW.toISOString())
+    const list = await store.protections(db, 'user-a', 'node-1')
+    assert.equal(list.length, 1)
+    assert.equal(await store.deleteProtection(db, 'user-a', 'node-1', added.id), true)
+    assert.ok(calls.every((call) => call.params[0] === 'user-a' && call.params[1] === 'node-1'))
 })

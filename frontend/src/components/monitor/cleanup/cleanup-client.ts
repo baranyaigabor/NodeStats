@@ -3,10 +3,15 @@ import {
     CleanupInventoryViewSchema,
     CleanupJobListSchema,
     CleanupJobSchema,
+    CleanupProtectedRefusalSchema,
+    CleanupProtectionListSchema,
+    CleanupProtectionSchema,
     type CleanupApprovalInput,
     type CleanupDryRunInput,
     type CleanupInventoryView,
     type CleanupJob,
+    type CleanupProtection,
+    type CleanupProtectionInput,
     type CleanupRetryInput,
 } from '@fullstack-starter/shared'
 import { apiFetch } from '@/lib/api/fetch'
@@ -15,9 +20,9 @@ import { localSectionTransport } from '@/lib/monitor/sections/section-local'
 import { desktopPlatform } from '@/lib/native/desktop'
 import { monitor } from '../data'
 import { LOCAL_CLEANUP_NODE_ID, createLocalCleanupTransport } from './cleanup-local'
-import { InventoryChangedError, type CleanupTransport } from './cleanup-transport'
+import { InventoryChangedError, ProtectedError, type CleanupTransport } from './cleanup-transport'
 
-export { InventoryChangedError, type CleanupTransport }
+export { InventoryChangedError, ProtectedError, type CleanupTransport }
 
 const nodePath = (nodeId: string) => `/nodes/${encodeURIComponent(nodeId)}/cleanup`
 
@@ -37,6 +42,14 @@ async function post(path: string, body: unknown): Promise<CleanupJob> {
     const data: unknown = await response.json().catch(() => null)
     if (response.ok) return CleanupJobSchema.parse(data)
     if (response.status === 401) throw new Error('Please log in again.')
+    const protectedRefusal = CleanupProtectedRefusalSchema.safeParse(data)
+    if (response.status === 409 && protectedRefusal.success) {
+        throw new ProtectedError(
+            protectedRefusal.data.message,
+            protectedRefusal.data.protectedIds,
+            protectedRefusal.data.items,
+        )
+    }
     const changed = CleanupInventoryChangedSchema.safeParse(data)
     if (response.status === 409 && changed.success) {
         throw new InventoryChangedError(changed.data.message, changed.data.changes)
@@ -62,6 +75,51 @@ export async function readCleanupInventory(nodeId: string, signal?: AbortSignal)
  */
 export async function readCleanupJobs(nodeId: string, signal?: AbortSignal): Promise<CleanupJob[]> {
     return CleanupJobListSchema.parse(await monitor<unknown>(`${nodePath(nodeId)}/jobs`, 'GET', undefined, signal)).jobs
+}
+
+/**
+ * Reads the explicit pins and pattern protections configured for a node.
+ * @param nodeId The node.
+ * @param signal Cancels the read when the view goes away.
+ */
+export async function readCleanupProtections(nodeId: string, signal?: AbortSignal): Promise<CleanupProtection[]> {
+    return CleanupProtectionListSchema.parse(
+        await monitor<unknown>(`${nodePath(nodeId)}/protections`, 'GET', undefined, signal),
+    ).protections
+}
+
+/**
+ * Adds an exact pin or pattern protection for a node.
+ * @param nodeId The node.
+ * @param input The protection rule.
+ */
+export async function addCleanupProtection(nodeId: string, input: CleanupProtectionInput): Promise<CleanupProtection> {
+    const response = await apiFetch(apiUrl(`/monitor${nodePath(nodeId)}/protections`), {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+    })
+    const data: unknown = await response.json().catch(() => null)
+    if (response.ok) return CleanupProtectionSchema.parse(data)
+    if (response.status === 401) throw new Error('Please log in again.')
+    throw new Error(messageOf(data))
+}
+
+/**
+ * Removes one cleanup protection rule from a node.
+ * @param nodeId The node.
+ * @param protectionId The protection rule id.
+ */
+export async function deleteCleanupProtection(nodeId: string, protectionId: string): Promise<void> {
+    const response = await apiFetch(
+        apiUrl(`/monitor${nodePath(nodeId)}/protections/${encodeURIComponent(protectionId)}`),
+        { method: 'DELETE', cache: 'no-store' },
+    )
+    if (response.ok || response.status === 204) return
+    const data: unknown = await response.json().catch(() => null)
+    if (response.status === 401) throw new Error('Please log in again.')
+    throw new Error(messageOf(data))
 }
 
 /**
@@ -102,6 +160,9 @@ export function serverCleanupTransport(nodeId: string): CleanupTransport {
     return {
         readInventory: (signal) => readCleanupInventory(nodeId, signal),
         readJobs: (signal) => readCleanupJobs(nodeId, signal),
+        readProtections: (signal) => readCleanupProtections(nodeId, signal),
+        addProtection: (input) => addCleanupProtection(nodeId, input),
+        removeProtection: (id) => deleteCleanupProtection(nodeId, id),
         startDryRun: (input) => startCleanupDryRun(nodeId, input),
         approve: (input) => approveCleanupDryRun(nodeId, input),
         retry: (jobId, input) => retryCleanupJob(nodeId, jobId, input),

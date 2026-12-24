@@ -162,6 +162,13 @@
       "when": 1797859919792,
       "tag": "0022_cleanup_inventory_facts",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798122544240,
+      "tag": "0023_cleanup_protection",
+      "breakpoints": true
     }
   ]
 }

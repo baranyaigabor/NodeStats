@@ -5,6 +5,9 @@ import type {
     CleanupInventoryChange,
     CleanupInventoryView,
     CleanupJob,
+    CleanupProtectedItem,
+    CleanupProtection,
+    CleanupProtectionInput,
     CleanupRetryInput,
 } from '@fullstack-starter/shared'
 
@@ -16,6 +19,19 @@ export class InventoryChangedError extends Error {
         super(message)
         this.name = 'InventoryChangedError'
         this.changes = changes
+    }
+}
+
+/** The request was refused because one or more selected objects are protected by a pin, pattern, or keep label. */
+export class ProtectedError extends Error {
+    readonly protectedIds: readonly string[]
+    readonly items: readonly CleanupProtectedItem[]
+
+    constructor(message: string, protectedIds: readonly string[], items: readonly CleanupProtectedItem[]) {
+        super(message)
+        this.name = 'ProtectedError'
+        this.protectedIds = protectedIds
+        this.items = items
     }
 }
 
@@ -35,9 +51,25 @@ export interface CleanupTransport {
      */
     readJobs(signal?: AbortSignal): Promise<CleanupJob[]>
     /**
+     * Reads explicit object pins and pattern protections configured for this host.
+     * @param signal Cancels the read when the view goes away.
+     */
+    readProtections(signal?: AbortSignal): Promise<CleanupProtection[]>
+    /**
+     * Adds an exact object pin or pattern protection for this host.
+     * @param input The protection rule to store.
+     */
+    addProtection(input: CleanupProtectionInput): Promise<CleanupProtection>
+    /**
+     * Removes one protection rule by id.
+     * @param id Identifier of the protection rule.
+     */
+    removeProtection(id: string): Promise<void>
+    /**
      * Starts the dry run of the selected objects. Nothing is removed by it.
      * @param input The selected objects, one by one.
      * @throws InventoryChangedError when a selected object moved since the inventory was read.
+     * @throws ProtectedError when a selected object is protected.
      */
     startDryRun(input: CleanupDryRunInput): Promise<CleanupJob>
     /**
@@ -45,12 +77,14 @@ export interface CleanupTransport {
      * @param input The dry run to approve.
      * @param risks How the wizard rates each item, for a transport that confirms natively. The server ignores it.
      * @throws InventoryChangedError when an item changed between the dry run and now.
+     * @throws ProtectedError when an item is protected.
      */
     approve(input: CleanupApprovalInput, risks?: readonly LocalCleanupRisk[]): Promise<CleanupJob>
     /**
      * Re-runs only the items of a job that failed in a way worth another attempt.
      * @param jobId The partial or failed job.
      * @param input Optional job id for the retry.
+     * @throws ProtectedError when an item is protected.
      */
     retry(jobId: string, input?: CleanupRetryInput): Promise<CleanupJob>
 }
