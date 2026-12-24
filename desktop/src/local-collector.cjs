@@ -457,6 +457,13 @@ function createLocalCollector({
          * @param {number} [limit] Optional maximum entries returned.
          */
         processHistory: (fromMs, toMs, name, limit) => storage().processHistory(fromMs, toMs, { name, limit }),
+        /**
+         * Reads raw per-minute process buckets for alert evidence, oldest first.
+         *
+         * @param {number} fromMs Inclusive range start in epoch milliseconds.
+         * @param {number} toMs Inclusive range end in epoch milliseconds.
+         */
+        processBuckets: (fromMs, toMs) => storage().processBuckets(fromMs, toMs),
         async tasks() {
             const result = await request('processes')
             if (!result?.processes) return emptyTasks

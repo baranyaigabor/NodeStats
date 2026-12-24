@@ -250,6 +250,25 @@ function openLocalHistory(path) {
     let rolledThrough = (db.prepare('SELECT max(at) AS at FROM minutes').get().at ?? -minute) + minute
     let workloadSlot = Math.floor((db.prepare('SELECT max(at) AS at FROM samples').get().at ?? -10_000) / 10_000)
 
+    function readProcessBuckets(fromMs, toMs) {
+        const start = processHistoryBucketStartMs(fromMs)
+        const end = processHistoryBucketStartMs(toMs)
+        return selectProcessMinutesRange.all(start, end).map((row) => {
+            let parsedRows = []
+            try {
+                const value = JSON.parse(row.rows)
+                if (Array.isArray(value)) parsedRows = value
+            } catch {
+                parsedRows = []
+            }
+            return {
+                bucketStartMs: row.bucket_start,
+                sampleCount: row.sample_count,
+                rows: parsedRows,
+            }
+        })
+    }
+
     return {
         latest: () => JSON.parse(readLatest.get()?.sample ?? 'null'),
         append(sample) {
@@ -557,24 +576,16 @@ function openLocalHistory(path) {
          * @param {number} toMs Inclusive range end in epoch milliseconds.
          * @param {{ name?: string, limit?: number }} [options] Optional drilldown name and top limit.
          */
+        /**
+         * Reads the raw per-minute process buckets whose start lies in `[fromMs, toMs]`, oldest first.
+         *
+         * @param {number} fromMs Inclusive range start in epoch milliseconds.
+         * @param {number} toMs Inclusive range end in epoch milliseconds.
+         * @returns {{ bucketStartMs: number, sampleCount: number, rows: object[] }[]}
+         */
+        processBuckets: (fromMs, toMs) => readProcessBuckets(fromMs, toMs),
         processHistory(fromMs, toMs, options = {}) {
-            const start = processHistoryBucketStartMs(fromMs)
-            const end = processHistoryBucketStartMs(toMs)
-            const rows = selectProcessMinutesRange.all(start, end)
-            const buckets = rows.map((row) => {
-                let parsedRows = []
-                try {
-                    const value = JSON.parse(row.rows)
-                    if (Array.isArray(value)) parsedRows = value
-                } catch {
-                    parsedRows = []
-                }
-                return {
-                    bucketStartMs: row.bucket_start,
-                    sampleCount: row.sample_count,
-                    rows: parsedRows,
-                }
-            })
+            const buckets = readProcessBuckets(fromMs, toMs)
             return summarizeProcessHistoryBuckets(buckets, {
                 fromMs,
                 toMs,

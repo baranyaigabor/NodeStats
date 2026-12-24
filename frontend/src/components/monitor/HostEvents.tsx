@@ -4,7 +4,10 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore, type MouseEve
 import { LuSearch, LuX } from 'react-icons/lu'
 import type { MonitorWorkload } from '@fullstack-starter/shared'
 import { Combobox } from '@/components/ui/combobox'
+import { localNodeId } from '@/lib/native/desktop'
+import AlertEvidenceBlock from './AlertEvidenceBlock'
 import ExportDialog from './ExportDialog'
+import { ALERT_TIMELINE_WINDOW_MS, alertHistoryHref, openAlertHistory, type EvidenceNode } from './alert-evidence-model'
 import {
     eventSeverityLabels,
     eventTypeLabels,
@@ -50,6 +53,7 @@ function EventDetails({
     zoom,
     workload,
     openWorkload,
+    node,
 }: {
     event: PresentedEvent
     headingId: string
@@ -57,6 +61,7 @@ function EventDetails({
     zoom?: (from: number, to: number) => void
     workload?: MonitorWorkload
     openWorkload: (item: MonitorWorkload) => void
+    node: EvidenceNode
 }) {
     const [copyStatus, setCopyStatus] = useState('')
     const startText = fullTime.format(event.start)
@@ -114,6 +119,25 @@ function EventDetails({
                     </div>
                 ))}
             </dl>
+            {event.evidence && (
+                <div className='mb-3'>
+                    <AlertEvidenceBlock
+                        evidence={event.evidence}
+                        alertAt={event.start}
+                        historyHref={alertHistoryHref(node, node.id === localNodeId, event.start)}
+                        onOpenHistory={() => openAlertHistory(node, node.id === localNodeId, event.start)}
+                        onShowTimeline={
+                            zoom
+                                ? () =>
+                                      zoom(
+                                          event.start - ALERT_TIMELINE_WINDOW_MS,
+                                          event.start + ALERT_TIMELINE_WINDOW_MS,
+                                      )
+                                : undefined
+                        }
+                    />
+                </div>
+            )}
             <div className='flex flex-wrap gap-2'>
                 {zoom && (
                     <button
@@ -573,6 +597,7 @@ export default function HostEvents({
                         zoom={selected.status === 'ongoing' ? undefined : onZoomEvent}
                         workload={workload}
                         openWorkload={openWorkload}
+                        node={{ id: host, name: hostLabel ?? host }}
                     />
                 )}
             </div>

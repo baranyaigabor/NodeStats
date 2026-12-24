@@ -7,7 +7,10 @@ import {
     type AlertPreferences,
 } from '@fullstack-starter/shared/workspace-panel'
 
-export type Incident = AlertTransition & {
+/** An alert transition that may carry the event `data`, such as `data.evidence` for firing host alerts. */
+export type InboxAlert = AlertTransition & { data?: Record<string, unknown> }
+
+export type Incident = InboxAlert & {
     opened: number
     resolved?: number
     acknowledged?: number
@@ -18,7 +21,7 @@ export type Incident = AlertTransition & {
     recoveryAcknowledged?: number
 }
 
-type InboxNotification = AlertTransition & { opened: number }
+type InboxNotification = InboxAlert & { opened: number }
 type InboxTarget = Pick<InboxNotification, 'id' | 'rule' | 'opened' | 'status'>
 const incidentKey = ({ id, rule, opened }: Omit<InboxTarget, 'status'>) => JSON.stringify([id, rule, opened])
 const keyFor = (user?: string) => 'nodestats:alerts:v1:' + JSON.stringify(user ?? null)
@@ -106,7 +109,14 @@ export function visibleNotifications(records: Incident[]): InboxNotification[] {
         const { id, name, rule, opened, title, body } = record
         const source = { id, name, rule, opened }
         if (typeof record.notified === 'number' && record.acknowledged === undefined)
-            notifications.push({ ...source, title, body, at: record.notified, status: 'firing' })
+            notifications.push({
+                ...source,
+                title,
+                body,
+                at: record.notified,
+                status: 'firing',
+                ...(record.data && { data: record.data }),
+            })
         if (typeof record.recoveryNotified === 'number' && record.recoveryAcknowledged === undefined)
             notifications.push({
                 ...source,
@@ -152,8 +162,8 @@ export function acknowledgeAll(user: string | undefined, targets: readonly Inbox
 export function acknowledge(user: string | undefined, target: InboxTarget) {
     return acknowledgeAll(user, [target])
 }
-export function applyTransitions(records: Incident[], events: AlertTransition[], rules: AlertPreferences) {
-    const notifications: AlertTransition[] = []
+export function applyTransitions(records: Incident[], events: InboxAlert[], rules: AlertPreferences) {
+    const notifications: InboxAlert[] = []
     let updated = false
     for (const event of events) {
         const last = [...records].reverse().find((r) => r.id === event.id && r.rule === event.rule)
@@ -183,7 +193,7 @@ export function applyTransitions(records: Incident[], events: AlertTransition[],
     }
     return { notifications, updated }
 }
-export function recordAlerts(user: string | undefined, events: AlertTransition[], rules: AlertPreferences) {
+export function recordAlerts(user: string | undefined, events: InboxAlert[], rules: AlertPreferences) {
     return edit(user, (key, records) => {
         const { notifications, updated } = applyTransitions(records, events, rules)
         if (updated) save(key, records)

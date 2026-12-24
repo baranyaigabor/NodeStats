@@ -1,3 +1,4 @@
+import { extractAlertEvidence, type AlertEvidence } from '@fullstack-starter/shared'
 import type { HostEvent } from './host-events'
 
 export const eventTypeLabels = {
@@ -32,6 +33,8 @@ export type PresentedEvent = {
     title: string
     message: string
     workloadId?: string
+    /** Validated likely-cause evidence of a firing alert. */
+    evidence?: AlertEvidence
 }
 
 const DRIFT_EVENT_ID_PREFIX = 'drift:'
@@ -113,6 +116,7 @@ export function presentHostEvents({
         if (!isTimestamp(event.at) || (!includeAlerts && event.kind === 'alert')) continue
         const from = event.kind === 'gap' ? event.from : undefined
         const eventStart = from !== undefined && isTimestamp(from) && from < event.at ? from : event.at
+        const evidence = event.kind === 'alert' ? extractAlertEvidence(event.data) : null
         add({
             id: event.id,
             type: event.kind === 'gap' ? 'coverage-gap' : event.kind,
@@ -124,6 +128,7 @@ export function presentHostEvents({
             message: event.message,
             workloadId: event.workloadId,
             ...describeSavedEvent(event),
+            ...(evidence ? { evidence } : {}),
         })
     }
 

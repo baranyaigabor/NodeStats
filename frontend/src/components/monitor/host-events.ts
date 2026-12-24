@@ -7,6 +7,8 @@ export type HostEvent = {
     message: string
     workloadId?: string
     from?: number
+    /** Event data of an alert, read for `data.evidence` when the event is shown. */
+    data?: Record<string, unknown>
 }
 
 const empty: readonly HostEvent[] = []

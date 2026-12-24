@@ -1229,6 +1229,7 @@ test('alert runtime runs only in the main desktop workspace, regardless of its r
             './summary-feed-client': {},
             './summary-feed-transport': {},
             './alert-snooze': {},
+            './local-alert-evidence': { withLocalAlertEvidence: async (alerts) => alerts },
             '@fullstack-starter/shared': {},
             '@fullstack-starter/shared/workspace-panel': {},
             '@/lib/auth-redirect': {},
@@ -1266,6 +1267,7 @@ test('host event markers expose intervals and all nearby points without opening 
     const events = [before, workload, gap, alert]
     const exportData = compileModule('../src/components/monitor/export-data.ts')
     const eventPresentation = compileModule('../src/components/monitor/event-presentation.ts', {
+        '@fullstack-starter/shared': shared,
         './export-data': exportData,
     })
     let states = []
@@ -1295,6 +1297,13 @@ test('host event markers expose intervals and all nearby points without opening 
             './ExportDialog': { __esModule: true, default: (props) => jsx('ExportDialog', props) },
             './event-presentation': eventPresentation,
             './export-data': exportData,
+            './AlertEvidenceBlock': { __esModule: true, default: (props) => jsx('AlertEvidenceBlock', props) },
+            './alert-evidence-model': {
+                ALERT_TIMELINE_WINDOW_MS: 900_000,
+                alertHistoryHref: () => '/tasks',
+                openAlertHistory: () => {},
+            },
+            '@/lib/native/desktop': { localNodeId: 'this-machine' },
             './workload-hierarchy': { canManageWorkload: () => true },
         },
         { document: { getElementById: (id) => ({ focus: () => focused.push(id) }) } },

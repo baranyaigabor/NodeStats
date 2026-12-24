@@ -355,6 +355,10 @@ interface DesktopPlatform {
         alerts: AlertTransition[],
         options?: { channels?: boolean },
     ): Promise<void>
+    /** Adds the top local processes to firing local alerts under `data.evidence`. Returns the alerts unchanged on failure. */
+    attachLocalAlertEvidence?(
+        alerts: AlertTransition[],
+    ): Promise<(AlertTransition & { data?: Record<string, unknown> })[]>
     notificationChannels(account?: string): Promise<AlertChannelStates>
     onNotificationChannelStatus?(
         listener: (event: { account?: string; channel: AlertChannel; lastError?: string }) => void,

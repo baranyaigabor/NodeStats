@@ -5,8 +5,12 @@ import { Popover } from 'radix-ui'
 import { useEffect, useId, useRef, useState } from 'react'
 import { LuBell, LuServer, LuX } from 'react-icons/lu'
 import { toast } from 'sonner'
+import { extractAlertEvidence } from '@fullstack-starter/shared'
 import { acknowledge, acknowledgeAll, useAlertInbox, visibleNotifications } from '@/components/desktop/alert-inbox'
 import { useAlertSnoozes } from '@/components/desktop/alert-snooze'
+import AlertEvidenceBlock from '@/components/monitor/AlertEvidenceBlock'
+import { alertHistoryHref, alertTimelineQuery, openAlertHistory } from '@/components/monitor/alert-evidence-model'
+import { localNodeId } from '@/lib/native/desktop'
 import { workspaceHref } from '@/lib/auth-redirect'
 
 const textButton =
@@ -109,6 +113,10 @@ export default function NotificationInbox({ user }: { user?: string }) {
                                 const date = new Date(incident.at)
                                 const detail = incident.body
                                 const nodePrefix = incident.name + ' · '
+                                const evidence =
+                                    incident.status === 'firing' ? extractAlertEvidence(incident.data) : null
+                                const local = incident.id === localNodeId
+                                const target = { id: incident.id, name: incident.name }
                                 return (
                                     <li
                                         key={JSON.stringify([
@@ -145,6 +153,21 @@ export default function NotificationInbox({ user }: { user?: string }) {
                                                 )}
                                             </div>
                                         </Link>
+                                        {evidence && (
+                                            <div className='mt-1.5'>
+                                                <AlertEvidenceBlock
+                                                    evidence={evidence}
+                                                    alertAt={incident.at}
+                                                    historyHref={alertHistoryHref(target, local, incident.at)}
+                                                    onOpenHistory={() => openAlertHistory(target, local, incident.at)}
+                                                    timelineHref={
+                                                        workspaceHref(user) +
+                                                        '?' +
+                                                        alertTimelineQuery(incident.id, incident.at, Date.now())
+                                                    }
+                                                />
+                                            </div>
+                                        )}
                                         <button
                                             type='button'
                                             className={`absolute top-1.5 right-1.5 ${iconButton}`}

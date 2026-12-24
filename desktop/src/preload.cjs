@@ -40,6 +40,7 @@ contextBridge.exposeInMainWorld('nodeStatsDesktop', {
     updateTray: (state) => ipcRenderer.invoke('desktop:tray', state),
     setShortcut: (enabled) => ipcRenderer.invoke('desktop:shortcut', enabled),
     notifyAlerts: (account, alerts, options) => ipcRenderer.invoke('desktop:notify-alerts', account, alerts, options),
+    attachLocalAlertEvidence: (alerts) => ipcRenderer.invoke('desktop:local-alert-evidence', alerts),
     notificationChannels: (account) => ipcRenderer.invoke('desktop:notification-channels', account),
     onNotificationChannelStatus: (listener) => subscribe('desktop:notification-channel-status', listener),
     saveNotificationChannel: (account, channel, input) =>

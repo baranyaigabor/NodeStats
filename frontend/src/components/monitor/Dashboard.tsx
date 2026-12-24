@@ -980,6 +980,7 @@ export default function Dashboard() {
                 at: incident.opened,
                 kind: 'alert',
                 message: 'Firing · ' + incident.body,
+                ...(incident.data && { data: incident.data }),
             })
             if (incident.resolved)
                 journal.history.record(incident.id, {

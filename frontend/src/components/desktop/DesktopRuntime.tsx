@@ -4,6 +4,7 @@ import { useEffect, useEffectEvent, useMemo, useRef, type ReactNode } from 'reac
 import { useAlertDelivery, useLatest, useServerPreferenceSync } from './alert-delivery'
 import { firingRules, observeForPreview, recordAlerts, useAlertInbox } from './alert-inbox'
 import { splitBySource } from './alert-routing'
+import { withLocalAlertEvidence } from './local-alert-evidence'
 import { localHealthChecks } from '@/components/monitor/health/health-alert-input'
 import { createAlertMonitor, type AlertPreferences } from '@fullstack-starter/shared/workspace-panel'
 import { usePathname, useRouter } from 'next/navigation'
@@ -330,8 +331,14 @@ function DesktopRuntimeActive() {
                 at,
             )
             if (!transitions.length) return
-            void recordAlerts(user, transitions, { ...rules, mutes: latestAlerts.current.mutes }).then(
-                (notifications) => {
+            // Only this machine's own alerts read the local history. Remote alerts are recorded as they are.
+            const attach =
+                source === 'local' && platform.attachLocalAlertEvidence
+                    ? (alerts: typeof transitions) => platform.attachLocalAlertEvidence!(alerts)
+                    : undefined
+            void withLocalAlertEvidence(transitions, attach)
+                .then((stamped) => recordAlerts(user, stamped, { ...rules, mutes: latestAlerts.current.mutes }))
+                .then((notifications) => {
                     if (signal.aborted || !notifications.length) return
                     const { local, server } = splitBySource(user, latestAlerts.current.serverEvaluation, notifications)
                     const report = (alerts: typeof notifications, options?: { channels: boolean }) =>
@@ -340,8 +347,7 @@ function DesktopRuntimeActive() {
                             .catch(() => toast.error('Could not deliver a desktop alert.'))
                     if (local.length) report(local)
                     if (server.length) report(server, { channels: false })
-                },
-            )
+                })
         }
 
         const publish = (state: Pick<TrayState, 'phase' | 'nodes'>) => {

@@ -31,6 +31,7 @@ const { createLocalCollector } = require('./local-collector.cjs')
 const { createLocalBenchmark, formatDuration, standardBudgetMs } = require('./local-benchmark.cjs')
 const { createBenchmarkSchedule, createScheduleStore } = require('./local-benchmark-schedule.cjs')
 const { createLocalCleanup } = require('./local-cleanup.cjs')
+const { attachLocalAlertEvidence } = require('./alert-monitor.cjs')
 const { createOverlayController } = require('./overlay-controller.cjs')
 const { createOverlayManager } = require('./overlay-manager.cjs')
 const { createOverlayPreferences } = require('./overlay-preferences.cjs')
@@ -871,6 +872,12 @@ ipcMain.handle('desktop:local-process-history', (event, from, to, name, limit) =
     )
         throw new Error('Invalid local process history query')
     return localCollector.processHistory(from, to, name?.trim(), limit)
+})
+ipcMain.handle('desktop:local-alert-evidence', (event, alerts) => {
+    authorize(event)
+    if (!Array.isArray(alerts) || alerts.length > 256) throw new Error('Invalid alerts')
+    // Fails open per alert: a missing or failing history store returns the alerts unchanged.
+    return attachLocalAlertEvidence(alerts, { store: localCollector })
 })
 ipcMain.handle('desktop:local-force-quit', (event, pid, started) => {
     authorize(event, { allowTaskWindow: true })
