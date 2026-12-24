@@ -24016,6 +24016,473 @@
                 "summary": "Remove one cleanup protection rule from a node"
             }
         },
+        "/api/monitor/nodes/{id}/cleanup/suggestions": {
+            "get": {
+                "operationId": "listCleanupSuggestions",
+                "parameters": [
+                    { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "suggestions": {
+                                            "maxItems": 200,
+                                            "type": "array",
+                                            "items": {
+                                                "type": "object",
+                                                "properties": {
+                                                    "id": {
+                                                        "type": "string",
+                                                        "format": "uuid",
+                                                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                                    },
+                                                    "kind": {
+                                                        "type": "string",
+                                                        "enum": ["item", "imageRepository", "composeProjectVolume"]
+                                                    },
+                                                    "value": { "type": "string", "minLength": 1, "maxLength": 300 },
+                                                    "label": { "nullable": true, "type": "string", "maxLength": 200 },
+                                                    "untickCount": {
+                                                        "type": "integer",
+                                                        "minimum": 1,
+                                                        "maximum": 9007199254740991
+                                                    },
+                                                    "lastUntickedAt": {
+                                                        "type": "string",
+                                                        "format": "date-time",
+                                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                    }
+                                                },
+                                                "required": [
+                                                    "id",
+                                                    "kind",
+                                                    "value",
+                                                    "label",
+                                                    "untickCount",
+                                                    "lastUntickedAt"
+                                                ],
+                                                "additionalProperties": false
+                                            }
+                                        }
+                                    },
+                                    "required": ["suggestions"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "410": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    }
+                },
+                "tags": ["monitoring"],
+                "summary": "List active pin suggestions for objects or patterns repeatedly unticked after Select recommended",
+                "security": [{ "session": [] }]
+            }
+        },
+        "/api/monitor/nodes/{id}/cleanup/choices/untick": {
+            "post": {
+                "operationId": "recordCleanupUntick",
+                "parameters": [
+                    { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {
+                                            "type": "string",
+                                            "format": "uuid",
+                                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                        },
+                                        "kind": {
+                                            "type": "string",
+                                            "enum": ["item", "imageRepository", "composeProjectVolume"]
+                                        },
+                                        "value": { "type": "string", "minLength": 1, "maxLength": 300 },
+                                        "untickCount": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+                                        "dismissed": { "type": "boolean" },
+                                        "suggested": { "type": "boolean" }
+                                    },
+                                    "required": ["id", "kind", "value", "untickCount", "dismissed", "suggested"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "410": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    }
+                },
+                "tags": ["monitoring"],
+                "summary": "Record that the user unticked an object or pattern after Select recommended",
+                "security": [{ "session": [] }],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "kind": {
+                                        "type": "string",
+                                        "enum": ["item", "imageRepository", "composeProjectVolume"]
+                                    },
+                                    "value": { "type": "string", "minLength": 1, "maxLength": 300 },
+                                    "label": { "type": "string", "minLength": 1, "maxLength": 200 }
+                                },
+                                "required": ["kind", "value"],
+                                "additionalProperties": false
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/monitor/nodes/{id}/cleanup/suggestions/{suggestionId}/dismiss": {
+            "post": {
+                "operationId": "dismissCleanupSuggestion",
+                "parameters": [
+                    { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                    {
+                        "name": "suggestionId",
+                        "in": "path",
+                        "required": true,
+                        "schema": { "type": "string", "format": "uuid" }
+                    }
+                ],
+                "responses": {
+                    "204": { "description": "Cleanup suggestion dismissed" },
+                    "401": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    }
+                },
+                "tags": ["monitoring"],
+                "summary": "Dismiss a cleanup pin suggestion for a node"
+            }
+        },
         "/api/monitor/nodes/{id}/cleanup/jobs": {
             "get": {
                 "operationId": "listCleanupJobs",

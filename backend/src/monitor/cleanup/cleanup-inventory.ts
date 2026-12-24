@@ -14,8 +14,16 @@ import {
     type CleanupProjectFacts,
     type CleanupProtectedItem,
     type CleanupProtectionRule,
+    type CleanupRegretEntry,
     type CleanupRepositoryFacts,
 } from '@fullstack-starter/shared'
+
+/** History context attached to the inventory view for last-seen-running and regret rules. */
+export type CleanupInventoryHistory = {
+    lastSeenRunning?: ReadonlyMap<string, number> | Readonly<Record<string, number>>
+    historySince?: number | null
+    regrets?: readonly CleanupRegretEntry[]
+}
 
 /** The inventory of a node as it is stored: what the last `cleanupInventory` section reported. */
 export type StoredInventory = {
@@ -63,6 +71,7 @@ export function inventoryView(
     inventory: StoredInventory | undefined,
     now: Date,
     protections: readonly CleanupProtectionRule[] = [],
+    history: CleanupInventoryHistory = {},
 ): CleanupInventoryView {
     if (!inventory) {
         return {
@@ -80,7 +89,13 @@ export function inventoryView(
     const stale = inventoryIsStale(inventory, now)
     const assessments = assessCleanupInventory(
         { resources: inventory.resources, projects: inventory.projects, repositories: inventory.repositories },
-        { now: now.getTime(), protections },
+        {
+            now: now.getTime(),
+            protections,
+            lastSeenRunning: history.lastSeenRunning,
+            historySince: history.historySince,
+            regrets: history.regrets,
+        },
     )
     return {
         state: stale ? 'stale' : 'available',

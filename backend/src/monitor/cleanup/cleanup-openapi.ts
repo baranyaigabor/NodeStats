@@ -1,9 +1,12 @@
 import {
     CleanupApprovalInputSchema,
+    CleanupChoiceInputSchema,
+    CleanupChoiceRecordResultSchema,
     CleanupDryRunInputSchema,
     CleanupInventoryViewSchema,
     CleanupJobListSchema,
     CleanupJobSchema,
+    CleanupPinSuggestionListSchema,
     CleanupProtectionInputSchema,
     CleanupProtectionListSchema,
     CleanupProtectionSchema,
@@ -30,6 +33,12 @@ export function cleanupOperations(operation: OperationFactory, idParameter: obje
     const jobParameter = { name: 'jobId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }
     const protectionParameter = {
         name: 'protectionId',
+        in: 'path',
+        required: true,
+        schema: { type: 'string', format: 'uuid' },
+    }
+    const suggestionParameter = {
+        name: 'suggestionId',
         in: 'path',
         required: true,
         schema: { type: 'string', format: 'uuid' },
@@ -77,6 +86,42 @@ export function cleanupOperations(operation: OperationFactory, idParameter: obje
                 '204': { description: 'Cleanup protection removed' },
                 '401': operation('deleteCleanupProtection', '', CleanupProtectionSchema).responses['401']!,
                 '404': operation('deleteCleanupProtection', '', CleanupProtectionSchema).responses['404']!,
+            },
+        },
+        'get /api/monitor/nodes/{id}/cleanup/suggestions': {
+            ...operation(
+                'listCleanupSuggestions',
+                'List active pin suggestions for objects or patterns repeatedly unticked after Select recommended',
+                CleanupPinSuggestionListSchema,
+            ),
+            parameters: [idParameter],
+        },
+        'post /api/monitor/nodes/{id}/cleanup/choices/untick': {
+            ...withRefusals(
+                operation(
+                    'recordCleanupUntick',
+                    'Record that the user unticked an object or pattern after Select recommended',
+                    CleanupChoiceRecordResultSchema,
+                    CleanupChoiceInputSchema,
+                    undefined,
+                    200,
+                ),
+            ),
+            parameters: [idParameter],
+        },
+        'post /api/monitor/nodes/{id}/cleanup/suggestions/{suggestionId}/dismiss': {
+            operationId: 'dismissCleanupSuggestion',
+            tags: operation(
+                'dismissCleanupSuggestion',
+                'Dismiss a cleanup pin suggestion for a node',
+                CleanupProtectionSchema,
+            ).tags,
+            summary: 'Dismiss a cleanup pin suggestion for a node',
+            parameters: [idParameter, suggestionParameter],
+            responses: {
+                '204': { description: 'Cleanup suggestion dismissed' },
+                '401': operation('dismissCleanupSuggestion', '', CleanupProtectionSchema).responses['401']!,
+                '404': operation('dismissCleanupSuggestion', '', CleanupProtectionSchema).responses['404']!,
             },
         },
         'get /api/monitor/nodes/{id}/cleanup/jobs': {

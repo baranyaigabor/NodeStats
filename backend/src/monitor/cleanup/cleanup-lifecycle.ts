@@ -30,6 +30,7 @@ export type CleanupItemRecord = {
     estimatedBytes: number | null
     reclaimedBytes: number | null
     reclaimedExact: boolean
+    composeProject?: string | null
     message: string | null
 }
 

@@ -28,6 +28,24 @@ export const CLEANUP_JOBS_PER_NODE = 50
 /** Maximum number of explicit pins and pattern protections stored per node. */
 export const CLEANUP_MAX_PROTECTIONS_PER_NODE = 200
 
+/** Window after a succeeded/partial cleanup during which a reappearing object counts as a regret. */
+export const CLEANUP_REGRET_WINDOW_MS = 48 * 60 * 60 * 1000
+
+/** Grace period for objects recreated by the same compose project after cleanup (normal restart, not a regret). */
+export const CLEANUP_REGRET_COMPOSE_GRACE_MS = 5 * 60 * 1000
+
+/** Number of times an object must be unticked after "Select recommended" before suggesting a pin. */
+export const CLEANUP_UNTICK_SUGGESTION_THRESHOLD = 3
+
+/** Maximum number of last-seen-running observation keys kept per node. */
+export const CLEANUP_HISTORY_MAX_OBSERVATIONS_PER_NODE = 1000
+
+/** Maximum number of regret records kept per node. */
+export const CLEANUP_HISTORY_MAX_REGRETS_PER_NODE = 200
+
+/** Maximum number of user untick/choice rows kept per node. */
+export const CLEANUP_HISTORY_MAX_CHOICES_PER_NODE = 200
+
 /** Time a cleanup command gets on the agent before its outcome counts as unknown. */
 export const CLEANUP_EXECUTION_TIMEOUT_MS = 300_000
 
@@ -424,6 +442,69 @@ export const CleanupProtectedRefusalSchema = z.object({
     items: z.array(CleanupProtectedItemSchema).max(CLEANUP_MAX_ITEMS_PER_JOB),
 })
 export type CleanupProtectedRefusal = z.infer<typeof CleanupProtectedRefusalSchema>
+
+/** Kinds of objects tracked for the cleanup regret signal (matched by repository:tag or volume name). */
+export const CLEANUP_REGRET_KINDS = ['image', 'volume'] as const
+export const CleanupRegretKindSchema = z.enum(CLEANUP_REGRET_KINDS)
+export type CleanupRegretKind = z.infer<typeof CleanupRegretKindSchema>
+
+/** Recorded regret for an object that reappeared within 48 hours after a cleanup job removed it. */
+export const CleanupRegretSchema = z.object({
+    kind: CleanupRegretKindSchema,
+    pattern: shortText(300),
+    displayName: z.string().trim().max(200).nullable(),
+    count: z.number().int().min(1),
+    lastRemovedAt: timestamp,
+    lastReappearedAt: timestamp,
+})
+export type CleanupRegret = z.infer<typeof CleanupRegretSchema>
+
+/** Body sent when the user unticks an object after clicking "Select recommended". */
+export const CleanupChoiceInputSchema = z
+    .object({
+        kind: CleanupProtectionKindSchema,
+        value: shortText(300),
+        label: z.string().trim().min(1).max(200).optional(),
+    })
+    .strict()
+    .superRefine((input, ctx) => {
+        if (input.kind === 'item' && !CleanupItemIdSchema.safeParse(input.value).success) {
+            ctx.addIssue({
+                code: 'custom',
+                path: ['value'],
+                message: 'The item id is not an inventory object id',
+            })
+        }
+    })
+export type CleanupChoiceInput = z.infer<typeof CleanupChoiceInputSchema>
+
+/** Result of recording a single untick choice for a node. */
+export const CleanupChoiceRecordResultSchema = z.object({
+    id: z.uuid(),
+    kind: CleanupProtectionKindSchema,
+    value: shortText(300),
+    untickCount: z.number().int().min(1),
+    dismissed: z.boolean(),
+    suggested: z.boolean(),
+})
+export type CleanupChoiceRecordResult = z.infer<typeof CleanupChoiceRecordResultSchema>
+
+/** A pin suggestion surfaced after an object or pattern was unticked at least 3 times. */
+export const CleanupPinSuggestionSchema = z.object({
+    id: z.uuid(),
+    kind: CleanupProtectionKindSchema,
+    value: shortText(300),
+    label: z.string().trim().max(200).nullable(),
+    untickCount: z.number().int().min(1),
+    lastUntickedAt: timestamp,
+})
+export type CleanupPinSuggestion = z.infer<typeof CleanupPinSuggestionSchema>
+
+/** Active pin suggestions for one node. */
+export const CleanupPinSuggestionListSchema = z.object({
+    suggestions: z.array(CleanupPinSuggestionSchema).max(CLEANUP_HISTORY_MAX_CHOICES_PER_NODE),
+})
+export type CleanupPinSuggestionList = z.infer<typeof CleanupPinSuggestionListSchema>
 
 const CHANGE_LABELS: Record<(typeof CLEANUP_CHANGES)[number], string> = {
     missing: 'no longer in the inventory',

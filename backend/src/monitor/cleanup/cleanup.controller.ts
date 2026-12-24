@@ -1,12 +1,15 @@
 import { Body, Controller, Delete, Get, Header, HttpCode, Param, ParseUUIDPipe, Post } from '@nestjs/common'
 import {
     CleanupApprovalInputSchema,
+    CleanupChoiceInputSchema,
     CleanupDryRunInputSchema,
     CleanupProtectionInputSchema,
     CleanupRetryInputSchema,
+    type CleanupChoiceRecordResult,
     type CleanupInventoryView,
     type CleanupJob,
     type CleanupJobList,
+    type CleanupPinSuggestionList,
     type CleanupProtection,
     type CleanupProtectionList,
 } from '@fullstack-starter/shared'
@@ -54,6 +57,37 @@ export class CleanupController {
         @Param('protectionId', ParseUUIDPipe) protectionId: string,
     ): Promise<void> {
         return this.cleanup.deleteProtection(session.user.id, id, protectionId)
+    }
+
+    @Get('suggestions')
+    @Header('Cache-Control', 'no-store')
+    suggestions(
+        @Session() session: UserSession,
+        @Param('id', ParseUUIDPipe) id: string,
+    ): Promise<CleanupPinSuggestionList> {
+        return this.cleanup.suggestions(session.user.id, id)
+    }
+
+    @Post('choices/untick')
+    @HttpCode(200)
+    @Header('Cache-Control', 'no-store')
+    recordUntick(
+        @Session() session: UserSession,
+        @Param('id', ParseUUIDPipe) id: string,
+        @Body() body: unknown,
+    ): Promise<CleanupChoiceRecordResult> {
+        return this.cleanup.recordUntick(session.user.id, id, parse(CleanupChoiceInputSchema, body))
+    }
+
+    @Post('suggestions/:suggestionId/dismiss')
+    @HttpCode(204)
+    @Header('Cache-Control', 'no-store')
+    dismissSuggestion(
+        @Session() session: UserSession,
+        @Param('id', ParseUUIDPipe) id: string,
+        @Param('suggestionId', ParseUUIDPipe) suggestionId: string,
+    ): Promise<void> {
+        return this.cleanup.dismissSuggestion(session.user.id, id, suggestionId)
     }
 
     @Get('jobs')

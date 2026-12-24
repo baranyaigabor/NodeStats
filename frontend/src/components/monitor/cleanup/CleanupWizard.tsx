@@ -120,12 +120,15 @@ export default function CleanupWizard({ nodeId, nodeName, capabilities, active, 
                                     view={view}
                                     selection={cleanup.selection}
                                     protections={cleanup.protections}
+                                    suggestions={cleanup.suggestions}
                                     pinBusy={cleanup.pinBusy}
                                     disabled={!gate.enabled}
                                     onToggle={cleanup.toggle}
                                     onSelect={cleanup.replaceSelection}
+                                    onRecommendedSelected={cleanup.markRecommendedSelected}
                                     onAddProtection={(input) => void cleanup.addProtection(input)}
                                     onRemoveProtection={(id) => void cleanup.removeProtection(id)}
+                                    onDismissSuggestion={(id) => void cleanup.dismissSuggestion(id)}
                                 />
                                 <div className='flex flex-wrap items-center justify-between gap-2 border-t border-[#262830] px-3.5 py-3'>
                                     <p

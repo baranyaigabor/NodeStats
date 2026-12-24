@@ -176,6 +176,13 @@
       "when": 1798123015327,
       "tag": "0024_cleanup_protection",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798123460511,
+      "tag": "0025_cleanup_history",
+      "breakpoints": true
     }
   ]
 }

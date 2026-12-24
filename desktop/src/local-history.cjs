@@ -6,6 +6,9 @@ const day = 1440 * minute
 const resolutions = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600]
 const presets = { 900: 1, 3600: 10, 86400: 120, 604800: 600, 2592000: 1800 }
 const cleanupJobsKept = 50
+const cleanupObservationsKept = 1000
+const cleanupRegretsKept = 200
+const cleanupChoicesKept = 200
 const benchmarkRunsKept = 100
 
 function workloadHistoryMetric({ key, scope, group, unit, value }) {
@@ -97,6 +100,36 @@ function openLocalHistory(path) {
             created_at TEXT NOT NULL,
             UNIQUE(kind, value)
         );
+        CREATE TABLE IF NOT EXISTS cleanup_observations (
+            key TEXT PRIMARY KEY,
+            kind TEXT NOT NULL,
+            display_name TEXT NOT NULL,
+            first_seen_at INTEGER NOT NULL,
+            last_seen_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS cleanup_regrets (
+            id TEXT PRIMARY KEY,
+            kind TEXT NOT NULL,
+            pattern TEXT NOT NULL,
+            display_name TEXT,
+            count INTEGER NOT NULL DEFAULT 1,
+            removed_job_id TEXT,
+            compose_project TEXT,
+            last_removed_at INTEGER NOT NULL,
+            last_reappeared_at INTEGER NOT NULL,
+            UNIQUE(kind, pattern)
+        );
+        CREATE TABLE IF NOT EXISTS cleanup_choices (
+            id TEXT PRIMARY KEY,
+            kind TEXT NOT NULL,
+            value TEXT NOT NULL,
+            label TEXT,
+            untick_count INTEGER NOT NULL DEFAULT 1,
+            dismissed INTEGER NOT NULL DEFAULT 0,
+            last_unticked_at TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE(kind, value)
+        );
         CREATE TABLE IF NOT EXISTS benchmark_runs (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, run TEXT NOT NULL);
     `)
     const insert = db.prepare('INSERT OR REPLACE INTO samples VALUES (?, ?)')
@@ -134,6 +167,60 @@ function openLocalHistory(path) {
             label = COALESCE(excluded.label, cleanup_protections.label)
     `)
     const deleteCleanupProtection = db.prepare('DELETE FROM cleanup_protections WHERE id = ?')
+    const upsertCleanupObservation = db.prepare(`
+        INSERT INTO cleanup_observations (key, kind, display_name, first_seen_at, last_seen_at)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(key) DO UPDATE SET
+            display_name = excluded.display_name,
+            first_seen_at = min(cleanup_observations.first_seen_at, excluded.first_seen_at),
+            last_seen_at = max(cleanup_observations.last_seen_at, excluded.last_seen_at)
+    `)
+    const trimCleanupObservations = db.prepare(
+        'DELETE FROM cleanup_observations WHERE key NOT IN (SELECT key FROM cleanup_observations ORDER BY last_seen_at DESC, key ASC LIMIT ?)',
+    )
+    const selectCleanupObservations = db.prepare(
+        'SELECT key, first_seen_at, last_seen_at FROM cleanup_observations ORDER BY last_seen_at DESC LIMIT ?',
+    )
+    const upsertCleanupRegret = db.prepare(`
+        INSERT INTO cleanup_regrets
+            (id, kind, pattern, display_name, count, removed_job_id, compose_project, last_removed_at, last_reappeared_at)
+        VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)
+        ON CONFLICT(kind, pattern) DO UPDATE SET
+            display_name = COALESCE(excluded.display_name, cleanup_regrets.display_name),
+            count = CASE
+                WHEN cleanup_regrets.removed_job_id IS NOT excluded.removed_job_id
+                THEN cleanup_regrets.count + 1
+                ELSE cleanup_regrets.count
+            END,
+            removed_job_id = excluded.removed_job_id,
+            compose_project = COALESCE(excluded.compose_project, cleanup_regrets.compose_project),
+            last_removed_at = max(cleanup_regrets.last_removed_at, excluded.last_removed_at),
+            last_reappeared_at = max(cleanup_regrets.last_reappeared_at, excluded.last_reappeared_at)
+    `)
+    const trimCleanupRegrets = db.prepare(
+        'DELETE FROM cleanup_regrets WHERE id NOT IN (SELECT id FROM cleanup_regrets ORDER BY last_reappeared_at DESC, id DESC LIMIT ?)',
+    )
+    const selectCleanupRegrets = db.prepare(
+        'SELECT kind, pattern, display_name, count, last_removed_at, last_reappeared_at FROM cleanup_regrets ORDER BY last_reappeared_at DESC LIMIT ?',
+    )
+    const upsertCleanupChoice = db.prepare(`
+        INSERT INTO cleanup_choices (id, kind, value, label, untick_count, dismissed, last_unticked_at, created_at)
+        VALUES (?, ?, ?, ?, 1, 0, ?, ?)
+        ON CONFLICT(kind, value) DO UPDATE SET
+            label = COALESCE(excluded.label, cleanup_choices.label),
+            untick_count = cleanup_choices.untick_count + 1,
+            last_unticked_at = excluded.last_unticked_at
+    `)
+    const selectCleanupChoiceByRule = db.prepare(
+        'SELECT id, kind, value, label, untick_count, dismissed, last_unticked_at FROM cleanup_choices WHERE kind = ? AND value = ?',
+    )
+    const trimCleanupChoices = db.prepare(
+        'DELETE FROM cleanup_choices WHERE id NOT IN (SELECT id FROM cleanup_choices ORDER BY last_unticked_at DESC, id DESC LIMIT ?)',
+    )
+    const selectCleanupChoices = db.prepare(
+        'SELECT id, kind, value, label, untick_count, dismissed, last_unticked_at FROM cleanup_choices ORDER BY last_unticked_at DESC, id DESC LIMIT ?',
+    )
+    const dismissCleanupChoice = db.prepare('UPDATE cleanup_choices SET dismissed = 1 WHERE id = ?')
     const insertBenchmarkRun = db.prepare('INSERT OR REPLACE INTO benchmark_runs VALUES (?, ?, ?)')
     const trimBenchmarkRuns = db.prepare(
         'DELETE FROM benchmark_runs WHERE id NOT IN (SELECT id FROM benchmark_runs ORDER BY created_at DESC, id DESC LIMIT ?)',
@@ -245,6 +332,142 @@ function openLocalHistory(path) {
          * @returns {boolean} `true` when a row was deleted.
          */
         deleteCleanupProtection: (id) => Number(deleteCleanupProtection.run(id).changes) > 0,
+        /**
+         * Records compact last-seen-running observations for local cleanup history and trims older entries.
+         *
+         * @param {{ key: string, kind: string, displayName: string, observedAt: number }[]} observations
+         */
+        recordCleanupObservations(observations) {
+            if (!Array.isArray(observations) || observations.length === 0) return
+            db.exec('BEGIN')
+            try {
+                for (const entry of observations) {
+                    upsertCleanupObservation.run(
+                        entry.key,
+                        entry.kind,
+                        entry.displayName,
+                        entry.observedAt,
+                        entry.observedAt,
+                    )
+                }
+                trimCleanupObservations.run(cleanupObservationsKept)
+                db.exec('COMMIT')
+            } catch (error) {
+                if (db.isTransaction) db.exec('ROLLBACK')
+                throw error
+            }
+        },
+        /**
+         * Reads the last-seen-running observation map and earliest observed timestamp kept locally.
+         *
+         * @returns {{ lastSeenRunning: Record<string, number>, historySince: number | null }}
+         */
+        cleanupObservations() {
+            const lastSeenRunning = {}
+            let historySince = null
+            for (const row of selectCleanupObservations.all(cleanupObservationsKept)) {
+                lastSeenRunning[row.key] = row.last_seen_at
+                if (historySince === null || row.first_seen_at < historySince) historySince = row.first_seen_at
+            }
+            return { lastSeenRunning, historySince }
+        },
+        /**
+         * Records detected regrets for objects that reappeared within 48 hours after local cleanup.
+         *
+         * @param {{ id: string, kind: string, pattern: string, displayName: string | null, removedJobId: string | null, composeProject: string | null, lastRemovedAt: number, lastReappearedAt: number }[]} regrets
+         */
+        recordCleanupRegrets(regrets) {
+            if (!Array.isArray(regrets) || regrets.length === 0) return
+            db.exec('BEGIN')
+            try {
+                for (const entry of regrets) {
+                    upsertCleanupRegret.run(
+                        entry.id,
+                        entry.kind,
+                        entry.pattern,
+                        entry.displayName ?? null,
+                        entry.removedJobId ?? null,
+                        entry.composeProject ?? null,
+                        entry.lastRemovedAt,
+                        entry.lastReappearedAt,
+                    )
+                }
+                trimCleanupRegrets.run(cleanupRegretsKept)
+                db.exec('COMMIT')
+            } catch (error) {
+                if (db.isTransaction) db.exec('ROLLBACK')
+                throw error
+            }
+        },
+        /**
+         * Reads recorded local cleanup regrets, newest first.
+         *
+         * @returns {{ kind: string, pattern: string, displayName: string | null, count: number, reappearedAt: number }[]}
+         */
+        cleanupRegrets: () =>
+            selectCleanupRegrets.all(cleanupRegretsKept).map((row) => ({
+                kind: row.kind,
+                pattern: row.pattern,
+                displayName: row.display_name,
+                count: row.count,
+                reappearedAt: row.last_reappeared_at,
+            })),
+        /**
+         * Records that the user unticked an object or pattern after using "Select recommended".
+         *
+         * @param {{ id: string, kind: string, value: string, label: string | null, at: string }} choice
+         * @returns {{ id: string, kind: string, value: string, label: string | null, untickCount: number, dismissed: boolean, lastUntickedAt: string }}
+         */
+        recordCleanupUntick(choice) {
+            db.exec('BEGIN')
+            try {
+                upsertCleanupChoice.run(
+                    choice.id,
+                    choice.kind,
+                    choice.value,
+                    choice.label ?? null,
+                    choice.at,
+                    choice.at,
+                )
+                trimCleanupChoices.run(cleanupChoicesKept)
+                db.exec('COMMIT')
+            } catch (error) {
+                if (db.isTransaction) db.exec('ROLLBACK')
+                throw error
+            }
+            const row = selectCleanupChoiceByRule.get(choice.kind, choice.value)
+            return {
+                id: row.id,
+                kind: row.kind,
+                value: row.value,
+                label: row.label,
+                untickCount: row.untick_count,
+                dismissed: Boolean(row.dismissed),
+                lastUntickedAt: row.last_unticked_at,
+            }
+        },
+        /**
+         * Reads local cleanup choice rows used for pin suggestions.
+         *
+         * @returns {{ id: string, kind: string, value: string, label: string | null, untickCount: number, dismissed: boolean, lastUntickedAt: string }[]}
+         */
+        cleanupChoices: () =>
+            selectCleanupChoices.all(cleanupChoicesKept).map((row) => ({
+                id: row.id,
+                kind: row.kind,
+                value: row.value,
+                label: row.label,
+                untickCount: row.untick_count,
+                dismissed: Boolean(row.dismissed),
+                lastUntickedAt: row.last_unticked_at,
+            })),
+        /**
+         * Dismisses one local pin suggestion by id.
+         *
+         * @param {string} id Suggestion identifier.
+         * @returns {boolean} `true` when updated.
+         */
+        dismissCleanupSuggestion: (id) => Number(dismissCleanupChoice.run(id).changes) > 0,
         /**
          * Keeps one local benchmark run, replacing an earlier version of the same run, and drops the oldest runs
          * beyond the 100 that are kept.
