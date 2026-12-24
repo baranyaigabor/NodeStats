@@ -11,6 +11,7 @@ export type GetNodeStartupItemActionStatus200Kind =
 export const GetNodeStartupItemActionStatus200Kind = {
     processForceQuit: 'processForceQuit',
     processAction: 'processAction',
+    processDetails: 'processDetails',
     workloadAction: 'workloadAction',
     workloadLogs: 'workloadLogs',
     selfUpdate: 'selfUpdate',

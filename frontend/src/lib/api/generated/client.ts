@@ -92,6 +92,7 @@ import type {
     GetNodeServiceMap200,
     GetNodeStartupItemActionStatus200,
     GetNodeStartupItemsControl200,
+    GetNodeTaskDetails200,
     GetNodeTasks200,
     GetNodeTree200,
     GetNodeTreeParams,
@@ -140,6 +141,8 @@ import type {
     RecordCleanupUntickBody,
     RedeemNodeEnrollment201,
     RedeemNodeEnrollmentBody,
+    RequestNodeTaskDetails201,
+    RequestNodeTaskDetailsBody,
     RequestWorkloadAction201,
     RequestWorkloadActionBody,
     ResetNativeAuth201,
@@ -1030,6 +1033,58 @@ export const getNodeStartupItemActionStatus = async (
     options?: Parameters<typeof generatedApiRequest>[1],
 ): Promise<GetNodeStartupItemActionStatus200> => {
     return generatedApiRequest<GetNodeStartupItemActionStatus200>(getGetNodeStartupItemActionStatusUrl(id, commandId), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getRequestNodeTaskDetailsUrl = (id: string) => {
+    return `/api/monitor/nodes/${id}/tasks/details`
+}
+
+/**
+ * @summary Request on-demand process details for one process
+ */
+export const requestNodeTaskDetails = async (
+    id: string,
+    requestNodeTaskDetailsBody: RequestNodeTaskDetailsBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<RequestNodeTaskDetails201> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<RequestNodeTaskDetails201>(getRequestNodeTaskDetailsUrl(id), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(requestNodeTaskDetailsBody),
+    })
+}
+
+export const getGetNodeTaskDetailsUrl = (id: string, commandId: string) => {
+    return `/api/monitor/nodes/${id}/tasks/details/${commandId}`
+}
+
+/**
+ * @summary Read the status and details payload of a process details request
+ */
+export const getNodeTaskDetails = async (
+    id: string,
+    commandId: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetNodeTaskDetails200> => {
+    return generatedApiRequest<GetNodeTaskDetails200>(getGetNodeTaskDetailsUrl(id, commandId), {
         ...options,
         method: 'GET',
     })

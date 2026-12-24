@@ -22,8 +22,8 @@ use super::{
     wire::{
         AckStatus, AgentMessage, DecodeError, EncodeError, FEATURE_CLEANUP_BUNDLES,
         FEATURE_LOG_STREAM, FEATURE_PROCESS_ACTION, FEATURE_PROCESS_DETAILS,
-        FEATURE_STARTUP_ITEM_ACTION, MAX_LOG_CHARS,
-        ServerError, ServerMessage, Welcome, close_code, decode, encode,
+        FEATURE_STARTUP_ITEM_ACTION, MAX_LOG_CHARS, ServerError, ServerMessage, Welcome,
+        close_code, decode, encode,
     },
 };
 use crate::benchmark::ChannelLink;

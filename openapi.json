@@ -1890,6 +1890,7 @@
                                                                 "default": false,
                                                                 "type": "boolean"
                                                             },
+                                                            "processRead": { "default": false, "type": "boolean" },
                                                             "processKill": { "default": false, "type": "boolean" },
                                                             "logRead": { "default": false, "type": "boolean" },
                                                             "benchmark": { "default": false, "type": "boolean" },
@@ -1952,6 +1953,7 @@
                                                     "effective": {
                                                         "type": "object",
                                                         "properties": {
+                                                            "processRead": { "default": false, "type": "boolean" },
                                                             "processKill": { "default": false, "type": "boolean" },
                                                             "dockerControl": { "default": false, "type": "boolean" },
                                                             "kubernetesControl": {
@@ -6966,6 +6968,10 @@
                                                             "effective": {
                                                                 "type": "object",
                                                                 "properties": {
+                                                                    "processRead": {
+                                                                        "default": false,
+                                                                        "type": "boolean"
+                                                                    },
                                                                     "processKill": {
                                                                         "default": false,
                                                                         "type": "boolean"
@@ -6997,6 +7003,7 @@
                                                                     "startupInventory": { "type": "boolean" }
                                                                 },
                                                                 "required": [
+                                                                    "processRead",
                                                                     "processKill",
                                                                     "dockerControl",
                                                                     "kubernetesControl",
@@ -7012,6 +7019,19 @@
                                                             "reasons": {
                                                                 "type": "object",
                                                                 "properties": {
+                                                                    "processRead": {
+                                                                        "type": "string",
+                                                                        "enum": [
+                                                                            "unknown",
+                                                                            "stale",
+                                                                            "readOnly",
+                                                                            "capabilityMissing",
+                                                                            "engineUnavailable",
+                                                                            "engineDenied",
+                                                                            "engineUnknown",
+                                                                            "notSupported"
+                                                                        ]
+                                                                    },
                                                                     "processKill": {
                                                                         "type": "string",
                                                                         "enum": [
@@ -8475,6 +8495,7 @@
                                                 "effective": {
                                                     "type": "object",
                                                     "properties": {
+                                                        "processRead": { "default": false, "type": "boolean" },
                                                         "processKill": { "default": false, "type": "boolean" },
                                                         "dockerControl": { "default": false, "type": "boolean" },
                                                         "kubernetesControl": { "default": false, "type": "boolean" },
@@ -8491,6 +8512,7 @@
                                                         "startupInventory": { "type": "boolean" }
                                                     },
                                                     "required": [
+                                                        "processRead",
                                                         "processKill",
                                                         "dockerControl",
                                                         "kubernetesControl",
@@ -8506,6 +8528,19 @@
                                                 "reasons": {
                                                     "type": "object",
                                                     "properties": {
+                                                        "processRead": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        },
                                                         "processKill": {
                                                             "type": "string",
                                                             "enum": [
@@ -8695,7 +8730,8 @@
                                             "required": ["state", "connected", "effective", "reasons"],
                                             "additionalProperties": false
                                         },
-                                        "processActionSupported": { "type": "boolean" }
+                                        "processActionSupported": { "type": "boolean" },
+                                        "processDetailsSupported": { "type": "boolean" }
                                     },
                                     "required": ["available", "processes", "job"],
                                     "additionalProperties": false
@@ -9340,6 +9376,7 @@
                                                 "effective": {
                                                     "type": "object",
                                                     "properties": {
+                                                        "processRead": { "default": false, "type": "boolean" },
                                                         "processKill": { "default": false, "type": "boolean" },
                                                         "dockerControl": { "default": false, "type": "boolean" },
                                                         "kubernetesControl": { "default": false, "type": "boolean" },
@@ -9356,6 +9393,7 @@
                                                         "startupInventory": { "type": "boolean" }
                                                     },
                                                     "required": [
+                                                        "processRead",
                                                         "processKill",
                                                         "dockerControl",
                                                         "kubernetesControl",
@@ -9371,6 +9409,19 @@
                                                 "reasons": {
                                                     "type": "object",
                                                     "properties": {
+                                                        "processRead": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        },
                                                         "processKill": {
                                                             "type": "string",
                                                             "enum": [
@@ -10042,6 +10093,7 @@
                                             "enum": [
                                                 "processForceQuit",
                                                 "processAction",
+                                                "processDetails",
                                                 "workloadAction",
                                                 "workloadLogs",
                                                 "selfUpdate",
@@ -10240,6 +10292,1170 @@
                 "security": [{ "session": [] }]
             }
         },
+        "/api/monitor/nodes/{id}/tasks/details": {
+            "post": {
+                "operationId": "requestNodeTaskDetails",
+                "parameters": [{ "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }],
+                "responses": {
+                    "201": {
+                        "description": "Successful response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {
+                                            "type": "string",
+                                            "format": "uuid",
+                                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                        },
+                                        "nodeId": {
+                                            "type": "string",
+                                            "format": "uuid",
+                                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                        },
+                                        "state": {
+                                            "type": "string",
+                                            "enum": [
+                                                "queued",
+                                                "sent",
+                                                "acked",
+                                                "running",
+                                                "succeeded",
+                                                "failed",
+                                                "expired",
+                                                "cancelled"
+                                            ]
+                                        },
+                                        "details": {
+                                            "type": "object",
+                                            "properties": {
+                                                "pid": {
+                                                    "type": "integer",
+                                                    "minimum": 0,
+                                                    "exclusiveMinimum": true,
+                                                    "maximum": 2147483647
+                                                },
+                                                "started": { "type": "string", "pattern": "^\\d{1,24}$" },
+                                                "collectedAt": {
+                                                    "type": "string",
+                                                    "format": "date-time",
+                                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                },
+                                                "threads": {
+                                                    "oneOf": [
+                                                        {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "ok": { "type": "boolean", "enum": [true] },
+                                                                "value": {
+                                                                    "type": "integer",
+                                                                    "minimum": 0,
+                                                                    "maximum": 9007199254740991
+                                                                }
+                                                            },
+                                                            "required": ["ok", "value"],
+                                                            "additionalProperties": false
+                                                        },
+                                                        {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "ok": { "type": "boolean", "enum": [false] },
+                                                                "reason": {
+                                                                    "type": "string",
+                                                                    "enum": ["permission", "unsupported", "gone"]
+                                                                }
+                                                            },
+                                                            "required": ["ok", "reason"],
+                                                            "additionalProperties": false
+                                                        }
+                                                    ]
+                                                },
+                                                "openFiles": {
+                                                    "oneOf": [
+                                                        {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "ok": { "type": "boolean", "enum": [true] },
+                                                                "value": {
+                                                                    "type": "object",
+                                                                    "properties": {
+                                                                        "count": {
+                                                                            "type": "integer",
+                                                                            "minimum": 0,
+                                                                            "maximum": 9007199254740991
+                                                                        },
+                                                                        "paths": {
+                                                                            "maxItems": 50,
+                                                                            "type": "array",
+                                                                            "items": {
+                                                                                "type": "string",
+                                                                                "maxLength": 512
+                                                                            }
+                                                                        },
+                                                                        "pathsTruncated": { "type": "boolean" },
+                                                                        "pathsSupported": { "type": "boolean" }
+                                                                    },
+                                                                    "required": ["count"],
+                                                                    "additionalProperties": false
+                                                                }
+                                                            },
+                                                            "required": ["ok", "value"],
+                                                            "additionalProperties": false
+                                                        },
+                                                        {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "ok": { "type": "boolean", "enum": [false] },
+                                                                "reason": {
+                                                                    "type": "string",
+                                                                    "enum": ["permission", "unsupported", "gone"]
+                                                                }
+                                                            },
+                                                            "required": ["ok", "reason"],
+                                                            "additionalProperties": false
+                                                        }
+                                                    ]
+                                                },
+                                                "ports": {
+                                                    "oneOf": [
+                                                        {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "ok": { "type": "boolean", "enum": [true] },
+                                                                "value": {
+                                                                    "type": "object",
+                                                                    "properties": {
+                                                                        "connectionCount": {
+                                                                            "type": "integer",
+                                                                            "minimum": 0,
+                                                                            "maximum": 9007199254740991
+                                                                        },
+                                                                        "ports": {
+                                                                            "maxItems": 200,
+                                                                            "type": "array",
+                                                                            "items": {
+                                                                                "type": "object",
+                                                                                "properties": {
+                                                                                    "protocol": {
+                                                                                        "type": "string",
+                                                                                        "enum": ["tcp", "udp"]
+                                                                                    },
+                                                                                    "family": {
+                                                                                        "type": "string",
+                                                                                        "enum": ["ipv4", "ipv6"]
+                                                                                    },
+                                                                                    "localAddress": {
+                                                                                        "type": "string",
+                                                                                        "maxLength": 64
+                                                                                    },
+                                                                                    "localPort": {
+                                                                                        "type": "integer",
+                                                                                        "minimum": 0,
+                                                                                        "maximum": 65535
+                                                                                    },
+                                                                                    "remoteAddress": {
+                                                                                        "type": "string",
+                                                                                        "maxLength": 64
+                                                                                    },
+                                                                                    "remotePort": {
+                                                                                        "type": "integer",
+                                                                                        "minimum": 0,
+                                                                                        "maximum": 65535
+                                                                                    },
+                                                                                    "state": {
+                                                                                        "type": "string",
+                                                                                        "maxLength": 32
+                                                                                    }
+                                                                                },
+                                                                                "required": [
+                                                                                    "protocol",
+                                                                                    "family",
+                                                                                    "localAddress",
+                                                                                    "localPort"
+                                                                                ],
+                                                                                "additionalProperties": false
+                                                                            }
+                                                                        },
+                                                                        "truncated": { "type": "boolean" }
+                                                                    },
+                                                                    "required": ["connectionCount", "ports"],
+                                                                    "additionalProperties": false
+                                                                }
+                                                            },
+                                                            "required": ["ok", "value"],
+                                                            "additionalProperties": false
+                                                        },
+                                                        {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "ok": { "type": "boolean", "enum": [false] },
+                                                                "reason": {
+                                                                    "type": "string",
+                                                                    "enum": ["permission", "unsupported", "gone"]
+                                                                }
+                                                            },
+                                                            "required": ["ok", "reason"],
+                                                            "additionalProperties": false
+                                                        }
+                                                    ]
+                                                },
+                                                "container": {
+                                                    "oneOf": [
+                                                        {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "ok": { "type": "boolean", "enum": [true] },
+                                                                "value": {
+                                                                    "nullable": true,
+                                                                    "type": "object",
+                                                                    "properties": {
+                                                                        "id": {
+                                                                            "type": "string",
+                                                                            "minLength": 1,
+                                                                            "maxLength": 128
+                                                                        },
+                                                                        "runtime": {
+                                                                            "type": "string",
+                                                                            "enum": [
+                                                                                "docker",
+                                                                                "containerd",
+                                                                                "crio",
+                                                                                "podman",
+                                                                                "unknown"
+                                                                            ]
+                                                                        },
+                                                                        "target": { "type": "string", "maxLength": 180 }
+                                                                    },
+                                                                    "required": ["id", "runtime"],
+                                                                    "additionalProperties": false
+                                                                }
+                                                            },
+                                                            "required": ["ok", "value"],
+                                                            "additionalProperties": false
+                                                        },
+                                                        {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "ok": { "type": "boolean", "enum": [false] },
+                                                                "reason": {
+                                                                    "type": "string",
+                                                                    "enum": ["permission", "unsupported", "gone"]
+                                                                }
+                                                            },
+                                                            "required": ["ok", "reason"],
+                                                            "additionalProperties": false
+                                                        }
+                                                    ]
+                                                },
+                                                "service": {
+                                                    "oneOf": [
+                                                        {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "ok": { "type": "boolean", "enum": [true] },
+                                                                "value": {
+                                                                    "nullable": true,
+                                                                    "type": "object",
+                                                                    "properties": {
+                                                                        "manager": {
+                                                                            "type": "string",
+                                                                            "enum": [
+                                                                                "launchd",
+                                                                                "systemd",
+                                                                                "windowsServices"
+                                                                            ]
+                                                                        },
+                                                                        "name": {
+                                                                            "type": "string",
+                                                                            "minLength": 1,
+                                                                            "maxLength": 256
+                                                                        }
+                                                                    },
+                                                                    "required": ["manager", "name"],
+                                                                    "additionalProperties": false
+                                                                }
+                                                            },
+                                                            "required": ["ok", "value"],
+                                                            "additionalProperties": false
+                                                        },
+                                                        {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "ok": { "type": "boolean", "enum": [false] },
+                                                                "reason": {
+                                                                    "type": "string",
+                                                                    "enum": ["permission", "unsupported", "gone"]
+                                                                }
+                                                            },
+                                                            "required": ["ok", "reason"],
+                                                            "additionalProperties": false
+                                                        }
+                                                    ]
+                                                },
+                                                "exe": {
+                                                    "oneOf": [
+                                                        {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "ok": { "type": "boolean", "enum": [true] },
+                                                                "value": {
+                                                                    "type": "string",
+                                                                    "minLength": 1,
+                                                                    "maxLength": 1024
+                                                                }
+                                                            },
+                                                            "required": ["ok", "value"],
+                                                            "additionalProperties": false
+                                                        },
+                                                        {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "ok": { "type": "boolean", "enum": [false] },
+                                                                "reason": {
+                                                                    "type": "string",
+                                                                    "enum": ["permission", "unsupported", "gone"]
+                                                                }
+                                                            },
+                                                            "required": ["ok", "reason"],
+                                                            "additionalProperties": false
+                                                        }
+                                                    ]
+                                                },
+                                                "command": {
+                                                    "oneOf": [
+                                                        {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "ok": { "type": "boolean", "enum": [true] },
+                                                                "value": {
+                                                                    "type": "string",
+                                                                    "minLength": 1,
+                                                                    "maxLength": 1024
+                                                                }
+                                                            },
+                                                            "required": ["ok", "value"],
+                                                            "additionalProperties": false
+                                                        },
+                                                        {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "ok": { "type": "boolean", "enum": [false] },
+                                                                "reason": {
+                                                                    "type": "string",
+                                                                    "enum": ["permission", "unsupported", "gone"]
+                                                                }
+                                                            },
+                                                            "required": ["ok", "reason"],
+                                                            "additionalProperties": false
+                                                        }
+                                                    ]
+                                                },
+                                                "priority": {
+                                                    "oneOf": [
+                                                        {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "ok": { "type": "boolean", "enum": [true] },
+                                                                "value": {
+                                                                    "type": "integer",
+                                                                    "minimum": -9007199254740991,
+                                                                    "maximum": 9007199254740991
+                                                                }
+                                                            },
+                                                            "required": ["ok", "value"],
+                                                            "additionalProperties": false
+                                                        },
+                                                        {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "ok": { "type": "boolean", "enum": [false] },
+                                                                "reason": {
+                                                                    "type": "string",
+                                                                    "enum": ["permission", "unsupported", "gone"]
+                                                                }
+                                                            },
+                                                            "required": ["ok", "reason"],
+                                                            "additionalProperties": false
+                                                        }
+                                                    ]
+                                                }
+                                            },
+                                            "required": [
+                                                "pid",
+                                                "started",
+                                                "collectedAt",
+                                                "threads",
+                                                "openFiles",
+                                                "ports",
+                                                "container",
+                                                "service",
+                                                "exe",
+                                                "command",
+                                                "priority"
+                                            ],
+                                            "additionalProperties": false
+                                        },
+                                        "failureCode": { "type": "string", "maxLength": 64 }
+                                    },
+                                    "required": ["id", "nodeId", "state"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "410": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    }
+                },
+                "tags": ["monitoring"],
+                "summary": "Request on-demand process details for one process",
+                "security": [{ "session": [] }],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "pid": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "exclusiveMinimum": true,
+                                        "maximum": 2147483647
+                                    },
+                                    "started": { "type": "string", "pattern": "^\\d{1,24}$" }
+                                },
+                                "required": ["pid", "started"],
+                                "additionalProperties": false
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/monitor/nodes/{id}/tasks/details/{commandId}": {
+            "get": {
+                "operationId": "getNodeTaskDetails",
+                "parameters": [
+                    { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                    {
+                        "name": "commandId",
+                        "in": "path",
+                        "required": true,
+                        "schema": { "type": "string", "format": "uuid" }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {
+                                            "type": "string",
+                                            "format": "uuid",
+                                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                        },
+                                        "nodeId": {
+                                            "type": "string",
+                                            "format": "uuid",
+                                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                        },
+                                        "state": {
+                                            "type": "string",
+                                            "enum": [
+                                                "queued",
+                                                "sent",
+                                                "acked",
+                                                "running",
+                                                "succeeded",
+                                                "failed",
+                                                "expired",
+                                                "cancelled"
+                                            ]
+                                        },
+                                        "details": {
+                                            "type": "object",
+                                            "properties": {
+                                                "pid": {
+                                                    "type": "integer",
+                                                    "minimum": 0,
+                                                    "exclusiveMinimum": true,
+                                                    "maximum": 2147483647
+                                                },
+                                                "started": { "type": "string", "pattern": "^\\d{1,24}$" },
+                                                "collectedAt": {
+                                                    "type": "string",
+                                                    "format": "date-time",
+                                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                                },
+                                                "threads": {
+                                                    "oneOf": [
+                                                        {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "ok": { "type": "boolean", "enum": [true] },
+                                                                "value": {
+                                                                    "type": "integer",
+                                                                    "minimum": 0,
+                                                                    "maximum": 9007199254740991
+                                                                }
+                                                            },
+                                                            "required": ["ok", "value"],
+                                                            "additionalProperties": false
+                                                        },
+                                                        {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "ok": { "type": "boolean", "enum": [false] },
+                                                                "reason": {
+                                                                    "type": "string",
+                                                                    "enum": ["permission", "unsupported", "gone"]
+                                                                }
+                                                            },
+                                                            "required": ["ok", "reason"],
+                                                            "additionalProperties": false
+                                                        }
+                                                    ]
+                                                },
+                                                "openFiles": {
+                                                    "oneOf": [
+                                                        {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "ok": { "type": "boolean", "enum": [true] },
+                                                                "value": {
+                                                                    "type": "object",
+                                                                    "properties": {
+                                                                        "count": {
+                                                                            "type": "integer",
+                                                                            "minimum": 0,
+                                                                            "maximum": 9007199254740991
+                                                                        },
+                                                                        "paths": {
+                                                                            "maxItems": 50,
+                                                                            "type": "array",
+                                                                            "items": {
+                                                                                "type": "string",
+                                                                                "maxLength": 512
+                                                                            }
+                                                                        },
+                                                                        "pathsTruncated": { "type": "boolean" },
+                                                                        "pathsSupported": { "type": "boolean" }
+                                                                    },
+                                                                    "required": ["count"],
+                                                                    "additionalProperties": false
+                                                                }
+                                                            },
+                                                            "required": ["ok", "value"],
+                                                            "additionalProperties": false
+                                                        },
+                                                        {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "ok": { "type": "boolean", "enum": [false] },
+                                                                "reason": {
+                                                                    "type": "string",
+                                                                    "enum": ["permission", "unsupported", "gone"]
+                                                                }
+                                                            },
+                                                            "required": ["ok", "reason"],
+                                                            "additionalProperties": false
+                                                        }
+                                                    ]
+                                                },
+                                                "ports": {
+                                                    "oneOf": [
+                                                        {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "ok": { "type": "boolean", "enum": [true] },
+                                                                "value": {
+                                                                    "type": "object",
+                                                                    "properties": {
+                                                                        "connectionCount": {
+                                                                            "type": "integer",
+                                                                            "minimum": 0,
+                                                                            "maximum": 9007199254740991
+                                                                        },
+                                                                        "ports": {
+                                                                            "maxItems": 200,
+                                                                            "type": "array",
+                                                                            "items": {
+                                                                                "type": "object",
+                                                                                "properties": {
+                                                                                    "protocol": {
+                                                                                        "type": "string",
+                                                                                        "enum": ["tcp", "udp"]
+                                                                                    },
+                                                                                    "family": {
+                                                                                        "type": "string",
+                                                                                        "enum": ["ipv4", "ipv6"]
+                                                                                    },
+                                                                                    "localAddress": {
+                                                                                        "type": "string",
+                                                                                        "maxLength": 64
+                                                                                    },
+                                                                                    "localPort": {
+                                                                                        "type": "integer",
+                                                                                        "minimum": 0,
+                                                                                        "maximum": 65535
+                                                                                    },
+                                                                                    "remoteAddress": {
+                                                                                        "type": "string",
+                                                                                        "maxLength": 64
+                                                                                    },
+                                                                                    "remotePort": {
+                                                                                        "type": "integer",
+                                                                                        "minimum": 0,
+                                                                                        "maximum": 65535
+                                                                                    },
+                                                                                    "state": {
+                                                                                        "type": "string",
+                                                                                        "maxLength": 32
+                                                                                    }
+                                                                                },
+                                                                                "required": [
+                                                                                    "protocol",
+                                                                                    "family",
+                                                                                    "localAddress",
+                                                                                    "localPort"
+                                                                                ],
+                                                                                "additionalProperties": false
+                                                                            }
+                                                                        },
+                                                                        "truncated": { "type": "boolean" }
+                                                                    },
+                                                                    "required": ["connectionCount", "ports"],
+                                                                    "additionalProperties": false
+                                                                }
+                                                            },
+                                                            "required": ["ok", "value"],
+                                                            "additionalProperties": false
+                                                        },
+                                                        {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "ok": { "type": "boolean", "enum": [false] },
+                                                                "reason": {
+                                                                    "type": "string",
+                                                                    "enum": ["permission", "unsupported", "gone"]
+                                                                }
+                                                            },
+                                                            "required": ["ok", "reason"],
+                                                            "additionalProperties": false
+                                                        }
+                                                    ]
+                                                },
+                                                "container": {
+                                                    "oneOf": [
+                                                        {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "ok": { "type": "boolean", "enum": [true] },
+                                                                "value": {
+                                                                    "nullable": true,
+                                                                    "type": "object",
+                                                                    "properties": {
+                                                                        "id": {
+                                                                            "type": "string",
+                                                                            "minLength": 1,
+                                                                            "maxLength": 128
+                                                                        },
+                                                                        "runtime": {
+                                                                            "type": "string",
+                                                                            "enum": [
+                                                                                "docker",
+                                                                                "containerd",
+                                                                                "crio",
+                                                                                "podman",
+                                                                                "unknown"
+                                                                            ]
+                                                                        },
+                                                                        "target": { "type": "string", "maxLength": 180 }
+                                                                    },
+                                                                    "required": ["id", "runtime"],
+                                                                    "additionalProperties": false
+                                                                }
+                                                            },
+                                                            "required": ["ok", "value"],
+                                                            "additionalProperties": false
+                                                        },
+                                                        {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "ok": { "type": "boolean", "enum": [false] },
+                                                                "reason": {
+                                                                    "type": "string",
+                                                                    "enum": ["permission", "unsupported", "gone"]
+                                                                }
+                                                            },
+                                                            "required": ["ok", "reason"],
+                                                            "additionalProperties": false
+                                                        }
+                                                    ]
+                                                },
+                                                "service": {
+                                                    "oneOf": [
+                                                        {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "ok": { "type": "boolean", "enum": [true] },
+                                                                "value": {
+                                                                    "nullable": true,
+                                                                    "type": "object",
+                                                                    "properties": {
+                                                                        "manager": {
+                                                                            "type": "string",
+                                                                            "enum": [
+                                                                                "launchd",
+                                                                                "systemd",
+                                                                                "windowsServices"
+                                                                            ]
+                                                                        },
+                                                                        "name": {
+                                                                            "type": "string",
+                                                                            "minLength": 1,
+                                                                            "maxLength": 256
+                                                                        }
+                                                                    },
+                                                                    "required": ["manager", "name"],
+                                                                    "additionalProperties": false
+                                                                }
+                                                            },
+                                                            "required": ["ok", "value"],
+                                                            "additionalProperties": false
+                                                        },
+                                                        {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "ok": { "type": "boolean", "enum": [false] },
+                                                                "reason": {
+                                                                    "type": "string",
+                                                                    "enum": ["permission", "unsupported", "gone"]
+                                                                }
+                                                            },
+                                                            "required": ["ok", "reason"],
+                                                            "additionalProperties": false
+                                                        }
+                                                    ]
+                                                },
+                                                "exe": {
+                                                    "oneOf": [
+                                                        {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "ok": { "type": "boolean", "enum": [true] },
+                                                                "value": {
+                                                                    "type": "string",
+                                                                    "minLength": 1,
+                                                                    "maxLength": 1024
+                                                                }
+                                                            },
+                                                            "required": ["ok", "value"],
+                                                            "additionalProperties": false
+                                                        },
+                                                        {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "ok": { "type": "boolean", "enum": [false] },
+                                                                "reason": {
+                                                                    "type": "string",
+                                                                    "enum": ["permission", "unsupported", "gone"]
+                                                                }
+                                                            },
+                                                            "required": ["ok", "reason"],
+                                                            "additionalProperties": false
+                                                        }
+                                                    ]
+                                                },
+                                                "command": {
+                                                    "oneOf": [
+                                                        {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "ok": { "type": "boolean", "enum": [true] },
+                                                                "value": {
+                                                                    "type": "string",
+                                                                    "minLength": 1,
+                                                                    "maxLength": 1024
+                                                                }
+                                                            },
+                                                            "required": ["ok", "value"],
+                                                            "additionalProperties": false
+                                                        },
+                                                        {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "ok": { "type": "boolean", "enum": [false] },
+                                                                "reason": {
+                                                                    "type": "string",
+                                                                    "enum": ["permission", "unsupported", "gone"]
+                                                                }
+                                                            },
+                                                            "required": ["ok", "reason"],
+                                                            "additionalProperties": false
+                                                        }
+                                                    ]
+                                                },
+                                                "priority": {
+                                                    "oneOf": [
+                                                        {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "ok": { "type": "boolean", "enum": [true] },
+                                                                "value": {
+                                                                    "type": "integer",
+                                                                    "minimum": -9007199254740991,
+                                                                    "maximum": 9007199254740991
+                                                                }
+                                                            },
+                                                            "required": ["ok", "value"],
+                                                            "additionalProperties": false
+                                                        },
+                                                        {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "ok": { "type": "boolean", "enum": [false] },
+                                                                "reason": {
+                                                                    "type": "string",
+                                                                    "enum": ["permission", "unsupported", "gone"]
+                                                                }
+                                                            },
+                                                            "required": ["ok", "reason"],
+                                                            "additionalProperties": false
+                                                        }
+                                                    ]
+                                                }
+                                            },
+                                            "required": [
+                                                "pid",
+                                                "started",
+                                                "collectedAt",
+                                                "threads",
+                                                "openFiles",
+                                                "ports",
+                                                "container",
+                                                "service",
+                                                "exe",
+                                                "command",
+                                                "priority"
+                                            ],
+                                            "additionalProperties": false
+                                        },
+                                        "failureCode": { "type": "string", "maxLength": 64 }
+                                    },
+                                    "required": ["id", "nodeId", "state"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "410": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    }
+                },
+                "tags": ["monitoring"],
+                "summary": "Read the status and details payload of a process details request",
+                "security": [{ "session": [] }]
+            }
+        },
         "/api/monitor/nodes/{id}/workload-actions": {
             "get": {
                 "operationId": "getWorkloadActions",
@@ -10313,6 +11529,7 @@
                                                 "effective": {
                                                     "type": "object",
                                                     "properties": {
+                                                        "processRead": { "default": false, "type": "boolean" },
                                                         "processKill": { "default": false, "type": "boolean" },
                                                         "dockerControl": { "default": false, "type": "boolean" },
                                                         "kubernetesControl": { "default": false, "type": "boolean" },
@@ -10329,6 +11546,7 @@
                                                         "startupInventory": { "type": "boolean" }
                                                     },
                                                     "required": [
+                                                        "processRead",
                                                         "processKill",
                                                         "dockerControl",
                                                         "kubernetesControl",
@@ -10344,6 +11562,19 @@
                                                 "reasons": {
                                                     "type": "object",
                                                     "properties": {
+                                                        "processRead": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        },
                                                         "processKill": {
                                                             "type": "string",
                                                             "enum": [
@@ -11650,6 +12881,7 @@
                                             "enum": [
                                                 "processForceQuit",
                                                 "processAction",
+                                                "processDetails",
                                                 "workloadAction",
                                                 "workloadLogs",
                                                 "selfUpdate",
@@ -11963,6 +13195,32 @@
                                     {
                                         "type": "object",
                                         "properties": {
+                                            "kind": { "type": "string", "enum": ["processDetails"] },
+                                            "args": {
+                                                "type": "object",
+                                                "properties": {
+                                                    "pid": {
+                                                        "type": "integer",
+                                                        "minimum": 0,
+                                                        "exclusiveMinimum": true,
+                                                        "maximum": 2147483647
+                                                    },
+                                                    "started": { "type": "string", "pattern": "^\\d{1,24}$" }
+                                                },
+                                                "required": ["pid", "started"],
+                                                "additionalProperties": false
+                                            },
+                                            "requestId": {
+                                                "type": "string",
+                                                "format": "uuid",
+                                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                            }
+                                        },
+                                        "required": ["kind", "args"]
+                                    },
+                                    {
+                                        "type": "object",
+                                        "properties": {
                                             "kind": { "type": "string", "enum": ["workloadAction"] },
                                             "args": {
                                                 "type": "object",
@@ -12119,6 +13377,7 @@
                                             "enum": [
                                                 "processForceQuit",
                                                 "processAction",
+                                                "processDetails",
                                                 "workloadAction",
                                                 "workloadLogs",
                                                 "selfUpdate",
@@ -12316,6 +13575,7 @@
                                                 "effective": {
                                                     "type": "object",
                                                     "properties": {
+                                                        "processRead": { "default": false, "type": "boolean" },
                                                         "processKill": { "default": false, "type": "boolean" },
                                                         "dockerControl": { "default": false, "type": "boolean" },
                                                         "kubernetesControl": { "default": false, "type": "boolean" },
@@ -12332,6 +13592,7 @@
                                                         "startupInventory": { "type": "boolean" }
                                                     },
                                                     "required": [
+                                                        "processRead",
                                                         "processKill",
                                                         "dockerControl",
                                                         "kubernetesControl",
@@ -12347,6 +13608,19 @@
                                                 "reasons": {
                                                     "type": "object",
                                                     "properties": {
+                                                        "processRead": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                                "unknown",
+                                                                "stale",
+                                                                "readOnly",
+                                                                "capabilityMissing",
+                                                                "engineUnavailable",
+                                                                "engineDenied",
+                                                                "engineUnknown",
+                                                                "notSupported"
+                                                            ]
+                                                        },
                                                         "processKill": {
                                                             "type": "string",
                                                             "enum": [
@@ -18432,6 +19706,10 @@
                                                                     "effective": {
                                                                         "type": "object",
                                                                         "properties": {
+                                                                            "processRead": {
+                                                                                "default": false,
+                                                                                "type": "boolean"
+                                                                            },
                                                                             "processKill": {
                                                                                 "default": false,
                                                                                 "type": "boolean"
@@ -18475,6 +19753,7 @@
                                                                             "startupInventory": { "type": "boolean" }
                                                                         },
                                                                         "required": [
+                                                                            "processRead",
                                                                             "processKill",
                                                                             "dockerControl",
                                                                             "kubernetesControl",
@@ -18490,6 +19769,19 @@
                                                                     "reasons": {
                                                                         "type": "object",
                                                                         "properties": {
+                                                                            "processRead": {
+                                                                                "type": "string",
+                                                                                "enum": [
+                                                                                    "unknown",
+                                                                                    "stale",
+                                                                                    "readOnly",
+                                                                                    "capabilityMissing",
+                                                                                    "engineUnavailable",
+                                                                                    "engineDenied",
+                                                                                    "engineUnknown",
+                                                                                    "notSupported"
+                                                                                ]
+                                                                            },
                                                                             "processKill": {
                                                                                 "type": "string",
                                                                                 "enum": [
@@ -19027,6 +20319,10 @@
                                                                     "effective": {
                                                                         "type": "object",
                                                                         "properties": {
+                                                                            "processRead": {
+                                                                                "default": false,
+                                                                                "type": "boolean"
+                                                                            },
                                                                             "processKill": {
                                                                                 "default": false,
                                                                                 "type": "boolean"
@@ -19070,6 +20366,7 @@
                                                                             "startupInventory": { "type": "boolean" }
                                                                         },
                                                                         "required": [
+                                                                            "processRead",
                                                                             "processKill",
                                                                             "dockerControl",
                                                                             "kubernetesControl",
@@ -19085,6 +20382,19 @@
                                                                     "reasons": {
                                                                         "type": "object",
                                                                         "properties": {
+                                                                            "processRead": {
+                                                                                "type": "string",
+                                                                                "enum": [
+                                                                                    "unknown",
+                                                                                    "stale",
+                                                                                    "readOnly",
+                                                                                    "capabilityMissing",
+                                                                                    "engineUnavailable",
+                                                                                    "engineDenied",
+                                                                                    "engineUnknown",
+                                                                                    "notSupported"
+                                                                                ]
+                                                                            },
                                                                             "processKill": {
                                                                                 "type": "string",
                                                                                 "enum": [

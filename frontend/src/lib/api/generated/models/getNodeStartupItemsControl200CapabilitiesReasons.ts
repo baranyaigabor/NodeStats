@@ -12,6 +12,7 @@ import type { GetNodeStartupItemsControl200CapabilitiesReasonsKubernetesControl 
 import type { GetNodeStartupItemsControl200CapabilitiesReasonsLogRead } from './getNodeStartupItemsControl200CapabilitiesReasonsLogRead'
 import type { GetNodeStartupItemsControl200CapabilitiesReasonsNetworkInventory } from './getNodeStartupItemsControl200CapabilitiesReasonsNetworkInventory'
 import type { GetNodeStartupItemsControl200CapabilitiesReasonsProcessKill } from './getNodeStartupItemsControl200CapabilitiesReasonsProcessKill'
+import type { GetNodeStartupItemsControl200CapabilitiesReasonsProcessRead } from './getNodeStartupItemsControl200CapabilitiesReasonsProcessRead'
 import type { GetNodeStartupItemsControl200CapabilitiesReasonsServiceControl } from './getNodeStartupItemsControl200CapabilitiesReasonsServiceControl'
 import type { GetNodeStartupItemsControl200CapabilitiesReasonsStartupInventory } from './getNodeStartupItemsControl200CapabilitiesReasonsStartupInventory'
 import type { GetNodeStartupItemsControl200CapabilitiesReasonsStress } from './getNodeStartupItemsControl200CapabilitiesReasonsStress'
@@ -20,6 +21,7 @@ import type { GetNodeStartupItemsControl200CapabilitiesReasonsUpdater } from './
 import type { GetNodeStartupItemsControl200CapabilitiesReasonsVpnInventory } from './getNodeStartupItemsControl200CapabilitiesReasonsVpnInventory'
 
 export type GetNodeStartupItemsControl200CapabilitiesReasons = {
+    processRead?: GetNodeStartupItemsControl200CapabilitiesReasonsProcessRead
     processKill?: GetNodeStartupItemsControl200CapabilitiesReasonsProcessKill
     dockerControl?: GetNodeStartupItemsControl200CapabilitiesReasonsDockerControl
     kubernetesControl?: GetNodeStartupItemsControl200CapabilitiesReasonsKubernetesControl

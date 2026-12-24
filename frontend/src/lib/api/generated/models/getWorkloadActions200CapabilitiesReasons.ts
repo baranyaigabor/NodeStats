@@ -12,6 +12,7 @@ import type { GetWorkloadActions200CapabilitiesReasonsKubernetesControl } from '
 import type { GetWorkloadActions200CapabilitiesReasonsLogRead } from './getWorkloadActions200CapabilitiesReasonsLogRead'
 import type { GetWorkloadActions200CapabilitiesReasonsNetworkInventory } from './getWorkloadActions200CapabilitiesReasonsNetworkInventory'
 import type { GetWorkloadActions200CapabilitiesReasonsProcessKill } from './getWorkloadActions200CapabilitiesReasonsProcessKill'
+import type { GetWorkloadActions200CapabilitiesReasonsProcessRead } from './getWorkloadActions200CapabilitiesReasonsProcessRead'
 import type { GetWorkloadActions200CapabilitiesReasonsServiceControl } from './getWorkloadActions200CapabilitiesReasonsServiceControl'
 import type { GetWorkloadActions200CapabilitiesReasonsStartupInventory } from './getWorkloadActions200CapabilitiesReasonsStartupInventory'
 import type { GetWorkloadActions200CapabilitiesReasonsStress } from './getWorkloadActions200CapabilitiesReasonsStress'
@@ -20,6 +21,7 @@ import type { GetWorkloadActions200CapabilitiesReasonsUpdater } from './getWorkl
 import type { GetWorkloadActions200CapabilitiesReasonsVpnInventory } from './getWorkloadActions200CapabilitiesReasonsVpnInventory'
 
 export type GetWorkloadActions200CapabilitiesReasons = {
+    processRead?: GetWorkloadActions200CapabilitiesReasonsProcessRead
     processKill?: GetWorkloadActions200CapabilitiesReasonsProcessKill
     dockerControl?: GetWorkloadActions200CapabilitiesReasonsDockerControl
     kubernetesControl?: GetWorkloadActions200CapabilitiesReasonsKubernetesControl

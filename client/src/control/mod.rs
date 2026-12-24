@@ -263,7 +263,7 @@ fn standard_registry(
 ) -> ExecutorRegistry {
     let mut registry = ExecutorRegistry::new();
     let runs = ActiveRuns::default();
-    let executors: [Arc<dyn executor::CommandExecutor>; 9] = [
+    let executors: [Arc<dyn executor::CommandExecutor>; 10] = [
         Arc::new(ProcessForceQuit::new(gate.clone())),
         Arc::new(ProcessAction::new(gate.clone())),
         Arc::new(ProcessDetails::new(gate.clone())),
