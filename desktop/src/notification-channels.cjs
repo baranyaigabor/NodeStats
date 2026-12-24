@@ -33,15 +33,54 @@ function defaultIncludeLikelyCause(channel) {
     return channel === 'email'
 }
 
+function formatCompactBytes(bytes) {
+    if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
+    const units = ['B', 'KB', 'MB', 'GB', 'TB']
+    let value = bytes
+    let index = 0
+    while (value >= 1024 && index < units.length - 1) {
+        value /= 1024
+        index += 1
+    }
+    return `${value >= 10 || index === 0 ? Math.round(value) : value.toFixed(1)} ${units[index]}`
+}
+
+function formatEvidenceLinesFromData(evidence) {
+    if (!evidence || typeof evidence !== 'object' || evidence.kind !== 'evidence') return []
+    const top = Array.isArray(evidence.topProcesses) ? evidence.topProcesses.slice(0, 3) : []
+    if (!top.length) return []
+    const resource = evidence.resource
+    const items = top
+        .filter((entry) => entry && typeof entry.name === 'string' && entry.name.trim())
+        .map((entry) => {
+            const name = entry.name.trim()
+            if (resource === 'memory') return `${name} ${formatCompactBytes(entry.memoryBytes)}`
+            if (resource === 'disk') return `${name} ${formatCompactBytes(entry.diskBytes)}`
+            if (resource === 'network') return `${name} ${formatCompactBytes(entry.networkBytes)}`
+            const pct = Number.isFinite(entry.cpuPercent) ? Math.round(entry.cpuPercent) : 0
+            return `${name} ${pct}%`
+        })
+    if (!items.length) return []
+    const stale =
+        Number.isFinite(evidence.staleAgeSeconds) && evidence.staleAgeSeconds > 0
+            ? ` (${Math.max(1, Math.round(evidence.staleAgeSeconds / 60))} min earlier)`
+            : ''
+    return [`Top${stale}: ${items.join(', ')}`]
+}
+
 /**
- * Text lines of the likely cause that an alert carries as `evidenceLines`, made safe for every provider. Returns an
- * empty string when the channel switch is off, so no evidence text is sent.
- * @param {object} alert Alert with an optional `evidenceLines` array of already formatted lines.
+ * Text lines of the likely cause that an alert carries as `evidenceLines` or `data.evidence`, made safe for every
+ * provider. Returns an empty string when the channel switch is off, so no evidence text is sent.
+ * @param {object} alert Alert with an optional `evidenceLines` array or `data.evidence` payload.
  * @param {boolean} includeLikelyCause Channel switch.
  */
 function likelyCauseText(alert, includeLikelyCause) {
-    if (!includeLikelyCause || !Array.isArray(alert.evidenceLines)) return ''
-    return alert.evidenceLines
+    if (!includeLikelyCause) return ''
+    const rawLines = Array.isArray(alert.evidenceLines)
+        ? alert.evidenceLines
+        : formatEvidenceLinesFromData(alert.data?.evidence)
+    if (!rawLines.length) return ''
+    return rawLines
         .filter((line) => typeof line === 'string')
         .map((line) =>
             Array.from(line.replace(MARKDOWN_MARKERS, ' '), (character) =>

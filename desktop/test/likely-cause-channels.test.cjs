@@ -124,6 +124,28 @@ test('the switch decides whether evidence lines reach a channel, and data.eviden
     assert.equal(JSON.stringify(byChannel.discord).includes('ffmpeg'), false)
 })
 
+test('desktop local alerts carrying only data.evidence format Top lines when the switch is on', async (context) => {
+    const { service, sent } = await setup(context)
+    await service.save(undefined, 'discord', { enabled: true, destination: discord })
+    await service.save(undefined, 'email', { enabled: true, destination: email })
+    const localAlert = {
+        id: 'this-machine',
+        rule: 'cpu',
+        status: 'firing',
+        at: Date.parse('2026-12-24T12:00:00.000Z'),
+        title: 'CPU usage alert',
+        body: 'MacBook · CPU 96%.',
+        data: { evidence },
+    }
+    await service.publish(undefined, [localAlert])
+
+    const byChannel = Object.fromEntries(sent.map((entry) => [entry.channel, entry]))
+    assert.equal(byChannel.discord.notification.body, 'MacBook · CPU 96%.')
+    assert.equal(byChannel.email.notification.body, 'MacBook · CPU 96%.\nTop: ffmpeg 612%')
+    assert.equal(byChannel.email.notification.data?.evidence, undefined)
+    assert.equal(byChannel.discord.notification.data?.evidence, undefined)
+})
+
 test('a batch of alerts follows the same switch', async (context) => {
     const { service, sent } = await setup(context)
     await service.save(undefined, 'discord', { enabled: true, destination: discord })
