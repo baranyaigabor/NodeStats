@@ -1,5 +1,6 @@
 import {
     MEMORY_GROWTH_ALERT_RULE_PREFIX,
+    PROCESS_ALERT_RULE_PREFIX,
     hardwareHealthRuleCheck,
     type HealthAlertableCheckId,
     PROMETHEUS_ALERT_RULE_PREFIX,
@@ -71,17 +72,19 @@ const PROMETHEUS_RULE_LABEL = 'Prometheus alert'
 const MEMORY_GROWTH_RULE_LABEL = 'Sustained memory growth'
 const UPTIME_RULE_LABEL = 'Uptime check'
 const AUDIT_RULE_LABEL = 'Failed authentication burst'
+const PROCESS_RULE_LABEL = 'Process alert'
 
 /**
  * Returns the display label of a rule key. Unknown keys are sanitized and shown as they are.
  * @param rule Rule key of an incident.
- * @param ruleName Name of a Prometheus rule, used instead of the generic label.
+ * @param ruleName Name of a Prometheus rule, or the target label of an uptime, audit, or process rule.
  */
 export function alertRuleLabel(rule: string, ruleName?: string | null): string {
     if (rule.startsWith(PROMETHEUS_ALERT_RULE_PREFIX))
         return sanitizeText(ruleName ?? PROMETHEUS_RULE_LABEL, NODE_NAME_LIMIT)
     if (rule.startsWith(UPTIME_ALERT_RULE_PREFIX)) return sanitizeText(ruleName ?? UPTIME_RULE_LABEL, NODE_NAME_LIMIT)
     if (rule.startsWith(AUDIT_ALERT_RULE_PREFIX)) return sanitizeText(ruleName ?? AUDIT_RULE_LABEL, NODE_NAME_LIMIT)
+    if (rule.startsWith(PROCESS_ALERT_RULE_PREFIX)) return sanitizeText(ruleName ?? PROCESS_RULE_LABEL, NODE_NAME_LIMIT)
     if (rule.startsWith('restart:')) return RESTART_RULE_LABEL
     if (rule.startsWith(MEMORY_GROWTH_ALERT_RULE_PREFIX)) return MEMORY_GROWTH_RULE_LABEL
     const healthCheck = hardwareHealthRuleCheck(rule)
@@ -90,8 +93,18 @@ export function alertRuleLabel(rule: string, ruleName?: string | null): string {
 }
 
 function defaultDetail(facts: AlertMessageFacts): string {
-    if (facts.cause === 'no-data')
+    const processTarget =
+        facts.rule.startsWith(PROCESS_ALERT_RULE_PREFIX) && facts.ruleName
+            ? sanitizeText(facts.ruleName, NODE_NAME_LIMIT)
+            : null
+    if (facts.cause === 'no-data') {
+        if (processTarget) {
+            return facts.transition === 'resolved'
+                ? `No data for ${processTarget}. Treated as recovered.`
+                : `No data received for ${processTarget}.`
+        }
         return facts.transition === 'resolved' ? 'No data. Treated as recovered.' : 'No data received.'
+    }
     if (facts.transition === 'reminder') return 'Still firing after the snooze ended.'
     return facts.transition === 'resolved' ? 'Back to normal.' : 'Threshold exceeded.'
 }

@@ -28,4 +28,5 @@ export type GetAlertOverview200MutesItemScope =
               | 'restarts'
               | 'memory_growth'
               | 'hardware_health'
+              | 'process'
       }

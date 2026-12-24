@@ -35,6 +35,12 @@ export const UPTIME_ALERT_RULE_PREFIX = 'uptime:'
 /** Prefix of rule keys of the failed authentication rule templates. A key is `auth:<rule id>:<node id>`. */
 export const AUDIT_ALERT_RULE_PREFIX = 'auth:'
 
+/** Prefix of rule keys of the process alert rule templates. A key is `process:<rule id>:<node id>`. */
+export const PROCESS_ALERT_RULE_PREFIX = 'process:'
+
+/** Rule family a rule-scoped mute uses to cover every process alert incident. */
+export const PROCESS_ALERT_RULE_FAMILY = 'process'
+
 /** Prefix of rule keys of the hardware health rules. A key is `hardware_health:<check id>` and the incident belongs to a node. */
 export const HARDWARE_HEALTH_ALERT_RULE_PREFIX = 'hardware_health:'
 
@@ -74,7 +80,7 @@ export function hardwareHealthRuleCheck(rule: string): HealthAlertableCheckId | 
 }
 
 const UUID_PATTERN = '[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}'
-const TEMPLATE_RULE_PREFIXES = `(?:${UPTIME_ALERT_RULE_PREFIX}|${AUDIT_ALERT_RULE_PREFIX})`
+const TEMPLATE_RULE_PREFIXES = `(?:${UPTIME_ALERT_RULE_PREFIX}|${AUDIT_ALERT_RULE_PREFIX}|${PROCESS_ALERT_RULE_PREFIX})`
 const templateRuleKey = new RegExp(`^(${TEMPLATE_RULE_PREFIXES}${UUID_PATTERN}):${UUID_PATTERN}$`)
 const templateRuleFamilyKey = new RegExp(`^${TEMPLATE_RULE_PREFIXES}${UUID_PATTERN}$`)
 
@@ -84,6 +90,7 @@ export const alertMuteRuleSchema = z.union([
     z.literal(RESTART_ALERT_RULE_FAMILY),
     z.literal(MEMORY_GROWTH_ALERT_RULE_FAMILY),
     z.literal(HARDWARE_HEALTH_ALERT_RULE_FAMILY),
+    z.literal(PROCESS_ALERT_RULE_FAMILY),
     z.string().regex(templateRuleFamilyKey),
 ])
 export type AlertRuleKey = z.infer<typeof alertRuleKeySchema>
@@ -236,7 +243,10 @@ export function alertMuteApplies(
         case 'node':
             return target.nodeId !== null && mute.scope.nodeId.toLowerCase() === target.nodeId.toLowerCase()
         case 'rule':
-            return mute.scope.rule === alertRuleFamily(target.rule)
+            return (
+                mute.scope.rule === alertRuleFamily(target.rule) ||
+                (mute.scope.rule === PROCESS_ALERT_RULE_FAMILY && target.rule.startsWith(PROCESS_ALERT_RULE_PREFIX))
+            )
         default: {
             const unreachable: never = mute.scope
             return unreachable

@@ -191,6 +191,41 @@ export const monitorProcessMinute = pgTable(
     ],
 )
 
+export const monitorProcessRule = pgTable(
+    'monitor_process_rule',
+    {
+        id: uuid('id').primaryKey().defaultRandom(),
+        userId: text('user_id')
+            .notNull()
+            .references(() => user.id, { onDelete: 'cascade' }),
+        nodeId: uuid('node_id')
+            .notNull()
+            .references(() => monitorNode.id, { onDelete: 'cascade' }),
+        processName: text('process_name').notNull(),
+        kind: text('kind').notNull(),
+        threshold: doublePrecision('threshold'),
+        durationMinutes: integer('duration_minutes').notNull(),
+        noData: text('no_data').notNull().default('keep'),
+        enabled: boolean('enabled').notNull().default(true),
+        confirmed: boolean('confirmed').notNull().default(false),
+        seenAt: timestamp('seen_at', { withTimezone: true }),
+        restartTimestamps: jsonb('restart_timestamps').notNull().default({ lastCollectedAt: null, events: [] }),
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+        updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    },
+    (table) => [
+        index('monitor_process_rule_owner_idx').on(table.userId),
+        index('monitor_process_rule_node_idx').on(table.nodeId),
+        check(
+            'monitor_process_rule_kind',
+            sql`${table.kind} IN ('notRunning', 'cpuAbove', 'memoryAbove', 'restarting')`,
+        ),
+        check('monitor_process_rule_process_name', sql`length(${table.processName}) BETWEEN 1 AND 120`),
+        check('monitor_process_rule_duration', sql`${table.durationMinutes} > 0`),
+        check('monitor_process_rule_no_data', sql`${table.noData} IN ('keep', 'resolve', 'fire')`),
+    ],
+)
+
 export const monitorCommand = pgTable(
     'monitor_command',
     {

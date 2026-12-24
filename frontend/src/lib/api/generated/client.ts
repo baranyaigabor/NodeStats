@@ -35,6 +35,8 @@ import type {
     CreateNodeEnrollmentBody,
     CreateNodeFolder201,
     CreateNodeFolderBody,
+    CreateProcessRule201,
+    CreateProcessRuleBody,
     CreatePrometheusAlert201,
     CreatePrometheusAlertBody,
     CreateUptimeRule200,
@@ -43,6 +45,7 @@ import type {
     DeleteEnergyTariff200,
     DeleteNode200,
     DeleteNodeFolder200,
+    DeleteProcessRule200,
     DeletePrometheusAlert200,
     DeleteUptimeRule200,
     DiscoverPrometheusMetadata200,
@@ -115,6 +118,8 @@ import type {
     ListNodeEnrollments200,
     ListNodeSections200,
     ListNotificationChannels200,
+    ListProcessRules200,
+    ListProcessRulesParams,
     ListProcessWatches200,
     ListPrometheusAlerts200Item,
     ListServiceMapSnapshots200,
@@ -178,6 +183,8 @@ import type {
     UpdateNodeBody,
     UpdateNodeFolder200,
     UpdateNodeFolderBody,
+    UpdateProcessRule200,
+    UpdateProcessRuleBody,
     UpdatePrometheusAlert200,
     UpdatePrometheusAlertBody,
     UpdateUptimeRule200,
@@ -2730,6 +2737,119 @@ export const getNodeProcessHistory = async (
     return generatedApiRequest<GetNodeProcessHistory200>(getGetNodeProcessHistoryUrl(id, params), {
         ...options,
         method: 'GET',
+    })
+}
+
+export const getListProcessRulesUrl = (params?: ListProcessRulesParams) => {
+    const normalizedParams = new URLSearchParams()
+
+    Object.entries(params || {}).forEach(([key, value]) => {
+        if (value !== undefined) {
+            normalizedParams.append(key, value === null ? 'null' : String(value))
+        }
+    })
+
+    const stringifiedParams = normalizedParams.toString()
+
+    return stringifiedParams.length > 0
+        ? `/api/monitor/process-rules?${stringifiedParams}`
+        : `/api/monitor/process-rules`
+}
+
+/**
+ * @summary List the process alert rules of your account
+ */
+export const listProcessRules = async (
+    params?: ListProcessRulesParams,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<ListProcessRules200> => {
+    return generatedApiRequest<ListProcessRules200>(getListProcessRulesUrl(params), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getCreateProcessRuleUrl = () => {
+    return `/api/monitor/process-rules`
+}
+
+/**
+ * @summary Create a process alert rule for a node
+ */
+export const createProcessRule = async (
+    createProcessRuleBody: CreateProcessRuleBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<CreateProcessRule201> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<CreateProcessRule201>(getCreateProcessRuleUrl(), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(createProcessRuleBody),
+    })
+}
+
+export const getUpdateProcessRuleUrl = (id: string) => {
+    return `/api/monitor/process-rules/${id}`
+}
+
+/**
+ * @summary Update a process alert rule
+ */
+export const updateProcessRule = async (
+    id: string,
+    updateProcessRuleBody: UpdateProcessRuleBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<UpdateProcessRule200> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<UpdateProcessRule200>(getUpdateProcessRuleUrl(id), {
+        ...options,
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(updateProcessRuleBody),
+    })
+}
+
+export const getDeleteProcessRuleUrl = (id: string) => {
+    return `/api/monitor/process-rules/${id}`
+}
+
+/**
+ * @summary Delete a process alert rule and close its incidents
+ */
+export const deleteProcessRule = async (
+    id: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<DeleteProcessRule200> => {
+    return generatedApiRequest<DeleteProcessRule200>(getDeleteProcessRuleUrl(id), {
+        ...options,
+        method: 'DELETE',
     })
 }
 

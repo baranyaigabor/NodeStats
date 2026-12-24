@@ -28,4 +28,5 @@ export type QuickMuteAlerts200Scope =
               | 'restarts'
               | 'memory_growth'
               | 'hardware_health'
+              | 'process'
       }

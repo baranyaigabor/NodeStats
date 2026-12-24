@@ -25,8 +25,11 @@ import { DriftController } from './monitor/drift/drift.controller.js'
 import { DriftReadService } from './monitor/drift/drift-read.service.js'
 import { ProcessHistoryController } from './monitor/processes/process-history.controller.js'
 import { ProcessHistoryService } from './monitor/processes/process-history.service.js'
+import { ProcessRulesController } from './monitor/processes/process-rules.controller.js'
+import { ProcessRulesService } from './monitor/processes/process-rules.service.js'
 import { driftOperations } from './monitor/drift/drift-openapi.js'
 import { processHistoryOperations } from './monitor/processes/process-history-openapi.js'
+import { processRulesOperations } from './monitor/processes/process-rules-openapi.js'
 import { ServiceMapController } from './monitor/service-map/service-map.controller.js'
 import { ServiceMapReadService } from './monitor/service-map/service-map-read.service.js'
 import { serviceMapOperations } from './monitor/service-map/service-map-openapi.js'
@@ -172,6 +175,7 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         EnergyController,
         DriftController,
         ProcessHistoryController,
+        ProcessRulesController,
         AuditController,
         UptimeController,
         ServiceMapController,
@@ -208,6 +212,7 @@ import { VirusScannerService } from './virusscanner/virusscanner.service.js'
         TariffService,
         DriftReadService,
         ProcessHistoryService,
+        ProcessRulesService,
         AuditReadService,
         AuditRulesService,
         UptimeReadService,
@@ -792,6 +797,7 @@ const operations: Record<
     ...logOperations(nodeParam, problem, schema),
     ...driftOperations(monitorOperation, nodeParam, schema),
     ...processHistoryOperations(monitorOperation, nodeParam, schema),
+    ...processRulesOperations(monitorOperation, nodeParam, schema),
     ...auditOperations(monitorOperation, nodeParam, schema),
     ...uptimeOperations(monitorOperation, nodeParam, schema),
     ...serviceMapOperations(monitorOperation, nodeParam, schema),
