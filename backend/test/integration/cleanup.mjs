@@ -283,8 +283,100 @@ try {
                 const refused = await refusal(
                     service.dryRun(user, keptNode.nodeId, { items: [{ id: kept, instance: `instance-of-${kept}` }] }),
                 )
-                assert.deepEqual(refused.changes, [{ id: kept, change: 'notSelectable' }])
+                assert.equal(refused.code, 'PROTECTED')
+                assert.deepEqual(refused.protectedIds, [kept])
+                assert.deepEqual(refused.items, [
+                    {
+                        id: kept,
+                        source: 'label',
+                        reason: 'Protected by the label nodestats.cleanup=keep',
+                        protectionId: null,
+                    },
+                ])
                 assert.equal(await countRows('monitor_cleanup_job', keptNode.nodeId), 0)
+            },
+        )
+
+        await pass(
+            'pins and pattern protections are account-isolated and refused at both dry run and approval',
+            async () => {
+                const pinNode = await harness.pair(user)
+                const pinAgent = await connectAgent(pinNode)
+                const apiImage = 'docker/local/-/image/api:latest'
+                const shopVol = 'docker/local/-/volume/shop_db'
+                const plainCache = 'docker/local/-/buildCache/scratch'
+                await harness.report(pinNode, {
+                    cleanupInventory: inventorySection(
+                        [
+                            resource(apiImage, {
+                                facts: { repository: 'api', tag: 'latest', pullable: true },
+                            }),
+                            resource(shopVol, { facts: { composeProject: 'shop' } }),
+                            resource(plainCache),
+                        ],
+                        { version: 2 },
+                    ),
+                })
+
+                // Add pattern pins and verify account isolation
+                const repoPin = await service.addProtection(user, pinNode.nodeId, {
+                    kind: 'imageRepository',
+                    value: 'api',
+                    label: 'Every image of api',
+                })
+                const volPin = await service.addProtection(user, pinNode.nodeId, {
+                    kind: 'composeProjectVolume',
+                    value: 'shop',
+                })
+                const duplicate = await service.addProtection(user, pinNode.nodeId, {
+                    kind: 'imageRepository',
+                    value: 'api',
+                })
+                assert.equal(duplicate.id, repoPin.id)
+
+                await assert.rejects(service.protections(otherUser, pinNode.nodeId), /not found/i)
+                await assert.rejects(
+                    service.addProtection(otherUser, pinNode.nodeId, { kind: 'item', value: plainCache }),
+                    /not found/i,
+                )
+                await assert.rejects(service.deleteProtection(otherUser, pinNode.nodeId, repoPin.id), /not found/i)
+
+                // Dry run refuses pattern-protected objects with 409 PROTECTED
+                const dryRefused = await refusal(
+                    service.dryRun(user, pinNode.nodeId, { items: select(apiImage, shopVol) }),
+                )
+                assert.equal(dryRefused.code, 'PROTECTED')
+                assert.deepEqual(dryRefused.protectedIds, [apiImage, shopVol])
+
+                // Run a valid dry run for plainCache, then pin it BEFORE approval
+                const validDry = await service.dryRun(user, pinNode.nodeId, { items: select(plainCache) })
+                const cmd = await nextCleanup(pinAgent)
+                pinAgent.respond(cmd, {
+                    status: 'succeeded',
+                    output: outcome(true, [{ id: plainCache, status: 'wouldRemove', estimatedBytes: 4096 }]),
+                })
+                await until(async () => {
+                    await settle()
+                    return (await service.job(user, pinNode.nodeId, validDry.id)).canApprove
+                })
+
+                const itemPin = await service.addProtection(user, pinNode.nodeId, {
+                    kind: 'item',
+                    value: plainCache,
+                })
+                const approveRefused = await refusal(service.approve(user, pinNode.nodeId, { dryRunId: validDry.id }))
+                assert.equal(approveRefused.code, 'PROTECTED')
+                assert.deepEqual(approveRefused.protectedIds, [plainCache])
+                assert.equal(approveRefused.items[0].protectionId, itemPin.id)
+
+                // Removing the pin immediately unblocks approval
+                await service.deleteProtection(user, pinNode.nodeId, itemPin.id)
+                await service.deleteProtection(user, pinNode.nodeId, volPin.id)
+                await service.deleteProtection(user, pinNode.nodeId, repoPin.id)
+                assert.equal((await service.protections(user, pinNode.nodeId)).protections.length, 0)
+                const approved = await service.approve(user, pinNode.nodeId, { dryRunId: validDry.id })
+                assert.equal(approved.mode, 'execute')
+                await pinAgent.close()
             },
         )
 

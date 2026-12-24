@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common'
 import {
     CLEANUP_APPROVAL_WINDOW_MS,
+    CLEANUP_MAX_PROTECTIONS_PER_NODE,
     retryableCleanupItems,
     type CleanupApprovalInput,
     type CleanupArgs,
@@ -10,6 +11,10 @@ import {
     type CleanupInventoryView,
     type CleanupJob,
     type CleanupJobList,
+    type CleanupProtectedItem,
+    type CleanupProtection,
+    type CleanupProtectionInput,
+    type CleanupProtectionList,
     type CleanupRetryInput,
 } from '@fullstack-starter/shared'
 import type { PoolClient } from 'pg'
@@ -18,7 +23,13 @@ import { CommandService } from '../control/command-service.js'
 import { buildNodeControlState, nodeCapabilityStatus, type NodeControlRow } from '../control/node-control-state.js'
 import { NodeControlStore } from '../control/node-control-store.js'
 import type { Queryable } from '../domain-transaction.js'
-import { inventoryIsStale, inventoryView, selectionChanges, type StoredInventory } from './cleanup-inventory.js'
+import {
+    inventoryIsStale,
+    inventoryView,
+    protectedSelectionItems,
+    selectionChanges,
+    type StoredInventory,
+} from './cleanup-inventory.js'
 import type { CleanupItemRecord, CleanupJobRecord } from './cleanup-lifecycle.js'
 import { CleanupStore, type StoredJob } from './cleanup-store.js'
 import { toCleanupJob } from './cleanup-view.js'
@@ -50,6 +61,15 @@ function inventoryChanged(changes: CleanupInventoryChange[]): ConflictException 
     })
 }
 
+function itemsProtected(items: CleanupProtectedItem[]): ConflictException {
+    return new ConflictException({
+        message: 'One or more selected objects are protected and cannot be removed',
+        code: 'PROTECTED',
+        protectedIds: items.map((item) => item.id),
+        items,
+    })
+}
+
 function commandArgs(job: CleanupJobRecord, items: readonly CleanupItemRecord[]): CleanupArgs {
     return {
         dryRun: job.mode === 'dryRun',
@@ -74,7 +94,41 @@ export class CleanupService {
     /** The inventory of a node as the wizard shows it. */
     async inventory(userId: string, nodeId: string): Promise<CleanupInventoryView> {
         await this.requireNode(this.store.reader, userId, nodeId)
-        return inventoryView(await this.store.inventory(this.store.reader, nodeId), new Date())
+        const [inventory, protections] = await Promise.all([
+            this.store.inventory(this.store.reader, nodeId),
+            this.store.protections(this.store.reader, userId, nodeId),
+        ])
+        return inventoryView(inventory, new Date(), protections)
+    }
+
+    /** Explicit pins and pattern protections configured for a node. */
+    async protections(userId: string, nodeId: string): Promise<CleanupProtectionList> {
+        await this.requireNode(this.store.reader, userId, nodeId)
+        return { protections: await this.store.protections(this.store.reader, userId, nodeId) }
+    }
+
+    /** Adds a pin or pattern protection for a node. Repeating the same rule returns the existing protection. */
+    async addProtection(userId: string, nodeId: string, input: CleanupProtectionInput): Promise<CleanupProtection> {
+        return this.store.transaction(async (client) => {
+            await this.guardedStart(client, userId, nodeId)
+            const existing = await this.store.findProtectionByRule(client, userId, nodeId, input.kind, input.value)
+            if (existing) return this.store.addProtection(client, userId, nodeId, input)
+            const count = await this.store.countProtections(client, userId, nodeId)
+            if (count >= CLEANUP_MAX_PROTECTIONS_PER_NODE) {
+                throw conflict(
+                    'PROTECTION_LIMIT_REACHED',
+                    `A node can have at most ${CLEANUP_MAX_PROTECTIONS_PER_NODE} cleanup protections`,
+                )
+            }
+            return this.store.addProtection(client, userId, nodeId, input)
+        })
+    }
+
+    /** Deletes one protection rule belonging to the account and node. */
+    async deleteProtection(userId: string, nodeId: string, protectionId: string): Promise<void> {
+        await this.requireNode(this.store.reader, userId, nodeId)
+        const deleted = await this.store.deleteProtection(this.store.reader, userId, nodeId, protectionId)
+        if (!deleted) throw new NotFoundException('Cleanup protection not found')
     }
 
     /** The newest jobs of a node with the result of every item. */
@@ -102,7 +156,9 @@ export class CleanupService {
             const prior = await this.store.load(client, nodeId, jobId)
             if (prior) return { stored: prior, created: false }
             const inventory = await this.usableInventory(client, nodeId)
-            this.requireUnchanged(input.items, inventory)
+            const protections = await this.store.protections(client, userId, nodeId)
+            this.requireUnprotected(input.items, inventory, protections)
+            this.requireUnchanged(input.items, inventory, protections)
             this.requireEngineControl(node, input.items)
             await this.requireIdle(client, nodeId)
             const byId = new Map(inventory.resources.map((resource) => [resource.id, resource]))
@@ -135,7 +191,9 @@ export class CleanupService {
             const selected = dryRun.items.filter((item) => item.status === 'wouldRemove')
             if (selected.length === 0) throw conflict('NOTHING_TO_REMOVE', 'The dry run found nothing to remove')
             const inventory = await this.usableInventory(client, nodeId)
-            this.requireUnchanged(selected, inventory)
+            const protections = await this.store.protections(client, userId, nodeId)
+            this.requireUnprotected(selected, inventory, protections)
+            this.requireUnchanged(selected, inventory, protections)
             this.requireEngineControl(node, selected)
             await this.requireIdle(client, nodeId)
             const items = selected.map((item, index) => this.fresh(item, index, item.estimatedBytes))
@@ -165,6 +223,11 @@ export class CleanupService {
             }
             const retryable = retryableCleanupItems(source.items)
             if (retryable.length === 0) throw conflict('NOTHING_TO_RETRY', 'No item is left that is worth a retry')
+            const [inventory, protections] = await Promise.all([
+                this.store.inventory(client, nodeId),
+                this.store.protections(client, userId, nodeId),
+            ])
+            this.requireUnprotected(retryable, inventory, protections)
             this.requireEngineControl(node, retryable)
             await this.requireIdle(client, nodeId)
             const items = retryable.map((item, index) => this.fresh(item, index, item.estimatedBytes, item.attempts))
@@ -216,8 +279,21 @@ export class CleanupService {
         return inventory
     }
 
-    private requireUnchanged(items: readonly { id: string; instance: string }[], inventory: StoredInventory): void {
-        const changes = selectionChanges(items, inventory)
+    private requireUnprotected(
+        items: readonly { id: string }[],
+        inventory: StoredInventory | undefined,
+        protections: readonly CleanupProtection[],
+    ): void {
+        const protectedItems = protectedSelectionItems(items, inventory, protections)
+        if (protectedItems.length > 0) throw itemsProtected(protectedItems)
+    }
+
+    private requireUnchanged(
+        items: readonly { id: string; instance: string }[],
+        inventory: StoredInventory,
+        protections: readonly CleanupProtection[],
+    ): void {
+        const changes = selectionChanges(items, inventory, protections)
         if (changes.length > 0) throw inventoryChanged(changes)
     }
 

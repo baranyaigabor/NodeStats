@@ -98,9 +98,14 @@ examples are in [`smart-cleanup.md`](../plans/smart-cleanup.md).
 - **Reasons.** Strongest first: protection, raising, lowering, then the baseline. Each text is at most 200 characters. A name
   based reason has the strength `hint` and reads as a guess ("Tag name suggests…"). A fact has the strength `fact`.
 - **Recommended.** `safe` or `low`, selectable and not protected. "Select recommended" ticks only those.
-- **Protection.** An object with the label `nodestats.cleanup=keep` is `protected` and not selectable. Its `blockedReason` is
-  "Protected by the label nodestats.cleanup=keep". A dry run that names it is refused with `INVENTORY_CHANGED` and the change
-  `notSelectable`, like any other object that cannot be removed.
+- **Protection.** Objects can be protected by an exact user pin (`item`), a pattern rule (`imageRepository`: every image of
+  `<repository>`, or `composeProjectVolume`: every volume of project `<project>`), or the label `nodestats.cleanup=keep`.
+  Protected objects are `protected`, not selectable and never recommended. Their `blockedReason` is `"Pinned by user"`,
+  `"Protected by pattern: every image of <repository>"`, `"Protected by pattern: every volume of project <project>"`, or
+  `"Protected by the label nodestats.cleanup=keep"`. Protection is checked at dry run, approval and retry on the server
+  (returning `409 Conflict` with `{ code: 'PROTECTED', message, protectedIds, items }`), in the desktop shell (`local-cleanup.cjs`)
+  on both dry run and execution, and directly in the agent right before removing any Docker image, container or volume
+  (failing closed if the label cannot be verified, non-retryable).
 - **Stale inventory.** The assessment is kept, but nothing in a stale inventory is selectable or recommended.
 - **Revision.** The assessment and the facts are not part of the inventory `revision`. A rule change never invalidates a dry run.
 - **Thresholds.** `CLEANUP_RECENT_MS` (24 h), `CLEANUP_EXPERIMENT_MS` (7 d, for experiment tags and one-off containers),
@@ -171,14 +176,17 @@ returns the stored job and queues nothing.
 
 All routes are account scoped. A node or job of another account is `404`.
 
-| Route                                                   | Purpose                                                           |
-| ------------------------------------------------------- | ----------------------------------------------------------------- |
-| `GET  /api/monitor/nodes/:id/cleanup/inventory`         | The inventory with `selectable` and `blockedReason` per object.   |
-| `GET  /api/monitor/nodes/:id/cleanup/jobs`              | Jobs of the node, newest first, with every item.                  |
-| `GET  /api/monitor/nodes/:id/cleanup/jobs/:jobId`       | One job.                                                          |
-| `POST /api/monitor/nodes/:id/cleanup/dry-runs`          | Body `{ jobId?, items: [{ id, instance }] }`. `202` with the job. |
-| `POST /api/monitor/nodes/:id/cleanup/approvals`         | Body `{ jobId?, dryRunId }`. `202` with the job.                  |
-| `POST /api/monitor/nodes/:id/cleanup/jobs/:jobId/retry` | Body `{ jobId? }`. `202` with the new job.                        |
+| Route                                                             | Purpose                                                               |
+| ----------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `GET  /api/monitor/nodes/:id/cleanup/inventory`                   | The inventory with `selectable`, `blockedReason`, and `assessment`.   |
+| `GET  /api/monitor/nodes/:id/cleanup/protections`                 | Explicit object pins and pattern protections configured for the node. |
+| `POST /api/monitor/nodes/:id/cleanup/protections`                 | Body `{ kind, value, label? }`. `201` with the stored protection.     |
+| `DELETE /api/monitor/nodes/:id/cleanup/protections/:protectionId` | Removes one protection rule (`204`).                                  |
+| `GET  /api/monitor/nodes/:id/cleanup/jobs`                        | Jobs of the node, newest first, with every item.                      |
+| `GET  /api/monitor/nodes/:id/cleanup/jobs/:jobId`                 | One job.                                                              |
+| `POST /api/monitor/nodes/:id/cleanup/dry-runs`                    | Body `{ jobId?, items: [{ id, instance }] }`. `202` with the job.     |
+| `POST /api/monitor/nodes/:id/cleanup/approvals`                   | Body `{ jobId?, dryRunId }`. `202` with the job.                      |
+| `POST /api/monitor/nodes/:id/cleanup/jobs/:jobId/retry`           | Body `{ jobId? }`. `202` with the new job.                            |
 
 A job carries `canApprove` (a successful dry run inside its window with something to remove and no active job), `approvableUntil`,
 `canRetry`, `retryOf`, `approvedJobId`, `retryJobIds`, the `totals` and the `items`. Refusals are `403` and `409` capability codes,
@@ -256,11 +264,12 @@ are `commandExpired`, `dispatchLost`, `policyDenied`, `targetUnavailable`, `agen
 
 ## Database
 
-| Table                       | Holds                                                                                                                                      |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `monitor_cleanup_inventory` | The newest inventory of a node (primary key `node_id`): revision, access states, summary, objects.                                         |
-| `monitor_cleanup_job`       | Jobs (primary key `(node_id, id)`): mode, status, `retry_of`, `dry_run_id`, the inventory revision.                                        |
-| `monitor_cleanup_item`      | The items of a job with status, attempts, `retryable`, estimated and reclaimed bytes (`reclaimed_exact` marks a measured figure), message. |
+| Table                        | Holds                                                                                                                                        |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `monitor_cleanup_inventory`  | The newest inventory of a node (primary key `node_id`): revision, access states, summary, objects.                                           |
+| `monitor_cleanup_job`        | Jobs (primary key `(node_id, id)`): mode, status, `retry_of`, `dry_run_id`, the inventory revision.                                          |
+| `monitor_cleanup_item`       | The items of a job with status, attempts, `retryable`, estimated and reclaimed bytes (`reclaimed_exact` marks a measured figure), message.   |
+| `monitor_cleanup_protection` | Explicit object pins (`item`) and pattern pins (`imageRepository`, `composeProjectVolume`) per account and node (`0023_cleanup_protection`). |
 
 A partial unique index on `(node_id, dry_run_id)` is what makes an approval create one job. All three tables are deleted with the
 node. A settlement pass (every 2 s) settles jobs from the state of their commands, so an expired, lost or timed out job never stays
@@ -324,7 +333,11 @@ local scope; `readsPairedHost` ignores such a panel).
     - `desktop:local-cleanup-execute` runs only when the dry run is the last successful one, within the window, not yet approved, and
       the objects it names are exactly the ones the dry run would remove; the main process then asks in a native dialog that lists
       the objects and the estimated size, and removes nothing unless the user confirms;
-    - `desktop:local-cleanup-jobs` lists the jobs, the running one first. All three channels call `authorize(event)`.
+    - `desktop:local-cleanup-jobs` lists the jobs, the running one first.
+    - `desktop:local-cleanup-protections`, `desktop:local-cleanup-add-protection` and `desktop:local-cleanup-remove-protection`
+      manage local pins and patterns persisted in `cleanup_protections` in `local-history.sqlite`. Both dry run and execute
+      enforce them (plus the `nodestats.cleanup=keep` label), returning `status: 'protected'` with `code: 'PROTECTED'`. All
+      six channels call `authorize(event)`.
 - **History.** The jobs are kept in the `cleanup_jobs` table of the local history database, at most 50 (`CLEANUP_JOBS_PER_NODE`),
   the oldest dropped first.
 - **Retry.** A retry on the local machine runs a new dry run of the failed items that are worth another attempt, so every removal has

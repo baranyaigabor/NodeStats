@@ -75,6 +75,9 @@ contextBridge.exposeInMainWorld('nodeStatsDesktop', {
     localCleanupDryRun: (items) => ipcRenderer.invoke('desktop:local-cleanup-dry-run', items),
     localCleanupExecute: (dryRunId, items, risks) =>
         ipcRenderer.invoke('desktop:local-cleanup-execute', dryRunId, items, risks),
+    localCleanupProtections: () => ipcRenderer.invoke('desktop:local-cleanup-protections'),
+    localCleanupAddProtection: (input) => ipcRenderer.invoke('desktop:local-cleanup-add-protection', input),
+    localCleanupRemoveProtection: (id) => ipcRenderer.invoke('desktop:local-cleanup-remove-protection', id),
     localBenchmarkRuns: () => ipcRenderer.invoke('desktop:local-benchmark-runs'),
     localBenchmarkStart: (input) => ipcRenderer.invoke('desktop:local-benchmark-start', input),
     localBenchmarkCancel: (runId) => ipcRenderer.invoke('desktop:local-benchmark-cancel', runId),

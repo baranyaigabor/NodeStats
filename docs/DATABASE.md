@@ -220,7 +220,9 @@ backend instance may settle any run or job with the same outcome.
 A partial unique index on `monitor_cleanup_job (node_id, dry_run_id)` makes an approval create exactly one job. Migration
 `0021_cleanup_reclaimed_exact` adds `monitor_cleanup_item.reclaimed_exact` (default `false`): it is `true` only when the agent
 measured the `reclaimed_bytes` of a removed item, and `false` for a share of a text report, so the UI can show an estimate with
-`~` and a measured figure without it. The specifications are `docs/spec/benchmark.md` and `docs/spec/cleanup.md`.
+`~` and a measured figure without it. Migration `0024_cleanup_protection` adds `monitor_cleanup_protection` (exact item pins
+and pattern rules per node and account, unique on `(node_id, kind, value)`), enforced on dry run, approval and retry. The
+specifications are `docs/spec/benchmark.md` and `docs/spec/cleanup.md`.
 
 ## Backups and recovery
 

@@ -89,6 +89,14 @@ function openLocalHistory(path) {
         CREATE TABLE IF NOT EXISTS minutes (at INTEGER PRIMARY KEY, readings TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS latest (id INTEGER PRIMARY KEY, sample TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS cleanup_jobs (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, job TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS cleanup_protections (
+            id TEXT PRIMARY KEY,
+            kind TEXT NOT NULL,
+            value TEXT NOT NULL,
+            label TEXT,
+            created_at TEXT NOT NULL,
+            UNIQUE(kind, value)
+        );
         CREATE TABLE IF NOT EXISTS benchmark_runs (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, run TEXT NOT NULL);
     `)
     const insert = db.prepare('INSERT OR REPLACE INTO samples VALUES (?, ?)')
@@ -113,6 +121,19 @@ function openLocalHistory(path) {
         'DELETE FROM cleanup_jobs WHERE id NOT IN (SELECT id FROM cleanup_jobs ORDER BY created_at DESC, id DESC LIMIT ?)',
     )
     const selectCleanupJobs = db.prepare('SELECT job FROM cleanup_jobs ORDER BY created_at DESC, id DESC')
+    const selectCleanupProtections = db.prepare(
+        'SELECT id, kind, value, label, created_at FROM cleanup_protections ORDER BY created_at DESC, id DESC',
+    )
+    const selectCleanupProtectionByRule = db.prepare(
+        'SELECT id, kind, value, label, created_at FROM cleanup_protections WHERE kind = ? AND value = ?',
+    )
+    const upsertCleanupProtection = db.prepare(`
+        INSERT INTO cleanup_protections (id, kind, value, label, created_at)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(kind, value) DO UPDATE SET
+            label = COALESCE(excluded.label, cleanup_protections.label)
+    `)
+    const deleteCleanupProtection = db.prepare('DELETE FROM cleanup_protections WHERE id = ?')
     const insertBenchmarkRun = db.prepare('INSERT OR REPLACE INTO benchmark_runs VALUES (?, ?, ?)')
     const trimBenchmarkRuns = db.prepare(
         'DELETE FROM benchmark_runs WHERE id NOT IN (SELECT id FROM benchmark_runs ORDER BY created_at DESC, id DESC LIMIT ?)',
@@ -181,6 +202,49 @@ function openLocalHistory(path) {
          * @returns {object[]} The jobs, newest first.
          */
         cleanupJobs: () => selectCleanupJobs.all().map(({ job }) => JSON.parse(job)),
+        /**
+         * Reads the explicit pins and pattern protections stored for local cleanup.
+         *
+         * @returns {{ id: string, kind: string, value: string, label: string | null, createdAt: string }[]}
+         */
+        cleanupProtections: () =>
+            selectCleanupProtections.all().map((row) => ({
+                id: row.id,
+                kind: row.kind,
+                value: row.value,
+                label: row.label,
+                createdAt: row.created_at,
+            })),
+        /**
+         * Stores one local cleanup protection, updating only the label when the same `(kind, value)` already exists.
+         *
+         * @param {{ id: string, kind: string, value: string, label: string | null, createdAt: string }} protection
+         * @returns {{ id: string, kind: string, value: string, label: string | null, createdAt: string }}
+         */
+        saveCleanupProtection(protection) {
+            upsertCleanupProtection.run(
+                protection.id,
+                protection.kind,
+                protection.value,
+                protection.label ?? null,
+                protection.createdAt,
+            )
+            const row = selectCleanupProtectionByRule.get(protection.kind, protection.value)
+            return {
+                id: row.id,
+                kind: row.kind,
+                value: row.value,
+                label: row.label,
+                createdAt: row.created_at,
+            }
+        },
+        /**
+         * Deletes one local cleanup protection by id.
+         *
+         * @param {string} id Protection identifier.
+         * @returns {boolean} `true` when a row was deleted.
+         */
+        deleteCleanupProtection: (id) => Number(deleteCleanupProtection.run(id).changes) > 0,
         /**
          * Keeps one local benchmark run, replacing an earlier version of the same run, and drops the oldest runs
          * beyond the 100 that are kept.

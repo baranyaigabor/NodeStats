@@ -197,6 +197,45 @@ fn an_image_is_the_same_object_under_another_tag_or_as_a_dangling_layer() {
     ));
 }
 
+#[test]
+fn label_inspection_builds_exact_commands_and_detects_keep_label() {
+    let image = selection(ResourceKind::Image, "api:latest", IMAGE_ID);
+    assert_eq!(
+        labels_inspect_arguments(&image).unwrap().unwrap()[..2],
+        ["image", "inspect"]
+    );
+    assert_eq!(
+        labels_inspect_arguments(&image).unwrap().unwrap()[4],
+        IMAGE_ID
+    );
+    let volume = selection(ResourceKind::Volume, "pgdata", "pgdata");
+    assert_eq!(
+        labels_inspect_arguments(&volume).unwrap().unwrap()[..2],
+        ["volume", "inspect"]
+    );
+    assert_eq!(
+        labels_inspect_arguments(&volume).unwrap().unwrap()[4],
+        "pgdata"
+    );
+    let container = selection(ResourceKind::StoppedContainer, "web", CONTAINER_ID);
+    assert_eq!(
+        labels_inspect_arguments(&container).unwrap().unwrap()[..2],
+        ["container", "inspect"]
+    );
+    assert_eq!(
+        labels_inspect_arguments(&container).unwrap().unwrap()[4],
+        CONTAINER_ID
+    );
+    let cache = selection(ResourceKind::BuildCache, "x", "r7it7752hrv3q5iewu6cw7sx9");
+    assert_eq!(labels_inspect_arguments(&cache).unwrap(), None);
+
+    assert!(labels_keep(r#"{"nodestats.cleanup":"keep"}"#).unwrap());
+    assert!(!labels_keep(r#"{"nodestats.cleanup":"remove","other":"keep"}"#).unwrap());
+    assert!(!labels_keep("null").unwrap());
+    assert!(!labels_keep("").unwrap());
+    assert!(labels_keep("{invalid").is_err());
+}
+
 mod real_docker {
     use super::*;
     use crate::cleanup::engine::{Request, Status, run};

@@ -18,6 +18,10 @@ pub(super) const STOPPED_STATES: [&str; 3] = ["exited", "created", "dead"];
 pub(super) const COMPOSE_SERVICE_LABEL: &str = "com.docker.compose.service";
 /// The label that protects an object from cleanup when set to `keep`.
 pub(super) const KEEP_LABEL: &str = "nodestats.cleanup";
+/// The value of [`KEEP_LABEL`] that protects an object from removal.
+pub(super) const KEEP_VALUE: &str = "keep";
+/// The refusal message returned when an object carries `nodestats.cleanup=keep`.
+pub(super) const KEEP_REASON: &str = "protected by the label nodestats.cleanup=keep";
 const SIZE_UNITS: [(&str, f64); 6] = [
     ("B", 1.0),
     ("kB", 1e3),

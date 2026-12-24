@@ -169,6 +169,13 @@
       "when": 1798122468854,
       "tag": "0023_backfill_receipts",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798123015327,
+      "tag": "0024_cleanup_protection",
+      "breakpoints": true
     }
   ]
 }

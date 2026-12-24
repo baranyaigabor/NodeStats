@@ -320,6 +320,26 @@ function createLocalCollector({
          */
         cleanupJobs: () => storage().cleanupJobs(),
         /**
+         * Reads the local cleanup protections (exact pins and patterns).
+         *
+         * @returns {object[]} The protections, newest first.
+         */
+        cleanupProtections: () => storage().cleanupProtections(),
+        /**
+         * Saves a local cleanup protection rule.
+         *
+         * @param {object} protection The protection rule.
+         * @returns {object} The stored rule.
+         */
+        saveCleanupProtection: (protection) => storage().saveCleanupProtection(protection),
+        /**
+         * Removes a local cleanup protection rule by id.
+         *
+         * @param {string} id Protection id.
+         * @returns {boolean} `true` when a rule was removed.
+         */
+        deleteCleanupProtection: (id) => storage().deleteCleanupProtection(id),
+        /**
          * Runs one benchmark in the collector. The collector authorizes the `benchmark` capability again and
          * validates the settings against the limits of the machine.
          *

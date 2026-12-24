@@ -25,6 +25,9 @@ export const CLEANUP_INVENTORY_STALE_MS = 3_600_000
 /** Number of jobs kept per node. Older finished jobs are removed when a new one is stored. */
 export const CLEANUP_JOBS_PER_NODE = 50
 
+/** Maximum number of explicit pins and pattern protections stored per node. */
+export const CLEANUP_MAX_PROTECTIONS_PER_NODE = 200
+
 /** Time a cleanup command gets on the agent before its outcome counts as unknown. */
 export const CLEANUP_EXECUTION_TIMEOUT_MS = 300_000
 
@@ -113,7 +116,13 @@ export const CLEANUP_RISK_LEVELS = ['safe', 'low', 'medium', 'high', 'protected'
 export const CleanupRiskLevelSchema = z.enum(CLEANUP_RISK_LEVELS)
 export type CleanupRiskLevel = z.infer<typeof CleanupRiskLevelSchema>
 
-export const CleanupRecoverabilitySchema = z.enum(['regenerable', 'repullable', 'rebuildable', 'irrecoverable', 'unknown'])
+export const CleanupRecoverabilitySchema = z.enum([
+    'regenerable',
+    'repullable',
+    'rebuildable',
+    'irrecoverable',
+    'unknown',
+])
 export const CleanupStillNeededSchema = z.enum(['unlikely', 'possible', 'likely', 'unknown'])
 export const CleanupDisruptionSchema = z.enum(['none', 'restartCost', 'breaksRollback', 'breaksService', 'unknown'])
 
@@ -352,6 +361,69 @@ export const CleanupInventoryChangedSchema = z.object({
     changes: z.array(CleanupInventoryChangeSchema).max(CLEANUP_MAX_ITEMS_PER_JOB),
 })
 export type CleanupInventoryChanged = z.infer<typeof CleanupInventoryChangedSchema>
+
+/** Kinds of user-defined cleanup protections: exact object pin, image repository pattern, or compose project volume pattern. */
+export const CLEANUP_PROTECTION_KINDS = ['item', 'imageRepository', 'composeProjectVolume'] as const
+export const CleanupProtectionKindSchema = z.enum(CLEANUP_PROTECTION_KINDS)
+export type CleanupProtectionKind = z.infer<typeof CleanupProtectionKindSchema>
+
+/** A stored protection rule for one node. */
+export const CleanupProtectionSchema = z.object({
+    id: z.uuid(),
+    kind: CleanupProtectionKindSchema,
+    value: shortText(300),
+    label: z.string().trim().max(200).nullable(),
+    createdAt: timestamp,
+})
+export type CleanupProtection = z.infer<typeof CleanupProtectionSchema>
+
+/** Body that adds a protection pin or pattern for a node. */
+export const CleanupProtectionInputSchema = z
+    .object({
+        kind: CleanupProtectionKindSchema,
+        value: shortText(300),
+        label: z.string().trim().min(1).max(200).optional(),
+    })
+    .strict()
+    .superRefine((input, ctx) => {
+        if (input.kind === 'item' && !CleanupItemIdSchema.safeParse(input.value).success) {
+            ctx.addIssue({
+                code: 'custom',
+                path: ['value'],
+                message: 'The item id is not an inventory object id',
+            })
+        }
+    })
+export type CleanupProtectionInput = z.infer<typeof CleanupProtectionInputSchema>
+
+/** All protections configured for one node. */
+export const CleanupProtectionListSchema = z.object({
+    protections: z.array(CleanupProtectionSchema).max(CLEANUP_MAX_PROTECTIONS_PER_NODE),
+})
+export type CleanupProtectionList = z.infer<typeof CleanupProtectionListSchema>
+
+/** What protected an object from cleanup: an exact user pin, a pattern pin, or the `nodestats.cleanup=keep` label. */
+export const CLEANUP_PROTECTION_SOURCES = ['pin', 'pattern', 'label'] as const
+export const CleanupProtectionSourceSchema = z.enum(CLEANUP_PROTECTION_SOURCES)
+export type CleanupProtectionSource = z.infer<typeof CleanupProtectionSourceSchema>
+
+/** One object refused because it is protected. */
+export const CleanupProtectedItemSchema = z.object({
+    id: CleanupItemIdSchema,
+    source: CleanupProtectionSourceSchema,
+    reason: z.string().min(1).max(200),
+    protectionId: z.uuid().nullable(),
+})
+export type CleanupProtectedItem = z.infer<typeof CleanupProtectedItemSchema>
+
+/** Body of the `409 PROTECTED` refusal when a dry run or approval includes a protected object. */
+export const CleanupProtectedRefusalSchema = z.object({
+    code: z.literal('PROTECTED'),
+    message: z.string(),
+    protectedIds: z.array(CleanupItemIdSchema).max(CLEANUP_MAX_ITEMS_PER_JOB),
+    items: z.array(CleanupProtectedItemSchema).max(CLEANUP_MAX_ITEMS_PER_JOB),
+})
+export type CleanupProtectedRefusal = z.infer<typeof CleanupProtectedRefusalSchema>
 
 const CHANGE_LABELS: Record<(typeof CLEANUP_CHANGES)[number], string> = {
     missing: 'no longer in the inventory',

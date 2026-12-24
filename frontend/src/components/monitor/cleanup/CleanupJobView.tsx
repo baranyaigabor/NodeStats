@@ -7,6 +7,7 @@ import {
     type CleanupItemStatus,
     type CleanupJob,
     type CleanupJobItem,
+    type CleanupProtectedItem,
 } from '@fullstack-starter/shared'
 import {
     approvableItems,
@@ -22,6 +23,7 @@ import {
     type ItemTone,
 } from './cleanup-model'
 import CleanupChanges from './CleanupChanges'
+import { CleanupProtectedAlert } from './CleanupProtections'
 import { groupJobItemsByRisk } from './cleanup-risk'
 
 const TONES: Record<ItemTone, string> = {
@@ -74,6 +76,7 @@ export default function CleanupJobView({
     drift,
     view,
     refusal,
+    protectedRefusal,
     onApprove,
     onRetry,
     onBack,
@@ -85,6 +88,7 @@ export default function CleanupJobView({
     drift: readonly CleanupInventoryChange[]
     view: CleanupInventoryView | undefined
     refusal: { changes: readonly CleanupInventoryChange[]; message: string } | null
+    protectedRefusal: { items: readonly CleanupProtectedItem[]; message: string } | null
     onApprove: () => void
     onRetry: () => void
     onBack: () => void
@@ -137,6 +141,11 @@ export default function CleanupJobView({
                 testId='cleanup-drift'
                 title='The inventory changed since this dry run. Approving is blocked until you select again.'
                 changes={job.canApprove ? drift : []}
+                names={names}
+            />
+            <CleanupProtectedAlert
+                title={protectedRefusal?.message ?? 'Protected objects cannot be removed.'}
+                items={protectedRefusal?.items ?? []}
                 names={names}
             />
             <CleanupChanges

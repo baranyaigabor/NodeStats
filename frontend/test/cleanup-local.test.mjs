@@ -23,8 +23,12 @@ const serverReplies = {
 const sectionReads = []
 const desktop = { platform: undefined }
 
+const serverFetch = {
+    handler: async () => ({ ok: false, status: 500, json: async () => null }),
+}
+
 const replacements = {
-    '@/lib/api/fetch': { apiFetch: async () => ({ ok: false, status: 500, json: async () => null }) },
+    '@/lib/api/fetch': { apiFetch: (...args) => serverFetch.handler(...args) },
     '@/lib/api/url': { apiUrl: (path) => path },
     '../data': {
         monitor: async (path, method) => {
@@ -387,4 +391,98 @@ test('the local controls follow the capability view the collector reported and a
     })
     assert.equal(gate.cleanupGate(false, undefined).enabled, false)
     assert.equal(gate.cleanupGate(false, view(true)).enabled, false, 'a server node needs the control channel')
+})
+
+test('local transport applies protections, throws ProtectedError, and forwards protection CRUD', async () => {
+    const img = resource('image', 'api:latest', {
+        facts: { repository: 'api', tag: 'latest', pullable: true, createdAt: ago(60 * DAY_MS) },
+    })
+    const rule = {
+        id: '11111111-1111-4111-8111-111111111111',
+        kind: 'imageRepository',
+        value: 'api',
+        label: 'api',
+        createdAt: new Date(NOW).toISOString(),
+    }
+    const storedProtections = []
+    const shell = platform({
+        localCleanupProtections: async () => [...storedProtections],
+        localCleanupAddProtection: async (input) => {
+            const created = { ...rule, ...input }
+            storedProtections.push(created)
+            return created
+        },
+        localCleanupRemoveProtection: async (id) => {
+            const index = storedProtections.findIndex((entry) => entry.id === id)
+            if (index >= 0) storedProtections.splice(index, 1)
+            return index >= 0
+        },
+        localCleanupDryRun: async () => ({
+            status: 'protected',
+            code: 'PROTECTED',
+            message: 'One or more selected objects are protected and cannot be removed',
+            protectedIds: [img.id],
+            items: [
+                {
+                    id: img.id,
+                    source: 'pattern',
+                    reason: 'Protected by pattern: every image of api',
+                    protectionId: rule.id,
+                },
+            ],
+        }),
+    })
+    const transport = local.createLocalCleanupTransport({
+        platform: shell,
+        readInventory: async () => section([img]),
+        now: () => NOW,
+    })
+
+    const added = await transport.addProtection({ kind: 'imageRepository', value: 'api', label: 'api' })
+    assert.equal(added.id, rule.id)
+    assert.equal((await transport.readProtections()).length, 1)
+    const view = await transport.readInventory()
+    assert.equal(view.resources[0].selectable, false)
+    assert.equal(view.resources[0].assessment.level, 'protected')
+    assert.equal(view.resources[0].blockedReason, 'Protected by pattern: every image of api')
+
+    await assert.rejects(
+        transport.startDryRun({ items: [{ id: img.id, instance: INSTANCE }] }),
+        (error) =>
+            error.name === 'ProtectedError' && error.protectedIds.length === 1 && error.items[0].source === 'pattern',
+    )
+
+    await transport.removeProtection(rule.id)
+    assert.equal((await transport.readProtections()).length, 0)
+    assert.equal((await transport.readInventory()).resources[0].selectable, true)
+})
+
+test('server cleanup transport maps 409 PROTECTED into ProtectedError', async () => {
+    const imgId = id('image', 'api:latest')
+    serverFetch.handler = async () => ({
+        ok: false,
+        status: 409,
+        json: async () => ({
+            code: 'PROTECTED',
+            message: 'One or more selected objects are protected and cannot be removed',
+            protectedIds: [imgId],
+            items: [
+                {
+                    id: imgId,
+                    source: 'pin',
+                    reason: 'Pinned by user',
+                    protectionId: '11111111-1111-4111-8111-111111111111',
+                },
+            ],
+        }),
+    })
+    try {
+        await assert.rejects(
+            client.serverCleanupTransport('server-1').startDryRun({ items: [{ id: imgId, instance: INSTANCE }] }),
+            (error) =>
+                error.name === 'ProtectedError' && error.protectedIds[0] === imgId && error.items[0].source === 'pin',
+        )
+    } finally {
+        serverFetch.handler = async () => ({ ok: false, status: 500, json: async () => null })
+    }
 })

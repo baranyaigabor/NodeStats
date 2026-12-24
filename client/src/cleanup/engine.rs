@@ -70,7 +70,7 @@ impl fmt::Display for RequestError {
 }
 
 /// The current state of a selected object.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Probe {
     /// The object does not exist any more, or the name now belongs to another object.
     Missing,
@@ -79,6 +79,8 @@ pub(crate) enum Probe {
         in_use: bool,
         estimated_bytes: Option<u64>,
     },
+    /// The object carries the `nodestats.cleanup=keep` label and must never be removed.
+    Protected { reason: String },
 }
 
 /// Why an executor could not probe or remove an item.
@@ -86,6 +88,8 @@ pub(crate) enum Probe {
 pub(crate) enum ExecError {
     /// The executor cannot act on this kind of object.
     Unsupported,
+    /// The object is protected by a keep label and must never be removed.
+    Protected { message: String },
     /// The attempt failed. `retryable` tells whether a later attempt may pass.
     Failed { message: String, retryable: bool },
 }
@@ -242,6 +246,10 @@ fn failure(item: &Selection, error: ExecError, attempts: u32) -> ItemResult {
             attempts,
             Some("this kind of object cannot be removed here"),
         ),
+        ExecError::Protected { message } => ItemResult {
+            retryable: false,
+            ..result(item, Status::Failed, attempts, Some(&message))
+        },
         ExecError::Failed { message, retryable } => ItemResult {
             retryable: retryable && attempts < MAX_ATTEMPTS,
             ..result(item, Status::Failed, attempts, Some(&message))
@@ -297,6 +305,10 @@ fn process(
             attempts,
             Some("it no longer exists as it was selected"),
         ),
+        Probe::Protected { reason } => ItemResult {
+            retryable: false,
+            ..result(item, Status::Failed, attempts, Some(&reason))
+        },
         Probe::Present { in_use: true, .. } => {
             result(item, Status::SkippedInUse, attempts, Some("it is used now"))
         }

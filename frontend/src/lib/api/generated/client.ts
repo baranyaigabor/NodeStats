@@ -5,6 +5,8 @@
  * OpenAPI spec version: 1.0.0
  */
 import type {
+    AddCleanupProtection201,
+    AddCleanupProtectionBody,
     ApproveCleanup202,
     ApproveCleanupBody,
     ApproveNodePairing201,
@@ -105,6 +107,7 @@ import type {
     ListAuditRules200,
     ListBenchmarkRuns200,
     ListCleanupJobs200,
+    ListCleanupProtections200,
     ListEnergyTariffs200,
     ListNodeEnrollments200,
     ListNodeSections200,
@@ -2132,6 +2135,75 @@ export const getCleanupInventory = async (
     return generatedApiRequest<GetCleanupInventory200>(getGetCleanupInventoryUrl(id), {
         ...options,
         method: 'GET',
+    })
+}
+
+export const getListCleanupProtectionsUrl = (id: string) => {
+    return `/api/monitor/nodes/${id}/cleanup/protections`
+}
+
+/**
+ * @summary List the explicit object pins and pattern protections configured for a node
+ */
+export const listCleanupProtections = async (
+    id: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<ListCleanupProtections200> => {
+    return generatedApiRequest<ListCleanupProtections200>(getListCleanupProtectionsUrl(id), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getAddCleanupProtectionUrl = (id: string) => {
+    return `/api/monitor/nodes/${id}/cleanup/protections`
+}
+
+/**
+ * @summary Pin a cleanup object or add a repository/project volume protection pattern for a node
+ */
+export const addCleanupProtection = async (
+    id: string,
+    addCleanupProtectionBody: AddCleanupProtectionBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<AddCleanupProtection201> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<AddCleanupProtection201>(getAddCleanupProtectionUrl(id), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(addCleanupProtectionBody),
+    })
+}
+
+export const getDeleteCleanupProtectionUrl = (id: string, protectionId: string) => {
+    return `/api/monitor/nodes/${id}/cleanup/protections/${protectionId}`
+}
+
+/**
+ * @summary Remove one cleanup protection rule from a node
+ */
+export const deleteCleanupProtection = async (
+    id: string,
+    protectionId: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<void> => {
+    return generatedApiRequest<void>(getDeleteCleanupProtectionUrl(id, protectionId), {
+        ...options,
+        method: 'DELETE',
     })
 }
 

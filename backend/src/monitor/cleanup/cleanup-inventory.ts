@@ -4,6 +4,7 @@ import {
     assessCleanupInventory,
     cleanupIsProtected,
     cleanupSelectionBlock,
+    matchCleanupProtection,
     type CleanupAccess,
     type CleanupInventoryChange,
     type CleanupInventoryResource,
@@ -11,6 +12,8 @@ import {
     type CleanupItemRef,
     type CleanupKindTotals,
     type CleanupProjectFacts,
+    type CleanupProtectedItem,
+    type CleanupProtectionRule,
     type CleanupRepositoryFacts,
 } from '@fullstack-starter/shared'
 
@@ -56,7 +59,11 @@ export function inventoryIsStale(inventory: Pick<StoredInventory, 'receivedAt'>,
  * @param inventory The stored inventory, if the node ever reported one.
  * @param now The time to measure the age against.
  */
-export function inventoryView(inventory: StoredInventory | undefined, now: Date): CleanupInventoryView {
+export function inventoryView(
+    inventory: StoredInventory | undefined,
+    now: Date,
+    protections: readonly CleanupProtectionRule[] = [],
+): CleanupInventoryView {
     if (!inventory) {
         return {
             state: 'unknown',
@@ -73,7 +80,7 @@ export function inventoryView(inventory: StoredInventory | undefined, now: Date)
     const stale = inventoryIsStale(inventory, now)
     const assessments = assessCleanupInventory(
         { resources: inventory.resources, projects: inventory.projects, repositories: inventory.repositories },
-        { now: now.getTime() },
+        { now: now.getTime(), protections },
     )
     return {
         state: stale ? 'stale' : 'available',
@@ -85,7 +92,7 @@ export function inventoryView(inventory: StoredInventory | undefined, now: Date)
         systemLog: inventory.systemLog,
         summary: inventory.summary,
         resources: inventory.resources.map((resource) => {
-            const blockedReason = stale ? 'The inventory is stale' : cleanupSelectionBlock(resource)
+            const blockedReason = stale ? 'The inventory is stale' : cleanupSelectionBlock(resource, protections)
             const selectable = blockedReason === null
             const assessment = assessments.get(resource.id) ?? null
             return {
@@ -100,17 +107,53 @@ export function inventoryView(inventory: StoredInventory | undefined, now: Date)
 }
 
 /**
+ * Returns every selected object that is protected by an exact pin, a pattern pin, or the `nodestats.cleanup=keep`
+ * label. Exact pins are checked even if the object is temporarily absent from the current inventory so a pinned
+ * id can never slip through a dry run, approval, or retry.
+ *
+ * @param items The selected objects.
+ * @param inventory The current inventory, or `undefined` when checking pins alone (for example on retry).
+ * @param protections The protections configured for the node.
+ */
+export function protectedSelectionItems(
+    items: readonly Pick<CleanupItemRef, 'id'>[],
+    inventory: Pick<StoredInventory, 'resources'> | undefined,
+    protections: readonly CleanupProtectionRule[] = [],
+): CleanupProtectedItem[] {
+    const byId = new Map((inventory?.resources ?? []).map((resource) => [resource.id, resource]))
+    const found: CleanupProtectedItem[] = []
+    for (const { id } of items) {
+        const current = byId.get(id)
+        if (current) {
+            const match = matchCleanupProtection(current, protections)
+            if (match) {
+                found.push({ id, source: match.source, reason: match.reason, protectionId: match.protectionId })
+            }
+            continue
+        }
+        const pin = protections.find((entry) => entry.kind === 'item' && entry.value === id)
+        if (pin) {
+            found.push({ id, source: 'pin', reason: 'Pinned by user', protectionId: pin.id })
+        }
+    }
+    return found
+}
+
+/**
  * Compares a selection with the current inventory. An empty result means every selected object is still
- * there, is the same runtime object and may still be removed. A protected object (label `nodestats.cleanup=keep`)
- * is not selectable, so a selection of it is reported like any other object that cannot be removed.
+ * there, is the same runtime object and may still be removed. A protected object (exact pin, pattern pin, or
+ * label `nodestats.cleanup=keep`) is not selectable, so a selection of it is reported like any other object
+ * that cannot be removed.
  *
  * @param items The selected objects with the instance the user saw.
  * @param inventory The current inventory.
+ * @param protections Optional explicit pins and pattern rules configured for the node.
  * @returns One change per object that moved, in the order of the selection.
  */
 export function selectionChanges(
     items: readonly CleanupItemRef[],
     inventory: Pick<StoredInventory, 'resources'>,
+    protections: readonly CleanupProtectionRule[] = [],
 ): CleanupInventoryChange[] {
     const byId = new Map(inventory.resources.map((resource) => [resource.id, resource]))
     const changes: CleanupInventoryChange[] = []
@@ -118,7 +161,7 @@ export function selectionChanges(
         const current = byId.get(id)
         if (!current) changes.push({ id, change: 'missing' })
         else if (current.instance !== instance) changes.push({ id, change: 'recreated' })
-        else if (!current.executable || current.kind === 'systemLog' || cleanupIsProtected(current)) {
+        else if (!current.executable || current.kind === 'systemLog' || cleanupIsProtected(current, protections)) {
             changes.push({ id, change: 'notSelectable' })
         } else if (current.inUse) changes.push({ id, change: 'inUse' })
     }

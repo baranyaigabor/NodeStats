@@ -15,6 +15,7 @@ struct Fake {
     remove_errors: BTreeMap<String, VecDeque<ExecError>>,
     probe_error: Option<ExecError>,
     unsupported: BTreeSet<String>,
+    protected: BTreeSet<String>,
     use_after_failed_remove: BTreeSet<String>,
     vanish_after_failed_remove: BTreeSet<String>,
     cancel_after_first_removal: Option<&'static AtomicBool>,
@@ -48,6 +49,11 @@ impl CleanupExecutor for Fake {
         }
         if self.unsupported.contains(&item.id) {
             return Err(ExecError::Unsupported);
+        }
+        if self.protected.contains(&item.id) {
+            return Ok(Probe::Protected {
+                reason: "protected by the label nodestats.cleanup=keep".to_owned(),
+            });
         }
         Ok(match self.world.get(&item.id) {
             Some(object) if object.instance == item.instance => Probe::Present {
@@ -436,4 +442,52 @@ fn a_selection_is_taken_from_an_inventory_resource() {
     let selection = Selection::from(&resource);
     assert_eq!(selection.id, resource.id);
     assert_eq!(selection.instance, "v");
+}
+
+#[test]
+fn a_keep_labeled_object_is_refused_in_dry_run_and_execute_without_retry() {
+    let mut fake = Fake::with(&[("kept", false, Some(100)), ("plain", false, Some(50))]);
+    fake.protected.insert("kept".to_owned());
+
+    let dry = run(&mut fake, &request(&["kept", "plain"], true), &no_cancel()).unwrap();
+    assert_eq!(status_of(&dry, "kept"), Status::Failed);
+    assert!(!dry.results[0].retryable);
+    assert!(
+        dry.results[0]
+            .message
+            .as_deref()
+            .unwrap()
+            .contains("nodestats.cleanup=keep")
+    );
+    assert_eq!(status_of(&dry, "plain"), Status::WouldRemove);
+
+    let real = run(&mut fake, &request(&["kept", "plain"], false), &no_cancel()).unwrap();
+    assert_eq!(status_of(&real, "kept"), Status::Failed);
+    assert!(!real.results[0].retryable);
+    assert_eq!(status_of(&real, "plain"), Status::Removed);
+    assert_eq!(fake.removals, vec!["plain".to_owned()]);
+    assert!(fake.world.contains_key("kept"));
+}
+
+#[test]
+fn a_keep_label_detected_during_remove_refuses_without_retry_or_probe_fallback() {
+    let mut fake = Fake::with(&[("kept", false, Some(100))]);
+    fake.fail_removal(
+        "kept",
+        vec![ExecError::Protected {
+            message: "protected by the label nodestats.cleanup=keep".to_owned(),
+        }],
+    );
+    fake.vanish_after_failed_remove.insert("kept".to_owned());
+    let outcome = run(&mut fake, &request(&["kept"], false), &no_cancel()).unwrap();
+    assert_eq!(status_of(&outcome, "kept"), Status::Failed);
+    assert!(!outcome.results[0].retryable);
+    assert!(
+        outcome.results[0]
+            .message
+            .as_deref()
+            .unwrap()
+            .contains("nodestats.cleanup=keep")
+    );
+    assert!(fake.removals.is_empty());
 }

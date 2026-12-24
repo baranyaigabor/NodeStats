@@ -10,6 +10,9 @@ import {
     type CleanupItemStatus,
     type CleanupJobMode,
     type CleanupJobStatus,
+    type CleanupProtectedItem,
+    type CleanupProtection,
+    type CleanupProtectionInput,
     type CleanupResourceKind,
     type CleanupRiskLevel,
     type MonitorLive,
@@ -266,10 +269,17 @@ export type LocalCleanupJobRecord = {
     finishedAt: string | null
 }
 
-/** What the desktop shell answers to a dry run or an execution: the job, or the changes that refused it. */
+/** What the desktop shell answers to a dry run or an execution: the job, a protection refusal, or the changes that refused it. */
 export type LocalCleanupAnswer =
     | { status: 'job'; job: LocalCleanupJobRecord }
     | { status: 'changed'; message: string; changes: CleanupInventoryChange[] }
+    | {
+          status: 'protected'
+          code: 'PROTECTED'
+          message: string
+          protectedIds: string[]
+          items: CleanupProtectedItem[]
+      }
 
 /** The state of a local benchmark run as the desktop shell records it. */
 export type LocalBenchmarkRunStatus = 'running' | 'succeeded' | 'failed' | 'cancelled'
@@ -368,6 +378,9 @@ interface DesktopPlatform {
         items: LocalCleanupRef[],
         risks?: LocalCleanupRisk[],
     ): Promise<LocalCleanupAnswer>
+    localCleanupProtections?(): Promise<CleanupProtection[]>
+    localCleanupAddProtection?(input: CleanupProtectionInput): Promise<CleanupProtection>
+    localCleanupRemoveProtection?(id: string): Promise<boolean>
     localBenchmarkRuns?(): Promise<LocalBenchmarkRunRecord[]>
     localBenchmarkStart?(input: { settings?: Record<string, unknown> }): Promise<LocalBenchmarkStartAnswer>
     localBenchmarkCancel?(runId: string): Promise<LocalBenchmarkRunRecord>
