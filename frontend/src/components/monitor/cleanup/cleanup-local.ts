@@ -8,16 +8,25 @@ import {
     retryableCleanupItems,
     summarizeCleanupItems,
     type CleanupApprovalInput,
+    type CleanupChoiceInput,
+    type CleanupChoiceRecordResult,
     type CleanupDryRunInput,
     type CleanupInventoryResource,
     type CleanupInventoryView,
     type CleanupJob,
+    type CleanupPinSuggestion,
     type CleanupProtection,
     type CleanupProtectionInput,
 } from '@fullstack-starter/shared'
 import { parseSectionPayload } from '@/lib/monitor/sections/section-payload'
 import type { NodeSection } from '@/lib/monitor/sections/section-model'
-import type { LocalCleanupAnswer, LocalCleanupJobRecord, LocalCleanupRef, LocalCleanupRisk } from '@/lib/native/desktop'
+import type {
+    LocalCleanupAnswer,
+    LocalCleanupHistory,
+    LocalCleanupJobRecord,
+    LocalCleanupRef,
+    LocalCleanupRisk,
+} from '@/lib/native/desktop'
 import { approvableItems } from './cleanup-model'
 import { InventoryChangedError, ProtectedError, type CleanupTransport } from './cleanup-transport'
 
@@ -39,6 +48,10 @@ export interface LocalCleanupPlatform {
     localCleanupProtections?(): Promise<CleanupProtection[]>
     localCleanupAddProtection?(input: CleanupProtectionInput): Promise<CleanupProtection>
     localCleanupRemoveProtection?(id: string): Promise<boolean>
+    localCleanupHistory?(): Promise<LocalCleanupHistory>
+    localCleanupSuggestions?(): Promise<CleanupPinSuggestion[]>
+    localCleanupRecordUntick?(input: CleanupChoiceInput): Promise<CleanupChoiceRecordResult>
+    localCleanupDismissSuggestion?(id: string): Promise<boolean>
 }
 
 /** What the local transport reads of the world around it, replaceable in tests. */
@@ -75,6 +88,7 @@ export function localInventoryView(
     section: NodeSection | undefined,
     nowMs: number,
     protections: readonly Pick<CleanupProtection, 'id' | 'kind' | 'value'>[] = [],
+    history?: LocalCleanupHistory,
 ): CleanupInventoryView {
     const payload = parseSectionPayload(section, CleanupInventoryPayloadSchema)
     if (section === undefined || payload === undefined) {
@@ -96,7 +110,13 @@ export function localInventoryView(
     // The same assessment the server attaches, computed here so the desktop works without a server.
     const assessments = assessCleanupInventory(
         { resources: payload.resources, projects: payload.projects, repositories: payload.repositories },
-        { now: nowMs, protections },
+        {
+            now: nowMs,
+            protections,
+            lastSeenRunning: history?.lastSeenRunning,
+            historySince: history?.historySince,
+            regrets: history?.regrets,
+        },
     )
     return {
         state: stale ? 'stale' : 'available',
@@ -186,11 +206,25 @@ export function createLocalCleanupTransport({ platform, readInventory, now }: Lo
         return platform.localCleanupProtections()
     }
 
+    async function readHistory(): Promise<LocalCleanupHistory | undefined> {
+        if (!platform?.localCleanupHistory) return undefined
+        return platform.localCleanupHistory()
+    }
+
+    async function readSuggestions(): Promise<CleanupPinSuggestion[]> {
+        if (!platform?.localCleanupSuggestions) return []
+        return platform.localCleanupSuggestions()
+    }
+
     return {
         async readInventory(signal) {
             if (!platform?.localCleanupJobs) throw new Error(LOCAL_CLEANUP_UNSUPPORTED)
-            const [section, protections] = await Promise.all([readInventory(signal), readProtections()])
-            return localInventoryView(section, now(), protections)
+            const [section, protections, history] = await Promise.all([
+                readInventory(signal),
+                readProtections(),
+                readHistory(),
+            ])
+            return localInventoryView(section, now(), protections, history)
         },
         readJobs,
         readProtections: () => readProtections(),
@@ -201,6 +235,15 @@ export function createLocalCleanupTransport({ platform, readInventory, now }: Lo
         async removeProtection(id) {
             if (!platform?.localCleanupRemoveProtection) throw new Error(LOCAL_CLEANUP_UNSUPPORTED)
             await platform.localCleanupRemoveProtection(id)
+        },
+        readSuggestions: () => readSuggestions(),
+        async recordUntick(input) {
+            if (!platform?.localCleanupRecordUntick) throw new Error(LOCAL_CLEANUP_UNSUPPORTED)
+            return platform.localCleanupRecordUntick(input)
+        },
+        async dismissSuggestion(id) {
+            if (!platform?.localCleanupDismissSuggestion) throw new Error(LOCAL_CLEANUP_UNSUPPORTED)
+            await platform.localCleanupDismissSuggestion(id)
         },
         startDryRun,
         async approve({ dryRunId }: CleanupApprovalInput, risks?: readonly LocalCleanupRisk[]) {

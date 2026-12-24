@@ -6,7 +6,12 @@ const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 const { PassThrough, Writable } = require('node:stream')
 const { test } = require('node:test')
-const { createLocalCleanup, approvalWindowMs } = require('../src/local-cleanup.cjs')
+const {
+    createLocalCleanup,
+    approvalWindowMs,
+    detectRegrets,
+    extractRunningObservations,
+} = require('../src/local-cleanup.cjs')
 const { createLocalCollector } = require('../src/local-collector.cjs')
 const { openLocalHistory } = require('../src/local-history.cjs')
 
@@ -621,4 +626,106 @@ test('a pin added while the native confirmation dialog is open still blocks remo
     assert.equal(answer.status, 'protected')
     assert.equal(answer.code, 'PROTECTED')
     assert.equal(collector.calls.filter(({ dryRun: only }) => !only).length, 0)
+})
+
+test('local history persists observations, regrets (48h window, 5m compose grace), and 3x untick suggestions in sqlite', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'nodestats-local-history-'))
+    const history = openLocalHistory(join(dir, 'local-history.sqlite'))
+    try {
+        let clock = Date.parse('2026-12-24T12:00:00.000Z')
+        const minute = 60_000
+        const hour = 60 * minute
+        const img = resource('rust:1-bookworm', {
+            id: 'docker/local/_/image/rust:1-bookworm',
+            kind: 'image',
+            facts: { repository: 'rust', tag: '1-bookworm', pullable: true },
+        })
+        const composeVol = resource('shop_cache', {
+            id: 'docker/local/_/volume/shop_cache',
+            kind: 'volume',
+            facts: { composeProject: 'shop', createdAt: new Date(clock).toISOString() },
+        })
+        const collector = fakeCollector({ resources: [img, composeVol] })
+        collector.cleanupJobs = () => history.cleanupJobs()
+        collector.saveCleanupJob = (job) => history.saveCleanupJob(job)
+        collector.cleanupProtections = () => history.cleanupProtections()
+        collector.saveCleanupProtection = (entry) => history.saveCleanupProtection(entry)
+        collector.deleteCleanupProtection = (id) => history.deleteCleanupProtection(id)
+        collector.cleanupObservations = () => history.cleanupObservations()
+        collector.cleanupRegrets = () => history.cleanupRegrets()
+        collector.cleanupChoices = () => history.cleanupChoices()
+        collector.recordCleanupUntick = (choice) => history.recordCleanupUntick(choice)
+        collector.dismissCleanupSuggestion = (id) => history.dismissCleanupSuggestion(id)
+
+        let counter = 0
+        const local = createLocalCleanup({
+            collector,
+            confirm: async () => true,
+            now: () => clock,
+            newId: () => `hist-${++counter}`,
+        })
+
+        // 1. Observations recorded and persisted
+        const obs = extractRunningObservations(
+            {
+                resources: [{ ...img, inUse: true }],
+                repositories: [{ name: 'postgres', runningTags: ['16-alpine'] }],
+            },
+            { containers: [{ name: 'api-1', image: 'api', tag: 'latest' }] },
+            clock,
+        )
+        history.recordCleanupObservations(obs)
+        const readObs = history.cleanupObservations()
+        assert.equal(readObs.lastSeenRunning['image:rust:1-bookworm'], clock)
+        assert.equal(readObs.lastSeenRunning['image:postgres:16-alpine'], clock)
+        assert.equal(readObs.lastSeenRunning['container:api-1'], clock)
+        assert.equal(readObs.historySince, clock)
+
+        // 2. Execute cleanup removing both img and composeVol
+        const dryRun = (await local.dryRun([refOf(img), refOf(composeVol)])).job
+        const exec = (await local.execute(dryRun.id, [refOf(img), refOf(composeVol)])).job
+        assert.equal(exec.status, 'succeeded')
+        assert.equal(exec.items.find((item) => item.id === composeVol.id).composeProject, 'shop')
+
+        // Compose volume recreated within 5 minutes -> NO regret; image re-pulled -> regret!
+        const twoMinLater = clock + 2 * minute
+        const recreatedVol = {
+            ...composeVol,
+            facts: { composeProject: 'shop', createdAt: new Date(twoMinLater).toISOString() },
+        }
+        const regrets = detectRegrets(history.cleanupJobs(), [img, recreatedVol], twoMinLater)
+        assert.equal(regrets.length, 1)
+        assert.equal(regrets[0].kind, 'image')
+        assert.equal(regrets[0].pattern, 'rust:1-bookworm')
+        history.recordCleanupRegrets(regrets)
+
+        // Reappearing after 48h -> NO regret
+        assert.equal(detectRegrets(history.cleanupJobs(), [img], clock + 49 * hour).length, 0)
+
+        const localHistory = local.history()
+        assert.equal(localHistory.regrets.length, 1)
+        assert.equal(localHistory.regrets[0].pattern, 'rust:1-bookworm')
+        assert.equal(localHistory.lastSeenRunning['image:rust:1-bookworm'], clock)
+
+        // 3. Unticking 3 times triggers a pin suggestion; dismiss or pin clears it
+        const r1 = local.recordUntick({ kind: 'item', value: img.id, label: img.name })
+        const r2 = local.recordUntick({ kind: 'item', value: img.id, label: img.name })
+        assert.equal(r1.suggested, false)
+        assert.equal(r2.suggested, false)
+        assert.equal(local.suggestions().length, 0)
+
+        const r3 = local.recordUntick({ kind: 'item', value: img.id, label: img.name })
+        assert.equal(r3.untickCount, 3)
+        assert.equal(r3.suggested, true)
+        const suggestions = local.suggestions()
+        assert.equal(suggestions.length, 1)
+        assert.equal(suggestions[0].label, img.name)
+
+        // Dismiss hides the suggestion
+        assert.equal(local.dismissSuggestion(r3.id), true)
+        assert.equal(local.suggestions().length, 0)
+    } finally {
+        history.close()
+        rmSync(dir, { recursive: true, force: true })
+    }
 })

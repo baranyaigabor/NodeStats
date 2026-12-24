@@ -108,6 +108,7 @@ import type {
     ListBenchmarkRuns200,
     ListCleanupJobs200,
     ListCleanupProtections200,
+    ListCleanupSuggestions200,
     ListEnergyTariffs200,
     ListNodeEnrollments200,
     ListNodeSections200,
@@ -126,6 +127,8 @@ import type {
     QueryPrometheusSourceBody,
     QuickMuteAlerts200,
     QuickMuteAlertsBody,
+    RecordCleanupUntick200,
+    RecordCleanupUntickBody,
     RedeemNodeEnrollment201,
     RedeemNodeEnrollmentBody,
     RequestWorkloadAction201,
@@ -2204,6 +2207,75 @@ export const deleteCleanupProtection = async (
     return generatedApiRequest<void>(getDeleteCleanupProtectionUrl(id, protectionId), {
         ...options,
         method: 'DELETE',
+    })
+}
+
+export const getListCleanupSuggestionsUrl = (id: string) => {
+    return `/api/monitor/nodes/${id}/cleanup/suggestions`
+}
+
+/**
+ * @summary List active pin suggestions for objects or patterns repeatedly unticked after Select recommended
+ */
+export const listCleanupSuggestions = async (
+    id: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<ListCleanupSuggestions200> => {
+    return generatedApiRequest<ListCleanupSuggestions200>(getListCleanupSuggestionsUrl(id), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getRecordCleanupUntickUrl = (id: string) => {
+    return `/api/monitor/nodes/${id}/cleanup/choices/untick`
+}
+
+/**
+ * @summary Record that the user unticked an object or pattern after Select recommended
+ */
+export const recordCleanupUntick = async (
+    id: string,
+    recordCleanupUntickBody: RecordCleanupUntickBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<RecordCleanupUntick200> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<RecordCleanupUntick200>(getRecordCleanupUntickUrl(id), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(recordCleanupUntickBody),
+    })
+}
+
+export const getDismissCleanupSuggestionUrl = (id: string, suggestionId: string) => {
+    return `/api/monitor/nodes/${id}/cleanup/suggestions/${suggestionId}/dismiss`
+}
+
+/**
+ * @summary Dismiss a cleanup pin suggestion for a node
+ */
+export const dismissCleanupSuggestion = async (
+    id: string,
+    suggestionId: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<void> => {
+    return generatedApiRequest<void>(getDismissCleanupSuggestionUrl(id, suggestionId), {
+        ...options,
+        method: 'POST',
     })
 }
 

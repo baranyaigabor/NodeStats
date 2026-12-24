@@ -3,14 +3,18 @@ import { ConflictException, Injectable, NotFoundException } from '@nestjs/common
 import {
     CLEANUP_APPROVAL_WINDOW_MS,
     CLEANUP_MAX_PROTECTIONS_PER_NODE,
+    CLEANUP_UNTICK_SUGGESTION_THRESHOLD,
     retryableCleanupItems,
     type CleanupApprovalInput,
     type CleanupArgs,
+    type CleanupChoiceInput,
+    type CleanupChoiceRecordResult,
     type CleanupDryRunInput,
     type CleanupInventoryChange,
     type CleanupInventoryView,
     type CleanupJob,
     type CleanupJobList,
+    type CleanupPinSuggestionList,
     type CleanupProtectedItem,
     type CleanupProtection,
     type CleanupProtectionInput,
@@ -23,6 +27,7 @@ import { CommandService } from '../control/command-service.js'
 import { buildNodeControlState, nodeCapabilityStatus, type NodeControlRow } from '../control/node-control-state.js'
 import { NodeControlStore } from '../control/node-control-store.js'
 import type { Queryable } from '../domain-transaction.js'
+import { filterActiveSuggestions, toRegretEntries } from './cleanup-history.js'
 import {
     inventoryIsStale,
     inventoryView,
@@ -94,11 +99,49 @@ export class CleanupService {
     /** The inventory of a node as the wizard shows it. */
     async inventory(userId: string, nodeId: string): Promise<CleanupInventoryView> {
         await this.requireNode(this.store.reader, userId, nodeId)
-        const [inventory, protections] = await Promise.all([
+        const [inventory, protections, observations, regrets] = await Promise.all([
             this.store.inventory(this.store.reader, nodeId),
             this.store.protections(this.store.reader, userId, nodeId),
+            this.store.observations(this.store.reader, nodeId),
+            this.store.regrets(this.store.reader, nodeId),
         ])
-        return inventoryView(inventory, new Date(), protections)
+        return inventoryView(inventory, new Date(), protections, {
+            lastSeenRunning: observations.lastSeenRunning,
+            historySince: observations.historySince,
+            regrets: toRegretEntries(regrets),
+        })
+    }
+
+    /** Active pin suggestions surfaced after objects/patterns were unticked 3 times after "Select recommended". */
+    async suggestions(userId: string, nodeId: string): Promise<CleanupPinSuggestionList> {
+        await this.requireNode(this.store.reader, userId, nodeId)
+        const [choices, protections, inventory] = await Promise.all([
+            this.store.choices(this.store.reader, userId, nodeId),
+            this.store.protections(this.store.reader, userId, nodeId),
+            this.store.inventory(this.store.reader, nodeId),
+        ])
+        return { suggestions: filterActiveSuggestions(choices, protections, inventory?.resources ?? []) }
+    }
+
+    /** Records that the user unticked an object/pattern after using "Select recommended". */
+    async recordUntick(userId: string, nodeId: string, input: CleanupChoiceInput): Promise<CleanupChoiceRecordResult> {
+        await this.requireNode(this.store.reader, userId, nodeId)
+        const stored = await this.store.recordUntick(this.store.reader, userId, nodeId, input, new Date())
+        return {
+            id: stored.id,
+            kind: stored.kind,
+            value: stored.value,
+            untickCount: stored.untickCount,
+            dismissed: stored.dismissed,
+            suggested: !stored.dismissed && stored.untickCount >= CLEANUP_UNTICK_SUGGESTION_THRESHOLD,
+        }
+    }
+
+    /** Dismisses one pin suggestion belonging to the account and node. */
+    async dismissSuggestion(userId: string, nodeId: string, suggestionId: string): Promise<void> {
+        await this.requireNode(this.store.reader, userId, nodeId)
+        const dismissed = await this.store.dismissSuggestion(this.store.reader, userId, nodeId, suggestionId)
+        if (!dismissed) throw new NotFoundException('Cleanup suggestion not found')
     }
 
     /** Explicit pins and pattern protections configured for a node. */
@@ -164,7 +207,7 @@ export class CleanupService {
             const byId = new Map(inventory.resources.map((resource) => [resource.id, resource]))
             const items = input.items.map(({ id }, index) => {
                 const resource = byId.get(id)!
-                return this.fresh(resource, index, resource.estimatedBytes ?? null)
+                return this.fresh(resource, index, resource.estimatedBytes ?? null, 0, resource.facts?.composeProject)
             })
             return {
                 stored: await this.insert(client, jobId, userId, nodeId, 'dryRun', inventory.revision, items),
@@ -196,7 +239,16 @@ export class CleanupService {
             this.requireUnchanged(selected, inventory, protections)
             this.requireEngineControl(node, selected)
             await this.requireIdle(client, nodeId)
-            const items = selected.map((item, index) => this.fresh(item, index, item.estimatedBytes))
+            const byId = new Map(inventory.resources.map((resource) => [resource.id, resource]))
+            const items = selected.map((item, index) =>
+                this.fresh(
+                    item,
+                    index,
+                    item.estimatedBytes,
+                    0,
+                    item.composeProject ?? byId.get(item.id)?.facts?.composeProject,
+                ),
+            )
             const job = await this.insert(client, jobId, userId, nodeId, 'execute', inventory.revision, items, {
                 dryRunId: input.dryRunId,
             })
@@ -230,7 +282,9 @@ export class CleanupService {
             this.requireUnprotected(retryable, inventory, protections)
             this.requireEngineControl(node, retryable)
             await this.requireIdle(client, nodeId)
-            const items = retryable.map((item, index) => this.fresh(item, index, item.estimatedBytes, item.attempts))
+            const items = retryable.map((item, index) =>
+                this.fresh(item, index, item.estimatedBytes, item.attempts, item.composeProject),
+            )
             const job = await this.insert(
                 client,
                 jobId,
@@ -318,6 +372,7 @@ export class CleanupService {
         position: number,
         estimatedBytes: number | null,
         attempts = 0,
+        composeProject?: string | null,
     ): CleanupItemRecord {
         return {
             id: source.id,
@@ -331,6 +386,7 @@ export class CleanupService {
             estimatedBytes,
             reclaimedBytes: null,
             reclaimedExact: false,
+            composeProject: composeProject ?? null,
             message: null,
         }
     }

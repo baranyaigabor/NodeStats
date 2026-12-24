@@ -24,11 +24,13 @@ export default function CleanupSmartSelect({
     selection,
     disabled,
     onSelect,
+    onRecommendedSelected,
 }: {
     view: CleanupInventoryView
     selection: Selection
     disabled: boolean
     onSelect: (selection: Selection) => void
+    onRecommendedSelected?: (ids: string[]) => void
 }) {
     const targetId = useId()
     const [target, setTarget] = useState('')
@@ -61,7 +63,12 @@ export default function CleanupSmartSelect({
                 <button
                     type='button'
                     disabled={locked}
-                    onClick={() => apply(selectRecommended(view, selection))}
+                    onClick={() => {
+                        const result = selectRecommended(view, selection)
+                        const addedIds = Object.keys(result.selection).filter((id) => !(id in selection))
+                        if (addedIds.length > 0) onRecommendedSelected?.(addedIds)
+                        apply(result)
+                    }}
                     className={BUTTON_STYLE}
                 >
                     Select recommended

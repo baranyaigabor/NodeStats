@@ -4,11 +4,13 @@ import { useState } from 'react'
 import { LuPin, LuPinOff } from 'react-icons/lu'
 import {
     type CleanupInventoryView,
+    type CleanupPinSuggestion,
     type CleanupProtection,
     type CleanupProtectionInput,
     type CleanupResourceView,
 } from '@fullstack-starter/shared'
 import { formatBytes } from '../operation-format'
+import CleanupPinSuggestions from './CleanupPinSuggestions'
 import CleanupProtections from './CleanupProtections'
 import CleanupRiskBadge from './CleanupRiskBadge'
 import CleanupRiskDetails, { ReasonText } from './CleanupRiskDetails'
@@ -253,22 +255,28 @@ export default function CleanupInventory({
     view,
     selection,
     protections,
+    suggestions = [],
     pinBusy,
     disabled,
     onToggle,
     onSelect,
+    onRecommendedSelected,
     onAddProtection,
     onRemoveProtection,
+    onDismissSuggestion,
 }: {
     view: CleanupInventoryView
     selection: Selection
     protections: readonly CleanupProtection[]
+    suggestions?: readonly CleanupPinSuggestion[]
     pinBusy: boolean
     disabled: boolean
     onToggle: (resource: CleanupResourceView) => void
     onSelect: (selection: Selection) => void
+    onRecommendedSelected?: (ids: string[]) => void
     onAddProtection: (input: CleanupProtectionInput) => void
     onRemoveProtection: (id: string) => void
+    onDismissSuggestion?: (id: string) => void
 }) {
     const [chosen, setChosen] = useState<InventoryGrouping>('risk')
     const [choosingId, setChoosingId] = useState<string | null>(null)
@@ -293,8 +301,24 @@ export default function CleanupInventory({
                 </p>
             ))}
             <CleanupProtections protections={protections} busy={pinBusy} onRemove={onRemoveProtection} />
+            {onDismissSuggestion && (
+                <CleanupPinSuggestions
+                    suggestions={suggestions}
+                    busy={pinBusy}
+                    onKeep={onAddProtection}
+                    onDismiss={onDismissSuggestion}
+                />
+            )}
             {rated && <CleanupRiskSummary view={view} grouping={grouping} onGroupingChange={setChosen} />}
-            {rated && <CleanupSmartSelect view={view} selection={selection} disabled={disabled} onSelect={onSelect} />}
+            {rated && (
+                <CleanupSmartSelect
+                    view={view}
+                    selection={selection}
+                    disabled={disabled}
+                    onSelect={onSelect}
+                    onRecommendedSelected={onRecommendedSelected}
+                />
+            )}
             {view.state === 'available' && sections.length === 0 && (
                 <p className='px-3.5 py-2 text-xs text-muted-foreground'>
                     The host reports nothing that can be cleaned up.

@@ -2,6 +2,9 @@
 const { randomUUID } = require('node:crypto')
 
 const approvalWindowMs = 900_000
+const regretWindowMs = 48 * 60 * 60 * 1000
+const regretComposeGraceMs = 5 * 60 * 1000
+const untickSuggestionThreshold = 3
 const maxItems = 64
 const maxIdLength = 820
 const maxTextLength = 300
@@ -154,6 +157,193 @@ function imageRepositoryOf(resource) {
     return repository.length > 0 ? repository : null
 }
 
+function imageRefOf(resource) {
+    if (resource?.kind !== 'image') return null
+    const repository = typeof resource.facts?.repository === 'string' ? resource.facts.repository : null
+    const tag = typeof resource.facts?.tag === 'string' ? resource.facts.tag : null
+    if (repository && tag) {
+        return repository === '<none>' || tag === '<none>' ? null : `${repository}:${tag}`
+    }
+    const name = typeof resource.name === 'string' ? resource.name : ''
+    const slash = name.lastIndexOf('/')
+    const colon = name.lastIndexOf(':')
+    if (colon <= slash) return null
+    const parsedRepo = name.slice(0, colon)
+    const parsedTag = name.slice(colon + 1)
+    if (!parsedRepo || !parsedTag || parsedRepo === '<none>' || parsedTag === '<none>') return null
+    return `${parsedRepo}:${parsedTag}`
+}
+
+function regretKeyOf(resource) {
+    if (resource?.kind === 'image') {
+        const ref = imageRefOf(resource)
+        return ref ? { kind: 'image', pattern: ref } : null
+    }
+    if (resource?.kind === 'volume') {
+        const name = typeof resource.name === 'string' ? resource.name.trim() : ''
+        return name.length > 0 ? { kind: 'volume', pattern: name } : null
+    }
+    return null
+}
+
+function workloadImageRef(image, tag) {
+    const trimmed = typeof image === 'string' ? image.trim() : ''
+    if (!trimmed || trimmed === '<none>') return null
+    const slash = trimmed.lastIndexOf('/')
+    const colon = trimmed.lastIndexOf(':')
+    if (colon > slash) return trimmed
+    const resolvedTag = typeof tag === 'string' ? tag.trim() : ''
+    if (!resolvedTag || resolvedTag === '<none>') return null
+    return `${trimmed}:${resolvedTag}`
+}
+
+/**
+ * Extracts compact last-seen-running observations from the local `cleanupInventory` and `workloadInventory`
+ * sections.
+ *
+ * @param {object | undefined} inventory Latest `cleanupInventory` section.
+ * @param {object | undefined} workloadInventory Latest `workloadInventory` section.
+ * @param {number} observedAt Epoch ms timestamp.
+ * @returns {{ key: string, kind: string, displayName: string, observedAt: number }[]}
+ */
+function extractRunningObservations(inventory, workloadInventory, observedAt) {
+    const records = new Map()
+    const add = (key, kind, displayName) => {
+        if (!key || key.length > 840 || records.has(key)) return
+        records.set(key, { key, kind, displayName: clipText(String(displayName), 200), observedAt })
+    }
+    for (const repo of inventory?.repositories ?? []) {
+        if (!repo || typeof repo.name !== 'string' || !Array.isArray(repo.runningTags)) continue
+        for (const tag of repo.runningTags) {
+            if (typeof tag !== 'string' || !repo.name || !tag || repo.name === '<none>' || tag === '<none>') continue
+            const ref = `${repo.name}:${tag}`
+            add(`image:${ref}`, 'image', ref)
+        }
+    }
+    for (const resource of inventory?.resources ?? []) {
+        const running = resource?.inUse === true || Number(resource?.facts?.usedByRunning ?? 0) > 0
+        if (!running) continue
+        if (resource.kind === 'image') {
+            const ref = imageRefOf(resource)
+            if (ref) add(`image:${ref}`, 'image', ref)
+            if (typeof resource.id === 'string') add(`id:${resource.id}`, 'image', resource.name)
+        } else if (resource.kind === 'volume') {
+            if (typeof resource.name === 'string') add(`volume:${resource.name}`, 'volume', resource.name)
+            if (typeof resource.id === 'string') add(`id:${resource.id}`, 'volume', resource.name)
+        }
+    }
+    for (const container of workloadInventory?.containers ?? []) {
+        if (typeof container?.name === 'string') add(`container:${container.name}`, 'container', container.name)
+        const ref = workloadImageRef(container?.image, container?.tag)
+        if (ref) add(`image:${ref}`, 'image', ref)
+    }
+    for (const deployment of workloadInventory?.deployments ?? []) {
+        for (const container of deployment?.containers ?? []) {
+            const ref = workloadImageRef(container?.image, container?.tag)
+            if (ref) add(`image:${ref}`, 'image', ref)
+        }
+    }
+    return [...records.values()]
+}
+
+/**
+ * Compares newly arrived local inventory resources against objects removed by succeeded or partial cleanup jobs
+ * within 48 hours. Objects recreated by the same compose project within 5 minutes do NOT count as regrets.
+ *
+ * @param {object[]} jobs Kept local cleanup jobs.
+ * @param {object[]} resources Newly reported inventory resources.
+ * @param {number} observedAt Epoch ms timestamp.
+ * @param {object[]} [previousResources] Previous inventory resources for recovering `composeProject`.
+ * @param {() => string} [newId] Identifier generator.
+ * @returns {object[]} Regrets to persist.
+ */
+function detectRegrets(jobs, resources, observedAt, previousResources = [], newId = randomUUID) {
+    if (!Array.isArray(jobs) || !Array.isArray(resources) || resources.length === 0) return []
+    const previousById = new Map(previousResources.map((resource) => [resource.id, resource]))
+    const removalsByKey = new Map()
+    for (const job of jobs) {
+        if (job?.mode !== 'execute' || (job.status !== 'succeeded' && job.status !== 'partial')) continue
+        const removedAt = Date.parse(job.finishedAt)
+        if (!Number.isFinite(removedAt) || observedAt < removedAt || observedAt - removedAt > regretWindowMs) continue
+        for (const item of job.items ?? []) {
+            if (item?.status !== 'removed') continue
+            const key = regretKeyOf({ kind: item.kind, name: item.name, facts: undefined })
+            if (!key) continue
+            const mapKey = `${key.kind}:${key.pattern}`
+            const list = removalsByKey.get(mapKey) ?? []
+            list.push({
+                jobId: job.id,
+                id: item.id,
+                composeProject: item.composeProject ?? previousById.get(item.id)?.facts?.composeProject ?? null,
+                removedAt,
+            })
+            removalsByKey.set(mapKey, list)
+        }
+    }
+    if (removalsByKey.size === 0) return []
+
+    const regrets = new Map()
+    for (const resource of resources) {
+        const key = regretKeyOf(resource)
+        if (!key) continue
+        const mapKey = `${key.kind}:${key.pattern}`
+        const candidates = removalsByKey.get(mapKey)
+        if (!candidates) continue
+
+        let match
+        for (const removal of candidates) {
+            const currentCompose = resource.facts?.composeProject ?? null
+            if (removal.composeProject && currentCompose && removal.composeProject === currentCompose) {
+                const parsedCreated =
+                    typeof resource.facts?.createdAt === 'string' ? Date.parse(resource.facts.createdAt) : NaN
+                const recreatedMs = Number.isFinite(parsedCreated) ? parsedCreated : observedAt
+                if (recreatedMs >= removal.removedAt && recreatedMs - removal.removedAt <= regretComposeGraceMs) {
+                    continue
+                }
+            }
+            if (!match || removal.removedAt > match.removedAt) match = removal
+        }
+        if (!match) continue
+
+        const existing = regrets.get(mapKey)
+        if (!existing || match.removedAt > existing.lastRemovedAt) {
+            regrets.set(mapKey, {
+                id: newId(),
+                kind: key.kind,
+                pattern: key.pattern,
+                displayName: clipText(String(resource.name), 200),
+                removedJobId: match.jobId,
+                composeProject: resource.facts?.composeProject ?? match.composeProject ?? null,
+                lastRemovedAt: match.removedAt,
+                lastReappearedAt: observedAt,
+            })
+        }
+    }
+    return [...regrets.values()]
+}
+
+function filterSuggestions(choices, protections, resources = []) {
+    const byId = new Map(resources.map((resource) => [resource.id, resource]))
+    return choices
+        .filter((choice) => !choice.dismissed && choice.untickCount >= untickSuggestionThreshold)
+        .filter((choice) => {
+            if (protections.some((rule) => rule.kind === choice.kind && rule.value === choice.value)) return false
+            if (choice.kind === 'item') {
+                const current = byId.get(choice.value)
+                if (current && matchProtection(current, current.id, protections) !== null) return false
+            }
+            return true
+        })
+        .map(({ id, kind, value, label, untickCount, lastUntickedAt }) => ({
+            id,
+            kind,
+            value,
+            label,
+            untickCount,
+            lastUntickedAt,
+        }))
+}
+
 function parseProtectionInput(input) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Invalid cleanup protection')
     const keys = Object.keys(input)
@@ -252,7 +442,14 @@ function resolveSelection(selection, resources, protections = []) {
         )
             changes.push({ id, change: 'notSelectable' })
         else if (current.inUse === true) changes.push({ id, change: 'inUse' })
-        else items.push({ id, kind: current.kind, name: current.name, instance: current.instance })
+        else
+            items.push({
+                id,
+                kind: current.kind,
+                name: current.name,
+                instance: current.instance,
+                ...(current.facts?.composeProject ? { composeProject: current.facts.composeProject } : {}),
+            })
     }
     return { items, changes }
 }
@@ -302,13 +499,14 @@ function sameSelection(left, right) {
  */
 function finishedJob({ id, mode, items, outcome, dryRunId, startedAt, finishedAt }) {
     const results = new Map((outcome?.output?.cleanup?.results ?? []).map((result) => [result.id, result]))
-    const jobItems = items.map(({ id: itemId, kind, name, instance }) => {
+    const jobItems = items.map(({ id: itemId, kind, name, instance, composeProject }) => {
         const result = results.get(itemId)
         return {
             id: itemId,
             kind,
             name,
             instance,
+            ...(composeProject ? { composeProject } : {}),
             status: result?.status ?? 'pending',
             attempts: result?.attempts ?? 0,
             retryable: result?.retryable ?? false,
@@ -416,7 +614,13 @@ function createLocalCleanup({ collector, confirm, now = Date.now, newId = random
         }
         let outcome
         try {
-            outcome = await collector.cleanup(mode === 'dryRun', items)
+            const commandItems = items.map(({ id: itemId, kind, name, instance }) => ({
+                id: itemId,
+                kind,
+                name,
+                instance,
+            }))
+            outcome = await collector.cleanup(mode === 'dryRun', commandItems)
         } catch (error) {
             outcome = {
                 status: 'failed',
@@ -492,6 +696,77 @@ function createLocalCleanup({ collector, confirm, now = Date.now, newId = random
             return collector.deleteCleanupProtection(id)
         },
         /**
+         * Reads local cleanup history used by the assessment (last-seen-running timestamps and regrets).
+         *
+         * @returns {{ lastSeenRunning: Record<string, number>, historySince: number | null, regrets: object[] }}
+         */
+        history() {
+            const observations = collector.cleanupObservations
+                ? collector.cleanupObservations()
+                : { lastSeenRunning: {}, historySince: null }
+            const regrets = collector.cleanupRegrets ? collector.cleanupRegrets() : []
+            return {
+                lastSeenRunning: observations.lastSeenRunning,
+                historySince: observations.historySince,
+                regrets,
+            }
+        },
+        /**
+         * Reads active local pin suggestions (unticked at least 3 times, not dismissed, not already protected).
+         *
+         * @returns {object[]}
+         */
+        suggestions() {
+            if (!collector.cleanupChoices) return []
+            return filterSuggestions(
+                collector.cleanupChoices(),
+                this.protections(),
+                collector.cleanupInventory()?.resources ?? [],
+            )
+        },
+        /**
+         * Records that the user unticked an object or pattern after clicking "Select recommended".
+         *
+         * @param {unknown} input `{ kind, value, label? }`.
+         * @returns {object}
+         */
+        recordUntick(input) {
+            if (!collector.recordCleanupUntick) {
+                throw new Error('This version of the desktop app cannot save cleanup choices.')
+            }
+            const parsed = parseProtectionInput(input)
+            const stored = collector.recordCleanupUntick({
+                id: newId(),
+                kind: parsed.kind,
+                value: parsed.value,
+                label: parsed.label,
+                at: new Date(now()).toISOString(),
+            })
+            return {
+                id: stored.id,
+                kind: stored.kind,
+                value: stored.value,
+                untickCount: stored.untickCount,
+                dismissed: stored.dismissed,
+                suggested: !stored.dismissed && stored.untickCount >= untickSuggestionThreshold,
+            }
+        },
+        /**
+         * Dismisses a local pin suggestion by id.
+         *
+         * @param {unknown} id Suggestion identifier.
+         * @returns {boolean} `true` when updated.
+         */
+        dismissSuggestion(id) {
+            if (!collector.dismissCleanupSuggestion) {
+                throw new Error('This version of the desktop app cannot dismiss cleanup suggestions.')
+            }
+            if (typeof id !== 'string' || id.trim().length === 0 || id.length > maxTextLength) {
+                throw new Error('Invalid cleanup suggestion id')
+            }
+            return collector.dismissCleanupSuggestion(id)
+        },
+        /**
          * Checks the selected objects without removing anything.
          *
          * @param {unknown} refs The selected objects, each by id and the instance the user saw.
@@ -526,7 +801,13 @@ function createLocalCleanup({ collector, confirm, now = Date.now, newId = random
             if (job.approvableUntil !== null) {
                 approvable = {
                     job,
-                    items: removable.map(({ id, kind, name, instance }) => ({ id, kind, name, instance })),
+                    items: removable.map(({ id, kind, name, instance, composeProject }) => ({
+                        id,
+                        kind,
+                        name,
+                        instance,
+                        ...(composeProject ? { composeProject } : {}),
+                    })),
                 }
             }
             return { status: 'job', job: describe(job) }
@@ -662,4 +943,10 @@ function confirmation({ job, items }, risks = []) {
     }
 }
 
-module.exports = { createLocalCleanup, approvalWindowMs }
+module.exports = {
+    createLocalCleanup,
+    approvalWindowMs,
+    extractRunningObservations,
+    detectRegrets,
+    filterSuggestions,
+}

@@ -913,6 +913,22 @@ ipcMain.handle('desktop:local-cleanup-remove-protection', (event, id) => {
     authorize(event)
     return localCleanup.removeProtection(id)
 })
+ipcMain.handle('desktop:local-cleanup-history', (event) => {
+    authorize(event)
+    return localCleanup.history()
+})
+ipcMain.handle('desktop:local-cleanup-suggestions', (event) => {
+    authorize(event)
+    return localCleanup.suggestions()
+})
+ipcMain.handle('desktop:local-cleanup-record-untick', (event, input) => {
+    authorize(event)
+    return localCleanup.recordUntick(input)
+})
+ipcMain.handle('desktop:local-cleanup-dismiss-suggestion', (event, id) => {
+    authorize(event)
+    return localCleanup.dismissSuggestion(id)
+})
 function nativeConfirm(actionLabel) {
     return async ({ title, message, detail }) => {
         const options = {

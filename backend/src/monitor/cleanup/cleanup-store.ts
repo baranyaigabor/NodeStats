@@ -1,25 +1,38 @@
 import { Injectable } from '@nestjs/common'
 import {
+    CLEANUP_HISTORY_MAX_CHOICES_PER_NODE,
+    CLEANUP_HISTORY_MAX_OBSERVATIONS_PER_NODE,
+    CLEANUP_HISTORY_MAX_REGRETS_PER_NODE,
     CLEANUP_JOBS_PER_NODE,
     CLEANUP_MAX_PROTECTIONS_PER_NODE,
     CleanupInventoryResourceSchema,
     CleanupKindTotalsSchema,
     CleanupProjectFactsSchema,
     CleanupRepositoryFactsSchema,
+    WorkloadInventorySectionSchema,
     type CleanupAccess,
+    type CleanupChoiceInput,
     type CleanupItemStatus,
     type CleanupJobMode,
     type CleanupJobStatus,
     type CleanupProtection,
     type CleanupProtectionInput,
     type CleanupProtectionKind,
+    type CleanupRegretKind,
     type CleanupResourceKind,
     type ControlJobState,
+    type WorkloadInventorySection,
 } from '@fullstack-starter/shared'
 import type { PoolClient } from 'pg'
 import { z } from 'zod'
 import { DatabaseService } from '../../database/database.service.js'
 import { inTransaction, type Queryable } from '../domain-transaction.js'
+import type {
+    CleanupObservationRecord,
+    DetectedCleanupRegret,
+    RecentCleanupRemoval,
+    StoredCleanupChoice,
+} from './cleanup-history.js'
 import type { StoredInventory } from './cleanup-inventory.js'
 import type { CleanupCommand, CleanupItemRecord, CleanupJobPatch, CleanupJobRecord } from './cleanup-lifecycle.js'
 
@@ -27,7 +40,7 @@ const JOB_COLUMNS = `j.id, j.user_id, j.node_id, j.mode, j.status, j.retry_of, j
     j.failure_code, j.failure_message, j.created_at, j.started_at, j.finished_at`
 
 const ITEM_COLUMNS = `i.item_id, i.job_id, i.position, i.kind, i.name, i.instance, i.status, i.attempts, i.retryable,
-    i.estimated_bytes, i.reclaimed_bytes, i.reclaimed_exact, i.message`
+    i.estimated_bytes, i.reclaimed_bytes, i.reclaimed_exact, i.compose_project, i.message`
 
 const ACTIVE_SQL = `j.status IN ('queued','running')`
 
@@ -60,6 +73,7 @@ type ItemRow = {
     estimated_bytes: number | null
     reclaimed_bytes: number | null
     reclaimed_exact: boolean
+    compose_project: string | null
     message: string | null
 }
 
@@ -147,6 +161,7 @@ function toItem(row: ItemRow): CleanupItemRecord {
         estimatedBytes: row.estimated_bytes === null ? null : Math.round(row.estimated_bytes),
         reclaimedBytes: row.reclaimed_bytes === null ? null : Math.round(row.reclaimed_bytes),
         reclaimedExact: row.reclaimed_exact,
+        composeProject: row.compose_project,
         message: row.message,
     }
 }
@@ -281,8 +296,8 @@ export class CleanupStore {
             await client.query(
                 `INSERT INTO monitor_cleanup_item
                      (node_id, job_id, item_id, position, kind, name, instance, status, attempts, retryable,
-                      estimated_bytes, updated_at)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, false, $9, $10)`,
+                      estimated_bytes, compose_project, updated_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, false, $9, $10, $11)`,
                 [
                     job.nodeId,
                     job.id,
@@ -293,6 +308,7 @@ export class CleanupStore {
                     item.instance,
                     item.attempts,
                     item.estimatedBytes,
+                    item.composeProject ?? null,
                     job.createdAt,
                 ],
             )
@@ -516,6 +532,280 @@ export class CleanupStore {
         const { rowCount } = await db.query(
             `DELETE FROM monitor_cleanup_protection WHERE user_id = $1 AND node_id = $2 AND id = $3`,
             [userId, nodeId, protectionId],
+        )
+        return Boolean(rowCount)
+    }
+
+    /** Reads the latest current `workloadInventory` section payload of a node, if present. */
+    async workloadInventory(db: Queryable, nodeId: string): Promise<WorkloadInventorySection | undefined> {
+        const { rows } = await db.query<{ payload: unknown }>(
+            `SELECT payload FROM monitor_node_section
+             WHERE node_id = $1 AND name = 'workloadInventory' AND status = 'ok'`,
+            [nodeId],
+        )
+        if (!rows[0]) return undefined
+        const parsed = WorkloadInventorySectionSchema.safeParse(rows[0].payload)
+        return parsed.success ? parsed.data : undefined
+    }
+
+    /** Upserts compact last-seen-running observations for a node and keeps the store bounded. */
+    async recordObservations(
+        client: PoolClient,
+        nodeId: string,
+        observations: readonly CleanupObservationRecord[],
+    ): Promise<void> {
+        if (observations.length === 0) return
+        for (const observation of observations) {
+            await client.query(
+                `INSERT INTO monitor_cleanup_observation
+                     (node_id, key, kind, display_name, first_seen_at, last_seen_at)
+                 VALUES ($1, $2, $3, $4, $5, $5)
+                 ON CONFLICT (node_id, key) DO UPDATE SET
+                     display_name = EXCLUDED.display_name,
+                     first_seen_at = LEAST(monitor_cleanup_observation.first_seen_at, EXCLUDED.first_seen_at),
+                     last_seen_at = GREATEST(monitor_cleanup_observation.last_seen_at, EXCLUDED.last_seen_at)`,
+                [nodeId, observation.key, observation.kind, observation.displayName, observation.observedAt],
+            )
+        }
+        await client.query(
+            `DELETE FROM monitor_cleanup_observation
+             WHERE node_id = $1 AND key NOT IN (
+                 SELECT key FROM monitor_cleanup_observation
+                 WHERE node_id = $1
+                 ORDER BY last_seen_at DESC, key ASC
+                 LIMIT $2
+             )`,
+            [nodeId, CLEANUP_HISTORY_MAX_OBSERVATIONS_PER_NODE],
+        )
+    }
+
+    /** Reads the last-seen-running map and the earliest observed timestamp kept for a node. */
+    async observations(
+        db: Queryable,
+        nodeId: string,
+    ): Promise<{ lastSeenRunning: Map<string, number>; historySince: number | null }> {
+        const { rows } = await db.query<{ key: string; first_seen_at: Date; last_seen_at: Date }>(
+            `SELECT key, first_seen_at, last_seen_at
+             FROM monitor_cleanup_observation
+             WHERE node_id = $1
+             ORDER BY last_seen_at DESC
+             LIMIT $2`,
+            [nodeId, CLEANUP_HISTORY_MAX_OBSERVATIONS_PER_NODE],
+        )
+        const lastSeenRunning = new Map<string, number>()
+        let historySince: number | null = null
+        for (const row of rows) {
+            lastSeenRunning.set(row.key, row.last_seen_at.getTime())
+            const first = row.first_seen_at.getTime()
+            if (historySince === null || first < historySince) historySince = first
+        }
+        return { lastSeenRunning, historySince }
+    }
+
+    /** Reads items removed by succeeded or partial execute cleanup jobs since `since`. */
+    async recentRemovals(db: Queryable, nodeId: string, since: Date): Promise<RecentCleanupRemoval[]> {
+        const { rows } = await db.query<{
+            job_id: string
+            item_id: string
+            kind: CleanupResourceKind
+            name: string
+            compose_project: string | null
+            finished_at: Date
+        }>(
+            `SELECT i.job_id, i.item_id, i.kind, i.name, i.compose_project, j.finished_at
+             FROM monitor_cleanup_item i
+             JOIN monitor_cleanup_job j ON j.node_id = i.node_id AND j.id = i.job_id
+             WHERE j.node_id = $1
+               AND j.mode = 'execute'
+               AND j.status IN ('succeeded', 'partial')
+               AND j.finished_at IS NOT NULL
+               AND j.finished_at >= $2
+               AND i.status = 'removed'
+               AND i.kind IN ('image', 'volume')
+             ORDER BY j.finished_at DESC`,
+            [nodeId, since],
+        )
+        return rows.map((row) => ({
+            jobId: row.job_id,
+            id: row.item_id,
+            kind: row.kind,
+            name: row.name,
+            composeProject: row.compose_project,
+            removedAt: row.finished_at,
+        }))
+    }
+
+    /** Upserts detected regret rows for a node, incrementing `count` only for a new removal job. */
+    async recordRegrets(client: PoolClient, nodeId: string, regrets: readonly DetectedCleanupRegret[]): Promise<void> {
+        if (regrets.length === 0) return
+        for (const regret of regrets) {
+            await client.query(
+                `INSERT INTO monitor_cleanup_regret
+                     (node_id, kind, pattern, display_name, count, removed_job_id, compose_project,
+                      last_removed_at, last_reappeared_at)
+                 VALUES ($1, $2, $3, $4, 1, $5, $6, $7, $8)
+                 ON CONFLICT (node_id, kind, pattern) DO UPDATE SET
+                     display_name = COALESCE(EXCLUDED.display_name, monitor_cleanup_regret.display_name),
+                     count = CASE
+                         WHEN monitor_cleanup_regret.removed_job_id IS DISTINCT FROM EXCLUDED.removed_job_id
+                         THEN monitor_cleanup_regret.count + 1
+                         ELSE monitor_cleanup_regret.count
+                     END,
+                     removed_job_id = EXCLUDED.removed_job_id,
+                     compose_project = COALESCE(EXCLUDED.compose_project, monitor_cleanup_regret.compose_project),
+                     last_removed_at = GREATEST(monitor_cleanup_regret.last_removed_at, EXCLUDED.last_removed_at),
+                     last_reappeared_at = GREATEST(
+                         monitor_cleanup_regret.last_reappeared_at,
+                         EXCLUDED.last_reappeared_at
+                     )`,
+                [
+                    nodeId,
+                    regret.kind,
+                    regret.pattern,
+                    regret.displayName,
+                    regret.removedJobId,
+                    regret.composeProject,
+                    regret.lastRemovedAt,
+                    regret.lastReappearedAt,
+                ],
+            )
+        }
+        await client.query(
+            `DELETE FROM monitor_cleanup_regret
+             WHERE node_id = $1 AND id NOT IN (
+                 SELECT id FROM monitor_cleanup_regret
+                 WHERE node_id = $1
+                 ORDER BY last_reappeared_at DESC, id DESC
+                 LIMIT $2
+             )`,
+            [nodeId, CLEANUP_HISTORY_MAX_REGRETS_PER_NODE],
+        )
+    }
+
+    /** Reads recorded regrets for a node, newest first. */
+    async regrets(
+        db: Queryable,
+        nodeId: string,
+    ): Promise<
+        {
+            kind: CleanupRegretKind
+            pattern: string
+            displayName: string | null
+            count: number
+            lastRemovedAt: Date
+            lastReappearedAt: Date
+        }[]
+    > {
+        const { rows } = await db.query<{
+            kind: CleanupRegretKind
+            pattern: string
+            display_name: string | null
+            count: number
+            last_removed_at: Date
+            last_reappeared_at: Date
+        }>(
+            `SELECT kind, pattern, display_name, count, last_removed_at, last_reappeared_at
+             FROM monitor_cleanup_regret
+             WHERE node_id = $1
+             ORDER BY last_reappeared_at DESC, id DESC
+             LIMIT $2`,
+            [nodeId, CLEANUP_HISTORY_MAX_REGRETS_PER_NODE],
+        )
+        return rows.map((row) => ({
+            kind: row.kind,
+            pattern: row.pattern,
+            displayName: row.display_name,
+            count: row.count,
+            lastRemovedAt: row.last_removed_at,
+            lastReappearedAt: row.last_reappeared_at,
+        }))
+    }
+
+    /** Increments the untick count for a user/node object or pattern, keeping at most max choices per node. */
+    async recordUntick(
+        db: Queryable,
+        userId: string,
+        nodeId: string,
+        input: CleanupChoiceInput,
+        at: Date,
+    ): Promise<StoredCleanupChoice> {
+        const { rows } = await db.query<{
+            id: string
+            kind: CleanupProtectionKind
+            value: string
+            label: string | null
+            untick_count: number
+            dismissed: boolean
+            last_unticked_at: Date
+        }>(
+            `INSERT INTO monitor_cleanup_choice
+                 (user_id, node_id, kind, value, label, untick_count, dismissed, last_unticked_at)
+             VALUES ($1, $2, $3, $4, $5, 1, false, $6)
+             ON CONFLICT (user_id, node_id, kind, value) DO UPDATE SET
+                 label = COALESCE(EXCLUDED.label, monitor_cleanup_choice.label),
+                 untick_count = monitor_cleanup_choice.untick_count + 1,
+                 last_unticked_at = EXCLUDED.last_unticked_at
+             RETURNING id, kind, value, label, untick_count, dismissed, last_unticked_at`,
+            [userId, nodeId, input.kind, input.value, input.label ?? null, at],
+        )
+        await db.query(
+            `DELETE FROM monitor_cleanup_choice
+             WHERE user_id = $1 AND node_id = $2 AND id NOT IN (
+                 SELECT id FROM monitor_cleanup_choice
+                 WHERE user_id = $1 AND node_id = $2
+                 ORDER BY last_unticked_at DESC, id DESC
+                 LIMIT $3
+             )`,
+            [userId, nodeId, CLEANUP_HISTORY_MAX_CHOICES_PER_NODE],
+        )
+        const row = rows[0]!
+        return {
+            id: row.id,
+            kind: row.kind,
+            value: row.value,
+            label: row.label,
+            untickCount: row.untick_count,
+            dismissed: row.dismissed,
+            lastUntickedAt: row.last_unticked_at,
+        }
+    }
+
+    /** Reads choice rows for an account and node, ordered by most recently unticked. */
+    async choices(db: Queryable, userId: string, nodeId: string): Promise<StoredCleanupChoice[]> {
+        const { rows } = await db.query<{
+            id: string
+            kind: CleanupProtectionKind
+            value: string
+            label: string | null
+            untick_count: number
+            dismissed: boolean
+            last_unticked_at: Date
+        }>(
+            `SELECT id, kind, value, label, untick_count, dismissed, last_unticked_at
+             FROM monitor_cleanup_choice
+             WHERE user_id = $1 AND node_id = $2
+             ORDER BY last_unticked_at DESC, id DESC
+             LIMIT $3`,
+            [userId, nodeId, CLEANUP_HISTORY_MAX_CHOICES_PER_NODE],
+        )
+        return rows.map((row) => ({
+            id: row.id,
+            kind: row.kind,
+            value: row.value,
+            label: row.label,
+            untickCount: row.untick_count,
+            dismissed: row.dismissed,
+            lastUntickedAt: row.last_unticked_at,
+        }))
+    }
+
+    /** Dismisses one pin suggestion belonging to the account and node. Returns `true` when updated. */
+    async dismissSuggestion(db: Queryable, userId: string, nodeId: string, suggestionId: string): Promise<boolean> {
+        const { rowCount } = await db.query(
+            `UPDATE monitor_cleanup_choice
+             SET dismissed = true
+             WHERE user_id = $1 AND node_id = $2 AND id = $3`,
+            [userId, nodeId, suggestionId],
         )
         return Boolean(rowCount)
     }

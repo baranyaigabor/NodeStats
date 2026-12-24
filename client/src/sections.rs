@@ -42,11 +42,13 @@ pub(crate) const MAX_NAME_LEN: usize = 32;
 /// The largest serialized payload of one section. Larger payloads are dropped.
 pub(crate) const MAX_SECTION_BYTES: usize = 256 * 1024;
 /// Top-level fields the sample already owns. A section cannot use these names.
-pub(crate) const RESERVED_NAMES: [&str; 7] = [
+pub(crate) const RESERVED_NAMES: [&str; 9] = [
     "at",
     "metrics",
     "sections",
     "tasks",
+    "taskList",
+    "backlog",
     "workloadControl",
     "sample",
     "metalFps",

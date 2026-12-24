@@ -5,19 +5,29 @@ import {
     CLEANUP_CACHE_STALE_MS,
     CLEANUP_CRASH_WINDOW_MS,
     CLEANUP_EXPERIMENT_MS,
+    CLEANUP_HISTORY_MAX_CHOICES_PER_NODE,
+    CLEANUP_LAST_RUN_RECENT_MS,
     CLEANUP_ONE_OFF_MAX_WRITABLE_BYTES,
     CLEANUP_ORPHAN_MS,
     CLEANUP_PROTECTED_REASON,
     CLEANUP_RECENT_MS,
+    CLEANUP_REGRET_COMPOSE_GRACE_MS,
+    CLEANUP_REGRET_WINDOW_MS,
     CLEANUP_RULESET,
     CLEANUP_RULE_CODES,
+    CLEANUP_UNTICK_SUGGESTION_THRESHOLD,
     CleanupAssessmentSchema,
+    CleanupChoiceInputSchema,
     CleanupInventoryResourceSchema,
+    CleanupPinSuggestionListSchema,
     CleanupProtectedRefusalSchema,
     CleanupProtectionInputSchema,
     assessCleanupInventory,
+    cleanupImageRef,
     cleanupImageRepository,
     cleanupIsProtected,
+    cleanupObservationKeys,
+    cleanupRegretKey,
     cleanupSelectionBlock,
     matchCleanupProtection,
     matchCleanupProtections,
@@ -92,10 +102,12 @@ const reasonOf = (assessment, code) => assessment.reasons.find((reason) => reaso
 test('the ruleset is pinned and every rule code is a code of the table', () => {
     assert.equal(CLEANUP_RULESET, 1)
     assert.deepEqual(CLEANUP_RULE_CODES, [
+        'regretted',
         'volumeOfLiveProject',
         'stoppedServiceOfLiveProject',
         'databaseVolume',
         'rollbackTag',
+        'recentlyRan',
         'recentlyCreated',
         'previousRelease',
         'imageForStoredData',
@@ -104,6 +116,7 @@ test('the ruleset is pinned and every rule code is a code of the table', () => {
         'noEvidence',
         'staleCache',
         'supersededBuild',
+        'notRunRecently',
         'experimentTag',
         'oneOffContainer',
         'orphanedVolume',
@@ -118,6 +131,11 @@ test('the thresholds are the named constants of the plan', () => {
     assert.equal(CLEANUP_CACHE_STALE_MS, 14 * DAY)
     assert.equal(CLEANUP_CACHE_NEW_MS, 3 * DAY)
     assert.equal(CLEANUP_ORPHAN_MS, 30 * DAY)
+    assert.equal(CLEANUP_LAST_RUN_RECENT_MS, 7 * DAY)
+    assert.equal(CLEANUP_REGRET_WINDOW_MS, 48 * HOUR)
+    assert.equal(CLEANUP_REGRET_COMPOSE_GRACE_MS, 5 * 60_000)
+    assert.equal(CLEANUP_UNTICK_SUGGESTION_THRESHOLD, 3)
+    assert.equal(CLEANUP_HISTORY_MAX_CHOICES_PER_NODE, 200)
     assert.equal(CLEANUP_ONE_OFF_MAX_WRITABLE_BYTES, 1024 * 1024)
 })
 
@@ -633,6 +651,162 @@ test('protection input and refusal schemas validate contract shapes', () => {
             protectedIds: [id],
             items: [
                 { id, source: 'pin', reason: 'Pinned by user', protectionId: '11111111-1111-4111-8111-111111111111' },
+            ],
+        }).success,
+        true,
+    )
+})
+
+test('observation and regret key helpers match repo:tag images and volumes and skip untagged images', () => {
+    const img = image('rust', '1-bookworm', { pullable: true })
+    assert.equal(cleanupImageRef(img), 'rust:1-bookworm')
+    assert.deepEqual(cleanupObservationKeys(img), ['image:rust:1-bookworm', `id:${img.id}`])
+    assert.deepEqual(cleanupRegretKey(img), { kind: 'image', pattern: 'rust:1-bookworm' })
+
+    const untagged = image('<none>', '<none>', { pullable: false })
+    assert.equal(cleanupImageRef(untagged), null)
+    assert.equal(cleanupRegretKey(untagged), null)
+
+    const vol = resource('volume', 'shop_cache', { createdAt: ago(20 * DAY) })
+    assert.deepEqual(cleanupObservationKeys(vol), ['volume:shop_cache', `id:${vol.id}`])
+    assert.deepEqual(cleanupRegretKey(vol), { kind: 'volume', pattern: 'shop_cache' })
+
+    const ctr = container('old-worker', { createdAt: ago(20 * DAY) })
+    assert.deepEqual(cleanupObservationKeys(ctr), ['container:old-worker', `id:${ctr.id}`])
+    assert.equal(cleanupRegretKey(ctr), null)
+})
+
+test('lastSeenRunning raises recent runs and lowers objects with no run across kept history', () => {
+    const pullable = image('rust', '1-bookworm', { pullable: true, createdAt: ago(30 * DAY) })
+    const localImg = image('my-app', 'old', { pullable: false, createdAt: ago(30 * DAY) })
+    const vol = resource('volume', 'plain_cache', { createdAt: ago(40 * DAY) })
+
+    // Recent run (3 days ago) raises pullable image from low -> medium and stillNeeded -> likely
+    const recentMap = assessCleanupInventory(
+        { resources: [pullable, localImg, vol] },
+        {
+            now: NOW,
+            lastSeenRunning: new Map([
+                ['image:rust:1-bookworm', NOW - 3 * DAY],
+                ['volume:plain_cache', NOW - 2 * DAY],
+            ]),
+            historySince: NOW - 30 * DAY,
+        },
+    )
+    const recentPullable = recentMap.get(pullable.id)
+    assert.equal(recentPullable.level, 'medium')
+    assert.equal(recentPullable.stillNeeded, 'likely')
+    assert.equal(recentPullable.recommended, false)
+    assert.equal(reasonOf(recentPullable, 'recentlyRan')?.text, 'Image rust:1-bookworm last ran here 3 days ago')
+
+    // No run observed across 30 days lowers pullable low -> safe, local medium -> low, volume stays medium!
+    const oldMap = assessCleanupInventory(
+        { resources: [pullable, localImg, vol] },
+        {
+            now: NOW,
+            lastSeenRunning: { 'image:rust:1-bookworm': NOW - 20 * DAY },
+            historySince: NOW - 30 * DAY,
+        },
+    )
+    const oldPullable = oldMap.get(pullable.id)
+    assert.equal(oldPullable.level, 'safe')
+    assert.equal(oldPullable.stillNeeded, 'unlikely')
+    assert.equal(oldPullable.recommended, true)
+    assert.equal(reasonOf(oldPullable, 'notRunRecently')?.text, 'Last seen running here 20 days ago')
+
+    const neverLocal = oldMap.get(localImg.id)
+    assert.equal(neverLocal.level, 'low')
+    assert.equal(neverLocal.stillNeeded, 'unlikely')
+    assert.equal(neverLocal.recommended, true)
+    assert.equal(reasonOf(neverLocal, 'notRunRecently')?.text, 'Not seen running here in the last 30 days')
+
+    const neverVol = oldMap.get(vol.id)
+    assert.equal(neverVol.level, 'medium', 'volume never drops below medium')
+    assert.equal(neverVol.stillNeeded, 'unlikely')
+    assert.equal(neverVol.recommended, false)
+
+    // Without enough history (< 7 days) missing observations do NOT lower anything
+    const shortHistory = assessCleanupInventory(
+        { resources: [pullable, localImg] },
+        { now: NOW, lastSeenRunning: {}, historySince: NOW - 2 * DAY },
+    )
+    assert.equal(shortHistory.get(pullable.id).level, 'low')
+    assert.equal(codes(shortHistory.get(pullable.id)).includes('notRunRecently'), false)
+    assert.equal(shortHistory.get(localImg.id).level, 'medium')
+})
+
+test('regrets prevent recommendations and explain which object was restored after cleanup', () => {
+    const pullable = image('rust', '1-bookworm', { pullable: true, createdAt: ago(30 * DAY) })
+    const vol = resource('volume', 'shop_cache', { createdAt: ago(40 * DAY) })
+    const other = image('alpine', '3.20', { pullable: true, createdAt: ago(30 * DAY) })
+
+    const result = assessCleanupInventory(
+        { resources: [pullable, vol, other] },
+        {
+            now: NOW,
+            historySince: NOW - 30 * DAY,
+            regrets: [
+                {
+                    kind: 'image',
+                    pattern: 'rust:1-bookworm',
+                    displayName: 'rust:1-bookworm',
+                    count: 1,
+                    reappearedAt: NOW - 2 * HOUR,
+                },
+                {
+                    kind: 'volume',
+                    pattern: 'shop_cache',
+                    displayName: 'shop_cache',
+                    count: 2,
+                    reappearedAt: NOW - HOUR,
+                },
+            ],
+        },
+    )
+
+    const regrettedImg = result.get(pullable.id)
+    assert.equal(regrettedImg.level, 'medium')
+    assert.equal(regrettedImg.recommended, false)
+    assert.equal(regrettedImg.stillNeeded, 'likely')
+    assert.equal(regrettedImg.reasons[0].code, 'regretted')
+    assert.equal(regrettedImg.reasons[0].text, 'You restored rust:1-bookworm after the last cleanup')
+
+    const regrettedVol = result.get(vol.id)
+    assert.equal(regrettedVol.level, 'medium')
+    assert.equal(regrettedVol.recommended, false)
+    assert.equal(regrettedVol.reasons[0].code, 'regretted')
+    assert.equal(regrettedVol.reasons[0].text, 'You restored shop_cache after the last cleanup')
+
+    const unaffected = result.get(other.id)
+    assert.equal(unaffected.level, 'safe')
+    assert.equal(unaffected.recommended, true)
+})
+
+test('choice and suggestion schemas validate strict inputs and bounds', () => {
+    assert.equal(
+        CleanupChoiceInputSchema.safeParse({
+            kind: 'item',
+            value: 'docker/local/_/image/rust:1-bookworm',
+            label: 'rust:1-bookworm',
+        }).success,
+        true,
+    )
+    assert.equal(CleanupChoiceInputSchema.safeParse({ kind: 'item', value: 'bad-id' }).success, false)
+    assert.equal(
+        CleanupChoiceInputSchema.safeParse({ kind: 'imageRepository', value: 'rust', extra: true }).success,
+        false,
+    )
+    assert.equal(
+        CleanupPinSuggestionListSchema.safeParse({
+            suggestions: [
+                {
+                    id: '11111111-1111-4111-8111-111111111111',
+                    kind: 'item',
+                    value: 'docker/local/_/image/rust:1-bookworm',
+                    label: 'rust:1-bookworm',
+                    untickCount: 3,
+                    lastUntickedAt: ago(HOUR),
+                },
             ],
         }).success,
         true,

@@ -26,6 +26,7 @@ import type { IngestNodeSampleBodyPowerSources } from './ingestNodeSampleBodyPow
 import type { IngestNodeSampleBodyProcessSample } from './ingestNodeSampleBodyProcessSample'
 import type { IngestNodeSampleBodySections } from './ingestNodeSampleBodySections'
 import type { IngestNodeSampleBodyStartupItems } from './ingestNodeSampleBodyStartupItems'
+import type { IngestNodeSampleBodyTaskList } from './ingestNodeSampleBodyTaskList'
 import type { IngestNodeSampleBodyTasks } from './ingestNodeSampleBodyTasks'
 import type { IngestNodeSampleBodyUptimeChecks } from './ingestNodeSampleBodyUptimeChecks'
 import type { IngestNodeSampleBodyWorkloadControl } from './ingestNodeSampleBodyWorkloadControl'
@@ -41,6 +42,7 @@ export type IngestNodeSampleBody = {
     metrics: IngestNodeSampleBodyMetricsItem[]
     desktopApp?: boolean
     tasks?: IngestNodeSampleBodyTasks
+    taskList?: IngestNodeSampleBodyTaskList
     workloadControl?: IngestNodeSampleBodyWorkloadControl
     backlog?: IngestNodeSampleBodyBacklog
     capabilities?: IngestNodeSampleBodyCapabilities

@@ -1,15 +1,20 @@
 import {
+    CleanupChoiceRecordResultSchema,
     CleanupInventoryChangedSchema,
     CleanupInventoryViewSchema,
     CleanupJobListSchema,
     CleanupJobSchema,
+    CleanupPinSuggestionListSchema,
     CleanupProtectedRefusalSchema,
     CleanupProtectionListSchema,
     CleanupProtectionSchema,
     type CleanupApprovalInput,
+    type CleanupChoiceInput,
+    type CleanupChoiceRecordResult,
     type CleanupDryRunInput,
     type CleanupInventoryView,
     type CleanupJob,
+    type CleanupPinSuggestion,
     type CleanupProtection,
     type CleanupProtectionInput,
     type CleanupRetryInput,
@@ -123,6 +128,54 @@ export async function deleteCleanupProtection(nodeId: string, protectionId: stri
 }
 
 /**
+ * Reads active pin suggestions surfaced after repeated unticks following "Select recommended".
+ * @param nodeId The node.
+ * @param signal Cancels the read when the view goes away.
+ */
+export async function readCleanupSuggestions(nodeId: string, signal?: AbortSignal): Promise<CleanupPinSuggestion[]> {
+    return CleanupPinSuggestionListSchema.parse(
+        await monitor<unknown>(`${nodePath(nodeId)}/suggestions`, 'GET', undefined, signal),
+    ).suggestions
+}
+
+/**
+ * Records that the user unticked an object or pattern after clicking "Select recommended".
+ * @param nodeId The node.
+ * @param input The unticked object or pattern.
+ */
+export async function recordCleanupUntick(
+    nodeId: string,
+    input: CleanupChoiceInput,
+): Promise<CleanupChoiceRecordResult> {
+    const response = await apiFetch(apiUrl(`/monitor${nodePath(nodeId)}/choices/untick`), {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+    })
+    const data: unknown = await response.json().catch(() => null)
+    if (response.ok) return CleanupChoiceRecordResultSchema.parse(data)
+    if (response.status === 401) throw new Error('Please log in again.')
+    throw new Error(messageOf(data))
+}
+
+/**
+ * Dismisses one pin suggestion for a node.
+ * @param nodeId The node.
+ * @param suggestionId The suggestion id.
+ */
+export async function dismissCleanupSuggestion(nodeId: string, suggestionId: string): Promise<void> {
+    const response = await apiFetch(
+        apiUrl(`/monitor${nodePath(nodeId)}/suggestions/${encodeURIComponent(suggestionId)}/dismiss`),
+        { method: 'POST', cache: 'no-store' },
+    )
+    if (response.ok || response.status === 204) return
+    const data: unknown = await response.json().catch(() => null)
+    if (response.status === 401) throw new Error('Please log in again.')
+    throw new Error(messageOf(data))
+}
+
+/**
  * Starts the dry run of the selected objects. Nothing is removed by it.
  * @param nodeId The node.
  * @param input The selected objects, one by one.
@@ -163,6 +216,9 @@ export function serverCleanupTransport(nodeId: string): CleanupTransport {
         readProtections: (signal) => readCleanupProtections(nodeId, signal),
         addProtection: (input) => addCleanupProtection(nodeId, input),
         removeProtection: (id) => deleteCleanupProtection(nodeId, id),
+        readSuggestions: (signal) => readCleanupSuggestions(nodeId, signal),
+        recordUntick: (input) => recordCleanupUntick(nodeId, input),
+        dismissSuggestion: (id) => dismissCleanupSuggestion(nodeId, id),
         startDryRun: (input) => startCleanupDryRun(nodeId, input),
         approve: (input) => approveCleanupDryRun(nodeId, input),
         retry: (jobId, input) => retryCleanupJob(nodeId, jobId, input),

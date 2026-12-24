@@ -221,19 +221,25 @@ Migration `0019_benchmark_cleanup` adds four tables. All of them reference `moni
 account). They are written by the benchmark and cleanup services in short transactions that lock the row they settle, so any
 backend instance may settle any run or job with the same outcome.
 
-| Table                       | Holds                                                                              | Retention                                         |
-| --------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------- |
-| `monitor_benchmark_run`     | One row per run: status, test version, settings, report, failure, lease.           | 100 runs per node, active runs are never trimmed. |
-| `monitor_cleanup_inventory` | The newest cleanup inventory of a node: revision, engine access, summary, objects. | Overwritten by every current delivery.            |
-| `monitor_cleanup_job`       | Dry runs and cleanup jobs (`retry_of`, `dry_run_id`, inventory revision, failure). | 50 jobs per node, active jobs are never trimmed.  |
-| `monitor_cleanup_item`      | One row per object of a job with status, attempts, bytes and message.              | Deleted with its job.                             |
+| Table                         | Holds                                                                                             | Retention                                          |
+| ----------------------------- | ------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| `monitor_benchmark_run`       | One row per run: status, test version, settings, report, failure, lease.                          | 100 runs per node, active runs are never trimmed.  |
+| `monitor_cleanup_inventory`   | The newest cleanup inventory of a node: revision, engine access, summary, objects.                | Overwritten by every current delivery.             |
+| `monitor_cleanup_job`         | Dry runs and cleanup jobs (`retry_of`, `dry_run_id`, inventory revision, failure).                | 50 jobs per node, active jobs are never trimmed.   |
+| `monitor_cleanup_item`        | One row per object of a job with status, attempts, bytes, `compose_project` and message.          | Deleted with its job.                              |
+| `monitor_cleanup_protection`  | Explicit item pins and pattern rules per node and account.                                        | 200 rules per node, deleted with its node/account. |
+| `monitor_cleanup_observation` | Compact last-seen-running timestamps per node and object key (`image:`, `volume:`, `container:`). | 1000 keys per node, oldest dropped first.          |
+| `monitor_cleanup_regret`      | Regrets recorded when removed images/volumes reappear within 48 h (5 min compose grace excluded). | 200 rows per node, oldest dropped first.           |
+| `monitor_cleanup_choice`      | Per-account untick counts and dismissed flags for "Your choices" pin suggestions.                 | 200 rows per account/node, deleted with node/user. |
 
 A partial unique index on `monitor_cleanup_job (node_id, dry_run_id)` makes an approval create exactly one job. Migration
 `0021_cleanup_reclaimed_exact` adds `monitor_cleanup_item.reclaimed_exact` (default `false`): it is `true` only when the agent
 measured the `reclaimed_bytes` of a removed item, and `false` for a share of a text report, so the UI can show an estimate with
 `~` and a measured figure without it. Migration `0024_cleanup_protection` adds `monitor_cleanup_protection` (exact item pins
-and pattern rules per node and account, unique on `(node_id, kind, value)`), enforced on dry run, approval and retry. The
-specifications are `docs/spec/benchmark.md` and `docs/spec/cleanup.md`.
+and pattern rules per node and account, unique on `(node_id, kind, value)`), enforced on dry run, approval and retry. Migration
+`0026_cleanup_history` adds `monitor_cleanup_item.compose_project` and the `monitor_cleanup_observation`,
+`monitor_cleanup_regret` and `monitor_cleanup_choice` tables for last-seen-running history, the 48-hour regret signal and
+per-account pin suggestions. The specifications are `docs/spec/benchmark.md` and `docs/spec/cleanup.md`.
 
 ## Backups and recovery
 

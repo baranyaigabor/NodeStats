@@ -6,13 +6,17 @@ import {
     MONITOR_REFRESH_MAX_MS,
     MONITOR_REFRESH_MIN_MS,
     sameMonitorHost,
+    type CleanupChoiceInput,
+    type CleanupChoiceRecordResult,
     type CleanupInventoryChange,
     type CleanupItemStatus,
     type CleanupJobMode,
     type CleanupJobStatus,
+    type CleanupPinSuggestion,
     type CleanupProtectedItem,
     type CleanupProtection,
     type CleanupProtectionInput,
+    type CleanupRegretEntry,
     type CleanupResourceKind,
     type CleanupRiskLevel,
     type MonitorLive,
@@ -281,6 +285,13 @@ export type LocalCleanupAnswer =
           items: CleanupProtectedItem[]
       }
 
+/** Local cleanup history read from the desktop shell for last-seen-running and regret assessment. */
+export type LocalCleanupHistory = {
+    lastSeenRunning: Record<string, number>
+    historySince: number | null
+    regrets: CleanupRegretEntry[]
+}
+
 /** The state of a local benchmark run as the desktop shell records it. */
 export type LocalBenchmarkRunStatus = 'running' | 'succeeded' | 'failed' | 'cancelled'
 
@@ -381,6 +392,10 @@ interface DesktopPlatform {
     localCleanupProtections?(): Promise<CleanupProtection[]>
     localCleanupAddProtection?(input: CleanupProtectionInput): Promise<CleanupProtection>
     localCleanupRemoveProtection?(id: string): Promise<boolean>
+    localCleanupHistory?(): Promise<LocalCleanupHistory>
+    localCleanupSuggestions?(): Promise<CleanupPinSuggestion[]>
+    localCleanupRecordUntick?(input: CleanupChoiceInput): Promise<CleanupChoiceRecordResult>
+    localCleanupDismissSuggestion?(id: string): Promise<boolean>
     localBenchmarkRuns?(): Promise<LocalBenchmarkRunRecord[]>
     localBenchmarkStart?(input: { settings?: Record<string, unknown> }): Promise<LocalBenchmarkStartAnswer>
     localBenchmarkCancel?(runId: string): Promise<LocalBenchmarkRunRecord>

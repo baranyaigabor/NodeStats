@@ -4,6 +4,7 @@ import {
     type CleanupInventoryResource,
     type CleanupProtection,
     type CleanupProtectionSource,
+    type CleanupRegretKind,
     type CleanupRiskLevel,
 } from './monitor-cleanup.js'
 import {
@@ -41,6 +42,8 @@ export const CLEANUP_CACHE_STALE_MS = 14 * DAY_MS
 export const CLEANUP_CACHE_NEW_MS = 3 * DAY_MS
 /** Anonymous volumes and compose projects without containers are orphaned after this long. */
 export const CLEANUP_ORPHAN_MS = 30 * DAY_MS
+/** Objects observed running within this window are treated as recently used. */
+export const CLEANUP_LAST_RUN_RECENT_MS = 7 * DAY_MS
 /** A one-off container that wrote less than this to its writable layer is cheap to recreate. */
 export const CLEANUP_ONE_OFF_MAX_WRITABLE_BYTES = 1024 * 1024
 
@@ -93,10 +96,29 @@ export type CleanupAssessmentInput = {
     repositories?: readonly CleanupRepositoryFacts[] | null
 }
 
+/** Recorded regret for a pattern that reappeared after cleanup. */
+export type CleanupRegretEntry = {
+    kind: CleanupRegretKind
+    /** `repository:tag` for images, or volume name for volumes. */
+    pattern: string
+    /** Human-readable name for the reason sentence. */
+    displayName?: string | null
+    /** Number of times this pattern was restored after cleanup. */
+    count?: number
+    /** Epoch ms when it last reappeared. */
+    reappearedAt: number
+}
+
 /** What only the caller knows. The time is epoch milliseconds, so every age is computed from one clock. */
 export type CleanupAssessmentContext = {
     now: number
     protections?: readonly CleanupProtectionRule[]
+    /** Map or record of last-seen-running timestamps (epoch ms), keyed by canonical observation key. */
+    lastSeenRunning?: ReadonlyMap<string, number> | Readonly<Record<string, number>>
+    /** Oldest timestamp (epoch ms) covered by kept observation history on this node. */
+    historySince?: number | null
+    /** Recorded regrets for this node; matching objects are never recommended. */
+    regrets?: readonly CleanupRegretEntry[]
 }
 
 /** Minimal protection rule shape used for matching inventory objects. */
@@ -135,6 +157,66 @@ export function cleanupImageRepository(
     if (resource.kind !== 'image') return null
     if (resource.facts?.repository) return resource.facts.repository
     return parseReference(resource.name).repository || null
+}
+
+/**
+ * Extracts the `repository:tag` reference of an image resource, returning `null` for non-images or untagged
+ * (`<none>`) images so regret and last-seen-running keys never collide across unrelated images.
+ * @param resource The inventory object.
+ */
+export function cleanupImageRef(resource: Pick<CleanupInventoryResource, 'kind' | 'name' | 'facts'>): string | null {
+    if (resource.kind !== 'image') return null
+    const repository = resource.facts?.repository
+    const tag = resource.facts?.tag
+    if (repository && tag) {
+        if (repository === '<none>' || tag === '<none>') return null
+        return `${repository}:${tag}`
+    }
+    const parsed = parseReference(resource.name)
+    if (!parsed.repository || !parsed.tag || parsed.repository === '<none>' || parsed.tag === '<none>') return null
+    return `${parsed.repository}:${parsed.tag}`
+}
+
+/**
+ * Returns the canonical observation keys used to match `lastSeenRunning` entries for a resource, ordered from
+ * most specific to fallback.
+ * @param resource The inventory object.
+ */
+export function cleanupObservationKeys(
+    resource: Pick<CleanupInventoryResource, 'id' | 'kind' | 'name' | 'instance' | 'facts'>,
+): string[] {
+    const keys: string[] = []
+    if (resource.kind === 'image') {
+        const ref = cleanupImageRef(resource)
+        if (ref) keys.push(`image:${ref}`)
+        keys.push(`id:${resource.id}`)
+    } else if (resource.kind === 'volume') {
+        if (resource.name) keys.push(`volume:${resource.name}`)
+        keys.push(`id:${resource.id}`)
+    } else if (resource.kind === 'stoppedContainer') {
+        if (resource.name) keys.push(`container:${resource.name}`)
+        keys.push(`id:${resource.id}`)
+    }
+    return keys
+}
+
+/**
+ * Returns the regret matching key for a resource (`repository:tag` for images, volume name for volumes), or
+ * `null` when the object kind or name cannot be matched safely across cleanups.
+ * @param resource The inventory object.
+ */
+export function cleanupRegretKey(
+    resource: Pick<CleanupInventoryResource, 'kind' | 'name' | 'facts'>,
+): { kind: CleanupRegretKind; pattern: string } | null {
+    if (resource.kind === 'image') {
+        const ref = cleanupImageRef(resource)
+        return ref ? { kind: 'image', pattern: ref } : null
+    }
+    if (resource.kind === 'volume') {
+        const name = resource.name.trim()
+        return name.length > 0 ? { kind: 'volume', pattern: name } : null
+    }
+    return null
 }
 
 /**
@@ -269,6 +351,12 @@ type Scope = {
     runningTagsOf(repository: string): readonly string[]
     newestTagOf(repository: string): string | null
     databaseVolumes: readonly Subject[]
+    /** Most recent observed running timestamp (epoch ms) for a subject, or `null` when never observed. */
+    lastSeenOf(subject: Subject): number | null
+    /** Oldest timestamp (epoch ms) covered by kept observation history, or `null` when unavailable. */
+    historySince: number | null
+    /** Recorded regret matching a subject, or `null` when none. */
+    regretOf(subject: Subject): CleanupRegretEntry | null
 }
 
 type Hit = { text: string; strength?: Strength }
@@ -349,13 +437,37 @@ function newestStamp(subject: Subject): number | null {
     return stamps.length === 0 ? null : Math.max(...stamps)
 }
 
-function buildScope(input: CleanupAssessmentInput, now: number, protections: readonly CleanupProtectionRule[]): Scope {
+function normalizeLastSeen(source: CleanupAssessmentContext['lastSeenRunning']): Map<string, number> {
+    const map = new Map<string, number>()
+    if (!source) return map
+    const entries = source instanceof Map ? source.entries() : Object.entries(source)
+    for (const [key, value] of entries) {
+        if (typeof value === 'number' && Number.isFinite(value)) map.set(key, value)
+    }
+    return map
+}
+
+function buildScope(
+    input: CleanupAssessmentInput,
+    now: number,
+    protections: readonly CleanupProtectionRule[],
+    context: Pick<CleanupAssessmentContext, 'lastSeenRunning' | 'historySince' | 'regrets'> = {},
+): Scope {
     const subjects = input.resources.map(toSubject)
     const projectList = input.projects ?? null
     const projects = new Map((projectList ?? []).map((project) => [project.name, project]))
     // A list at the bound may be cut short, so a project missing from it proves nothing.
     const projectsComplete = projectList !== null && projectList.length < CLEANUP_FACTS_MAX_GROUPS
     const repositories = new Map((input.repositories ?? []).map((repository) => [repository.name, repository]))
+    const lastSeenMap = normalizeLastSeen(context.lastSeenRunning)
+    const historySince =
+        typeof context.historySince === 'number' && Number.isFinite(context.historySince) ? context.historySince : null
+    const regretMap = new Map<string, CleanupRegretEntry>()
+    for (const entry of context.regrets ?? []) {
+        const key = `${entry.kind}:${entry.pattern}`
+        const existing = regretMap.get(key)
+        if (!existing || entry.reappearedAt > existing.reappearedAt) regretMap.set(key, entry)
+    }
     const imagesByRepository = new Map<string, Subject[]>()
     const stampsByProject = new Map<string, (number | null)[]>()
     for (const subject of subjects) {
@@ -373,6 +485,7 @@ function buildScope(input: CleanupAssessmentInput, now: number, protections: rea
         now,
         protections,
         subjects,
+        historySince,
         projectOf(name) {
             const project = projects.get(name)
             if (project) return { running: project.running, stopped: project.stopped }
@@ -394,6 +507,19 @@ function buildScope(input: CleanupAssessmentInput, now: number, protections: rea
             return repositories.get(repository)?.newestTag ?? null
         },
         databaseVolumes: subjects.filter((subject) => subject.kind === 'volume' && subject.database !== null),
+        lastSeenOf(subject) {
+            let newest: number | null = null
+            for (const key of cleanupObservationKeys(subject.resource)) {
+                const seen = lastSeenMap.get(key)
+                if (seen !== undefined && (newest === null || seen > newest)) newest = seen
+            }
+            return newest
+        },
+        regretOf(subject) {
+            const key = cleanupRegretKey(subject.resource)
+            if (!key) return null
+            return regretMap.get(`${key.kind}:${key.pattern}`) ?? null
+        },
     }
 }
 
@@ -456,6 +582,21 @@ function hasNoRestartPolicy(subject: Subject): boolean {
  * only when no raising rule fired. A rule that needs a fact the agent did not send does not fire.
  */
 const RULES: readonly Rule[] = [
+    {
+        code: 'regretted',
+        direction: 'raise',
+        strength: 'fact',
+        weight: 98,
+        kinds: ['image', 'volume'],
+        floor: 'medium',
+        stillNeeded: 'likely',
+        match(subject, scope) {
+            const regret = scope.regretOf(subject)
+            if (!regret) return null
+            const label = regret.displayName?.trim() || regret.pattern
+            return { text: `You restored ${label} after the last cleanup` }
+        },
+    },
     {
         code: 'volumeOfLiveProject',
         direction: 'raise',
@@ -525,6 +666,21 @@ const RULES: readonly Rule[] = [
         match(subject) {
             if (subject.tag === null || !ROLLBACK_TAG.test(subject.tag)) return null
             return { text: `Tag name suggests a rollback point (${subject.tag})` }
+        },
+    },
+    {
+        code: 'recentlyRan',
+        direction: 'raise',
+        strength: 'fact',
+        weight: 72,
+        kinds: ['image', 'volume', 'stoppedContainer'],
+        floor: 'medium',
+        stillNeeded: 'likely',
+        match(subject, scope) {
+            const lastSeen = scope.lastSeenOf(subject)
+            if (lastSeen === null || scope.now - lastSeen > CLEANUP_LAST_RUN_RECENT_MS) return null
+            const noun = subject.kind === 'image' ? 'Image' : subject.kind === 'volume' ? 'Volume' : 'Container'
+            return { text: `${noun} ${subject.resource.name} last ran here ${ago(lastSeen, scope.now)}` }
         },
     },
     {
@@ -703,6 +859,25 @@ const RULES: readonly Rule[] = [
             return {
                 text: `${newer.length} newer builds of this image exist, ${inUse.tag ?? inUse.resource.name} is in use`,
             }
+        },
+    },
+    {
+        code: 'notRunRecently',
+        direction: 'lower',
+        strength: 'fact',
+        weight: 26,
+        kinds: ['image', 'volume', 'stoppedContainer'],
+        stillNeeded: 'unlikely',
+        match(subject, scope) {
+            const lastSeen = scope.lastSeenOf(subject)
+            if (lastSeen !== null) {
+                if (scope.now - lastSeen <= CLEANUP_LAST_RUN_RECENT_MS) return null
+                return { text: `Last seen running here ${ago(lastSeen, scope.now)}` }
+            }
+            if (scope.historySince === null || scope.now - scope.historySince < CLEANUP_LAST_RUN_RECENT_MS) {
+                return null
+            }
+            return { text: `Not seen running here in the last ${duration(scope.now - scope.historySince)}` }
         },
     },
     {
@@ -985,7 +1160,7 @@ export function assessCleanupInventory(
     inventory: CleanupAssessmentInput,
     context: CleanupAssessmentContext,
 ): Map<string, CleanupAssessment> {
-    const scope = buildScope(inventory, context.now, context.protections ?? [])
+    const scope = buildScope(inventory, context.now, context.protections ?? [], context)
     const assessments = new Map<string, CleanupAssessment>()
     for (const subject of scope.subjects) assessments.set(subject.resource.id, assessOne(subject, scope))
     return assessments

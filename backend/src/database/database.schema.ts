@@ -774,6 +774,8 @@ export const monitorCleanupItem = pgTable(
         estimatedBytes: doublePrecision('estimated_bytes'),
         reclaimedBytes: doublePrecision('reclaimed_bytes'),
         reclaimedExact: boolean('reclaimed_exact').notNull().default(false),
+        /** Compose project of the object at selection time; used for the 5-minute compose restart grace window. */
+        composeProject: text('compose_project'),
         message: text('message'),
         updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
     },
@@ -815,6 +817,86 @@ export const monitorCleanupProtection = pgTable(
             sql`${table.kind} IN ('item','imageRepository','composeProjectVolume')`,
         ),
         check('monitor_cleanup_protection_value_valid', sql`length(${table.value}) BETWEEN 1 AND 300`),
+    ],
+)
+
+export const monitorCleanupObservation = pgTable(
+    'monitor_cleanup_observation',
+    {
+        nodeId: uuid('node_id')
+            .notNull()
+            .references(() => monitorNode.id, { onDelete: 'cascade' }),
+        key: text('key').notNull(),
+        kind: text('kind').notNull(),
+        displayName: text('display_name').notNull(),
+        firstSeenAt: timestamp('first_seen_at', { withTimezone: true }).notNull(),
+        lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull(),
+    },
+    (table) => [
+        primaryKey({ columns: [table.nodeId, table.key] }),
+        index('monitor_cleanup_observation_node_last_seen_idx').on(table.nodeId, table.lastSeenAt),
+        check('monitor_cleanup_observation_kind_valid', sql`${table.kind} IN ('image','volume','container')`),
+        check('monitor_cleanup_observation_key_valid', sql`length(${table.key}) BETWEEN 1 AND 840`),
+    ],
+)
+
+export const monitorCleanupRegret = pgTable(
+    'monitor_cleanup_regret',
+    {
+        id: uuid('id').primaryKey().defaultRandom(),
+        nodeId: uuid('node_id')
+            .notNull()
+            .references(() => monitorNode.id, { onDelete: 'cascade' }),
+        kind: text('kind').notNull(),
+        pattern: text('pattern').notNull(),
+        displayName: text('display_name'),
+        count: integer('count').notNull().default(1),
+        removedJobId: uuid('removed_job_id'),
+        composeProject: text('compose_project'),
+        lastRemovedAt: timestamp('last_removed_at', { withTimezone: true }).notNull(),
+        lastReappearedAt: timestamp('last_reappeared_at', { withTimezone: true }).notNull(),
+    },
+    (table) => [
+        unique('monitor_cleanup_regret_node_kind_pattern_unique').on(table.nodeId, table.kind, table.pattern),
+        index('monitor_cleanup_regret_node_reappeared_idx').on(table.nodeId, table.lastReappearedAt),
+        check('monitor_cleanup_regret_kind_valid', sql`${table.kind} IN ('image','volume')`),
+        check('monitor_cleanup_regret_pattern_valid', sql`length(${table.pattern}) BETWEEN 1 AND 300`),
+        check('monitor_cleanup_regret_count_valid', sql`${table.count} >= 1`),
+    ],
+)
+
+export const monitorCleanupChoice = pgTable(
+    'monitor_cleanup_choice',
+    {
+        id: uuid('id').primaryKey().defaultRandom(),
+        userId: text('user_id')
+            .notNull()
+            .references(() => user.id, { onDelete: 'cascade' }),
+        nodeId: uuid('node_id')
+            .notNull()
+            .references(() => monitorNode.id, { onDelete: 'cascade' }),
+        kind: text('kind').notNull(),
+        value: text('value').notNull(),
+        label: text('label'),
+        untickCount: integer('untick_count').notNull().default(1),
+        dismissed: boolean('dismissed').notNull().default(false),
+        lastUntickedAt: timestamp('last_unticked_at', { withTimezone: true }).notNull(),
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    },
+    (table) => [
+        unique('monitor_cleanup_choice_user_node_kind_value_unique').on(
+            table.userId,
+            table.nodeId,
+            table.kind,
+            table.value,
+        ),
+        index('monitor_cleanup_choice_user_node_idx').on(table.userId, table.nodeId, table.untickCount),
+        check(
+            'monitor_cleanup_choice_kind_valid',
+            sql`${table.kind} IN ('item','imageRepository','composeProjectVolume')`,
+        ),
+        check('monitor_cleanup_choice_value_valid', sql`length(${table.value}) BETWEEN 1 AND 300`),
+        check('monitor_cleanup_choice_untick_count_valid', sql`${table.untickCount} >= 0`),
     ],
 )
 

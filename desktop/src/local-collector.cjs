@@ -8,6 +8,7 @@ const { createInterface } = require('node:readline')
 const { Worker } = require('node:worker_threads')
 const { openLocalHistory } = require('./local-history.cjs')
 const { createLocalSections } = require('./local-sections.cjs')
+const { detectRegrets, extractRunningObservations } = require('./local-cleanup.cjs')
 
 const emptyTasks = { available: false, processes: [], job: null }
 const defaultIntervalMs = 1000
@@ -162,7 +163,38 @@ function createLocalCollector({
             if (event.sample) {
                 status = 'collecting'
                 forward(event.sample, event.metalFps)
+                const previousCleanupInventory = event.cleanupInventory
+                    ? localSections.snapshot()?.cleanupInventory
+                    : undefined
                 localSections.accept(event)
+                if (event.cleanupInventory || event.workloadInventory) {
+                    const sections = localSections.snapshot()
+                    const parsedAt =
+                        typeof event.cleanupInventory?.collectedAt === 'string'
+                            ? Date.parse(event.cleanupInventory.collectedAt)
+                            : Date.parse(event.sample.at)
+                    const observedAt = Number.isFinite(parsedAt) ? parsedAt : Date.now()
+                    try {
+                        const store = storage()
+                        const observations = extractRunningObservations(
+                            sections?.cleanupInventory,
+                            sections?.workloadInventory,
+                            observedAt,
+                        )
+                        store.recordCleanupObservations(observations)
+                        if (event.cleanupInventory && Array.isArray(event.cleanupInventory.resources)) {
+                            const regrets = detectRegrets(
+                                store.cleanupJobs(),
+                                event.cleanupInventory.resources,
+                                observedAt,
+                                previousCleanupInventory?.resources ?? [],
+                            )
+                            store.recordCleanupRegrets(regrets)
+                        }
+                    } catch (error) {
+                        if (!historyError) console.error('Could not save local cleanup history', error)
+                    }
+                }
                 sample = withExtraMetrics(event.sample)
                 if (shouldWriteHistory(sample)) {
                     const at = Date.parse(sample.at)
@@ -339,6 +371,26 @@ function createLocalCollector({
          * @returns {boolean} `true` when a rule was removed.
          */
         deleteCleanupProtection: (id) => storage().deleteCleanupProtection(id),
+        /**
+         * Reads last-seen-running observations kept in the local history database.
+         */
+        cleanupObservations: () => storage().cleanupObservations(),
+        /**
+         * Reads recorded regrets kept in the local history database.
+         */
+        cleanupRegrets: () => storage().cleanupRegrets(),
+        /**
+         * Reads stored local cleanup choice rows for pin suggestions.
+         */
+        cleanupChoices: () => storage().cleanupChoices(),
+        /**
+         * Records that the user unticked an object or pattern after "Select recommended".
+         */
+        recordCleanupUntick: (choice) => storage().recordCleanupUntick(choice),
+        /**
+         * Dismisses a local pin suggestion by id.
+         */
+        dismissCleanupSuggestion: (id) => storage().dismissCleanupSuggestion(id),
         /**
          * Runs one benchmark in the collector. The collector authorizes the `benchmark` capability again and
          * validates the settings against the limits of the machine.

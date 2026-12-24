@@ -3,6 +3,7 @@ import {
     type CleanupInventoryChange,
     type CleanupInventoryView,
     type CleanupJob,
+    type CleanupPinSuggestion,
     type CleanupProtectedItem,
     type CleanupProtection,
     type CleanupProtectionInput,
@@ -32,6 +33,7 @@ type Snapshot = {
     inventory: InventoryState
     jobs: CleanupJob[] | undefined
     protections: CleanupProtection[]
+    suggestions: CleanupPinSuggestion[]
 }
 type Viewed = { nodeId: string; jobId: string | null | undefined }
 type Chosen = { nodeId: string; selection: Selection }
@@ -43,6 +45,7 @@ export type CleanupController = {
     inventory: InventoryState
     jobs: readonly CleanupJob[]
     protections: readonly CleanupProtection[]
+    suggestions: readonly CleanupPinSuggestion[]
     viewed: CleanupJob | undefined
     selection: Selection
     selectionChanges: readonly CleanupInventoryChange[]
@@ -53,10 +56,12 @@ export type CleanupController = {
     protectedRefusal: { items: readonly CleanupProtectedItem[]; message: string } | null
     toggle: (resource: CleanupResourceView) => void
     replaceSelection: (selection: Selection) => void
+    markRecommendedSelected: (ids: readonly string[]) => void
     dropChangedItems: () => void
     clearSelection: () => void
     addProtection: (input: CleanupProtectionInput) => Promise<void>
     removeProtection: (id: string) => Promise<void>
+    dismissSuggestion: (id: string) => Promise<void>
     startDryRun: () => Promise<void>
     approve: (dryRun: CleanupJob) => Promise<void>
     retry: (job: CleanupJob) => Promise<void>
@@ -90,6 +95,7 @@ export function useCleanup(nodeId: string, active: boolean, local = false): Clea
         inventory: { status: 'loading' },
         jobs: undefined,
         protections: [],
+        suggestions: [],
     })
     const [viewedState, setViewedState] = useState<Viewed>({ nodeId, jobId: undefined })
     const [chosen, setChosen] = useState<Chosen>({ nodeId, selection: {} })
@@ -99,6 +105,7 @@ export function useCleanup(nodeId: string, active: boolean, local = false): Clea
     const [pinBusy, setPinBusy] = useState(false)
     const [actionError, setActionError] = useState('')
     const refresh = useRef<() => void>(() => undefined)
+    const recommendedIdsRef = useRef<{ nodeId: string; ids: Set<string> }>({ nodeId, ids: new Set() })
 
     useEffect(() => {
         if (!active) return
@@ -106,10 +113,11 @@ export function useCleanup(nodeId: string, active: boolean, local = false): Clea
         let timer: ReturnType<typeof setTimeout> | undefined
         let latest: CleanupJob[] = []
         async function read() {
-            const [inventory, jobs, protections] = await Promise.allSettled([
+            const [inventory, jobs, protections, suggestions] = await Promise.allSettled([
                 transport.readInventory(controller.signal),
                 transport.readJobs(controller.signal),
                 transport.readProtections(controller.signal),
+                transport.readSuggestions(controller.signal),
             ])
             if (controller.signal.aborted) return
             if (jobs.status === 'fulfilled') latest = jobs.value
@@ -117,7 +125,13 @@ export function useCleanup(nodeId: string, active: boolean, local = false): Clea
                 const current =
                     previous.nodeId === nodeId
                         ? previous
-                        : { nodeId, inventory: { status: 'loading' } as const, jobs: undefined, protections: [] }
+                        : {
+                              nodeId,
+                              inventory: { status: 'loading' } as const,
+                              jobs: undefined,
+                              protections: [],
+                              suggestions: [],
+                          }
                 return {
                     nodeId,
                     inventory:
@@ -131,6 +145,7 @@ export function useCleanup(nodeId: string, active: boolean, local = false): Clea
                                 },
                     jobs: jobs.status === 'fulfilled' ? jobs.value : current.jobs,
                     protections: protections.status === 'fulfilled' ? protections.value : current.protections,
+                    suggestions: suggestions.status === 'fulfilled' ? suggestions.value : current.suggestions,
                 }
             })
             timer = setTimeout(read, pollDelayMs(latest, document.hidden, Date.now()) ?? FALLBACK_POLL_MS)
@@ -150,6 +165,7 @@ export function useCleanup(nodeId: string, active: boolean, local = false): Clea
     const inventory: InventoryState = current?.inventory ?? { status: 'loading' }
     const jobs = current?.jobs ?? []
     const protections = current?.protections ?? []
+    const suggestions = current?.suggestions ?? []
     const view = inventory.status === 'ready' ? inventory.view : undefined
     const jobId = viewedState.nodeId === nodeId ? viewedState.jobId : undefined
     const viewed =
@@ -231,10 +247,41 @@ export function useCleanup(nodeId: string, active: boolean, local = false): Clea
         [transport],
     )
 
+    const dismissSuggestion = useCallback(
+        async (id: string) => {
+            setPinBusy(true)
+            setActionError('')
+            try {
+                await transport.dismissSuggestion(id)
+                refresh.current()
+            } catch (cause) {
+                setActionError(failure(cause, 'Could not dismiss the suggestion.'))
+            } finally {
+                setPinBusy(false)
+            }
+        },
+        [transport],
+    )
+
+    const markRecommendedSelected = useCallback(
+        (ids: readonly string[]) => {
+            if (recommendedIdsRef.current.nodeId !== nodeId) {
+                recommendedIdsRef.current = { nodeId, ids: new Set() }
+            }
+            for (const id of ids) recommendedIdsRef.current.ids.add(id)
+        },
+        [nodeId],
+    )
+
+    const clearRecommended = useCallback(() => {
+        recommendedIdsRef.current = { nodeId, ids: new Set() }
+    }, [nodeId])
+
     return {
         inventory,
         jobs,
         protections,
+        suggestions,
         viewed,
         selection,
         selectionChanges: selectionDrift(selection, view),
@@ -243,20 +290,45 @@ export function useCleanup(nodeId: string, active: boolean, local = false): Clea
         actionError,
         refusal: refused?.nodeId === nodeId ? refused : null,
         protectedRefusal: protectedRefused?.nodeId === nodeId ? protectedRefused : null,
-        toggle: (resource) => setChosen({ nodeId, selection: toggleSelection(selection, resource) }),
+        toggle: (resource) => {
+            const wasSelected = resource.id in selection
+            setChosen({ nodeId, selection: toggleSelection(selection, resource) })
+            if (
+                wasSelected &&
+                recommendedIdsRef.current.nodeId === nodeId &&
+                recommendedIdsRef.current.ids.delete(resource.id)
+            ) {
+                void transport
+                    .recordUntick({ kind: 'item', value: resource.id, label: resource.name })
+                    .then(() => refresh.current())
+                    .catch(() => undefined)
+            }
+        },
         replaceSelection: (next) => setChosen({ nodeId, selection: next }),
+        markRecommendedSelected,
         dropChangedItems: () =>
             setChosen({ nodeId, selection: dropChanged(selection, selectionDrift(selection, view)) }),
-        clearSelection: () => setChosen({ nodeId, selection: {} }),
+        clearSelection: () => {
+            clearRecommended()
+            setChosen({ nodeId, selection: {} })
+        },
         addProtection,
         removeProtection,
+        dismissSuggestion,
         startDryRun: () =>
-            run(() => transport.startDryRun({ items: selectionItems(selection) }), 'Could not start the dry run.'),
+            run(
+                () => transport.startDryRun({ items: selectionItems(selection) }),
+                'Could not start the dry run.',
+                clearRecommended,
+            ),
         approve: (dryRun) =>
             run(
                 () => transport.approve({ dryRunId: dryRun.id }, nativeRisks(approvableItems(dryRun), view)),
                 'Could not approve the cleanup.',
-                () => setChosen({ nodeId, selection: {} }),
+                () => {
+                    clearRecommended()
+                    setChosen({ nodeId, selection: {} })
+                },
             ),
         retry: (job) => run(() => transport.retry(job.id), 'Could not retry the failed items.'),
         open: (id) => {

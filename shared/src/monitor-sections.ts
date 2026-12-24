@@ -18,6 +18,7 @@ export const RESERVED_SECTION_NAMES = [
     'sections',
     'tasks',
     'taskList',
+    'backlog',
     'workloadControl',
     'sample',
     'metalFps',

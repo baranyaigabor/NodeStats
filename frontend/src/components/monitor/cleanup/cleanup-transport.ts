@@ -1,10 +1,13 @@
 import type { LocalCleanupRisk } from '@/lib/native/desktop'
 import type {
     CleanupApprovalInput,
+    CleanupChoiceInput,
+    CleanupChoiceRecordResult,
     CleanupDryRunInput,
     CleanupInventoryChange,
     CleanupInventoryView,
     CleanupJob,
+    CleanupPinSuggestion,
     CleanupProtectedItem,
     CleanupProtection,
     CleanupProtectionInput,
@@ -65,6 +68,21 @@ export interface CleanupTransport {
      * @param id Identifier of the protection rule.
      */
     removeProtection(id: string): Promise<void>
+    /**
+     * Reads active pin suggestions surfaced after repeated unticks following "Select recommended".
+     * @param signal Cancels the read when the view goes away.
+     */
+    readSuggestions(signal?: AbortSignal): Promise<CleanupPinSuggestion[]>
+    /**
+     * Records that the user unticked an object or pattern after clicking "Select recommended".
+     * @param input The unticked object or pattern.
+     */
+    recordUntick(input: CleanupChoiceInput): Promise<CleanupChoiceRecordResult>
+    /**
+     * Dismisses one pin suggestion by id.
+     * @param id Identifier of the suggestion.
+     */
+    dismissSuggestion(id: string): Promise<void>
     /**
      * Starts the dry run of the selected objects. Nothing is removed by it.
      * @param input The selected objects, one by one.
