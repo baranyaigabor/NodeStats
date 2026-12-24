@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import {
+    LuBell,
     LuBox,
     LuCheck,
     LuCopy,
@@ -109,6 +110,10 @@ export interface TaskDetailsPanelProps {
     copiedField: CopiedField | null
     liveSamples?: readonly ProcessHistorySample[]
     detailsRefreshMs?: number
+    /** Opens a process alert rule for this process. The button is hidden when the caller does not pass it. */
+    onCreateAlert?: () => void
+    /** Why the alert cannot be created now, such as a local-only desktop without an account. Disables the button. */
+    createAlertDisabledReason?: string | null
     onCopy: (field: CopiedField, value: string) => void
     onRequestAction: (
         target: TaskTarget,
@@ -135,6 +140,8 @@ export default function TaskDetailsPanel({
     copiedField,
     liveSamples = [],
     detailsRefreshMs = PROCESS_DETAILS_REFRESH_MS,
+    onCreateAlert,
+    createAlertDisabledReason = null,
     onCopy,
     onRequestAction,
     onShowFile,
@@ -280,6 +287,20 @@ export default function TaskDetailsPanel({
                     )}
                 </div>
                 <div className='flex flex-wrap items-center gap-1.5'>
+                    {onCreateAlert && (
+                        <Button
+                            type='button'
+                            variant='outline'
+                            size='sm'
+                            disabled={Boolean(createAlertDisabledReason)}
+                            title={createAlertDisabledReason ?? 'Create a process alert rule for this process'}
+                            className='h-7 border-[#353844] bg-[#20222a] px-2.5 text-[11px] text-foreground hover:bg-[#2a2d38]'
+                            onClick={onCreateAlert}
+                        >
+                            <LuBell className='mr-1 size-3' aria-hidden='true' />
+                            Create alert
+                        </Button>
+                    )}
                     {local && showFileSupported && (
                         <Button
                             type='button'
@@ -402,6 +423,10 @@ export default function TaskDetailsPanel({
                     </button>
                 </div>
             </div>
+
+            {onCreateAlert && createAlertDisabledReason && (
+                <p className='mt-2 text-[11px] text-muted-foreground'>{createAlertDisabledReason}</p>
+            )}
 
             <div className='mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4'>
                 <div className='rounded-lg border border-[#272932] bg-[#121317] p-2.5'>

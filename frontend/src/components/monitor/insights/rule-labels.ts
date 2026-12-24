@@ -6,16 +6,21 @@
  */
 import {
     AUDIT_ALERT_RULE_PREFIX,
+    PROCESS_ALERT_RULE_FAMILY,
+    PROCESS_ALERT_RULE_PREFIX,
     UPTIME_ALERT_RULE_PREFIX,
     type AuditRule,
+    type ProcessRule,
     type UptimeRule,
 } from '@fullstack-starter/shared'
+import { formatMemoryBytes } from '../processes/process-rule-model'
 
 const MINUTES_PER_HOUR = 60
 const SHORT_ID_LENGTH = 8
 const EVERY_CHECK = 'every check'
 const EVERY_NODE = 'every node'
 const ONE_NODE = 'one node'
+const PROCESS_FAMILY_NAME = 'Process alerts'
 
 /** Names of the template rules by their snooze key, such as `uptime:<rule id>` or `auth:<rule id>`. */
 export type RuleLabels = ReadonlyMap<string, string>
@@ -77,15 +82,45 @@ export function auditRuleLabel(rule: AuditRule, nodeNames: NodeNames): string {
 }
 
 /**
+ * Describes a process alert rule by the condition on its process and the node, for example
+ * `Process: postgres not running for 1 min on web-1` or `Process: node CPU above 90% for 10 min on web-1`.
+ * @param rule Process alert rule.
+ * @param nodeNames Names of the nodes, a node that is not listed is called `one node`.
+ */
+export function processRuleLabel(rule: ProcessRule, nodeNames: NodeNames): string {
+    const duration = formatRuleMinutes(rule.durationMinutes)
+    const threshold = rule.threshold ?? 0
+    const condition = (() => {
+        switch (rule.kind) {
+            case 'notRunning':
+                return `not running for ${duration}`
+            case 'cpuAbove':
+                return `CPU above ${threshold}% for ${duration}`
+            case 'memoryAbove':
+                return `memory above ${formatMemoryBytes(threshold)} for ${duration}`
+            case 'restarting':
+                return `starts ${threshold} ${threshold === 1 ? 'time' : 'times'} in ${duration}`
+            default: {
+                const unreachable: never = rule.kind
+                return unreachable
+            }
+        }
+    })()
+    return `Process: ${rule.processName} ${condition} on ${nodeText(rule.nodeId, nodeNames)}`
+}
+
+/**
  * Name shown for a snooze key that no known rule explains, for example a rule that was deleted after the snooze. The
- * start of the id tells two such snoozes apart.
+ * start of the id tells two such snoozes apart. The process family has a name of its own.
  * @param key Snooze key such as `uptime:<rule id>`.
  * @returns The wording for a template key, or the key itself when it is not one.
  */
 export function fallbackRuleLabel(key: string): string {
+    if (key === PROCESS_ALERT_RULE_FAMILY) return PROCESS_FAMILY_NAME
     const templates = [
         { prefix: UPTIME_ALERT_RULE_PREFIX, name: 'Uptime rule' },
         { prefix: AUDIT_ALERT_RULE_PREFIX, name: 'Failed login rule' },
+        { prefix: PROCESS_ALERT_RULE_PREFIX, name: 'Process rule' },
     ]
     const template = templates.find(({ prefix }) => key.startsWith(prefix))
     if (template === undefined) return key
@@ -96,17 +131,25 @@ export function fallbackRuleLabel(key: string): string {
 export interface RuleLabelSources {
     readonly uptime: readonly UptimeRule[]
     readonly audit: readonly AuditRule[]
+    /** Process alert rules of the account. Optional so a caller that has not loaded them yet still works. */
+    readonly processes?: readonly ProcessRule[]
     readonly nodeNames: NodeNames
 }
 
 /**
- * Maps the snooze key of every known template rule to its description.
+ * Maps the snooze key of every known template rule to its description. A process rule is named under its mute key
+ * `process:<rule id>` and under its incident key `process:<rule id>:<node id>`.
  * @param sources Rules of the account and the names of its nodes.
  */
-export function buildRuleLabels({ uptime, audit, nodeNames }: RuleLabelSources): RuleLabels {
+export function buildRuleLabels({ uptime, audit, processes = [], nodeNames }: RuleLabelSources): RuleLabels {
     const labels = new Map<string, string>()
     for (const rule of uptime) labels.set(`${UPTIME_ALERT_RULE_PREFIX}${rule.id}`, uptimeRuleLabel(rule, nodeNames))
     for (const rule of audit) labels.set(`${AUDIT_ALERT_RULE_PREFIX}${rule.id}`, auditRuleLabel(rule, nodeNames))
+    for (const rule of processes) {
+        const label = processRuleLabel(rule, nodeNames)
+        labels.set(`${PROCESS_ALERT_RULE_PREFIX}${rule.id}`, label)
+        labels.set(`${PROCESS_ALERT_RULE_PREFIX}${rule.id}:${rule.nodeId}`, label)
+    }
     return labels
 }
 

@@ -26,10 +26,19 @@ import {
 } from '@fullstack-starter/shared'
 import { Button } from '@/components/ui/button'
 import { desktopPlatform } from '@/lib/native/desktop'
+import { useSession } from '@/lib/use-session'
 import { fmt, monitor, online, type NodeInfo, type Sample } from './data'
 import TaskManagerHostMetrics from './TaskManagerHostMetrics'
 import TaskActionDialogs from './tasks/TaskActionDialogs'
 import TaskDetailsPanel from './tasks/TaskDetailsPanel'
+import { ProcessRuleEditor } from './processes/ProcessRuleEditor'
+import {
+    countInstances,
+    draftForNewRule,
+    watchedNameOf,
+    type ProcessRuleDraft,
+    type ProcessSeed,
+} from './processes/process-rule-model'
 import TaskTable from './tasks/TaskTable'
 import TaskHistoryTab from './tasks/TaskHistoryTab'
 import TaskStartupTab from './tasks/TaskStartupTab'
@@ -358,6 +367,24 @@ export default function NodeTasks({
         [allProcesses, category, expandedKeys, filter, local, sortBy, sortDir, viewMode],
     )
     const selectedItem = useMemo(() => resolveSelectedProcess(allProcesses, selectedKey), [allProcesses, selectedKey])
+    const signedIn = Boolean(useSession().data?.user.id)
+    const [alertEditor, setAlertEditor] = useState<{
+        key: string | null
+        draft: ProcessRuleDraft
+        current: ProcessSeed
+    } | null>(null)
+    const openAlertEditor = () => {
+        if (!selectedItem) return
+        const current: ProcessSeed = {
+            nodeId: node.id,
+            name: selectedItem.name,
+            appName: selectedItem.appName,
+            cpu: selectedItem.cpu,
+            memory: selectedItem.memory,
+            instances: countInstances(allProcesses, watchedNameOf(selectedItem)),
+        }
+        setAlertEditor({ key: selectedKey, draft: draftForNewRule(current), current })
+    }
     const filterPills = buildFilterPills(totals.count, summary.apps, platformMeta.ioLabel)
     const searchPlaceholder = getSearchPlaceholder(local)
 
@@ -784,10 +811,26 @@ export default function NodeTasks({
                             actionDisabled={actionDisabled}
                             copiedField={copiedField}
                             liveSamples={selectedSamples}
+                            onCreateAlert={openAlertEditor}
+                            createAlertDisabledReason={
+                                signedIn
+                                    ? null
+                                    : 'Sign in to create process alerts. The NodeStats server checks them, so they are not available in local-only desktop mode.'
+                            }
                             onCopy={(field, value) => void copyValue(field, value)}
                             onRequestAction={requestAction}
                             onShowFile={(pid, started) => void showFile(pid, started)}
                             onClose={() => setSelectedKey(null)}
+                        />
+                    )}
+
+                    {selectedItem && alertEditor && alertEditor.key === selectedKey && (
+                        <ProcessRuleEditor
+                            nodes={[{ id: node.id, name: node.name }]}
+                            initial={alertEditor.draft}
+                            current={alertEditor.current}
+                            onSaved={() => setAlertEditor(null)}
+                            onCancel={() => setAlertEditor(null)}
                         />
                     )}
 

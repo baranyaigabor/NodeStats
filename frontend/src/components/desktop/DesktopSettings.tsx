@@ -431,6 +431,7 @@ export default function DesktopSettings() {
                                     <AlertSettings
                                         rules={preferences.alerts}
                                         save={(alerts) => saveDesktopPreferences(user, { ...preferences, alerts })}
+                                        nodes={deliveryNodes}
                                     />
                                     <AlertSnooze user={user} nodes={deliveryNodes} />
                                     <AlertDeliverySource user={user} rules={preferences.alerts} />

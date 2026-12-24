@@ -257,6 +257,13 @@ function renderForceQuit(capabilities) {
         './TaskManagerHostMetrics': () => null,
         './tasks/TaskActionDialogs': TaskActionDialogs,
         './tasks/TaskDetailsPanel': TaskDetailsPanel,
+        '@/lib/use-session': { useSession: () => ({ data: undefined }) },
+        './processes/ProcessRuleEditor': { ProcessRuleEditor: () => null },
+        './processes/process-rule-model': {
+            countInstances: () => 0,
+            draftForNewRule: () => ({}),
+            watchedNameOf: (seed) => seed.name,
+        },
         './tasks/TaskHistoryTab': { default: () => null },
         './tasks/TaskStartupTab': { default: () => null },
         './tasks/TaskTable': TaskTable,

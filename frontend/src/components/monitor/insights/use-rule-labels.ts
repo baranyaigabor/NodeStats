@@ -1,8 +1,9 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import type { AuditRule, UptimeRule } from '@fullstack-starter/shared'
+import type { AuditRule, ProcessRule, UptimeRule } from '@fullstack-starter/shared'
 import { readAuditRules } from '../network/audit-client'
+import { readProcessRules } from '../processes/process-rule-client'
 import { readUptimeRules } from '../uptime/uptime-client'
 import { buildRuleLabels, type NodeNames, type RuleLabels } from './rule-labels'
 
@@ -16,17 +17,26 @@ export interface NamedNode {
 interface LoadedRules {
     readonly uptime: readonly UptimeRule[]
     readonly audit: readonly AuditRule[]
+    readonly processes: readonly ProcessRule[]
 }
 
-const NO_RULES: LoadedRules = { uptime: [], audit: [] }
+const NO_RULES: LoadedRules = { uptime: [], audit: [], processes: [] }
 
 function settledOrEmpty<Rule>(result: PromiseSettledResult<Rule[]>): readonly Rule[] {
     return result.status === 'fulfilled' ? result.value : []
 }
 
 async function loadRules(signal: AbortSignal): Promise<LoadedRules> {
-    const [uptime, audit] = await Promise.allSettled([readUptimeRules(signal), readAuditRules(signal)])
-    return { uptime: settledOrEmpty(uptime), audit: settledOrEmpty(audit) }
+    const [uptime, audit, processes] = await Promise.allSettled([
+        readUptimeRules(signal),
+        readAuditRules(signal),
+        readProcessRules(signal),
+    ])
+    return {
+        uptime: settledOrEmpty(uptime),
+        audit: settledOrEmpty(audit),
+        processes: settledOrEmpty(processes),
+    }
 }
 
 function toNodeNames(nodes: readonly NamedNode[]): NodeNames {
@@ -36,8 +46,8 @@ function toNodeNames(nodes: readonly NamedNode[]): NodeNames {
 }
 
 /**
- * Reads the uptime and failed authentication rules of the account once and describes them by the key a rule snooze
- * uses. A list that cannot be read leaves its rules out, so their snoozes show the generic wording instead of a
+ * Reads the uptime, failed authentication and process rules of the account once and describes them by the key a rule
+ * snooze uses. A list that cannot be read leaves its rules out, so their snoozes show the generic wording instead of a
  * wrong name, and the rules are read again when the component mounts again.
  * @param nodes Nodes of the account, so a rule can name the node it covers.
  */

@@ -2,10 +2,21 @@
 
 import { HostNoDataSettings } from '@/components/monitor/anomaly/HostNoDataSettings'
 import { MemoryGrowthRuleEditor } from '@/components/monitor/anomaly/MemoryGrowthRuleEditor'
+import { ProcessAlertRules } from '@/components/monitor/processes/ProcessAlertRules'
+import type { ProcessRuleNode } from '@/components/monitor/processes/ProcessRuleEditor'
 import { NumberStepper } from '@/components/ui/number-stepper'
 import type { AlertPreferences } from '@fullstack-starter/shared/workspace-panel'
 
-export function AlertSettings({ rules, save }: { rules: AlertPreferences; save: (rules: AlertPreferences) => void }) {
+export function AlertSettings({
+    rules,
+    save,
+    nodes = [],
+}: {
+    rules: AlertPreferences
+    save: (rules: AlertPreferences) => void
+    /** Nodes of the account, so a process alert rule can name the node it watches. */
+    nodes?: readonly ProcessRuleNode[]
+}) {
     const steps = [
         ['durationSeconds', 'Metric alert duration', 1, 3600, ' s'],
         ['offlineSeconds', 'Confirmed offline duration', 1, 3600, ' s'],
@@ -76,6 +87,7 @@ export function AlertSettings({ rules, save }: { rules: AlertPreferences; save: 
             </div>
             <HostNoDataSettings />
             <MemoryGrowthRuleEditor />
+            <ProcessAlertRules nodes={nodes} />
         </>
     )
 }

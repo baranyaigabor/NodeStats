@@ -535,6 +535,7 @@ test('the existing screens only gain additive hooks for the new feature', () => 
     const settings = loader({
         '@/components/monitor/anomaly/HostNoDataSettings': named('anomaly'),
         '@/components/monitor/anomaly/MemoryGrowthRuleEditor': named('anomaly'),
+        '@/components/monitor/processes/ProcessAlertRules': named('processes'),
         '@/components/ui/number-stepper': named('ui.stepper'),
         '@fullstack-starter/shared/workspace-panel': {},
     })('components/desktop/AlertSettings.tsx')
