@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common'
+import { Injectable, Optional } from '@nestjs/common'
+import { attachAlertEvidence } from '@fullstack-starter/shared'
 import type { PoolClient } from 'pg'
 import { formatAlertEvent } from './alert-message.js'
 import {
@@ -11,6 +12,7 @@ import {
 } from './alert-types.js'
 import { DatabaseService } from '../../database/database.service.js'
 import { enqueueDeliveries, insertEvent, loadContext } from './event-repository.js'
+import { EvidenceCollectorService } from './evidence/evidence-collector.service.js'
 import {
     discardRuleStates,
     lockStates,
@@ -47,7 +49,10 @@ function eventKey(target: AlertTarget, episode: number, transition: string, extr
  */
 @Injectable()
 export class AlertEngine {
-    constructor(private readonly database: DatabaseService) {}
+    constructor(
+        private readonly database: DatabaseService,
+        @Optional() private readonly evidence?: EvidenceCollectorService,
+    ) {}
 
     private async transaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
         const client = await this.database.pool.connect()
@@ -211,6 +216,22 @@ export class AlertEngine {
             ruleName: target.ruleName,
             detail: observation.detail,
         })
+        let eventData = observation.data
+        if (effect.transition === 'firing' && target.nodeId && this.evidence) {
+            try {
+                const collected = await this.evidence.collect({
+                    userId,
+                    nodeId: target.nodeId,
+                    rule: target.rule,
+                    atMs: effect.at,
+                    ruleName: target.ruleName,
+                    observationData: observation.data,
+                })
+                if (collected) eventData = attachAlertEvidence(eventData, collected)
+            } catch {
+                // Evidence collection is strictly fail-open so alerts are never blocked or aborted.
+            }
+        }
         const event: Omit<AlertEventRecord, 'id'> = {
             userId,
             nodeId: target.nodeId,
@@ -223,7 +244,7 @@ export class AlertEngine {
             occurredAt: effect.at,
             ...message,
             suppressedReason: decision.deliver ? null : decision.reason,
-            ...(observation.data ? { data: observation.data } : {}),
+            ...(eventData ? { data: eventData } : {}),
         }
         const eventId = await insertEvent(client, event)
         const queued =

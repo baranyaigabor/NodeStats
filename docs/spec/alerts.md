@@ -121,7 +121,36 @@ safe error that never contains a destination, a token or a response body. Channe
 ```
 
 `data` is optional and present only when the rule has structured facts. Memory growth events carry the subject, the growth in bytes per
-hour, the window in seconds, the fit quality, the sample count and the coverage (`docs/spec/anomaly.md`). Receivers ignore unknown keys.
+hour, the window in seconds, the fit quality, the sample count and the coverage (`docs/spec/anomaly.md`). Host rules (`cpu`, `gpu`,
+`memory`, `disk`, `upload`, `download`, `offline`) and process rules (`process:*`) may also attach firing evidence under
+`data.evidence` without replacing existing top-level keys. Receivers ignore unknown keys.
+
+### Firing evidence (`data.evidence`)
+
+When a host rule or a `process:*` rule transitions into `firing`, `EvidenceCollectorService` collects bounded evidence once on a
+separate pool read **before** the `monitor_alert_event` row is written, so retried deliveries carry the same facts. The schema lives
+in `shared/src/alert-evidence.ts` (`AlertEvidenceSchema`, `extractAlertEvidence`, `attachAlertEvidence`).
+
+- **Fail open, 500 ms budget.** Collection runs under a 500 ms timeout and catches every error. On timeout or failure it logs a
+  warning and records/sends the alert without `data.evidence`. Collection never runs on `resolved` or `reminder` transitions, or on
+  the open alert transaction client.
+- **Top 3 processes.** Sorted by `cpu` (`cpu`, `gpu`, `offline`), `memory` (`memory`), `disk` (`disk`), or `network` (`upload`,
+  `download`); `process:*` rules default to `cpu` or follow the rule's resource hint. Primary source is `monitor_process_minute`
+  (within 60 seconds before the alert for live rules; most recent bucket up to the alert time with `staleAgeSeconds` for `offline`),
+  falling back to a current (`<= 60 s`) `processSample` section on `monitor_node_section` (or the latest one with `staleAgeSeconds`
+  for `offline`). Process data older than 60 seconds is never used for non-offline rules. Only process/app names and resource
+  readings are stored (`name`, `cpuPercent`, `memoryBytes`, `diskBytes`, `networkBytes`, optional `instances`) — never command lines,
+  paths, PIDs, or users.
+- **Up to 3 recent changes.** Queried over the 30 minutes before the alert across `monitor_drift_event` (including container
+  restarts classified as `containerRestart`), `monitor_command` (metadata only: `kind`, `label`, `state`; never `args` or
+  `result`), `monitor_cleanup_job`, and `monitor_uptime_event` (`down`, `tls_error`). Changes are ranked by closeness in time with a
+  boost when `subject` or `summary` matches one of the top 3 processes (or the watched process name of a `process:*` rule) on a
+  non-alphanumeric boundary.
+- **Account and node isolation.** Every query filters strictly by both `user_id` and `node_id` (joining `monitor_node` for tables
+  without a direct `user_id` column).
+- **Shape.** `{ kind: "evidence", collectedAt, resource, staleAgeSeconds?, topProcesses, recentChanges }`, stored under
+  `monitor_alert_event.data.evidence` alongside any existing keys (`{ ...(existingData ?? {}), evidence }`). When both
+  `topProcesses` and `recentChanges` are empty, nothing is attached.
 
 With a secret the request carries `X-NodeStats-Signature: t=<unix seconds>,v1=<hex>`, where `v1` is the HMAC-SHA256 of
 `<t>.<raw body>` with the secret. Receivers reject timestamps older than a few minutes and deduplicate on `id`.

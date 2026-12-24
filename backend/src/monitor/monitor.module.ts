@@ -6,6 +6,7 @@ import { AlertMutesService } from './alerts/alert-mutes.service.js'
 import { AlertOverviewService } from './alerts/alert-overview.service.js'
 import { AlertSettingsService } from './alerts/alert-settings.service.js'
 import { AlertsController } from './alerts/alerts.controller.js'
+import { EvidenceCollectorService } from './alerts/evidence/evidence-collector.service.js'
 import { AnomalyController } from './anomaly/anomaly.controller.js'
 import { AnomalyRulesService } from './anomaly/anomaly-rules.service.js'
 import { AnomalyService } from './anomaly/anomaly.service.js'
@@ -82,6 +83,7 @@ import { SummaryFeedSource } from './summary-feed/summary-feed-source.js'
         PrometheusAlertsService,
         NotificationChannelsService,
         AlertEngine,
+        EvidenceCollectorService,
         AlertEvaluator,
         AlertDispatcher,
         AlertMutesService,

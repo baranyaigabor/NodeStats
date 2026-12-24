@@ -275,7 +275,7 @@ Owned by the alert engine work package; the full specification is `docs/spec/ale
 - Mutes are stored as UTC `mutedUntil` with `account`, `node` and `rule` scope. Snooze affects delivery only; the incident state and the event are still recorded. An incident that fired during a snooze sends one reminder when the snooze ends and the incident is still firing.
 - Channels implement one provider contract: `discord`, `telegram`, `slack`, `email`, `ntfy`, `webhook` and a reserved `push` slot. The generic webhook body is versioned and signed with `X-NodeStats-Signature`.
 - Exactly one source delivers each incident: with server evaluation enabled the server delivers host and Prometheus rules, otherwise the device does. Restart rules stay on the device. Memory growth rules are always delivered by the server.
-- An alert event and its webhook body may carry an optional `data` object with the structured facts of the rule (`kind` names the shape). A consumer must ignore unknown keys.
+- An alert event and its webhook body may carry an optional `data` object with the structured facts of the rule (`kind` names the shape). Host and `process:*` firing events may attach privacy-safe firing evidence under `data.evidence` (`shared/src/alert-evidence.ts`: `{ kind: "evidence", collectedAt, resource, staleAgeSeconds?, topProcesses, recentChanges }`, top 3 processes and up to 3 recent changes within 30 minutes, 500 ms fail-open budget, no command lines or paths) alongside any existing top-level keys. Readers extract it with `extractAlertEvidence(data)` and must ignore unknown keys.
 
 ## Drift, audit events, uptime and service map
 
