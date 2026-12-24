@@ -22,6 +22,7 @@ export const CONTROL_CAPABILITIES = [
     'stress',
     'updater',
     'cleanup',
+    'serviceControl',
 ] as const
 
 /** Capabilities that change state on the host and therefore fall under the global read-only override. */
@@ -33,6 +34,7 @@ export const WRITE_CAPABILITIES = [
     'stress',
     'updater',
     'cleanup',
+    'serviceControl',
 ] as const
 
 export const ControlCapabilitySchema = z.enum(CONTROL_CAPABILITIES)
@@ -104,6 +106,7 @@ export const AgentPolicySchema = z.object({
     stress: flag,
     updater: flag,
     cleanup: flag,
+    serviceControl: flag,
     networkInventory: optionalFlag,
     vpnInventory: optionalFlag,
     auditEvents: optionalFlag,
@@ -129,6 +132,7 @@ export const EffectiveCapabilitiesSchema = z.object({
     stress: flag,
     updater: flag,
     cleanup: flag,
+    serviceControl: flag,
     networkInventory: optionalFlag,
     vpnInventory: optionalFlag,
     auditEvents: optionalFlag,
@@ -176,6 +180,7 @@ const denialReasons = z.object({
     stress: CapabilityDenialReasonSchema.optional(),
     updater: CapabilityDenialReasonSchema.optional(),
     cleanup: CapabilityDenialReasonSchema.optional(),
+    serviceControl: CapabilityDenialReasonSchema.optional(),
     networkInventory: CapabilityDenialReasonSchema.optional(),
     vpnInventory: CapabilityDenialReasonSchema.optional(),
     auditEvents: CapabilityDenialReasonSchema.optional(),
@@ -209,6 +214,7 @@ const engineForCapability = (report: AgentCapabilities, capability: GatedCapabil
         case 'stress':
         case 'updater':
         case 'cleanup':
+        case 'serviceControl':
         case 'networkInventory':
         case 'vpnInventory':
         case 'auditEvents':

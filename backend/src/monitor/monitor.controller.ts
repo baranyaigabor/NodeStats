@@ -25,6 +25,7 @@ import {
     MonitorHistoryQuerySchema,
     MonitorTaskTargetSchema,
     ProcessActionArgsSchema,
+    StartupItemActionArgsSchema,
     WorkloadActionInputSchema,
     WorkloadTargetSchema,
 } from '@fullstack-starter/shared'
@@ -134,6 +135,27 @@ export class MonitorController {
     @Post('nodes/:id/tasks/action')
     processAction(@Session() session: UserSession, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
         return this.monitor.processAction(session.user.id, id, parse(ProcessActionArgsSchema, body))
+    }
+
+    @Get('nodes/:id/startup-items/control')
+    @Header('Cache-Control', 'no-store')
+    startupItemsControl(@Session() session: UserSession, @Param('id', ParseUUIDPipe) id: string) {
+        return this.monitor.startupItemsControl(session.user.id, id)
+    }
+
+    @Post('nodes/:id/startup-items/action')
+    startupItemAction(@Session() session: UserSession, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+        return this.monitor.startupItemAction(session.user.id, id, parse(StartupItemActionArgsSchema, body))
+    }
+
+    @Get('nodes/:id/startup-items/actions/:commandId')
+    @Header('Cache-Control', 'no-store')
+    startupItemActionStatus(
+        @Session() session: UserSession,
+        @Param('id', ParseUUIDPipe) id: string,
+        @Param('commandId', ParseUUIDPipe) commandId: string,
+    ) {
+        return this.monitor.startupItemActionStatus(session.user.id, id, commandId)
     }
 
     @Get('nodes/:id/workload-actions')

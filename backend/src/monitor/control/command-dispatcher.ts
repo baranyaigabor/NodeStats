@@ -1,5 +1,9 @@
 import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common'
-import { CONTROL_MAX_INFLIGHT_COMMANDS, PROCESS_ACTION_FEATURE } from '@fullstack-starter/shared'
+import {
+    CONTROL_MAX_INFLIGHT_COMMANDS,
+    PROCESS_ACTION_FEATURE,
+    STARTUP_ITEM_ACTION_FEATURE,
+} from '@fullstack-starter/shared'
 import type { AgentConnection } from './agent-connection.js'
 import { CommandStore } from './command-store.js'
 import type { CommandRecord } from './command-types.js'
@@ -98,6 +102,15 @@ export class CommandDispatcher implements OnModuleInit, OnModuleDestroy {
                 if (denial) {
                     await this.store.apply(client, nodeId, command.id, { type: 'cancel', at: now, code: denial })
                 } else if (command.kind === 'processAction' && !connection.features.has(PROCESS_ACTION_FEATURE)) {
+                    await this.store.apply(client, nodeId, command.id, {
+                        type: 'cancel',
+                        at: now,
+                        code: 'notSupported',
+                    })
+                } else if (
+                    command.kind === 'startupItemAction' &&
+                    !connection.features.has(STARTUP_ITEM_ACTION_FEATURE)
+                ) {
                     await this.store.apply(client, nodeId, command.id, {
                         type: 'cancel',
                         at: now,

@@ -1,38 +1,86 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
     LuCircleCheck,
     LuCirclePause,
     LuExternalLink,
     LuInfo,
     LuLock,
+    LuPlay,
+    LuRotateCw,
     LuSearch,
     LuShieldOff,
+    LuSquare,
     LuTriangleAlert,
     LuX,
 } from 'react-icons/lu'
-import type { NodeCapabilityStatus, StartupItem } from '@fullstack-starter/shared'
+import type {
+    NodeCapabilityStatus,
+    StartupItem,
+    StartupItemAction,
+    StartupItemActionResult,
+    StartupItemObservedState,
+} from '@fullstack-starter/shared'
 import { localCapabilityView } from '@/lib/monitor/sections/local-capability-view'
 import { useNodeSection } from '@/lib/monitor/sections/use-node-sections'
-import type { NodeInfo } from '../data'
+import { desktopPlatform } from '@/lib/native/desktop'
+import { monitor, type NodeInfo } from '../data'
 import {
     MACOS_LOGIN_ITEMS_URL,
     STARTUP_INVENTORY_CAPABILITY,
     STARTUP_INVENTORY_CONFIG_KEY,
     STARTUP_ITEMS_SECTION,
+    applyObservedStartupStates,
     filterStartupItems,
     formatStartupKind,
     groupStartupItems,
     isMacOsPlatform,
+    isServiceStartupItem,
     parseStartupItems,
+    startupActionGate,
     startupCapabilityState,
     summarizeStartupItems,
+    type StartupActionGate,
     type StartupScopeFilter,
     type StartupStatusFilter,
 } from './startup-items-model'
 
-function StartupItemRow({ item }: { item: StartupItem }) {
+type StartupControlResponse = {
+    supported: boolean
+    connected: boolean
+    capabilities?: NodeCapabilityStatus
+}
+
+type StartupActionStatusResponse = {
+    id: string
+    state: 'queued' | 'sent' | 'acked' | 'running' | 'succeeded' | 'failed' | 'expired' | 'cancelled'
+    failureCode?: string
+    result?: StartupItemActionResult
+}
+
+type ActionFeedback = {
+    tone: 'ok' | 'error' | 'info'
+    message: string
+}
+
+const TERMINAL_STATES = new Set(['succeeded', 'failed', 'expired', 'cancelled'])
+
+function StartupItemRow({
+    item,
+    actionGate,
+    busy,
+    onAction,
+}: {
+    item: StartupItem
+    actionGate: StartupActionGate
+    busy: boolean
+    onAction: (item: StartupItem, action: StartupItemAction) => void
+}) {
+    const canMutate = item.changeable && actionGate.visible && actionGate.enabled
+    const isService = isServiceStartupItem(item)
+    const toggleAction: StartupItemAction = item.enabled ? 'disable' : 'enable'
+
     return (
         <tr className='border-t border-[#23252c] transition-colors hover:bg-[#1b1d24]/80'>
             <td className='px-3 py-2.5 align-top'>
@@ -77,20 +125,95 @@ function StartupItemRow({ item }: { item: StartupItem }) {
                 )}
             </td>
             <td className='px-3 py-2.5 align-top text-xs'>
-                {item.changeable ? (
-                    <span className='text-muted-foreground'>Read-only preview</span>
-                ) : (
+                {!item.changeable ? (
                     <span className='inline-flex items-center gap-1 rounded-md border border-amber-500/25 bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-200'>
                         <LuLock className='size-3 shrink-0 text-amber-300' aria-hidden='true' />
                         <span>{item.changeReason ?? 'Read-only'}</span>
                     </span>
+                ) : !actionGate.visible ? (
+                    <span className='text-[11px] text-muted-foreground'>Read-only</span>
+                ) : (
+                    <div className='flex flex-wrap items-center gap-2'>
+                        <button
+                            type='button'
+                            role='switch'
+                            aria-checked={item.enabled}
+                            aria-label={`${item.enabled ? 'Disable' : 'Enable'} ${item.name}`}
+                            title={!canMutate ? actionGate.reason : undefined}
+                            disabled={!canMutate || busy}
+                            onClick={() => onAction(item, toggleAction)}
+                            className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-50 ${
+                                item.enabled
+                                    ? 'border-emerald-500/60 bg-emerald-500/30'
+                                    : 'border-[#3e414c] bg-[#1e2028]'
+                            }`}
+                        >
+                            <span
+                                className={`pointer-events-none inline-block size-3.5 rounded-full transition-transform ${
+                                    item.enabled ? 'translate-x-4 bg-emerald-300' : 'translate-x-0.5 bg-slate-400'
+                                }`}
+                            />
+                        </button>
+                        {isService && (
+                            <div className='flex items-center gap-1'>
+                                {!item.running ? (
+                                    <button
+                                        type='button'
+                                        aria-label={`Start ${item.name}`}
+                                        title={!canMutate ? actionGate.reason : 'Start service'}
+                                        disabled={!canMutate || busy}
+                                        onClick={() => onAction(item, 'start')}
+                                        className='inline-flex items-center gap-1 rounded border border-[#32353f] bg-[#1b1d23] px-1.5 py-0.5 text-[11px] text-foreground transition-colors hover:border-sky-400/50 hover:text-sky-200 disabled:cursor-not-allowed disabled:opacity-50'
+                                    >
+                                        <LuPlay className='size-3' aria-hidden='true' />
+                                        <span>Start</span>
+                                    </button>
+                                ) : (
+                                    <button
+                                        type='button'
+                                        aria-label={`Stop ${item.name}`}
+                                        title={!canMutate ? actionGate.reason : 'Stop service'}
+                                        disabled={!canMutate || busy}
+                                        onClick={() => onAction(item, 'stop')}
+                                        className='inline-flex items-center gap-1 rounded border border-[#32353f] bg-[#1b1d23] px-1.5 py-0.5 text-[11px] text-foreground transition-colors hover:border-amber-400/50 hover:text-amber-200 disabled:cursor-not-allowed disabled:opacity-50'
+                                    >
+                                        <LuSquare className='size-3' aria-hidden='true' />
+                                        <span>Stop</span>
+                                    </button>
+                                )}
+                                <button
+                                    type='button'
+                                    aria-label={`Restart ${item.name}`}
+                                    title={!canMutate ? actionGate.reason : 'Restart service'}
+                                    disabled={!canMutate || busy}
+                                    onClick={() => onAction(item, 'restart')}
+                                    className='inline-flex items-center gap-1 rounded border border-[#32353f] bg-[#1b1d23] px-1.5 py-0.5 text-[11px] text-foreground transition-colors hover:border-primary/50 hover:text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50'
+                                >
+                                    <LuRotateCw className={`size-3 ${busy ? 'animate-spin' : ''}`} aria-hidden='true' />
+                                    <span>Restart</span>
+                                </button>
+                            </div>
+                        )}
+                    </div>
                 )}
             </td>
         </tr>
     )
 }
 
-function StartupGroupTable({ title, items }: { title: string; items: readonly StartupItem[] }) {
+function StartupGroupTable({
+    title,
+    items,
+    actionGate,
+    busyItemId,
+    onAction,
+}: {
+    title: string
+    items: readonly StartupItem[]
+    actionGate: StartupActionGate
+    busyItemId: string | null
+    onAction: (item: StartupItem, action: StartupItemAction) => void
+}) {
     if (items.length === 0) return null
     return (
         <div className='overflow-hidden rounded-xl border border-[#2d2f36] bg-[#121318]'>
@@ -110,7 +233,13 @@ function StartupGroupTable({ title, items }: { title: string; items: readonly St
                     </thead>
                     <tbody>
                         {items.map((item) => (
-                            <StartupItemRow key={item.id} item={item} />
+                            <StartupItemRow
+                                key={item.id}
+                                item={item}
+                                actionGate={actionGate}
+                                busy={busyItemId === item.id}
+                                onAction={onAction}
+                            />
                         ))}
                     </tbody>
                 </table>
@@ -131,19 +260,67 @@ export default function TaskStartupTab({
     const [query, setQuery] = useState('')
     const [scopeFilter, setScopeFilter] = useState<StartupScopeFilter>('all')
     const [statusFilter, setStatusFilter] = useState<StartupStatusFilter>('all')
+    const [remoteControl, setRemoteControl] = useState<StartupControlResponse | null>(null)
+    const [busyItemId, setBusyItemId] = useState<string | null>(null)
+    const [feedback, setFeedback] = useState<ActionFeedback | null>(null)
+    const [observedById, setObservedById] = useState<Record<string, StartupItemObservedState>>({})
+    const mountedRef = useRef(true)
+
+    useEffect(() => {
+        mountedRef.current = true
+        return () => {
+            mountedRef.current = false
+        }
+    }, [])
+
+    useEffect(() => {
+        if (local) return
+        let cancelled = false
+        const load = async () => {
+            try {
+                const res = await monitor<StartupControlResponse>(`/nodes/${node.id}/startup-items/control`)
+                if (!cancelled) setRemoteControl(res)
+            } catch {
+                if (!cancelled) setRemoteControl(null)
+            }
+        }
+        void load()
+        return () => {
+            cancelled = true
+        }
+    }, [local, node.id])
 
     const startupResource = useNodeSection(node.id, STARTUP_ITEMS_SECTION, { local, enabled: true })
     const localCapResource = useNodeSection(node.id, 'capabilities', { local, enabled: local })
 
+    const section = startupResource.section
+    const sectionCollectedAt = section?.collectedAt
+
+    useEffect(() => {
+        if (sectionCollectedAt) {
+            setObservedById({})
+        }
+    }, [sectionCollectedAt])
+
     const capabilities = useMemo(() => {
-        if (!local) return remoteCapabilities
+        if (!local) return remoteControl?.capabilities ?? remoteCapabilities
         return localCapResource.section ? localCapabilityView([localCapResource.section]) : undefined
-    }, [local, localCapResource.section, remoteCapabilities])
+    }, [local, localCapResource.section, remoteCapabilities, remoteControl?.capabilities])
 
     const capabilityState = startupCapabilityState(capabilities)
-    const section = startupResource.section
+    const actionGate = useMemo(
+        () =>
+            startupActionGate(capabilities, {
+                local,
+                supported: local ? Boolean(desktopPlatform()?.localStartupAction) : Boolean(remoteControl?.supported),
+            }),
+        [capabilities, local, remoteControl?.supported],
+    )
     const payload = useMemo(() => parseStartupItems(section), [section])
-    const allItems = useMemo(() => payload?.items ?? [], [payload?.items])
+    const allItems = useMemo(
+        () => applyObservedStartupStates(payload?.items ?? [], observedById),
+        [observedById, payload?.items],
+    )
     const summary = useMemo(() => summarizeStartupItems(allItems), [allItems])
     const filtered = useMemo(
         () => filterStartupItems(allItems, query, scopeFilter, statusFilter),
@@ -155,6 +332,89 @@ export default function TaskStartupTab({
     const configHint = local
         ? `Set ${STARTUP_INVENTORY_CONFIG_KEY} = true in the local desktop config.toml (capability ${STARTUP_INVENTORY_CAPABILITY}).`
         : `Set ${STARTUP_INVENTORY_CONFIG_KEY} = true in the agent config.toml (capability ${STARTUP_INVENTORY_CAPABILITY}) and restart it.`
+
+    const applyActionOutcome = useCallback((item: StartupItem, result: StartupItemActionResult) => {
+        if (result.observed) {
+            setObservedById((prev) => ({ ...prev, [item.id]: result.observed! }))
+        }
+        if (result.status === 'done') {
+            const observed = result.observed
+            const stateSummary = observed
+                ? `${observed.enabled ? 'enabled' : 'disabled'}, ${observed.running ? `running${observed.pid != null ? ` (PID ${observed.pid})` : ''}` : 'stopped'}`
+                : 'updated'
+            setFeedback({ tone: 'ok', message: `${item.name}: observed state is now ${stateSummary}.` })
+        } else {
+            setFeedback({
+                tone: 'error',
+                message: result.reason ?? `${item.name}: action ${result.action} could not be completed.`,
+            })
+        }
+    }, [])
+
+    const handleAction = useCallback(
+        async (item: StartupItem, action: StartupItemAction) => {
+            if (busyItemId) return
+            setBusyItemId(item.id)
+            setFeedback(null)
+            try {
+                if (local) {
+                    const platform = desktopPlatform()
+                    if (!platform?.localStartupAction) {
+                        setFeedback({ tone: 'error', message: 'Local startup actions are unavailable in this build.' })
+                        return
+                    }
+                    const outcome = await platform.localStartupAction({ id: item.id, action, name: item.name })
+                    if (!mountedRef.current) return
+                    if (outcome.status === 'cancelled') {
+                        setFeedback({ tone: 'info', message: `Cancelled ${action} for ${item.name}.` })
+                        return
+                    }
+                    applyActionOutcome(item, outcome)
+                    return
+                }
+
+                const queued = await monitor<{ ok: boolean; id: string; state: string }>(
+                    `/nodes/${node.id}/startup-items/action`,
+                    'POST',
+                    { id: item.id, action },
+                )
+                const deadline = Date.now() + 30_000
+                while (mountedRef.current && Date.now() < deadline) {
+                    const status = await monitor<StartupActionStatusResponse>(
+                        `/nodes/${node.id}/startup-items/actions/${queued.id}`,
+                    )
+                    if (!mountedRef.current) return
+                    if (TERMINAL_STATES.has(status.state)) {
+                        if (status.result) {
+                            applyActionOutcome(item, status.result)
+                        } else if (status.state === 'succeeded') {
+                            setFeedback({ tone: 'ok', message: `${item.name}: action completed.` })
+                        } else {
+                            setFeedback({
+                                tone: 'error',
+                                message: `${item.name}: action ${status.state}${status.failureCode ? ` (${status.failureCode})` : ''}.`,
+                            })
+                        }
+                        return
+                    }
+                    await new Promise((resolve) => setTimeout(resolve, 500))
+                }
+                if (mountedRef.current) {
+                    setFeedback({ tone: 'info', message: `${item.name}: action is still running on the host.` })
+                }
+            } catch (error) {
+                if (mountedRef.current) {
+                    setFeedback({
+                        tone: 'error',
+                        message: error instanceof Error ? error.message : 'Could not run startup item action.',
+                    })
+                }
+            } finally {
+                if (mountedRef.current) setBusyItemId(null)
+            }
+        },
+        [applyActionOutcome, busyItemId, local, node.id],
+    )
 
     return (
         <div className='grid gap-3'>
@@ -268,6 +528,39 @@ export default function TaskStartupTab({
                         </p>
                     )}
 
+                    {!actionGate.enabled && actionGate.reason && (
+                        <div
+                            role='note'
+                            className='flex items-start gap-2 rounded-xl border border-[#32353f] bg-[#17181f] px-3.5 py-2.5 text-xs text-muted-foreground'
+                        >
+                            <LuLock className='mt-0.5 size-3.5 shrink-0 text-amber-300' aria-hidden='true' />
+                            <span>{actionGate.reason}</span>
+                        </div>
+                    )}
+
+                    {feedback && (
+                        <div
+                            role={feedback.tone === 'error' ? 'alert' : 'status'}
+                            className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs ${
+                                feedback.tone === 'ok'
+                                    ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
+                                    : feedback.tone === 'error'
+                                      ? 'border-rose-500/35 bg-rose-500/10 text-rose-200'
+                                      : 'border-sky-500/35 bg-sky-500/10 text-sky-200'
+                            }`}
+                        >
+                            <span>{feedback.message}</span>
+                            <button
+                                type='button'
+                                aria-label='Dismiss startup action message'
+                                onClick={() => setFeedback(null)}
+                                className='rounded p-0.5 opacity-80 hover:opacity-100'
+                            >
+                                <LuX className='size-3.5' aria-hidden='true' />
+                            </button>
+                        </div>
+                    )}
+
                     <div className='flex flex-wrap items-center gap-2 text-xs'>
                         <span className='rounded-full border border-[#32343c] bg-[#1a1b20] px-2.5 py-1 font-mono text-[11px] text-foreground'>
                             {summary.total} items
@@ -370,8 +663,20 @@ export default function TaskStartupTab({
                         </p>
                     ) : (
                         <div className='grid gap-3'>
-                            <StartupGroupTable title='User items' items={grouped.user} />
-                            <StartupGroupTable title='System items' items={grouped.system} />
+                            <StartupGroupTable
+                                title='User items'
+                                items={grouped.user}
+                                actionGate={actionGate}
+                                busyItemId={busyItemId}
+                                onAction={handleAction}
+                            />
+                            <StartupGroupTable
+                                title='System items'
+                                items={grouped.system}
+                                actionGate={actionGate}
+                                busyItemId={busyItemId}
+                                onAction={handleAction}
+                            />
                         </div>
                     )}
                 </>

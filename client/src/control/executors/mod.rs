@@ -7,6 +7,7 @@
 //! - [`benchmark::RunBenchmark`] runs the fixed processor, memory and disk tests once.
 //! - [`cancel_benchmark::CancelBenchmark`] stops the benchmark run that is measuring and confirms it.
 //! - [`cleanup::Cleanup`] removes the Docker objects a user selected from the cleanup inventory.
+//! - [`startup::StartupItemActionExecutor`] changes user startup items and services.
 //!
 //! Every executor authorizes its command again through [`Gate`] right before it acts, so a policy
 //! change, read-only mode, an engine that went away or a stale target wins over the server.
@@ -24,6 +25,7 @@ pub(crate) mod benchmark;
 pub(crate) mod cancel_benchmark;
 pub(crate) mod cleanup;
 pub(crate) mod process;
+pub(crate) mod startup;
 pub(crate) mod update;
 pub(crate) mod workload;
 

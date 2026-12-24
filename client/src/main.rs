@@ -1230,6 +1230,12 @@ enum LocalCommand {
     ForceQuit(tasks::TaskCommand),
     ProcessAction(tasks::ProcessActionCommand),
     ProcessPath(tasks::TaskCommand),
+    #[serde(rename_all = "camelCase")]
+    StartupItemAction {
+        id: String,
+        item_id: String,
+        action: startup_items::StartupItemAction,
+    },
     WorkloadAction(workload_control::Command),
     #[serde(rename_all = "camelCase")]
     Cleanup {
@@ -1400,6 +1406,17 @@ fn desktop_local(
                     }
                 };
                 write_json_line(&mut output, &result)?;
+            }
+            Ok(LocalCommand::StartupItemAction {
+                id,
+                item_id,
+                action,
+            }) => {
+                let policy = Arc::clone(&policy);
+                thread::spawn(move || {
+                    let result = startup_items::run_local_action(policy, &id, &item_id, action);
+                    let _ = write_json_line(&mut Vec::new(), &result);
+                });
             }
             Ok(LocalCommand::WorkloadAction(command)) => {
                 if workload_action
@@ -1751,6 +1768,17 @@ mod tests {
         assert!(matches!(
             process_path,
             super::LocalCommand::ProcessPath(ref cmd) if cmd.id == "p1"
+        ));
+        let startup_action: super::LocalCommand = serde_json::from_str(
+            r#"{"type":"startupItemAction","id":"s1","itemId":"launchAgent:abc","action":"disable"}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            startup_action,
+            super::LocalCommand::StartupItemAction { ref id, ref item_id, action }
+                if id == "s1"
+                    && item_id == "launchAgent:abc"
+                    && action == crate::startup_items::StartupItemAction::Disable
         ));
 
         let with_refresh: super::IngestResponse =

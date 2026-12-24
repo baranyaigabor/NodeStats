@@ -29,6 +29,7 @@ const OFFLINE_MESSAGES: Record<SupportedCommandKind, string> = {
     runBenchmark: CHANNEL_OFFLINE,
     cancelBenchmark: CHANNEL_OFFLINE,
     cleanup: CHANNEL_OFFLINE,
+    startupItemAction: CHANNEL_OFFLINE,
 }
 
 /** Message for a node that cannot take this kind of command at all, matching the original endpoints. */
@@ -46,6 +47,8 @@ export function unsupportedNodeMessage(request: Pick<ControlCommandRequest, 'kin
             return 'Benchmarks are unavailable for this node'
         case 'cleanup':
             return 'Cleanup is unavailable for this node'
+        case 'startupItemAction':
+            return 'Startup items are unavailable for this node'
         default: {
             const unreachable: never = request.kind
             return unreachable
@@ -98,6 +101,8 @@ function labelOf(
             return 'Benchmark cancellation'
         case 'cleanup':
             return 'Cleanup'
+        case 'startupItemAction':
+            return request.args.id
         default: {
             const unreachable: never = request
             return unreachable

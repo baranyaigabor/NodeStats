@@ -27,6 +27,7 @@ export type IngestNodeSampleBodyCapabilities =
               stress?: boolean
               updater?: boolean
               cleanup?: boolean
+              serviceControl?: boolean
               networkInventory?: boolean
               vpnInventory?: boolean
               auditEvents?: boolean
@@ -48,6 +49,7 @@ export type IngestNodeSampleBodyCapabilities =
               stress?: boolean
               updater?: boolean
               cleanup?: boolean
+              serviceControl?: boolean
               networkInventory?: boolean
               vpnInventory?: boolean
               auditEvents?: boolean

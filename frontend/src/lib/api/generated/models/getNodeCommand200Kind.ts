@@ -16,4 +16,5 @@ export const GetNodeCommand200Kind = {
     runBenchmark: 'runBenchmark',
     cancelBenchmark: 'cancelBenchmark',
     cleanup: 'cleanup',
+    startupItemAction: 'startupItemAction',
 } as const

@@ -58,6 +58,7 @@ const UNKNOWN_MESSAGES: Record<ControlCapability, string> = {
     stress: 'Stress and stability tests are unavailable on this host',
     updater: 'Updates are unavailable on this host',
     cleanup: 'Cleanup is unavailable on this host',
+    serviceControl: 'Service and startup item controls are unavailable on this host',
 }
 
 function build(refusal: Refusal, message: string): HttpException {

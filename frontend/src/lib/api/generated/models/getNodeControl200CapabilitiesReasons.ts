@@ -12,6 +12,7 @@ import type { GetNodeControl200CapabilitiesReasonsKubernetesControl } from './ge
 import type { GetNodeControl200CapabilitiesReasonsLogRead } from './getNodeControl200CapabilitiesReasonsLogRead'
 import type { GetNodeControl200CapabilitiesReasonsNetworkInventory } from './getNodeControl200CapabilitiesReasonsNetworkInventory'
 import type { GetNodeControl200CapabilitiesReasonsProcessKill } from './getNodeControl200CapabilitiesReasonsProcessKill'
+import type { GetNodeControl200CapabilitiesReasonsServiceControl } from './getNodeControl200CapabilitiesReasonsServiceControl'
 import type { GetNodeControl200CapabilitiesReasonsStartupInventory } from './getNodeControl200CapabilitiesReasonsStartupInventory'
 import type { GetNodeControl200CapabilitiesReasonsStress } from './getNodeControl200CapabilitiesReasonsStress'
 import type { GetNodeControl200CapabilitiesReasonsTrafficSummary } from './getNodeControl200CapabilitiesReasonsTrafficSummary'
@@ -27,6 +28,7 @@ export type GetNodeControl200CapabilitiesReasons = {
     stress?: GetNodeControl200CapabilitiesReasonsStress
     updater?: GetNodeControl200CapabilitiesReasonsUpdater
     cleanup?: GetNodeControl200CapabilitiesReasonsCleanup
+    serviceControl?: GetNodeControl200CapabilitiesReasonsServiceControl
     networkInventory?: GetNodeControl200CapabilitiesReasonsNetworkInventory
     vpnInventory?: GetNodeControl200CapabilitiesReasonsVpnInventory
     auditEvents?: GetNodeControl200CapabilitiesReasonsAuditEvents

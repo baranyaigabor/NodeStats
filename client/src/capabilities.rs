@@ -33,6 +33,7 @@ pub(crate) struct Effective {
     pub stress: bool,
     pub updater: bool,
     pub cleanup: bool,
+    pub service_control: bool,
 }
 
 impl Effective {
@@ -52,6 +53,7 @@ impl Effective {
             stress: policy.allows(Capability::Stress),
             updater: policy.allows(Capability::Updater),
             cleanup: policy.allows(Capability::Cleanup),
+            service_control: policy.allows(Capability::ServiceControl),
         }
     }
 }

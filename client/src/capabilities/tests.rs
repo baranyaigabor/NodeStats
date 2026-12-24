@@ -81,7 +81,8 @@ fn report_has_exactly_the_shape_of_the_contract() {
                 "vpnInventory": false,
                 "auditEvents": false,
                 "trafficSummary": false,
-                "startupInventory": false
+                "startupInventory": false,
+                "serviceControl": false
             },
             "engines": {
                 "docker": "available",
@@ -96,7 +97,8 @@ fn report_has_exactly_the_shape_of_the_contract() {
                 "benchmark": false,
                 "stress": false,
                 "updater": false,
-                "cleanup": false
+                "cleanup": false,
+                "serviceControl": false
             },
             "reportedAt": "1970-01-01T00:00:00Z"
         })

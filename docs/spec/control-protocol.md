@@ -89,8 +89,9 @@ stayed established for one heartbeat window. Honor `Retry-After` on 429 and 503.
 - `features` is optional (at most 16 names of at most 32 characters). It lists the optional extensions of version 1 the agent
   implements. The server sends the messages of an extension only to agents that list it, so old agents never receive a
   message they do not know, and an old server ignores the field. Defined: `logStream.v1` (see "Log streams"),
-  `cleanupBundles.v1` (dependency-ordered cleanup execution for stopped-container bundles; see `docs/spec/cleanup.md`), and
-  `processAction.v1` (extended process actions: `quit`, `forceQuit`, `suspend`, `resume`, `setPriority` on a process or tree).
+  `cleanupBundles.v1` (dependency-ordered cleanup execution for stopped-container bundles; see `docs/spec/cleanup.md`),
+  `processAction.v1` (extended process actions: `quit`, `forceQuit`, `suspend`, `resume`, `setPriority` on a process or tree), and
+  `startupItemAction.v1` (user-scope startup item and service controls: `enable`, `disable`, `start`, `stop`, `restart`).
 - `resume.inflight` (at most 16 ids): commands the agent still holds and works on or has queued locally.
 - `resume.unconfirmed` (at most 64 ids): commands the agent has a result for but never saw `stored` for.
 - Reconciliation of the server side, for commands delivered over the socket of this node that the agent did not list:
@@ -475,6 +476,11 @@ The original endpoints (`POST /tasks/force-quit`, `GET /tasks`, `GET /workload-a
 contract and now use the same command table. `POST /api/monitor/nodes/:id/tasks/action` submits a `processAction` command
 for an agent connected with `processAction.v1` (returning `409` `PROCESS_ACTION_UNSUPPORTED` otherwise). `GET /api/monitor/nodes/:id/tasks`
 includes optional `processActionSupported: boolean` reflecting whether the connected agent advertised `processAction.v1`.
+`GET /api/monitor/nodes/:id/startup-items/control` reports whether the connected agent advertised `startupItemAction.v1`,
+`POST /api/monitor/nodes/:id/startup-items/action` submits a `startupItemAction` command gated by `serviceControl`
+(returning `409` `STARTUP_ITEM_ACTION_UNSUPPORTED` when unsupported), and
+`GET /api/monitor/nodes/:id/startup-items/actions/:commandId` returns the command status and typed `result` containing the
+post-action observed `{ enabled, running, pid }` state.
 
 Refusals carry a stable `code` next to the `message`:
 

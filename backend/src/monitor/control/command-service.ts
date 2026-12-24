@@ -5,6 +5,7 @@ import {
     MONITOR_TASK_LIST_MAX_AGE_MS,
     MonitorTaskListSchema,
     PROCESS_ACTION_FEATURE,
+    STARTUP_ITEM_ACTION_FEATURE,
     type ControlCommandRequest,
     type ControlCommandStatus,
     type ControlCommandSubmit,
@@ -14,6 +15,8 @@ import {
     type NodeCapabilityStatus,
     type NodeControlStatus,
     type ProcessActionArgs,
+    type StartupItemActionArgs,
+    type StartupItemActionResult,
     type WorkloadActionInput,
     type WorkloadActions,
 } from '@fullstack-starter/shared'
@@ -37,6 +40,7 @@ const IN_PROGRESS_MESSAGES = {
     benchmark: 'A benchmark is already queued or running on this host',
     cleanup: 'A cleanup job is already queued or running on this host',
     update: 'An update is already in progress on this host',
+    startup: 'Another startup item action is already in progress on this host',
 } as const
 
 /** The slice of a node row the ingest hands over together with a sample. */
@@ -72,6 +76,8 @@ function supportedRequest(input: ControlCommandSubmit): ControlCommandRequest {
         case 'workloadLogs':
             return { kind: input.kind, args: input.args }
         case 'selfUpdate':
+            return { kind: input.kind, args: input.args }
+        case 'startupItemAction':
             return { kind: input.kind, args: input.args }
         case 'runBenchmark':
         case 'cancelBenchmark':
@@ -177,6 +183,15 @@ export class CommandService {
                 })
             }
         }
+        if (request.kind === 'startupItemAction' && node) {
+            const connection = this.registry?.get(node.id)
+            if (connection?.ready && !connection.features.has(STARTUP_ITEM_ACTION_FEATURE)) {
+                throw new ConflictException({
+                    message: 'The agent does not support changing startup items yet. Update the agent to enable it.',
+                    code: 'STARTUP_ITEM_ACTION_UNSUPPORTED',
+                })
+            }
+        }
         await this.assertRoom(client, nodeId, request)
         return this.store.insert(client, {
             id: randomUUID(),
@@ -232,6 +247,70 @@ export class CommandService {
     supportsProcessAction(nodeId: string): boolean {
         const connection = this.registry?.get(nodeId)
         return Boolean(connection?.ready && connection.features.has(PROCESS_ACTION_FEATURE))
+    }
+
+    /** Queues a `startupItemAction` command (`enable`, `disable`, `start`, `stop`, `restart`). */
+    startupItemAction(userId: string, nodeId: string, args: StartupItemActionArgs): Promise<ControlCommandStatus> {
+        return this.submit(userId, nodeId, { kind: 'startupItemAction', args })
+    }
+
+    /** Whether a connected agent for `nodeId` advertised `startupItemAction.v1`. */
+    supportsStartupItemAction(nodeId: string): boolean {
+        const connection = this.registry?.get(nodeId)
+        return Boolean(connection?.ready && connection.features.has(STARTUP_ITEM_ACTION_FEATURE))
+    }
+
+    /** Capability, feature support, and latest action result for a node's startup item controls. */
+    async startupItemsControl(
+        userId: string,
+        nodeId: string,
+    ): Promise<{
+        supported: boolean
+        connected: boolean
+        capabilities?: NodeCapabilityStatus
+        latest?: {
+            id: string
+            state: ControlCommandStatus['state']
+            failureCode?: string
+            result?: StartupItemActionResult
+        }
+    }> {
+        const row = await this.nodes.loadForUser(this.store.reader, userId, nodeId)
+        if (!row) throw missingRefusal('Node not found')
+        const now = Date.now()
+        const capabilities = this.capabilityView(row, now)
+        const latest = await this.store.latestOfKinds(this.store.reader, nodeId, COMMAND_FAMILY_KINDS.startup)
+        const settled = latest ? settleAt(latest, new Date(now)) : undefined
+        return {
+            supported: this.supportsStartupItemAction(nodeId),
+            connected: capabilities?.connected ?? false,
+            ...(capabilities ? { capabilities } : {}),
+            ...(settled
+                ? {
+                      latest: {
+                          id: settled.id,
+                          state: settled.state,
+                          ...(settled.failureCode ? { failureCode: settled.failureCode } : {}),
+                          ...(settled.result?.startupItemAction ? { result: settled.result.startupItemAction } : {}),
+                      },
+                  }
+                : {}),
+        }
+    }
+
+    /** Status and observed result of one `startupItemAction` command. */
+    async startupItemActionStatus(
+        userId: string,
+        nodeId: string,
+        commandId: string,
+    ): Promise<ControlCommandStatus & { result?: StartupItemActionResult }> {
+        const record = await this.store.findForUser(this.store.reader, userId, nodeId, commandId)
+        if (!record || record.kind !== 'startupItemAction') throw missingRefusal('Command not found')
+        const settled = settleAt(record, new Date())
+        return {
+            ...toStatus(record, new Date()),
+            ...(settled.result?.startupItemAction ? { result: settled.result.startupItemAction } : {}),
+        }
     }
 
     /** Queues a workload action or log read through the workload endpoint. */

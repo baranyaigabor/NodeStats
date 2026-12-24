@@ -80,7 +80,10 @@ import {
     MonitorIngestResultSchema,
     MonitorTasksSchema,
     MonitorTaskTargetSchema,
+    NodeCapabilityStatusSchema,
     ProcessActionArgsSchema,
+    StartupItemActionArgsSchema,
+    StartupItemActionResultSchema,
     ControlJobStateSchema,
     WorkloadActionInputSchema,
     WorkloadActionsSchema,
@@ -700,6 +703,41 @@ const operations: Record<
         undefined,
         201,
     ),
+    'get /api/monitor/nodes/{id}/startup-items/control': monitorOperation(
+        'getNodeStartupItemsControl',
+        'Read startup item control support and capabilities for a node',
+        z.object({
+            supported: z.boolean(),
+            connected: z.boolean(),
+            capabilities: NodeCapabilityStatusSchema.optional(),
+            latest: z
+                .object({
+                    id: z.uuid(),
+                    state: ControlJobStateSchema,
+                    failureCode: z.string().optional(),
+                    result: StartupItemActionResultSchema.optional(),
+                })
+                .optional(),
+        }),
+    ),
+    'post /api/monitor/nodes/{id}/startup-items/action': commandOperation(
+        'runNodeStartupItemAction',
+        'Request a startup item or service action (enable, disable, start, stop, restart)',
+        z.object({ ok: z.literal(true), id: z.uuid(), state: ControlJobStateSchema }),
+        StartupItemActionArgsSchema,
+        undefined,
+        201,
+    ),
+    'get /api/monitor/nodes/{id}/startup-items/actions/{commandId}': {
+        ...monitorOperation(
+            'getNodeStartupItemActionStatus',
+            'Read status and observed post-action state of a startup item command',
+            ControlCommandStatusSchema.extend({
+                result: StartupItemActionResultSchema.optional(),
+            }),
+        ),
+        parameters: [nodeParam, { name: 'commandId', in: 'path', required: true, schema: schema(z.uuid(), 'input') }],
+    },
     'get /api/monitor/nodes/{id}/workload-actions': {
         ...monitorOperation('getWorkloadActions', 'Read workload control status', WorkloadActionsSchema),
         parameters: [

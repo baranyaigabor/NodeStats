@@ -35,6 +35,7 @@ const CAPABILITY_LABELS: Record<ControlCapability, string> = {
     stress: 'stress tests',
     updater: 'updates',
     cleanup: 'cleanup',
+    serviceControl: 'startup item control',
 }
 
 const numberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 })

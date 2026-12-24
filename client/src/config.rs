@@ -112,6 +112,7 @@ pub(crate) struct FileConfig {
     pub allow_audit_events: Option<bool>,
     pub allow_traffic_summary: Option<bool>,
     pub allow_startup_inventory: Option<bool>,
+    pub allow_service_control: Option<bool>,
     pub vpn: Option<VpnFileConfig>,
     pub audit: Option<AuditFileConfig>,
     pub uptime: Option<UptimeFileConfig>,
@@ -169,6 +170,7 @@ impl FileConfig {
             allow_audit_events,
             allow_traffic_summary,
             allow_startup_inventory,
+            allow_service_control,
             uptime,
             nut,
             registry_check,
@@ -204,6 +206,7 @@ impl FileConfig {
             allow_audit_events: flag("allow_audit_events")?,
             allow_traffic_summary: flag("allow_traffic_summary")?,
             allow_startup_inventory: flag("allow_startup_inventory")?,
+            allow_service_control: flag("allow_service_control")?,
             nut: NutSettings::from_env(lookup)?,
             ..Self::default()
         })

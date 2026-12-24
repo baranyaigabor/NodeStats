@@ -199,5 +199,25 @@ The **Startup** tab in the Task Manager displays startup items and services repo
       automatic `Win32_Service` entries, and logon scheduled tasks (`MSFT_TaskLogonTrigger`) via PowerShell.
 - **Protection rules:** `changeable` is `false` with a `changeReason` for NodeStats itself, `/System/*` paths, Windows core
   services, SSH/network/firewall units on remote nodes, and system-scoped items (`"Needs administrator rights"`).
-- **Read-only UI:** `TaskStartupTab.tsx` provides scope/status filtering, search, `partialReasons` alerts, capability-off
-  guidance, and read-only rows. Write actions (`serviceControl` / `startupItemAction`) are deferred to TM9.
+- **UI and actions (`serviceControl` / `startupItemAction`, TM9):** `TaskStartupTab.tsx` provides scope/status filtering,
+  search, `partialReasons` alerts, capability-off guidance, enable/disable switches, and service start/stop/restart controls.
+    - **Capability:** write capability `serviceControl` (`allow_service_control` / `NODESTATS_ALLOW_SERVICE_CONTROL`), off by
+      default (`false`) on both `Host` and `DesktopLocal`, and blocked by `read_only = true`.
+    - **Command & feature gate:** `startupItemAction` (`{ id, action: "enable" | "disable" | "start" | "stop" | "restart" }`)
+      in family `startup`, requiring the control channel and `startupItemAction.v1` in `hello.features`. Exposed via
+      `GET /api/monitor/nodes/:id/startup-items/control`, `POST /api/monitor/nodes/:id/startup-items/action`, and
+      `GET /api/monitor/nodes/:id/startup-items/actions/:commandId`. Older agents without `startupItemAction.v1` keep controls
+      hidden/read-only.
+    - **Safety rules (never delete, never elevate):** protection rules are re-verified right before acting (refusing system
+      scope with `"Needs administrator rights"`, NodeStats itself, `/System/*`, Windows core services, and SSH/network/firewall
+      units on remote nodes). After executing, the agent re-reads the item's live state and returns `observed: { enabled,
+running, pid }` — never the requested state.
+    - **Platform mutations:**
+        - **macOS:** `launchctl enable|disable|kickstart|kill SIGTERM|kickstart -k` in the user domain (`gui/<uid>`, fallback
+          `user/<uid>`).
+        - **Linux:** `systemctl --user enable|disable|start|stop|restart -- <unit>` for user units; atomic `Hidden=true`/`false`
+          toggle in `~/.config/autostart/*.desktop` (also resetting `X-GNOME-Autostart-enabled=false` to `true` when enabling).
+        - **Windows:** flips byte 0 (`0x02` enabled / `0x03` disabled) of `HKCU\...\Explorer\StartupApproved\{Run,StartupFolder}`
+          while preserving trailing bytes.
+    - **Desktop confirmation:** `desktop:local-startup-action` (`localStartupAction`) prompts with a native Electron
+      `dialog.showMessageBox` confirmation dialog before sending `LocalCommand::StartupItemAction` to the collector.

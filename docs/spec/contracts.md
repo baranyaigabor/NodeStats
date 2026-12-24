@@ -211,6 +211,8 @@ Log streams (spec 4.3) use the same channel as an optional extension. An agent l
 
 Extended process actions (TM5) use the same channel feature mechanism: agents advertise `processAction.v1` in `hello.features`, gated by the existing `processKill` capability in family `process`. The server submits `processAction` via `POST /api/monitor/nodes/:id/tasks/action` (or the generic `POST /api/monitor/nodes/:id/commands`), exposes `processActionSupported` on `GET /api/monitor/nodes/:id/tasks`, and projects typed `output.processAction` results (`{ status, counts?, reason? }`) onto `job`. Older agents lacking `processAction.v1` keep working through `processForceQuit`. See `docs/spec/task-manager.md` and `docs/spec/control-protocol.md`.
 
+Startup item and service controls (TM9) use the write capability `serviceControl` (`allow_service_control`, default `false`, blocked by `read_only = true`) and command kind `startupItemAction` (`{ id, action: "enable" | "disable" | "start" | "stop" | "restart" }`) in family `startup`. Agents advertise `startupItemAction.v1` in `hello.features` and return typed `output.startupItemAction` results containing the post-action re-read `observed: { enabled, running, pid }` state. See `docs/spec/task-manager.md` and `docs/spec/control-protocol.md`.
+
 ## Time series tiers
 
 Owned by the time series work package. Tier metadata is added to history responses as optional fields.

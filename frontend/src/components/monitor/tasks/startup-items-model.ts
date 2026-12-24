@@ -1,17 +1,34 @@
 import {
+    SERVICE_CONTROL_CAPABILITY,
+    SERVICE_CONTROL_CONFIG_KEY,
     STARTUP_INVENTORY_CAPABILITY,
     STARTUP_INVENTORY_CONFIG_KEY,
+    STARTUP_ITEM_ACTION_FEATURE,
     STARTUP_ITEMS_SECTION,
     StartupItemsPayloadSchema,
     type NodeCapabilityStatus,
     type StartupItem,
     type StartupItemKind,
+    type StartupItemObservedState,
     type StartupItemScope,
     type StartupItemsPayload,
 } from '@fullstack-starter/shared'
 import { hasSectionData, type NodeSection } from '@/lib/monitor/sections/section-model'
 
-export { STARTUP_INVENTORY_CAPABILITY, STARTUP_INVENTORY_CONFIG_KEY, STARTUP_ITEMS_SECTION }
+export {
+    SERVICE_CONTROL_CAPABILITY,
+    SERVICE_CONTROL_CONFIG_KEY,
+    STARTUP_INVENTORY_CAPABILITY,
+    STARTUP_INVENTORY_CONFIG_KEY,
+    STARTUP_ITEM_ACTION_FEATURE,
+    STARTUP_ITEMS_SECTION,
+}
+
+export type StartupActionGate = {
+    readonly visible: boolean
+    readonly enabled: boolean
+    readonly reason?: string
+}
 
 export type StartupScopeFilter = 'all' | StartupItemScope
 export type StartupStatusFilter = 'all' | 'enabled' | 'disabled' | 'running'
@@ -134,4 +151,92 @@ export function groupStartupItems(items: readonly StartupItem[]): GroupedStartup
         else system.push(item)
     }
     return { user, system }
+}
+
+/** Whether a startup item supports service lifecycle controls (`start`, `stop`, `restart`). */
+export function isServiceStartupItem(item: Pick<StartupItem, 'kind'>): boolean {
+    return item.kind === 'launchAgent' || item.kind === 'systemdUnit'
+}
+
+/**
+ * Decides whether startup item mutation controls should be shown and enabled.
+ * Older remote agents without `startupItemAction.v1` and hosts with `serviceControl` off
+ * keep controls hidden; read-only mode, stale reports, or disconnected agents keep them disabled
+ * with a clear reason.
+ */
+export function startupActionGate(
+    capabilities: NodeCapabilityStatus | undefined,
+    options: { readonly local: boolean; readonly supported: boolean },
+): StartupActionGate {
+    if (!options.local && !options.supported) {
+        return {
+            visible: false,
+            enabled: false,
+            reason: 'This host agent does not support changing startup items yet. Update the agent to enable controls.',
+        }
+    }
+    if (!capabilities || capabilities.state === 'unknown') {
+        return {
+            visible: false,
+            enabled: false,
+            reason: 'The host has not reported whether changing startup items is allowed yet.',
+        }
+    }
+    if (capabilities.state === 'legacy') {
+        return {
+            visible: false,
+            enabled: false,
+            reason: 'Update the host agent to enable startup item controls.',
+        }
+    }
+    if (capabilities.readOnly) {
+        return {
+            visible: true,
+            enabled: false,
+            reason: 'The host is in read-only mode.',
+        }
+    }
+    if (capabilities.state === 'stale') {
+        return {
+            visible: true,
+            enabled: false,
+            reason: 'The host has not reported its capabilities recently.',
+        }
+    }
+    if (!options.local && !capabilities.connected) {
+        return {
+            visible: true,
+            enabled: false,
+            reason: 'The agent is not connected over the control channel.',
+        }
+    }
+    if (capabilities.effective[SERVICE_CONTROL_CAPABILITY]) {
+        return { visible: true, enabled: true }
+    }
+    const reason = capabilities.reasons[SERVICE_CONTROL_CAPABILITY]
+    if (reason === 'readOnly') {
+        return { visible: true, enabled: false, reason: 'The host is in read-only mode.' }
+    }
+    return {
+        visible: false,
+        enabled: false,
+        reason: `Changing startup items is off by default. Set ${SERVICE_CONTROL_CONFIG_KEY} = true to enable it.`,
+    }
+}
+
+/** Merges post-action observed states from the agent onto the listed startup items. */
+export function applyObservedStartupStates(
+    items: readonly StartupItem[],
+    observedById: Readonly<Record<string, StartupItemObservedState>>,
+): StartupItem[] {
+    return items.map((item) => {
+        const observed = observedById[item.id]
+        if (!observed) return item
+        return {
+            ...item,
+            enabled: observed.enabled,
+            running: observed.running,
+            ...(observed.pid != null ? { pid: observed.pid } : { pid: undefined }),
+        }
+    })
 }

@@ -26,6 +26,7 @@ export function capabilityReport(overrides = {}) {
         stress: false,
         updater: false,
         cleanup: false,
+        serviceControl: false,
         remoteExec: false,
     }
     return {

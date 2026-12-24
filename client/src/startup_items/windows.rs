@@ -1,7 +1,9 @@
 //! Windows startup items reader: Run registry keys, Startup folders, StartupApproved,
 //! automatic services, and logon scheduled tasks.
 
-use super::{Collected, StartupItemKind, StartupItemScope, build_item};
+#[cfg(target_os = "windows")]
+use super::{ActionOutcome, StartupItemAction};
+use super::{ActionTarget, Collected, StartupItemKind, StartupItemScope, build_item};
 #[cfg(target_os = "windows")]
 use crate::platform::probe_detailed;
 use serde::Deserialize;
@@ -85,6 +87,61 @@ pub(super) fn startup_approved_enabled(first_byte: Option<u8>) -> bool {
     first_byte.is_none_or(|b| b % 2 == 0)
 }
 
+/// Flips the first byte of a Windows `StartupApproved` binary entry (`0x02` enabled, `0x03`
+/// disabled), preserving any existing trailing timestamp/metadata bytes and padding to 12 bytes.
+pub(super) fn toggle_startup_approved_bytes(existing: Option<&[u8]>, enabled: bool) -> Vec<u8> {
+    let mut bytes = match existing {
+        Some(prev) if prev.len() >= 12 => prev.to_vec(),
+        Some(prev) => {
+            let mut padded = prev.to_vec();
+            padded.resize(12, 0);
+            padded
+        }
+        None => vec![0u8; 12],
+    };
+    bytes[0] = if enabled { 0x02 } else { 0x03 };
+    bytes
+}
+
+/// Derives the mutable `HKCU` `StartupApproved` target handle for a parsed Windows entry.
+pub(super) fn startup_approved_target(
+    kind: StartupItemKind,
+    scope: StartupItemScope,
+    key: &str,
+) -> ActionTarget {
+    if scope != StartupItemScope::User {
+        return ActionTarget::None;
+    }
+    match kind {
+        StartupItemKind::RegistryRun => key
+            .strip_prefix(r"HKCU\Run\")
+            .filter(|name| !name.is_empty())
+            .map(|name| ActionTarget::WindowsRegistryRun {
+                name: name.to_owned(),
+            })
+            .unwrap_or(ActionTarget::None),
+        StartupItemKind::StartupFolder => key
+            .strip_prefix(r"UserStartup\")
+            .filter(|name| !name.is_empty())
+            .map(|name| ActionTarget::WindowsStartupFolder {
+                filename: name.to_owned(),
+            })
+            .unwrap_or(ActionTarget::None),
+        StartupItemKind::WindowsService
+        | StartupItemKind::ScheduledTask
+        | StartupItemKind::LaunchAgent
+        | StartupItemKind::LaunchDaemon
+        | StartupItemKind::SystemdUnit
+        | StartupItemKind::XdgAutostart => ActionTarget::None,
+    }
+}
+
+/// Quotes a literal string safely for PowerShell single-quoted context.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(super) fn ps_single_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "''"))
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RawReport {
@@ -147,7 +204,7 @@ pub(super) fn parse_windows_report(
         let enabled = entry
             .enabled
             .unwrap_or_else(|| startup_approved_enabled(entry.approved_byte));
-        collected.items.push(build_item(
+        let item = build_item(
             kind,
             scope,
             &entry.key,
@@ -158,9 +215,95 @@ pub(super) fn parse_windows_report(
             entry.running,
             entry.pid,
             is_local,
-        ));
+        );
+        let target = startup_approved_target(kind, scope, &entry.key);
+        if target != ActionTarget::None {
+            collected.targets.insert(item.id.clone(), target);
+        }
+        collected.items.push(item);
     }
     Ok(collected)
+}
+
+/// Updates `HKCU\...\Explorer\StartupApproved\{Run,StartupFolder}` without elevation or deletion.
+#[cfg(target_os = "windows")]
+pub(super) fn execute_action(
+    target: &ActionTarget,
+    action: StartupItemAction,
+    timeout: Duration,
+) -> ActionOutcome {
+    let enabled = match action {
+        StartupItemAction::Enable => true,
+        StartupItemAction::Disable => false,
+        StartupItemAction::Start | StartupItemAction::Stop | StartupItemAction::Restart => {
+            return ActionOutcome::NotSupported(
+                "Start, stop and restart apply only to services".to_owned(),
+            );
+        }
+    };
+    let (reg_path, value_name) = match target {
+        ActionTarget::WindowsRegistryRun { name } => (
+            r"HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run",
+            name.as_str(),
+        ),
+        ActionTarget::WindowsStartupFolder { filename } => (
+            r"HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder",
+            filename.as_str(),
+        ),
+        _ => return ActionOutcome::Denied("Needs administrator rights".to_owned()),
+    };
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+    let exe = format!("{root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+    let q_path = ps_single_quote(reg_path);
+    let q_name = ps_single_quote(value_name);
+    let read_script = format!(
+        "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false); \
+         try {{ $v = (Get-ItemProperty -LiteralPath {q_path} -Name {q_name} -ErrorAction Stop).{q_name}; \
+         if ($v -is [byte[]]) {{ [string]::Join(',', $v) }} }} catch {{}}"
+    );
+    let existing = probe_detailed(
+        &exe,
+        &["-NoProfile", "-NonInteractive", "-Command", &read_script],
+        timeout,
+        false,
+        |status| status == 0,
+    )
+    .ok()
+    .and_then(|probed| parse_byte_csv(&String::from_utf8_lossy(&probed.output)));
+    let next_bytes = toggle_startup_approved_bytes(existing.as_deref(), enabled);
+    let byte_list = next_bytes
+        .iter()
+        .map(|b| b.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    let write_script = format!(
+        "$p = {q_path}; $n = {q_name}; $b = [byte[]]@({byte_list}); \
+         if (-not (Test-Path -LiteralPath $p)) {{ New-Item -Path $p -Force | Out-Null }}; \
+         Set-ItemProperty -LiteralPath $p -Name $n -Value $b -Type Binary -ErrorAction Stop"
+    );
+    match probe_detailed(
+        &exe,
+        &["-NoProfile", "-NonInteractive", "-Command", &write_script],
+        timeout,
+        false,
+        |status| status == 0,
+    ) {
+        Ok(_) => ActionOutcome::Ok,
+        Err(error) => ActionOutcome::Failed(format!("Could not update StartupApproved: {error:?}")),
+    }
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(super) fn parse_byte_csv(input: &str) -> Option<Vec<u8>> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let bytes: Result<Vec<u8>, _> = trimmed
+        .split(',')
+        .map(|part| part.trim().parse::<u8>())
+        .collect();
+    bytes.ok().filter(|list| !list.is_empty())
 }
 
 /// Reads Windows startup items through PowerShell.

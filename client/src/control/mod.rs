@@ -55,6 +55,7 @@ use self::{
         cancel_benchmark::{ActiveRuns, CancelBenchmark},
         cleanup::{Cleanup, DockerCleaner},
         process::{ProcessAction, ProcessForceQuit},
+        startup::StartupItemActionExecutor,
         update::{BuildJob, SelfUpdate, UpdateJob},
         workload::{WorkloadAction, WorkloadLogs},
     },
@@ -261,7 +262,7 @@ fn standard_registry(
 ) -> ExecutorRegistry {
     let mut registry = ExecutorRegistry::new();
     let runs = ActiveRuns::default();
-    let executors: [Arc<dyn executor::CommandExecutor>; 8] = [
+    let executors: [Arc<dyn executor::CommandExecutor>; 9] = [
         Arc::new(ProcessForceQuit::new(gate.clone())),
         Arc::new(ProcessAction::new(gate.clone())),
         Arc::new(WorkloadAction::new(gate.clone(), Arc::clone(inventory))),
@@ -269,7 +270,8 @@ fn standard_registry(
         Arc::new(SelfUpdate::new(gate.clone(), update)),
         Arc::new(RunBenchmark::new(gate.clone(), measure, runs.clone())),
         Arc::new(CancelBenchmark::new(gate.clone(), runs)),
-        Arc::new(Cleanup::new(gate, DockerCleaner)),
+        Arc::new(Cleanup::new(gate.clone(), DockerCleaner)),
+        Arc::new(StartupItemActionExecutor::new(gate)),
     ];
     for executor in executors {
         if let Err(error) = registry.register(executor) {

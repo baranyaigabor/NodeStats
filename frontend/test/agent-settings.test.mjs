@@ -188,6 +188,7 @@ test('the policy revision is read from the capability report of the local snapsh
             'benchmark',
             'updater',
             'cleanup',
+            'serviceControl',
             'remoteExec',
             'networkInventory',
             'vpnInventory',

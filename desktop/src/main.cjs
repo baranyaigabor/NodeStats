@@ -925,6 +925,51 @@ ipcMain.handle('desktop:local-show-process-file', async (event, pid, started) =>
     shell.showItemInFolder(filePath)
     return { ok: true }
 })
+const validStartupActions = new Set(['enable', 'disable', 'start', 'stop', 'restart'])
+const startupActionLabels = {
+    enable: { verb: 'Enable', title: 'Enable startup item' },
+    disable: { verb: 'Disable', title: 'Disable startup item' },
+    start: { verb: 'Start', title: 'Start service' },
+    stop: { verb: 'Stop', title: 'Stop service' },
+    restart: { verb: 'Restart', title: 'Restart service' },
+}
+function cleanDialogLabel(raw, fallback) {
+    if (typeof raw !== 'string') return fallback
+    const cleaned = [...raw]
+        .map((ch) => (ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f ? ' ' : ch))
+        .join('')
+        .trim()
+        .slice(0, 200)
+    return cleaned.length > 0 ? cleaned : fallback
+}
+ipcMain.handle('desktop:local-startup-action', async (event, input) => {
+    authorize(event, { allowTaskWindow: true })
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Invalid startup item action')
+    const { id, action, name } = input
+    if (typeof id !== 'string' || id.trim().length === 0 || id.length > 128) throw new Error('Invalid startup item id')
+    if (typeof action !== 'string' || !validStartupActions.has(action)) throw new Error('Invalid startup item action')
+    const label = cleanDialogLabel(name, id)
+    const meta = startupActionLabels[action]
+    const options = {
+        type: 'warning',
+        buttons: ['Cancel', meta.verb],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+        title: meta.title,
+        message: `${meta.verb} "${label}"?`,
+        detail:
+            action === 'disable' || action === 'enable'
+                ? 'NodeStats will switch this startup item without deleting it or asking for administrator rights, then re-read its live state.'
+                : 'NodeStats will send this service action in your user session without asking for administrator rights, then re-read its live state.',
+    }
+    const { response } =
+        mainWindow && !mainWindow.isDestroyed()
+            ? await dialog.showMessageBox(mainWindow, options)
+            : await dialog.showMessageBox(options)
+    if (response !== 1) return { status: 'cancelled', itemId: id, action }
+    return localCollector.startupAction(id, action)
+})
 const localCleanup = createLocalCleanup({
     collector: localCollector,
     confirm: async ({ title, message, detail }) => {

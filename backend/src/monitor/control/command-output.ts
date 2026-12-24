@@ -4,7 +4,12 @@ import type { SupportedCommandKind } from '@fullstack-starter/shared'
 import type { CommandRecord } from './command-types.js'
 
 /** Structured output a finished command may carry besides its log text. Each kind validates its own part. */
-export type CommandOutput = { benchmark?: unknown; cleanup?: unknown; processAction?: unknown }
+export type CommandOutput = {
+    benchmark?: unknown
+    cleanup?: unknown
+    processAction?: unknown
+    startupItemAction?: unknown
+}
 
 /** A command whose final result was just stored, together with the output and the log text the agent attached to it. */
 export type FinishedCommand = { record: CommandRecord; output: CommandOutput | undefined; logs: string | undefined }

@@ -1,8 +1,8 @@
 //! Linux startup items reader: systemd system/user units and XDG autostart `.desktop` files.
 
 #[cfg(target_os = "linux")]
-use super::Collected;
-use super::{StartupItemKind, StartupItemScope, build_item};
+use super::{ActionOutcome, ActionTarget, Collected};
+use super::{StartupItemAction, StartupItemKind, StartupItemScope, build_item};
 #[cfg(target_os = "linux")]
 use crate::platform::probe_detailed;
 use std::collections::BTreeMap;
@@ -317,13 +317,28 @@ fn read_systemd_scope(user: bool, timeout: Duration, is_local: bool, collected: 
         }
     };
 
-    collected.items.extend(assemble_systemd(
-        &unit_files,
-        &active,
-        &pids,
-        scope,
-        is_local,
-    ));
+    let items = assemble_systemd(&unit_files, &active, &pids, scope, is_local);
+    if user {
+        for (row, item) in unit_files
+            .iter()
+            .filter(|row| {
+                matches!(
+                    row.state.as_str(),
+                    "enabled" | "enabled-runtime" | "disabled" | "masked"
+                )
+            })
+            .zip(items.iter())
+        {
+            collected.targets.insert(
+                item.id.clone(),
+                ActionTarget::LinuxSystemd {
+                    unit: row.name.clone(),
+                    user: true,
+                },
+            );
+        }
+    }
+    collected.items.extend(items);
 }
 
 #[cfg(target_os = "linux")]
@@ -373,7 +388,7 @@ fn read_xdg_dir(
             },
             file_name
         );
-        collected.items.push(build_item(
+        let item = build_item(
             StartupItemKind::XdgAutostart,
             scope,
             &stable_key,
@@ -384,12 +399,189 @@ fn read_xdg_dir(
             false,
             None,
             is_local,
-        ));
+        );
+        if scope == StartupItemScope::User {
+            collected.targets.insert(
+                item.id.clone(),
+                ActionTarget::LinuxXdg { path: path.clone() },
+            );
+        }
+        collected.items.push(item);
     }
     if unreadable > 0 {
         collected.partial_reasons.insert(format!(
             "Could not read {unreadable} desktop file(s) in {display_dir}"
         ));
+    }
+}
+
+/// Builds `systemctl --user` arguments for a user systemd unit action.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) fn systemctl_user_args(unit: &str, action: StartupItemAction) -> Vec<&str> {
+    let verb = match action {
+        StartupItemAction::Enable => "enable",
+        StartupItemAction::Disable => "disable",
+        StartupItemAction::Start => "start",
+        StartupItemAction::Stop => "stop",
+        StartupItemAction::Restart => "restart",
+    };
+    vec!["--user", verb, "--", unit]
+}
+
+/// Updates or inserts `Hidden=true`/`Hidden=false` inside `[Desktop Entry]`.
+///
+/// Preserves comments, unrelated sections, and trailing newline semantics. When enabling, any
+/// explicit `X-GNOME-Autostart-enabled=false` is flipped to `true` so the entry becomes enabled
+/// under both XDG and GNOME semantics.
+pub(super) fn toggle_desktop_hidden(content: &str, hide: bool) -> String {
+    let had_trailing_newline = content.ends_with('\n');
+    let hidden_line = if hide { "Hidden=true" } else { "Hidden=false" };
+    let mut out: Vec<String> = Vec::new();
+    let mut in_desktop_entry = false;
+    let mut saw_desktop_entry = false;
+    let mut wrote_hidden = false;
+    let mut desktop_entry_insert_at: Option<usize> = None;
+
+    for raw_line in content.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            if in_desktop_entry && !wrote_hidden {
+                desktop_entry_insert_at = Some(out.len());
+            }
+            in_desktop_entry = trimmed == "[Desktop Entry]";
+            if in_desktop_entry {
+                saw_desktop_entry = true;
+            }
+            out.push(raw_line.to_owned());
+            continue;
+        }
+        if in_desktop_entry && let Some((key, value)) = trimmed.split_once('=') {
+            let key = key.trim();
+            if key == "Hidden" {
+                if !wrote_hidden {
+                    out.push(hidden_line.to_owned());
+                    wrote_hidden = true;
+                }
+                continue;
+            }
+            if !hide
+                && key == "X-GNOME-Autostart-enabled"
+                && value.trim().eq_ignore_ascii_case("false")
+            {
+                out.push("X-GNOME-Autostart-enabled=true".to_owned());
+                continue;
+            }
+        }
+        out.push(raw_line.to_owned());
+    }
+
+    if in_desktop_entry && !wrote_hidden {
+        desktop_entry_insert_at = Some(out.len());
+    }
+
+    if !wrote_hidden {
+        if let Some(pos) = desktop_entry_insert_at {
+            // Insert before any trailing blank lines at the end of `[Desktop Entry]`.
+            let mut idx = pos;
+            while idx > 0 && out[idx - 1].trim().is_empty() {
+                idx -= 1;
+            }
+            out.insert(idx, hidden_line.to_owned());
+        } else if !saw_desktop_entry {
+            out.push("[Desktop Entry]".to_owned());
+            out.push(hidden_line.to_owned());
+        }
+    }
+
+    let mut rendered = out.join("\n");
+    if had_trailing_newline || rendered.is_empty() {
+        rendered.push('\n');
+    }
+    rendered
+}
+
+/// Runs a Linux user-scope startup item mutation without requesting elevation or deleting files.
+#[cfg(target_os = "linux")]
+pub(super) fn execute_action(
+    target: &ActionTarget,
+    action: StartupItemAction,
+    timeout: Duration,
+) -> ActionOutcome {
+    match target {
+        ActionTarget::LinuxSystemd { unit, user: true } => {
+            let args = systemctl_user_args(unit, action);
+            match probe_detailed(systemctl(), &args, timeout, false, |s| s == 0) {
+                Ok(_) => ActionOutcome::Ok,
+                Err(error) => ActionOutcome::Failed(format!("systemctl --user failed: {error:?}")),
+            }
+        }
+        ActionTarget::LinuxSystemd { user: false, .. } => {
+            ActionOutcome::Denied("Needs administrator rights".to_owned())
+        }
+        ActionTarget::LinuxXdg { path } => {
+            let hide = match action {
+                StartupItemAction::Disable => true,
+                StartupItemAction::Enable => false,
+                StartupItemAction::Start | StartupItemAction::Stop | StartupItemAction::Restart => {
+                    return ActionOutcome::NotSupported(
+                        "Start, stop and restart apply only to services".to_owned(),
+                    );
+                }
+            };
+            let Some(autostart_dir) = env::var_os("XDG_CONFIG_HOME")
+                .map(std::path::PathBuf::from)
+                .or_else(|| dirs::home_dir().map(|h| h.join(".config")))
+                .map(|dir| dir.join("autostart"))
+            else {
+                return ActionOutcome::Failed(
+                    "Could not determine XDG autostart directory".to_owned(),
+                );
+            };
+            let Ok(canonical_dir) = fs::canonicalize(&autostart_dir) else {
+                return ActionOutcome::Failed(
+                    "Could not resolve XDG autostart directory".to_owned(),
+                );
+            };
+            let Ok(canonical_path) = fs::canonicalize(path) else {
+                return ActionOutcome::Failed("Autostart desktop file does not exist".to_owned());
+            };
+            if !canonical_path.starts_with(&canonical_dir)
+                || canonical_path.extension().and_then(|e| e.to_str()) != Some("desktop")
+            {
+                return ActionOutcome::Denied(
+                    "Refused to edit file outside ~/.config/autostart".to_owned(),
+                );
+            }
+            let Ok(original) = fs::read_to_string(&canonical_path) else {
+                return ActionOutcome::Failed("Could not read autostart desktop file".to_owned());
+            };
+            let updated = toggle_desktop_hidden(&original, hide);
+            let Some(parent) = canonical_path.parent() else {
+                return ActionOutcome::Failed(
+                    "Could not resolve desktop file directory".to_owned(),
+                );
+            };
+            let file_name = canonical_path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "entry.desktop".to_owned());
+            let tmp_path = parent.join(format!(".{file_name}.nodestats.tmp"));
+            if fs::write(&tmp_path, updated).is_err() {
+                let _ = fs::remove_file(&tmp_path);
+                return ActionOutcome::Failed("Could not write temporary desktop file".to_owned());
+            }
+            if let Ok(meta) = fs::metadata(&canonical_path) {
+                let _ = fs::set_permissions(&tmp_path, meta.permissions());
+            }
+            if fs::rename(&tmp_path, &canonical_path).is_err() {
+                let _ = fs::remove_file(&tmp_path);
+                return ActionOutcome::Failed(
+                    "Could not replace autostart desktop file".to_owned(),
+                );
+            }
+            ActionOutcome::Ok
+        }
+        _ => ActionOutcome::Denied("Needs administrator rights".to_owned()),
     }
 }
 

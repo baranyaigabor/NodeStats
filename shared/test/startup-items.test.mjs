@@ -1,17 +1,27 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+    CONTROL_CAPABILITIES,
+    ControlCommandRequestSchema,
     SAMPLE_SECTION_SCHEMAS,
     SECTION_CAPABILITIES,
     SECTION_CAPABILITY_SECTIONS,
+    SERVICE_CONTROL_CAPABILITY,
+    SERVICE_CONTROL_CONFIG_KEY,
     STARTUP_INVENTORY_CAPABILITY,
     STARTUP_INVENTORY_CONFIG_KEY,
+    STARTUP_ITEM_ACTION_FEATURE,
     STARTUP_ITEMS_SECTION,
+    SUPPORTED_COMMAND_KINDS,
+    StartupItemActionArgsSchema,
+    StartupItemActionResultSchema,
     StartupItemSchema,
     StartupItemsPayloadSchema,
     StartupItemsSectionSchema,
     WHOLE_SECTION_CAPABILITIES,
+    WRITE_CAPABILITIES,
     capabilityDenial,
+    capabilityForCommand,
     computeEffectiveCapabilities,
     wholeSectionCapabilityOf,
 } from '../dist/index.js'
@@ -32,6 +42,7 @@ const baseReport = (policy = {}, overrides = {}) => ({
         stress: false,
         updater: false,
         cleanup: false,
+        serviceControl: false,
         remoteExec: false,
         ...policy,
     },
@@ -104,4 +115,53 @@ test('StartupItemSchema and StartupItemsPayloadSchema validate valid items and r
         }).success,
         false,
     )
+})
+
+test('serviceControl is a write capability blocked by read-only mode and gates startupItemAction', () => {
+    assert.equal(SERVICE_CONTROL_CAPABILITY, 'serviceControl')
+    assert.equal(SERVICE_CONTROL_CONFIG_KEY, 'allow_service_control')
+    assert.equal(STARTUP_ITEM_ACTION_FEATURE, 'startupItemAction.v1')
+    assert.equal(CONTROL_CAPABILITIES.includes('serviceControl'), true)
+    assert.equal(WRITE_CAPABILITIES.includes('serviceControl'), true)
+    assert.equal(SUPPORTED_COMMAND_KINDS.includes('startupItemAction'), true)
+
+    assert.equal(capabilityDenial(baseReport(), 'serviceControl'), 'capabilityMissing')
+    assert.equal(capabilityDenial(baseReport({ serviceControl: true }), 'serviceControl'), undefined)
+    assert.equal(
+        capabilityDenial(baseReport({ serviceControl: true }, { readOnly: true }), 'serviceControl'),
+        'readOnly',
+    )
+    assert.equal(
+        computeEffectiveCapabilities(baseReport({ serviceControl: true }, { readOnly: true })).serviceControl,
+        false,
+    )
+    assert.equal(computeEffectiveCapabilities(baseReport({ serviceControl: true })).serviceControl, true)
+
+    const request = ControlCommandRequestSchema.parse({
+        kind: 'startupItemAction',
+        args: { id: 'launchAgent:0123456789abcdef', action: 'disable' },
+    })
+    assert.equal(capabilityForCommand(request), 'serviceControl')
+    assert.equal(
+        StartupItemActionArgsSchema.safeParse({
+            id: 'launchAgent:0123456789abcdef',
+            action: 'delete',
+        }).success,
+        false,
+    )
+    assert.equal(
+        StartupItemActionArgsSchema.safeParse({
+            id: 'launchAgent:0123456789abcdef',
+            action: 'enable',
+            extra: true,
+        }).success,
+        false,
+    )
+    const result = StartupItemActionResultSchema.parse({
+        status: 'done',
+        itemId: 'launchAgent:0123456789abcdef',
+        action: 'disable',
+        observed: { enabled: false, running: false },
+    })
+    assert.equal(result.observed?.enabled, false)
 })

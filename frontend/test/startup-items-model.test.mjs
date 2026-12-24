@@ -154,3 +154,50 @@ test('isMacOsPlatform and formatStartupKind map known values', () => {
     assert.equal(model.formatStartupKind('systemdUnit'), 'systemd unit')
     assert.equal(model.formatStartupKind('registryRun'), 'Registry Run')
 })
+
+test('startupActionGate handles feature support, read-only mode, capability off, and enabled state', () => {
+    const baseCaps = {
+        state: 'current',
+        connected: true,
+        readOnly: false,
+        effective: { startupInventory: true, serviceControl: true },
+        reasons: {},
+    }
+    assert.equal(model.startupActionGate(baseCaps, { local: false, supported: false }).visible, false)
+    assert.equal(model.startupActionGate(baseCaps, { local: false, supported: true }).enabled, true)
+    assert.equal(
+        model.startupActionGate({ ...baseCaps, connected: false }, { local: true, supported: false }).enabled,
+        true,
+    )
+    const ro = model.startupActionGate({ ...baseCaps, readOnly: true }, { local: false, supported: true })
+    assert.equal(ro.visible, true)
+    assert.equal(ro.enabled, false)
+    assert.match(ro.reason, /read-only/i)
+
+    const off = model.startupActionGate(
+        {
+            ...baseCaps,
+            effective: { startupInventory: true, serviceControl: false },
+            reasons: { serviceControl: 'capabilityMissing' },
+        },
+        { local: true, supported: false },
+    )
+    assert.equal(off.visible, false)
+    assert.equal(off.enabled, false)
+    assert.match(off.reason, /allow_service_control/)
+})
+
+test('isServiceStartupItem and applyObservedStartupStates reflect observed host state', () => {
+    assert.equal(model.isServiceStartupItem({ kind: 'launchAgent' }), true)
+    assert.equal(model.isServiceStartupItem({ kind: 'systemdUnit' }), true)
+    assert.equal(model.isServiceStartupItem({ kind: 'xdgAutostart' }), false)
+    assert.equal(model.isServiceStartupItem({ kind: 'registryRun' }), false)
+
+    const merged = model.applyObservedStartupStates(sampleItems, {
+        'launchAgent:1': { enabled: false, running: false },
+    })
+    assert.equal(merged[0].enabled, false)
+    assert.equal(merged[0].running, false)
+    assert.equal(merged[0].pid, undefined)
+    assert.equal(merged[1].enabled, false)
+})

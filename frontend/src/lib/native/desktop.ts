@@ -26,6 +26,8 @@ import {
     type MonitorTaskTarget,
     type ProcessActionArgs,
     type ProcessHistoryResponse,
+    type StartupItemAction,
+    type StartupItemActionResult,
     type WorkloadActions,
     type WorkloadOperation,
 } from '@fullstack-starter/shared'
@@ -392,6 +394,11 @@ interface DesktopPlatform {
         pid: MonitorTaskTarget['pid'],
         started: MonitorTaskTarget['started'],
     ): Promise<{ ok: boolean; reason?: string }>
+    localStartupAction?(input: {
+        id: string
+        action: StartupItemAction
+        name?: string
+    }): Promise<StartupItemActionResult | { status: 'cancelled'; itemId: string; action: StartupItemAction }>
     localCleanupJobs?(): Promise<LocalCleanupJobRecord[]>
     localCleanupDryRun?(items: LocalCleanupRef[]): Promise<LocalCleanupAnswer>
     localCleanupExecute?(

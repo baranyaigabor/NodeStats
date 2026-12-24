@@ -355,6 +355,12 @@ pub(super) static SPECS: &[Spec] = &[
         None,
     ),
     write_grant(
+        "allow_service_control",
+        |layer| layer.allow_service_control.map(Value::Bool),
+        Capability::ServiceControl,
+        None,
+    ),
+    write_grant(
         "allow_benchmark",
         |layer| layer.allow_benchmark.map(Value::Bool),
         Capability::Benchmark,

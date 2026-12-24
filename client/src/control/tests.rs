@@ -1108,6 +1108,21 @@ fn the_hello_advertises_process_action_when_its_executor_is_registered() {
 }
 
 #[test]
+fn the_hello_advertises_startup_item_action_when_its_executor_is_registered() {
+    let server = FakeServer::start();
+    let _channel = start_channel(
+        &server,
+        vec![Recording::new("startupItemAction", Outcome::succeeded())],
+    );
+    server.connected();
+    let hello = server.frame("hello");
+    assert_eq!(
+        hello["features"],
+        json!(["cleanupBundles.v1", "startupItemAction.v1"])
+    );
+}
+
+#[test]
 fn a_subscription_streams_the_lines_until_the_server_ends_it() {
     let server = FakeServer::start();
     let logs = FakeLogs::new();

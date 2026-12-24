@@ -198,6 +198,7 @@ function hasNativeBacklog(state) {
 
 const privilegeLabels = {
     allow_cleanup: 'Delete unused Docker images, volumes and build cache',
+    allow_service_control: 'Enable, disable, start, stop and restart user startup items and services',
     allow_benchmark: 'Run the processor, memory and disk benchmark',
     allow_stress: 'Run long stress and stability tests that load the processor, memory and disk for minutes',
     allow_docker_control: 'Start, stop and restart Docker containers',

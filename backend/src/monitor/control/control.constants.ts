@@ -32,6 +32,7 @@ export const COMMAND_EXECUTION_TIMEOUT_MS: Record<SupportedCommandKind, number> 
     runBenchmark: BENCHMARK_RUN_BUDGET_MS + BENCHMARK_LEASE_GRACE_MS,
     cancelBenchmark: 15_000,
     cleanup: CLEANUP_EXECUTION_TIMEOUT_MS,
+    startupItemAction: 30_000,
 }
 
 /**

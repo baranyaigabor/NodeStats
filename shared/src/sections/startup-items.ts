@@ -10,6 +10,52 @@ export const STARTUP_INVENTORY_CAPABILITY = 'startupInventory'
 /** `config.toml` key that grants `startupInventory`. */
 export const STARTUP_INVENTORY_CONFIG_KEY = 'allow_startup_inventory'
 
+/** Write capability that allows changing user startup items and services. */
+export const SERVICE_CONTROL_CAPABILITY = 'serviceControl'
+
+/** `config.toml` key that grants `serviceControl`. */
+export const SERVICE_CONTROL_CONFIG_KEY = 'allow_service_control'
+
+/** Control channel feature advertised in `hello.features` when the agent handles `startupItemAction`. */
+export const STARTUP_ITEM_ACTION_FEATURE = 'startupItemAction.v1'
+
+/** Allowed mutations on a startup item or service. Items are never deleted. */
+export const STARTUP_ITEM_ACTIONS = ['enable', 'disable', 'start', 'stop', 'restart'] as const
+
+export const StartupItemActionSchema = z.enum(STARTUP_ITEM_ACTIONS)
+export type StartupItemAction = z.infer<typeof StartupItemActionSchema>
+
+/** Request arguments for the `startupItemAction` command and endpoint. */
+export const StartupItemActionArgsSchema = z
+    .object({
+        id: z.string().min(1).max(128),
+        action: StartupItemActionSchema,
+    })
+    .strict()
+export type StartupItemActionArgs = z.infer<typeof StartupItemActionArgsSchema>
+
+/** Outcome status reported by an agent for a `startupItemAction` command. */
+export const StartupItemActionOutcomeSchema = z.enum(['done', 'denied', 'unavailable', 'notSupported', 'failed'])
+export type StartupItemActionOutcome = z.infer<typeof StartupItemActionOutcomeSchema>
+
+/** Live state observed by the agent after re-reading the startup item following an action. */
+export const StartupItemObservedStateSchema = z.object({
+    enabled: z.boolean(),
+    running: z.boolean(),
+    pid: z.number().int().positive().optional(),
+})
+export type StartupItemObservedState = z.infer<typeof StartupItemObservedStateSchema>
+
+/** Typed result payload returned by `startupItemAction`. */
+export const StartupItemActionResultSchema = z.object({
+    status: StartupItemActionOutcomeSchema,
+    itemId: z.string().min(1).max(128),
+    action: StartupItemActionSchema,
+    observed: StartupItemObservedStateSchema.optional(),
+    reason: z.string().max(300).optional(),
+})
+export type StartupItemActionResult = z.infer<typeof StartupItemActionResultSchema>
+
 /** Platform mechanism that owns a startup item. */
 export const STARTUP_ITEM_KINDS = [
     'launchAgent',

@@ -2,9 +2,11 @@
 //! Windows Run keys, Startup folders, automatic services, and logon scheduled tasks.
 //!
 //! It is a slow tier section, delivered on change, and gated by the `startupInventory` read
-//! capability (`allow_startup_inventory`). It is read-only and never requests elevation. Items
-//! that are protected or require administrator rights are reported with `changeable: false` and
-//! a clear `changeReason`. Unreadable sources are listed in `partialReasons`.
+//! capability (`allow_startup_inventory`). Reading never requests elevation. Changing user-scope
+//! items requires the `serviceControl` write capability (`allow_service_control`), blocked in
+//! read-only mode. Items are switched on/off (or services started/stopped/restarted), never
+//! deleted, and protected or system-scoped items remain read-only with a clear `changeReason`.
+//! Unreadable sources are listed in `partialReasons`.
 
 #[cfg(any(target_os = "linux", test))]
 mod linux;
@@ -16,15 +18,15 @@ mod tests;
 mod windows;
 
 use crate::{
-    policy::{Capability, EntryPoint, PolicyHandle},
+    policy::{Authority, Capability, EntryPoint, PolicyHandle},
     scheduler::{Context, Grant, Tier},
     section_wire::{bounded_text, fit_entries, short_hash},
     sections::{Delivery, SectionProvider},
 };
-use serde::Serialize;
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     env,
     path::{Path, PathBuf},
     sync::Arc,
@@ -108,11 +110,98 @@ pub(crate) struct StartupItem {
     pub(crate) change_reason: Option<String>,
 }
 
+/// Allowed mutations for `startupItemAction`. Items are never deleted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum StartupItemAction {
+    Enable,
+    Disable,
+    Start,
+    Stop,
+    Restart,
+}
+
+impl StartupItemAction {
+    pub(crate) const fn is_service_lifecycle(self) -> bool {
+        matches!(self, Self::Start | Self::Stop | Self::Restart)
+    }
+}
+
+/// Request arguments for `startupItemAction` / `LocalCommand::StartupItemAction`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct StartupItemActionCommand {
+    pub(crate) id: String,
+    pub(crate) action: StartupItemAction,
+}
+
+/// Live state observed by re-reading the startup item after executing an action.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ObservedStartupState {
+    pub(crate) enabled: bool,
+    pub(crate) running: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) pid: Option<u32>,
+}
+
+/// Typed result returned by `startupItemAction`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct StartupItemActionResult {
+    pub(crate) status: &'static str,
+    pub(crate) item_id: String,
+    pub(crate) action: StartupItemAction,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) observed: Option<ObservedStartupState>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) reason: Option<String>,
+}
+
+/// Platform-internal handle resolved from a fresh scan right before acting.
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ActionTarget {
+    MacosLaunchd { label: String },
+    LinuxSystemd { unit: String, user: bool },
+    LinuxXdg { path: PathBuf },
+    WindowsRegistryRun { name: String },
+    WindowsStartupFolder { filename: String },
+    None,
+}
+
+impl ActionTarget {
+    fn stable_key<'a>(&'a self, fallback: &'a str) -> &'a str {
+        match self {
+            Self::MacosLaunchd { label } => label.as_str(),
+            Self::LinuxSystemd { unit, .. } => unit.as_str(),
+            Self::LinuxXdg { path } => path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or(fallback),
+            Self::WindowsRegistryRun { name } => name.as_str(),
+            Self::WindowsStartupFolder { filename } => filename.as_str(),
+            Self::None => fallback,
+        }
+    }
+}
+
+/// Outcome of a platform-specific startup item mutation before post-action re-read.
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ActionOutcome {
+    Ok,
+    NotSupported(String),
+    Denied(String),
+    Failed(String),
+}
+
 /// What a platform reader discovered.
 #[derive(Debug, Default)]
 pub(crate) struct Collected {
     pub(crate) items: Vec<StartupItem>,
     pub(crate) partial_reasons: BTreeSet<String>,
+    pub(crate) targets: BTreeMap<String, ActionTarget>,
 }
 
 /// Builds a deterministic item ID from kind, scope and a platform-stable key.
@@ -460,6 +549,188 @@ fn collect_platform(_is_local: bool) -> Collected {
         .partial_reasons
         .insert("Startup items are not supported on this platform".to_owned());
     collected
+}
+
+#[cfg(target_os = "macos")]
+fn execute_platform_action(target: &ActionTarget, action: StartupItemAction) -> ActionOutcome {
+    macos::execute_action(target, action, COMMAND_TIMEOUT)
+}
+
+#[cfg(target_os = "linux")]
+fn execute_platform_action(target: &ActionTarget, action: StartupItemAction) -> ActionOutcome {
+    linux::execute_action(target, action, COMMAND_TIMEOUT)
+}
+
+#[cfg(target_os = "windows")]
+fn execute_platform_action(target: &ActionTarget, action: StartupItemAction) -> ActionOutcome {
+    windows::execute_action(target, action, COMMAND_TIMEOUT)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+fn execute_platform_action(_target: &ActionTarget, _action: StartupItemAction) -> ActionOutcome {
+    ActionOutcome::NotSupported(
+        "Startup item actions are not supported on this platform".to_owned(),
+    )
+}
+
+fn is_service_kind(kind: StartupItemKind) -> bool {
+    matches!(
+        kind,
+        StartupItemKind::LaunchAgent
+            | StartupItemKind::LaunchDaemon
+            | StartupItemKind::SystemdUnit
+            | StartupItemKind::WindowsService
+    )
+}
+
+fn action_result(
+    status: &'static str,
+    command: &StartupItemActionCommand,
+    observed: Option<ObservedStartupState>,
+    reason: Option<String>,
+) -> StartupItemActionResult {
+    StartupItemActionResult {
+        status,
+        item_id: command.id.clone(),
+        action: command.action,
+        observed,
+        reason: reason.map(|text| bounded_text(&text, MAX_REASON_CHARS)),
+    }
+}
+
+/// Executes a startup item action with injected collection and mutation hooks for tests.
+///
+/// Always re-authorizes `Capability::ServiceControl`, re-verifies protection rules immediately
+/// before acting, never deletes or elevates, and re-reads live state after the mutation so the
+/// caller receives what is actually observed on the host.
+pub(crate) fn execute_action_with<F, E>(
+    command: StartupItemActionCommand,
+    authority: &Authority<'_>,
+    mut collect_fn: F,
+    exec_fn: E,
+) -> StartupItemActionResult
+where
+    F: FnMut(bool) -> Collected,
+    E: FnOnce(&StartupItem, &ActionTarget, StartupItemAction) -> ActionOutcome,
+{
+    if let Err(refusal) = authority.authorize(Capability::ServiceControl, None, None) {
+        return action_result("denied", &command, None, Some(refusal.to_string()));
+    }
+    let is_local = authority.policy.entry_point() == EntryPoint::DesktopLocal;
+    let before = collect_fn(is_local);
+    let Some(item) = before.items.iter().find(|entry| entry.id == command.id) else {
+        return action_result(
+            "unavailable",
+            &command,
+            None,
+            Some("Startup item was not found".to_owned()),
+        );
+    };
+    let target = before
+        .targets
+        .get(&item.id)
+        .cloned()
+        .unwrap_or(ActionTarget::None);
+    let own_exe: Option<PathBuf> = env::current_exe().ok();
+    let (changeable, reason) = classify_changeability(
+        item.kind,
+        item.scope,
+        target.stable_key(&item.name),
+        &item.name,
+        item.path.as_deref(),
+        is_local,
+        own_exe.as_deref(),
+    );
+    if !changeable {
+        return action_result(
+            "denied",
+            &command,
+            None,
+            Some(reason.unwrap_or_else(|| "This startup item cannot be changed".to_owned())),
+        );
+    }
+    if command.action.is_service_lifecycle() && !is_service_kind(item.kind) {
+        return action_result(
+            "notSupported",
+            &command,
+            None,
+            Some("Start, stop and restart apply only to services".to_owned()),
+        );
+    }
+    match exec_fn(item, &target, command.action) {
+        ActionOutcome::Ok => {}
+        ActionOutcome::NotSupported(msg) => {
+            return action_result("notSupported", &command, None, Some(msg));
+        }
+        ActionOutcome::Denied(msg) => {
+            return action_result("denied", &command, None, Some(msg));
+        }
+        ActionOutcome::Failed(msg) => {
+            return action_result("failed", &command, None, Some(msg));
+        }
+    }
+    let after = collect_fn(is_local);
+    let Some(observed_item) = after.items.iter().find(|entry| entry.id == command.id) else {
+        return action_result(
+            "failed",
+            &command,
+            None,
+            Some("Changed item could not be re-read to verify its new state".to_owned()),
+        );
+    };
+    action_result(
+        "done",
+        &command,
+        Some(ObservedStartupState {
+            enabled: observed_item.enabled,
+            running: observed_item.running,
+            pid: observed_item.pid,
+        }),
+        None,
+    )
+}
+
+/// Executes a startup item action against the live operating system.
+pub(crate) fn execute_action(
+    command: StartupItemActionCommand,
+    authority: &Authority<'_>,
+) -> StartupItemActionResult {
+    execute_action_with(
+        command,
+        authority,
+        collect_platform,
+        |_item, target, act| execute_platform_action(target, act),
+    )
+}
+
+/// Runs a local desktop `startupItemAction` request and shapes the stdout line JSON.
+pub(crate) fn run_local_action(
+    policy: Arc<PolicyHandle>,
+    request_id: &str,
+    item_id: &str,
+    action: StartupItemAction,
+) -> Value {
+    let authority = Authority::system(&policy, Duration::ZERO, Duration::from_secs(30));
+    let result = execute_action(
+        StartupItemActionCommand {
+            id: item_id.to_owned(),
+            action,
+        },
+        &authority,
+    );
+    let mut payload = json!({
+        "id": request_id,
+        "status": result.status,
+        "itemId": result.item_id,
+        "action": result.action,
+    });
+    if let Some(observed) = result.observed {
+        payload["observed"] = json!(observed);
+    }
+    if let Some(reason) = result.reason {
+        payload["reason"] = json!(reason);
+    }
+    payload
 }
 
 /// Slow-tier section provider for `startupItems`, gated by `startupInventory`.

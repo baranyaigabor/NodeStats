@@ -12,6 +12,9 @@ import {
 import { SelfUpdateArgsSchema } from './monitor-enrollment.js'
 import { MonitorTaskTargetSchema, ProcessActionArgsSchema } from './monitor-tasks.js'
 import { WorkloadTargetSchema } from './monitor-workload-actions.js'
+import { STARTUP_ITEM_ACTION_FEATURE, StartupItemActionArgsSchema } from './sections/startup-items.js'
+
+export { STARTUP_ITEM_ACTION_FEATURE }
 
 /** Version of the control channel wire protocol documented in `docs/spec/control-protocol.md`. */
 export const CONTROL_PROTOCOL_VERSION = 1
@@ -83,6 +86,7 @@ export const SUPPORTED_COMMAND_KINDS = [
     'runBenchmark',
     'cancelBenchmark',
     'cleanup',
+    'startupItemAction',
 ] as const
 
 /**
@@ -119,6 +123,7 @@ export const ControlCommandRequestSchema = z.discriminatedUnion('kind', [
     commandRequest('runBenchmark', RunBenchmarkArgsSchema),
     commandRequest('cancelBenchmark', CancelBenchmarkArgsSchema),
     commandRequest('cleanup', CleanupArgsSchema),
+    commandRequest('startupItemAction', StartupItemActionArgsSchema),
 ])
 export type ControlCommandRequest = z.infer<typeof ControlCommandRequestSchema>
 
@@ -136,6 +141,7 @@ export const ControlCommandSubmitSchema = z.discriminatedUnion('kind', [
     commandRequest('workloadAction', WorkloadActionArgsSchema).extend(idempotencyKey),
     commandRequest('workloadLogs', WorkloadLogsArgsSchema).extend(idempotencyKey),
     commandRequest('selfUpdate', SelfUpdateArgsSchema).extend(idempotencyKey),
+    commandRequest('startupItemAction', StartupItemActionArgsSchema).extend(idempotencyKey),
     reservedRequest.extend(idempotencyKey),
 ])
 export type ControlCommandSubmit = z.infer<typeof ControlCommandSubmitSchema>
@@ -166,6 +172,7 @@ const resultOutput = z.object({
     benchmark: z.unknown().optional(),
     cleanup: z.unknown().optional(),
     processAction: z.unknown().optional(),
+    startupItemAction: z.unknown().optional(),
 })
 
 const resume = z.object({
@@ -317,6 +324,7 @@ export const CommandMessageSchema = z.discriminatedUnion('kind', [
     z.object({ ...commandBase, kind: z.literal('runBenchmark'), args: RunBenchmarkArgsSchema }),
     z.object({ ...commandBase, kind: z.literal('cancelBenchmark'), args: CancelBenchmarkArgsSchema }),
     z.object({ ...commandBase, kind: z.literal('cleanup'), args: CleanupArgsSchema }),
+    z.object({ ...commandBase, kind: z.literal('startupItemAction'), args: StartupItemActionArgsSchema }),
 ])
 export type CommandMessage = z.infer<typeof CommandMessageSchema>
 
@@ -385,6 +393,8 @@ export function capabilityForCommand(command: ControlCommandRequest): ControlCap
             return null
         case 'cleanup':
             return 'cleanup'
+        case 'startupItemAction':
+            return 'serviceControl'
         default: {
             const unreachable: never = command
             return unreachable

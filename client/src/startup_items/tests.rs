@@ -384,3 +384,314 @@ fn nothing_is_collected_without_startup_inventory_capability() {
     let local_provider = StartupItems::new(local_policy);
     assert_eq!(local_provider.grant(), Grant::Given);
 }
+
+#[test]
+fn xdg_hidden_toggle_round_trips_and_preserves_other_sections() {
+    let original = "# Autostart entry\n[Desktop Entry]\nType=Application\nName=Slack\nExec=/usr/bin/slack\nX-GNOME-Autostart-enabled=false\n\n[Desktop Action Open]\nName=Open\n";
+    let parsed_initial = linux::parse_desktop_entry(original, "slack").unwrap();
+    assert!(!parsed_initial.enabled);
+
+    let enabled = linux::toggle_desktop_hidden(original, false);
+    assert!(enabled.contains("Hidden=false\n"));
+    assert!(enabled.contains("X-GNOME-Autostart-enabled=true\n"));
+    assert!(enabled.contains("# Autostart entry\n"));
+    assert!(enabled.contains("[Desktop Action Open]\nName=Open\n"));
+    let parsed_enabled = linux::parse_desktop_entry(&enabled, "slack").unwrap();
+    assert!(parsed_enabled.enabled);
+
+    let disabled = linux::toggle_desktop_hidden(&enabled, true);
+    assert!(disabled.contains("Hidden=true\n"));
+    assert!(!disabled.contains("Hidden=false"));
+    let parsed_disabled = linux::parse_desktop_entry(&disabled, "slack").unwrap();
+    assert!(!parsed_disabled.enabled);
+
+    let reenabled = linux::toggle_desktop_hidden(&disabled, false);
+    assert!(reenabled.contains("Hidden=false\n"));
+    assert!(!reenabled.contains("Hidden=true"));
+    let parsed_reenabled = linux::parse_desktop_entry(&reenabled, "slack").unwrap();
+    assert!(parsed_reenabled.enabled);
+}
+
+#[test]
+fn windows_startup_approved_byte_flip_round_trips_and_preserves_metadata() {
+    let existing = [
+        0x02, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb,
+    ];
+    let disabled = windows::toggle_startup_approved_bytes(Some(&existing), false);
+    assert_eq!(disabled.len(), 12);
+    assert_eq!(disabled[0], 0x03);
+    assert_eq!(&disabled[1..], &existing[1..]);
+    assert!(!windows::startup_approved_enabled(Some(disabled[0])));
+
+    let enabled = windows::toggle_startup_approved_bytes(Some(&disabled), true);
+    assert_eq!(enabled.len(), 12);
+    assert_eq!(enabled[0], 0x02);
+    assert_eq!(&enabled[1..], &existing[1..]);
+    assert!(windows::startup_approved_enabled(Some(enabled[0])));
+
+    let fresh = windows::toggle_startup_approved_bytes(None, false);
+    assert_eq!(fresh.len(), 12);
+    assert_eq!(fresh[0], 0x03);
+    assert!(!windows::startup_approved_enabled(Some(fresh[0])));
+
+    assert_eq!(
+        windows::parse_byte_csv("2, 0, 0, 0"),
+        Some(vec![2, 0, 0, 0])
+    );
+    assert_eq!(windows::parse_byte_csv("  "), None);
+    assert_eq!(windows::parse_byte_csv("2,999"), None);
+
+    assert_eq!(
+        windows::startup_approved_target(
+            StartupItemKind::RegistryRun,
+            StartupItemScope::User,
+            r"HKCU\Run\OneDrive"
+        ),
+        ActionTarget::WindowsRegistryRun {
+            name: "OneDrive".to_owned()
+        }
+    );
+    assert_eq!(
+        windows::startup_approved_target(
+            StartupItemKind::StartupFolder,
+            StartupItemScope::User,
+            r"UserStartup\Notes.lnk"
+        ),
+        ActionTarget::WindowsStartupFolder {
+            filename: "Notes.lnk".to_owned()
+        }
+    );
+    assert_eq!(
+        windows::startup_approved_target(
+            StartupItemKind::RegistryRun,
+            StartupItemScope::System,
+            r"HKLM\Run\Thing"
+        ),
+        ActionTarget::None
+    );
+    assert_eq!(windows::ps_single_quote("Bob's App"), "'Bob''s App'");
+}
+
+#[test]
+fn macos_and_linux_service_arg_builders_target_user_domain_only() {
+    assert_eq!(
+        macos::launchctl_action_specs(501, "com.example.agent", StartupItemAction::Disable),
+        vec![
+            vec!["disable", "gui/501/com.example.agent"],
+            vec!["disable", "user/501/com.example.agent"],
+        ]
+    );
+    assert_eq!(
+        macos::launchctl_action_specs(501, "com.example.agent", StartupItemAction::Restart),
+        vec![
+            vec!["kickstart", "-k", "gui/501/com.example.agent"],
+            vec!["kickstart", "-k", "user/501/com.example.agent"],
+        ]
+    );
+    assert_eq!(
+        macos::launchctl_action_specs(501, "com.example.agent", StartupItemAction::Stop),
+        vec![
+            vec!["kill", "SIGTERM", "gui/501/com.example.agent"],
+            vec!["kill", "SIGTERM", "user/501/com.example.agent"],
+        ]
+    );
+    assert_eq!(
+        linux::systemctl_user_args("syncthing.service", StartupItemAction::Enable),
+        vec!["--user", "enable", "--", "syncthing.service"]
+    );
+    assert_eq!(
+        linux::systemctl_user_args("syncthing.service", StartupItemAction::Restart),
+        vec!["--user", "restart", "--", "syncthing.service"]
+    );
+}
+
+#[test]
+fn execute_action_enforces_policy_read_only_protection_and_returns_observed_state() {
+    let (dir, policy) = policy::testing::handle(EntryPoint::Host, Flags::default());
+    let sample_item = build_item(
+        StartupItemKind::LaunchAgent,
+        StartupItemScope::User,
+        "com.example.helper",
+        "com.example.helper",
+        Some("com.example"),
+        Some("/Applications/Example.app/Contents/MacOS/helper"),
+        true,
+        true,
+        Some(123),
+        false,
+    );
+    let system_item = build_item(
+        StartupItemKind::LaunchDaemon,
+        StartupItemScope::System,
+        "com.example.daemon",
+        "com.example.daemon",
+        Some("com.example"),
+        Some("/Library/Example/daemon"),
+        true,
+        true,
+        Some(456),
+        false,
+    );
+    let xdg_item = build_item(
+        StartupItemKind::XdgAutostart,
+        StartupItemScope::User,
+        "user:app.desktop",
+        "App",
+        None,
+        Some("/usr/bin/app"),
+        true,
+        false,
+        None,
+        false,
+    );
+    let protected_item = build_item(
+        StartupItemKind::SystemdUnit,
+        StartupItemScope::User,
+        "com.nodestats.agent",
+        "NodeStats Agent",
+        None,
+        Some("/Applications/NodeStats.app/Contents/MacOS/nodestats"),
+        true,
+        true,
+        Some(789),
+        false,
+    );
+
+    let make_collected = |items: &[StartupItem], observed_enabled: bool| {
+        let mut c = Collected::default();
+        for it in items {
+            let mut copy = it.clone();
+            if it.id == sample_item.id {
+                copy.enabled = observed_enabled;
+                copy.running = false;
+                copy.pid = None;
+            }
+            c.items.push(copy);
+        }
+        c.targets.insert(
+            sample_item.id.clone(),
+            ActionTarget::MacosLaunchd {
+                label: "com.example.helper".to_owned(),
+            },
+        );
+        c.targets.insert(
+            xdg_item.id.clone(),
+            ActionTarget::LinuxXdg {
+                path: PathBuf::from("/tmp/app.desktop"),
+            },
+        );
+        c
+    };
+
+    // 1. Default policy denies (allow_service_control defaults to false)
+    let auth = Authority::system(&policy, Duration::ZERO, Duration::from_secs(30));
+    let denied_default = execute_action_with(
+        StartupItemActionCommand {
+            id: sample_item.id.clone(),
+            action: StartupItemAction::Disable,
+        },
+        &auth,
+        |_| make_collected(std::slice::from_ref(&sample_item), true),
+        |_, _, _| panic!("executor must not run when denied"),
+    );
+    assert_eq!(denied_default.status, "denied");
+    assert!(denied_default.reason.unwrap().contains("serviceControl"));
+
+    // 2. Read-only mode denies even when allow_service_control = true
+    fs::write(
+        dir.path().join(CONFIG_FILE),
+        "allow_service_control = true\nread_only = true\n",
+    )
+    .unwrap();
+    let denied_ro = execute_action_with(
+        StartupItemActionCommand {
+            id: sample_item.id.clone(),
+            action: StartupItemAction::Disable,
+        },
+        &auth,
+        |_| make_collected(std::slice::from_ref(&sample_item), true),
+        |_, _, _| panic!("executor must not run in read-only mode"),
+    );
+    assert_eq!(denied_ro.status, "denied");
+    assert!(denied_ro.reason.unwrap().contains("read-only"));
+
+    // 3. Grant serviceControl, read_only = false
+    fs::write(
+        dir.path().join(CONFIG_FILE),
+        "allow_service_control = true\nread_only = false\n",
+    )
+    .unwrap();
+
+    // System scope refused with "Needs administrator rights"
+    let denied_system = execute_action_with(
+        StartupItemActionCommand {
+            id: system_item.id.clone(),
+            action: StartupItemAction::Disable,
+        },
+        &auth,
+        |_| make_collected(std::slice::from_ref(&system_item), true),
+        |_, _, _| panic!("executor must not run for system item"),
+    );
+    assert_eq!(denied_system.status, "denied");
+    assert_eq!(
+        denied_system.reason.as_deref(),
+        Some("Needs administrator rights")
+    );
+
+    // Protected NodeStats item refused
+    let denied_protected = execute_action_with(
+        StartupItemActionCommand {
+            id: protected_item.id.clone(),
+            action: StartupItemAction::Disable,
+        },
+        &auth,
+        |_| make_collected(std::slice::from_ref(&protected_item), true),
+        |_, _, _| panic!("executor must not run for protected item"),
+    );
+    assert_eq!(denied_protected.status, "denied");
+    assert_eq!(
+        denied_protected.reason.as_deref(),
+        Some("Protected: NodeStats itself")
+    );
+
+    // Service lifecycle action refused on XDG autostart item
+    let unsupported = execute_action_with(
+        StartupItemActionCommand {
+            id: xdg_item.id.clone(),
+            action: StartupItemAction::Restart,
+        },
+        &auth,
+        |_| make_collected(std::slice::from_ref(&xdg_item), true),
+        |_, _, _| panic!("executor must not run for non-service restart"),
+    );
+    assert_eq!(unsupported.status, "notSupported");
+
+    // Re-read returns OBSERVED state (true), NOT requested state (false)
+    let mut call_index = 0usize;
+    let res = execute_action_with(
+        StartupItemActionCommand {
+            id: sample_item.id.clone(),
+            action: StartupItemAction::Disable,
+        },
+        &auth,
+        |_| {
+            call_index += 1;
+            // Even after Disable ran, the host still reports enabled = true
+            make_collected(std::slice::from_ref(&sample_item), true)
+        },
+        |_, _, action| {
+            assert_eq!(action, StartupItemAction::Disable);
+            ActionOutcome::Ok
+        },
+    );
+    assert_eq!(call_index, 2, "must re-read live state after mutation");
+    assert_eq!(res.status, "done");
+    assert_eq!(
+        res.observed,
+        Some(ObservedStartupState {
+            enabled: true,
+            running: false,
+            pid: None,
+        })
+    );
+}

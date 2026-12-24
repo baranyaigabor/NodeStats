@@ -22,6 +22,7 @@ const report = (policy = {}, overrides = {}) => ({
         benchmark: false,
         updater: false,
         cleanup: false,
+        serviceControl: false,
         remoteExec: false,
         networkInventory: false,
         vpnInventory: false,

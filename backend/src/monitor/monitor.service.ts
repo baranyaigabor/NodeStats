@@ -38,6 +38,7 @@ import {
     type MonitorTasks,
     type MonitorTaskTarget,
     type ProcessActionArgs,
+    type StartupItemActionArgs,
     type WorkloadActionInput,
     type WorkloadActions,
 } from '@fullstack-starter/shared'
@@ -658,6 +659,19 @@ export class MonitorService {
     async processAction(user: string, id: string, args: ProcessActionArgs) {
         const command = await this.control.processAction(user, id, args)
         return { ok: true, id: command.id, state: command.state }
+    }
+
+    startupItemsControl(user: string, id: string) {
+        return this.control.startupItemsControl(user, id)
+    }
+
+    async startupItemAction(user: string, id: string, args: StartupItemActionArgs) {
+        const command = await this.control.startupItemAction(user, id, args)
+        return { ok: true, id: command.id, state: command.state }
+    }
+
+    startupItemActionStatus(user: string, id: string, commandId: string) {
+        return this.control.startupItemActionStatus(user, id, commandId)
     }
 
     async workloadActions(user: string, id: string, target: string): Promise<WorkloadActions> {

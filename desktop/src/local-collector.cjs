@@ -58,6 +58,7 @@ function createLocalCollector({
     let workloadJob = null
     let workloadActionPending = false
     let cleanupPending = false
+    let startupActionPending = false
     let benchmarkPending = false
     let workloadManagement = false
     const requests = new Map()
@@ -518,6 +519,31 @@ function createLocalCollector({
                 return outcome.path
             }
             return null
+        },
+        async startupAction(itemId, action) {
+            if (!enabled || !child) throw new Error('The local collector is not running.')
+            if (startupActionPending) throw new Error('Another startup item action is already in progress.')
+            startupActionPending = true
+            try {
+                const outcome = await request('startupItemAction', { itemId, action }, 15_000)
+                if (!outcome) {
+                    return {
+                        status: 'failed',
+                        itemId,
+                        action,
+                        reason: 'The local collector did not answer in time.',
+                    }
+                }
+                return {
+                    status: outcome.status ?? 'failed',
+                    itemId: outcome.itemId ?? itemId,
+                    action: outcome.action ?? action,
+                    ...(outcome.observed ? { observed: outcome.observed } : {}),
+                    ...(outcome.reason ? { reason: outcome.reason } : {}),
+                }
+            } finally {
+                startupActionPending = false
+            }
         },
     }
 }

@@ -27,6 +27,7 @@ fn granted(policy: &Policy) -> Vec<&'static str> {
         Capability::Benchmark,
         Capability::Updater,
         Capability::Cleanup,
+        Capability::ServiceControl,
         Capability::RemoteExec,
     ]
     .into_iter()
@@ -409,6 +410,10 @@ fn denials_have_readable_messages() {
     assert_eq!(
         Denial::ReadOnly(Capability::Cleanup).to_string(),
         "cleanup is blocked by read-only mode"
+    );
+    assert_eq!(
+        Denial::ReadOnly(Capability::ServiceControl).to_string(),
+        "serviceControl is blocked by read-only mode"
     );
     assert_eq!(
         Denial::NotGranted(Capability::DockerControl).to_string(),

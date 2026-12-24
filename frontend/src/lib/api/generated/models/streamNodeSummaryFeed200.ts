@@ -107,6 +107,7 @@ export type StreamNodeSummaryFeed200 =
                       stress: boolean
                       updater: boolean
                       cleanup: boolean
+                      serviceControl: boolean
                       networkInventory?: boolean
                       vpnInventory?: boolean
                       auditEvents?: boolean
@@ -178,6 +179,15 @@ export type StreamNodeSummaryFeed200 =
                           | 'engineUnknown'
                           | 'notSupported'
                       cleanup?:
+                          | 'unknown'
+                          | 'stale'
+                          | 'readOnly'
+                          | 'capabilityMissing'
+                          | 'engineUnavailable'
+                          | 'engineDenied'
+                          | 'engineUnknown'
+                          | 'notSupported'
+                      serviceControl?:
                           | 'unknown'
                           | 'stale'
                           | 'readOnly'
@@ -441,6 +451,7 @@ export type StreamNodeSummaryFeed200 =
                       stress: boolean
                       updater: boolean
                       cleanup: boolean
+                      serviceControl: boolean
                       networkInventory?: boolean
                       vpnInventory?: boolean
                       auditEvents?: boolean
@@ -512,6 +523,15 @@ export type StreamNodeSummaryFeed200 =
                           | 'engineUnknown'
                           | 'notSupported'
                       cleanup?:
+                          | 'unknown'
+                          | 'stale'
+                          | 'readOnly'
+                          | 'capabilityMissing'
+                          | 'engineUnavailable'
+                          | 'engineDenied'
+                          | 'engineUnknown'
+                          | 'notSupported'
+                      serviceControl?:
                           | 'unknown'
                           | 'stale'
                           | 'readOnly'

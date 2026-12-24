@@ -14,6 +14,7 @@ export type GetNodeControl200CapabilitiesEffective = {
     stress: boolean
     updater: boolean
     cleanup: boolean
+    serviceControl: boolean
     networkInventory?: boolean
     vpnInventory?: boolean
     auditEvents?: boolean

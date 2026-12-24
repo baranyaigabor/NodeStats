@@ -90,6 +90,8 @@ import type {
     GetNodeSeries200,
     GetNodeSeriesParams,
     GetNodeServiceMap200,
+    GetNodeStartupItemActionStatus200,
+    GetNodeStartupItemsControl200,
     GetNodeTasks200,
     GetNodeTree200,
     GetNodeTreeParams,
@@ -146,6 +148,8 @@ import type {
     RetryCleanupBody,
     RevokeMetricsToken200,
     RevokeNodeEnrollment200,
+    RunNodeStartupItemAction201,
+    RunNodeStartupItemActionBody,
     RunNodeTaskAction201,
     RunNodeTaskActionBody,
     SaveNotificationChannel200,
@@ -959,6 +963,75 @@ export const runNodeTaskAction = async (
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
         body: JSON.stringify(runNodeTaskActionBody),
+    })
+}
+
+export const getGetNodeStartupItemsControlUrl = (id: string) => {
+    return `/api/monitor/nodes/${id}/startup-items/control`
+}
+
+/**
+ * @summary Read startup item control support and capabilities for a node
+ */
+export const getNodeStartupItemsControl = async (
+    id: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetNodeStartupItemsControl200> => {
+    return generatedApiRequest<GetNodeStartupItemsControl200>(getGetNodeStartupItemsControlUrl(id), {
+        ...options,
+        method: 'GET',
+    })
+}
+
+export const getRunNodeStartupItemActionUrl = (id: string) => {
+    return `/api/monitor/nodes/${id}/startup-items/action`
+}
+
+/**
+ * @summary Request a startup item or service action (enable, disable, start, stop, restart)
+ */
+export const runNodeStartupItemAction = async (
+    id: string,
+    runNodeStartupItemActionBody: RunNodeStartupItemActionBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<RunNodeStartupItemAction201> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<RunNodeStartupItemAction201>(getRunNodeStartupItemActionUrl(id), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(runNodeStartupItemActionBody),
+    })
+}
+
+export const getGetNodeStartupItemActionStatusUrl = (id: string, commandId: string) => {
+    return `/api/monitor/nodes/${id}/startup-items/actions/${commandId}`
+}
+
+/**
+ * @summary Read status and observed post-action state of a startup item command
+ */
+export const getNodeStartupItemActionStatus = async (
+    id: string,
+    commandId: string,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<GetNodeStartupItemActionStatus200> => {
+    return generatedApiRequest<GetNodeStartupItemActionStatus200>(getGetNodeStartupItemActionStatusUrl(id, commandId), {
+        ...options,
+        method: 'GET',
     })
 }
 

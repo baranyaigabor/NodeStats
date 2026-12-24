@@ -444,3 +444,45 @@ test('local processAction and processPath send exact commands and preserve typed
         rmSync(dir, { recursive: true, force: true })
     }
 })
+
+test('local startupAction sends startupItemAction and returns observed live state', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'nodestats-local-startup-'))
+    const { calls, spawnProcess } = fakeSpawn()
+    const collector = createLocalCollector({
+        executable: '/collector',
+        stateDirectory: () => dir,
+        forward: () => undefined,
+        spawnProcess,
+    })
+    try {
+        collector.setEnabled(true)
+        const { child } = calls[0]
+        const promise = collector.startupAction('launchAgent:0123456789abcdef', 'disable')
+        const req = child.writes.at(-1)
+        assert.deepEqual(req, {
+            type: 'startupItemAction',
+            id: req.id,
+            itemId: 'launchAgent:0123456789abcdef',
+            action: 'disable',
+        })
+        child.stdout.write(
+            JSON.stringify({
+                id: req.id,
+                status: 'done',
+                itemId: 'launchAgent:0123456789abcdef',
+                action: 'disable',
+                observed: { enabled: false, running: false },
+            }) + '\n',
+        )
+        assert.deepEqual(await promise, {
+            status: 'done',
+            itemId: 'launchAgent:0123456789abcdef',
+            action: 'disable',
+            observed: { enabled: false, running: false },
+        })
+    } finally {
+        collector.close()
+        await new Promise((resolve) => setTimeout(resolve, 25))
+        rmSync(dir, { recursive: true, force: true })
+    }
+})

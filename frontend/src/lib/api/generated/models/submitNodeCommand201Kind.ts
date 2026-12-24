@@ -16,4 +16,5 @@ export const SubmitNodeCommand201Kind = {
     runBenchmark: 'runBenchmark',
     cancelBenchmark: 'cancelBenchmark',
     cleanup: 'cleanup',
+    startupItemAction: 'startupItemAction',
 } as const

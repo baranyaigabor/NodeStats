@@ -49,6 +49,8 @@ pub(crate) enum Capability {
     TrafficSummary,
     /// Reads startup items and services (launchd, systemd, XDG autostart, Windows startup).
     StartupInventory,
+    /// Changes user startup items and services (enable, disable, start, stop, restart).
+    ServiceControl,
 }
 
 impl Capability {
@@ -62,6 +64,7 @@ impl Capability {
             | Self::Stress
             | Self::Updater
             | Self::Cleanup
+            | Self::ServiceControl
             | Self::RemoteExec => true,
             Self::TaskManagement
             | Self::WorkloadManagement
@@ -90,6 +93,7 @@ impl Capability {
             | Self::Stress
             | Self::Updater
             | Self::Cleanup
+            | Self::ServiceControl
             | Self::RemoteExec
             | Self::NetworkInventory
             | Self::VpnInventory
@@ -112,6 +116,7 @@ impl Capability {
             Self::Stress => "stress",
             Self::Updater => "updater",
             Self::Cleanup => "cleanup",
+            Self::ServiceControl => "serviceControl",
             Self::RemoteExec => "remoteExec",
             Self::NetworkInventory => "networkInventory",
             Self::VpnInventory => "vpnInventory",
@@ -172,6 +177,7 @@ pub(crate) struct Grants {
     pub audit_events: bool,
     pub traffic_summary: bool,
     pub startup_inventory: bool,
+    pub service_control: bool,
 }
 
 impl Grants {
@@ -210,6 +216,7 @@ impl Grants {
             Capability::AuditEvents => self.audit_events,
             Capability::TrafficSummary => self.traffic_summary,
             Capability::StartupInventory => self.startup_inventory,
+            Capability::ServiceControl => self.service_control,
         }
     }
 
@@ -231,6 +238,7 @@ impl Grants {
             Capability::AuditEvents => self.audit_events = value,
             Capability::TrafficSummary => self.traffic_summary = value,
             Capability::StartupInventory => self.startup_inventory = value,
+            Capability::ServiceControl => self.service_control = value,
         }
     }
 
@@ -268,6 +276,7 @@ impl Grants {
             (Capability::AuditEvents, layer.allow_audit_events),
             (Capability::TrafficSummary, layer.allow_traffic_summary),
             (Capability::StartupInventory, layer.allow_startup_inventory),
+            (Capability::ServiceControl, layer.allow_service_control),
         ] {
             if let Some(value) = value {
                 self.set(capability, value);

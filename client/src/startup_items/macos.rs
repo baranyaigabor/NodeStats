@@ -4,8 +4,8 @@
 //! instead of failing the whole section.
 
 #[cfg(target_os = "macos")]
-use super::{Collected, StartupItem};
-use super::{StartupItemKind, StartupItemScope, build_item};
+use super::{ActionOutcome, ActionTarget, Collected, StartupItem};
+use super::{StartupItemAction, StartupItemKind, StartupItemScope, build_item};
 #[cfg(target_os = "macos")]
 use crate::platform::probe_detailed;
 use std::collections::BTreeMap;
@@ -197,14 +197,27 @@ fn read_launchd_dir(
             continue;
         }
         match read_plist_file(&path) {
-            Some(parsed) => items.push(assemble_item(
-                &parsed,
-                source.kind,
-                source.scope,
-                source.disabled_overrides,
-                running_map,
-                is_local,
-            )),
+            Some(parsed) => {
+                let item = assemble_item(
+                    &parsed,
+                    source.kind,
+                    source.scope,
+                    source.disabled_overrides,
+                    running_map,
+                    is_local,
+                );
+                if source.scope == StartupItemScope::User
+                    && source.kind == StartupItemKind::LaunchAgent
+                {
+                    collected.targets.insert(
+                        item.id.clone(),
+                        ActionTarget::MacosLaunchd {
+                            label: parsed.label.clone(),
+                        },
+                    );
+                }
+                items.push(item);
+            }
             None => unreadable_count += 1,
         }
     }
@@ -238,6 +251,55 @@ fn read_running(timeout: Duration) -> Option<BTreeMap<String, Option<u32>>> {
     Some(parse_launchctl_list(&String::from_utf8_lossy(
         &probed.output,
     )))
+}
+
+/// Builds candidate `launchctl` argument lists for a user-domain LaunchAgent action.
+///
+/// Prefers `gui/<uid>` and falls back to `user/<uid>` for headless sessions.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(super) fn launchctl_action_specs(
+    uid: u32,
+    label: &str,
+    action: StartupItemAction,
+) -> Vec<Vec<String>> {
+    let domains = [format!("gui/{uid}/{label}"), format!("user/{uid}/{label}")];
+    domains
+        .into_iter()
+        .map(|target| match action {
+            StartupItemAction::Enable => vec!["enable".to_owned(), target],
+            StartupItemAction::Disable => vec!["disable".to_owned(), target],
+            StartupItemAction::Start => vec!["kickstart".to_owned(), target],
+            StartupItemAction::Stop => vec!["kill".to_owned(), "SIGTERM".to_owned(), target],
+            StartupItemAction::Restart => vec!["kickstart".to_owned(), "-k".to_owned(), target],
+        })
+        .collect()
+}
+
+/// Runs a user-domain `launchctl` mutation without modifying plists or requesting elevation.
+#[cfg(target_os = "macos")]
+pub(super) fn execute_action(
+    target: &ActionTarget,
+    action: StartupItemAction,
+    timeout: Duration,
+) -> ActionOutcome {
+    let ActionTarget::MacosLaunchd { label } = target else {
+        return ActionOutcome::Denied("Needs administrator rights".to_owned());
+    };
+    let uid = unsafe { libc::getuid() };
+    let specs = launchctl_action_specs(uid, label, action);
+    let mut last_error = String::new();
+    for args in specs {
+        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        match probe_detailed(LAUNCHCTL, &arg_refs, timeout, false, |status| status == 0) {
+            Ok(_) => return ActionOutcome::Ok,
+            Err(error) => last_error = format!("launchctl failed: {error:?}"),
+        }
+    }
+    ActionOutcome::Failed(if last_error.is_empty() {
+        "launchctl refused the requested action".to_owned()
+    } else {
+        last_error
+    })
 }
 
 /// Reads macOS LaunchAgents, LaunchDaemons, disabled overrides and running jobs without root.
