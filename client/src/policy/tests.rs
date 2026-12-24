@@ -473,6 +473,36 @@ fn handle_reads_the_environment_once_at_startup() {
     assert!(handle.fresh().read_only());
     assert!(!handle.allows(Capability::DockerControl));
     assert!(handle.allows(Capability::LogRead));
+    assert!(handle.allows(Capability::StartupInventory));
+}
+
+#[test]
+fn startup_inventory_is_off_for_host_and_on_for_desktop_local_and_survives_read_only() {
+    let host_policy = host(&ConfigState::Missing, &no_env(), Flags::default());
+    assert!(!host_policy.allows(Capability::StartupInventory));
+
+    let host_enabled = host(
+        &file("allow_startup_inventory = true\nread_only = true\n"),
+        &no_env(),
+        Flags::default(),
+    );
+    assert!(host_enabled.allows(Capability::StartupInventory));
+
+    let local_default = Policy::resolve(
+        EntryPoint::DesktopLocal,
+        &ConfigState::Missing,
+        &no_env(),
+        Flags::default(),
+    );
+    assert!(local_default.allows(Capability::StartupInventory));
+
+    let local_disabled = Policy::resolve(
+        EntryPoint::DesktopLocal,
+        &file("allow_startup_inventory = false\n"),
+        &no_env(),
+        Flags::default(),
+    );
+    assert!(!local_disabled.allows(Capability::StartupInventory));
 }
 
 #[test]

@@ -211,6 +211,7 @@ enable_smart = false
 allow_network_inventory = false
 allow_vpn_inventory = false
 allow_audit_events = false
+allow_startup_inventory = false
 ```
 
 `allow_remote_exec` is reserved. It can never be enabled, and setting it to `true` fails closed like any other invalid configuration.
@@ -277,13 +278,14 @@ Adding an executor means implementing `CommandExecutor` (`src/control/executor.r
 
 Five sections describe the network side of a machine. They are plain section providers, so an old server ignores them, a missing section means "no change" and never "gone", and each one carries `tier`, `status`, `collectedAt` and `intervalMs` like every other section. The field reference, units and privacy rules are in `docs/spec/sections/network.md`.
 
-| Section        | Tier   | Platforms             | Enabled by                       |
-| -------------- | ------ | --------------------- | -------------------------------- |
-| `listeners`    | Slow   | Linux, macOS, Windows | `allow_network_inventory = true` |
-| `meshVpn`      | Medium | Linux, macOS, Windows | `allow_vpn_inventory = true`     |
-| `authEvents`   | Medium | Linux, macOS, Windows | `allow_audit_events = true`      |
-| `uptimeChecks` | Medium | Linux, macOS, Windows | at least one `[[uptime.check]]`  |
-| `inventory`    | Slow   | Linux, macOS, Windows | always on, metadata only         |
+| Section        | Tier   | Platforms             | Enabled by                                                        |
+| -------------- | ------ | --------------------- | ----------------------------------------------------------------- |
+| `listeners`    | Slow   | Linux, macOS, Windows | `allow_network_inventory = true`                                  |
+| `meshVpn`      | Medium | Linux, macOS, Windows | `allow_vpn_inventory = true`                                      |
+| `authEvents`   | Medium | Linux, macOS, Windows | `allow_audit_events = true`                                       |
+| `uptimeChecks` | Medium | Linux, macOS, Windows | at least one `[[uptime.check]]`                                   |
+| `inventory`    | Slow   | Linux, macOS, Windows | always on, metadata only                                          |
+| `startupItems` | Slow   | Linux, macOS, Windows | `allow_startup_inventory = true` (enabled locally on desktop app) |
 
 The three opt-in switches are capabilities (`networkInventory`, `vpnInventory`, `auditEvents`). They are off in a host agent until allowed, they are read capabilities that read-only mode does not revoke, and the sections stay silent and read nothing while they are off. `listeners` also needs no extra privilege: sockets of processes of other accounts are listed without owners and the section is marked `partial` with the reason.
 

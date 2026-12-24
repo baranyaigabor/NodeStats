@@ -12,4 +12,5 @@ export const GetNodeSection200Capability = {
     vpnInventory: 'vpnInventory',
     auditEvents: 'auditEvents',
     trafficSummary: 'trafficSummary',
+    startupInventory: 'startupInventory',
 } as const

@@ -474,6 +474,7 @@ test('NodeTasks displays process details and keeps host readings visible when pr
         './TaskManagerHostMetrics': hostMetrics,
         './tasks/TaskActionDialogs': TaskActionDialogs,
         './tasks/TaskDetailsPanel': TaskDetailsPanel,
+        './tasks/TaskStartupTab': { default: () => null },
         './tasks/TaskTable': TaskTable,
         './tasks/task-model': taskModel,
     }).default

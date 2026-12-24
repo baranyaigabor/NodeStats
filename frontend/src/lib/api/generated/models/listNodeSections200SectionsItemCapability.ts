@@ -13,4 +13,5 @@ export const ListNodeSections200SectionsItemCapability = {
     vpnInventory: 'vpnInventory',
     auditEvents: 'auditEvents',
     trafficSummary: 'trafficSummary',
+    startupInventory: 'startupInventory',
 } as const

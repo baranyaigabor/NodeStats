@@ -36,6 +36,7 @@ mod sections;
 mod service;
 mod service_map;
 mod smart;
+mod startup_items;
 mod status;
 mod system_inventory;
 mod tasks;

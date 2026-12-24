@@ -75,12 +75,13 @@ The cadence is `intervalMs`, the longest time between two deliveries of the sect
 
 An opt-in section is stale-proof: when the policy of the node switches the capability that governs it off, the server must not keep serving the last value as current, and nothing derived from it may keep evaluating. The capability view of the node (the stored `capabilities` report and its freshness) decides, and only an explicit switch-off counts: a `false` flag in a report that is `current`. An absent flag (an older agent, `notSupported`), a stale report and a node that never reported revoke nothing. The mapping lives in `SECTION_CAPABILITY_SECTIONS` in `shared/src/monitor-capabilities.ts`:
 
-| Section      | Capability         | Withheld                                                                                          |
-| ------------ | ------------------ | ------------------------------------------------------------------------------------------------- |
-| `listeners`  | `networkInventory` | The whole section.                                                                                |
-| `meshVpn`    | `vpnInventory`     | The whole section.                                                                                |
-| `authEvents` | `auditEvents`      | The whole section, with its counters and state.                                                   |
-| `serviceMap` | `trafficSummary`   | Only the observed edges, the `external` nodes, `traffic` and `trafficWindow`. The topology stays. |
+| Section        | Capability         | Withheld                                                                                          |
+| -------------- | ------------------ | ------------------------------------------------------------------------------------------------- |
+| `listeners`    | `networkInventory` | The whole section.                                                                                |
+| `meshVpn`      | `vpnInventory`     | The whole section.                                                                                |
+| `authEvents`   | `auditEvents`      | The whole section, with its counters and state.                                                   |
+| `startupItems` | `startupInventory` | The whole section.                                                                                |
+| `serviceMap`   | `trafficSummary`   | Only the observed edges, the `external` nodes, `traffic` and `trafficWindow`. The topology stays. |
 
 - **Read.** The section reader replaces such a section with `state: denied`, `reportedStatus: denied`, `reason: capabilityMissing`, `capability` and no payload, from the first read after the report, also for data stored before this rule existed. The agent's own `denied` delivery is stored and read as it was.
 - **Switch.** The `capabilities` section is handled first in every sample. When it stores a report that switches a capability off, the registry withdraws the section in the same transaction: the generic row keeps no payload (`payload NULL`, `size_bytes 0`, `status denied`) and the sink of the section clears what it derived (`SectionSink.withdraw`, idempotent, in its own savepoint). `authEvents` deletes its counters and its state, so the rule worker finds no source and resolves open incidents with the no-data reason. `serviceMap` removes the traffic from the latest map and sets `trafficAccess: unsupported`.

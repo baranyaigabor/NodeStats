@@ -22,6 +22,7 @@ import { fmt, monitor, online, type NodeInfo, type Sample } from './data'
 import TaskManagerHostMetrics from './TaskManagerHostMetrics'
 import TaskActionDialogs from './tasks/TaskActionDialogs'
 import TaskDetailsPanel from './tasks/TaskDetailsPanel'
+import TaskStartupTab from './tasks/TaskStartupTab'
 import TaskTable from './tasks/TaskTable'
 import {
     TASK_MANAGER_REFRESH_MS,
@@ -66,6 +67,7 @@ export default function NodeTasks({
     const [target, setTarget] = useState<TaskTarget | null>(null)
     const [sending, setSending] = useState(false)
     const [hostSample, setHostSample] = useState<{ nodeId: string; sample: Sample }>()
+    const [activeTab, setActiveTab] = useState<'processes' | 'startup'>('processes')
     const job = snapshot?.job
     const busy = sending || job?.status === 'queued' || job?.status === 'sent'
     const quitGate = capabilityGate(snapshot?.capabilities, 'processKill')
@@ -273,253 +275,290 @@ export default function NodeTasks({
                 </div>
             </header>
 
-            <div className='grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3'>
-                {snapshot?.available && (
-                    <>
-                        <div className='rounded-xl border border-violet-500/25 bg-gradient-to-br from-violet-500/12 via-[#1a1b20] to-[#17181c] p-3'>
-                            <div className='flex items-center justify-between text-xs text-violet-200/85'>
-                                <span className='inline-flex items-center gap-1.5 font-medium'>
-                                    <LuLayers className='size-3.5 text-violet-400' aria-hidden='true' />
-                                    Processes
-                                </span>
-                                <span className='font-mono text-[11px] text-muted-foreground'>top 200</span>
-                            </div>
-                            <div className='mt-1.5 flex items-baseline justify-between gap-2'>
-                                <strong className='font-mono text-2xl font-semibold tabular-nums text-foreground'>
-                                    {summary.count}
-                                </strong>
-                                <div className='flex items-center gap-1.5 text-[11px]'>
-                                    <span className='rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-emerald-300'>
-                                        {summary.running} run
-                                    </span>
-                                    <span className='rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-sky-300'>
-                                        {summary.sleeping} sleep
-                                    </span>
-                                </div>
-                            </div>
-                        </div>
+            <nav className='flex items-center gap-1 border-b border-[#25272d] pb-2.5' aria-label='Task Manager tabs'>
+                {(
+                    [
+                        ['processes', 'Processes'],
+                        ['startup', 'Startup'],
+                    ] as const
+                ).map(([tab, label]) => (
+                    <button
+                        key={tab}
+                        type='button'
+                        aria-current={activeTab === tab ? 'page' : undefined}
+                        onClick={() => setActiveTab(tab)}
+                        className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                            activeTab === tab
+                                ? 'border-primary/50 bg-primary/15 text-foreground'
+                                : 'border-transparent text-muted-foreground hover:border-[#32343c] hover:bg-[#1c1d22] hover:text-foreground'
+                        }`}
+                    >
+                        {label}
+                    </button>
+                ))}
+            </nav>
 
-                        <div className='rounded-xl border border-[#ff8248]/25 bg-gradient-to-br from-[#ff8248]/12 via-[#1a1b20] to-[#17181c] p-3'>
-                            <div className='flex items-center justify-between text-xs text-[#ffb793]'>
-                                <span className='inline-flex items-center gap-1.5 font-medium'>
-                                    <LuCpu className='size-3.5 text-[#ff8248]' aria-hidden='true' />
-                                    CPU Load
-                                </span>
-                                {summary.topCpu && (
-                                    <span
-                                        className='max-w-32 truncate font-mono text-[11px] text-muted-foreground'
-                                        title={summary.topCpu.appName ?? summary.topCpu.name}
-                                    >
-                                        {summary.topCpu.appName ?? summary.topCpu.name}
-                                    </span>
-                                )}
-                            </div>
-                            <div className='mt-1.5 flex items-baseline justify-between gap-2'>
-                                <strong className='font-mono text-2xl font-semibold tabular-nums text-foreground'>
-                                    {fmt(summary.totalCpu, '%')}
-                                </strong>
-                                <span className='font-mono text-[11px] text-muted-foreground'>sum across cores</span>
-                            </div>
-                            <div className='mt-2 h-1.5 overflow-hidden rounded-full bg-[#24262e]'>
-                                <div
-                                    className='h-full rounded-full bg-gradient-to-r from-amber-400 via-[#ff8248] to-rose-500 transition-[width] duration-300'
-                                    style={{ width: `${Math.min(100, summary.totalCpu)}%` }}
-                                />
-                            </div>
-                        </div>
-
-                        <div className='rounded-xl border border-sky-500/25 bg-gradient-to-br from-sky-500/12 via-[#1a1b20] to-[#17181c] p-3'>
-                            <div className='flex items-center justify-between text-xs text-sky-200'>
-                                <span className='inline-flex items-center gap-1.5 font-medium'>
-                                    <LuMemoryStick className='size-3.5 text-sky-400' aria-hidden='true' />
-                                    Memory Footprint
-                                </span>
-                                {summary.topMem && (
-                                    <span
-                                        className='max-w-32 truncate font-mono text-[11px] text-muted-foreground'
-                                        title={summary.topMem.appName ?? summary.topMem.name}
-                                    >
-                                        {summary.topMem.appName ?? summary.topMem.name}
-                                    </span>
-                                )}
-                            </div>
-                            <div className='mt-1.5 flex items-baseline justify-between gap-2'>
-                                <strong className='font-mono text-2xl font-semibold tabular-nums text-foreground'>
-                                    {fmt(summary.totalMem, 'B')}
-                                </strong>
-                                {summary.totalMemPct != null && (
-                                    <span className='font-mono text-[11px] text-sky-300'>
-                                        {summary.totalMemPct.toFixed(1)}%
-                                    </span>
-                                )}
-                            </div>
-                            <div className='mt-2 h-1.5 overflow-hidden rounded-full bg-[#24262e]'>
-                                <div
-                                    className='h-full rounded-full bg-gradient-to-r from-cyan-400 to-indigo-400 transition-[width] duration-300'
-                                    style={{ width: `${Math.min(100, summary.totalMemPct ?? 0)}%` }}
-                                />
-                            </div>
-                        </div>
-
-                        <div className='rounded-xl border border-emerald-500/25 bg-gradient-to-br from-emerald-500/12 via-[#1a1b20] to-[#17181c] p-3'>
-                            <div className='flex items-center justify-between text-xs text-emerald-200'>
-                                <span className='inline-flex items-center gap-1.5 font-medium'>
-                                    <LuHardDrive className='size-3.5 text-emerald-400' aria-hidden='true' />
-                                    {platformMeta.ioLabel}
-                                </span>
-                                <span className='font-mono text-[11px] text-muted-foreground'>per tick</span>
-                            </div>
-                            <div className='mt-2 grid grid-cols-2 gap-2 font-mono text-xs tabular-nums'>
-                                <div className='rounded-lg border border-cyan-500/25 bg-cyan-500/10 px-2 py-1'>
-                                    <span className='inline-flex items-center gap-1 text-[10px] text-cyan-300'>
-                                        <LuArrowDown className='size-3' aria-hidden='true' />
-                                        READ
-                                    </span>
-                                    <div className='mt-0.5 font-semibold text-foreground'>
-                                        {fmt(summary.diskRead, 'B')}
+            {activeTab === 'startup' ? (
+                <TaskStartupTab node={node} local={local} remoteCapabilities={snapshot?.capabilities} />
+            ) : (
+                <>
+                    <div className='grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3'>
+                        {snapshot?.available && (
+                            <>
+                                <div className='rounded-xl border border-violet-500/25 bg-gradient-to-br from-violet-500/12 via-[#1a1b20] to-[#17181c] p-3'>
+                                    <div className='flex items-center justify-between text-xs text-violet-200/85'>
+                                        <span className='inline-flex items-center gap-1.5 font-medium'>
+                                            <LuLayers className='size-3.5 text-violet-400' aria-hidden='true' />
+                                            Processes
+                                        </span>
+                                        <span className='font-mono text-[11px] text-muted-foreground'>top 200</span>
+                                    </div>
+                                    <div className='mt-1.5 flex items-baseline justify-between gap-2'>
+                                        <strong className='font-mono text-2xl font-semibold tabular-nums text-foreground'>
+                                            {summary.count}
+                                        </strong>
+                                        <div className='flex items-center gap-1.5 text-[11px]'>
+                                            <span className='rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-emerald-300'>
+                                                {summary.running} run
+                                            </span>
+                                            <span className='rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-sky-300'>
+                                                {summary.sleeping} sleep
+                                            </span>
+                                        </div>
                                     </div>
                                 </div>
-                                <div className='rounded-lg border border-amber-500/25 bg-amber-500/10 px-2 py-1'>
-                                    <span className='inline-flex items-center gap-1 text-[10px] text-amber-300'>
-                                        <LuArrowUp className='size-3' aria-hidden='true' />
-                                        WRITE
-                                    </span>
-                                    <div className='mt-0.5 font-semibold text-foreground'>
-                                        {fmt(summary.diskWritten, 'B')}
+
+                                <div className='rounded-xl border border-[#ff8248]/25 bg-gradient-to-br from-[#ff8248]/12 via-[#1a1b20] to-[#17181c] p-3'>
+                                    <div className='flex items-center justify-between text-xs text-[#ffb793]'>
+                                        <span className='inline-flex items-center gap-1.5 font-medium'>
+                                            <LuCpu className='size-3.5 text-[#ff8248]' aria-hidden='true' />
+                                            CPU Load
+                                        </span>
+                                        {summary.topCpu && (
+                                            <span
+                                                className='max-w-32 truncate font-mono text-[11px] text-muted-foreground'
+                                                title={summary.topCpu.appName ?? summary.topCpu.name}
+                                            >
+                                                {summary.topCpu.appName ?? summary.topCpu.name}
+                                            </span>
+                                        )}
+                                    </div>
+                                    <div className='mt-1.5 flex items-baseline justify-between gap-2'>
+                                        <strong className='font-mono text-2xl font-semibold tabular-nums text-foreground'>
+                                            {fmt(summary.totalCpu, '%')}
+                                        </strong>
+                                        <span className='font-mono text-[11px] text-muted-foreground'>
+                                            sum across cores
+                                        </span>
+                                    </div>
+                                    <div className='mt-2 h-1.5 overflow-hidden rounded-full bg-[#24262e]'>
+                                        <div
+                                            className='h-full rounded-full bg-gradient-to-r from-amber-400 via-[#ff8248] to-rose-500 transition-[width] duration-300'
+                                            style={{ width: `${Math.min(100, summary.totalCpu)}%` }}
+                                        />
                                     </div>
                                 </div>
-                            </div>
-                        </div>
-                    </>
-                )}
-                <TaskManagerHostMetrics metrics={hostSample?.nodeId === node.id ? hostSample.sample.metrics : []} />
-            </div>
 
-            {snapshot?.available && (
-                <div className='flex flex-wrap items-center justify-between gap-2.5'>
-                    <div className='relative flex min-w-[230px] flex-1 items-center rounded-lg border border-[#32343c] bg-[#111215] focus-within:border-primary/60 sm:max-w-sm'>
-                        <LuSearch
-                            className='pointer-events-none ml-3 size-3.5 shrink-0 text-muted-foreground'
-                            aria-hidden='true'
-                        />
-                        <input
-                            type='search'
-                            aria-label='Filter processes'
-                            placeholder='Filter name, app, PID, user, path…'
-                            value={filter}
-                            onChange={(event) => setFilter(event.target.value)}
-                            className='min-w-0 flex-1 bg-transparent px-2.5 py-1.5 text-xs text-foreground outline-none placeholder:text-muted-foreground/70'
-                        />
-                        {filter && (
-                            <button
-                                type='button'
-                                aria-label='Clear filter'
-                                className='mr-1.5 rounded p-1 text-muted-foreground hover:text-foreground'
-                                onClick={() => setFilter('')}
-                            >
-                                <LuX className='size-3' aria-hidden='true' />
-                            </button>
+                                <div className='rounded-xl border border-sky-500/25 bg-gradient-to-br from-sky-500/12 via-[#1a1b20] to-[#17181c] p-3'>
+                                    <div className='flex items-center justify-between text-xs text-sky-200'>
+                                        <span className='inline-flex items-center gap-1.5 font-medium'>
+                                            <LuMemoryStick className='size-3.5 text-sky-400' aria-hidden='true' />
+                                            Memory Footprint
+                                        </span>
+                                        {summary.topMem && (
+                                            <span
+                                                className='max-w-32 truncate font-mono text-[11px] text-muted-foreground'
+                                                title={summary.topMem.appName ?? summary.topMem.name}
+                                            >
+                                                {summary.topMem.appName ?? summary.topMem.name}
+                                            </span>
+                                        )}
+                                    </div>
+                                    <div className='mt-1.5 flex items-baseline justify-between gap-2'>
+                                        <strong className='font-mono text-2xl font-semibold tabular-nums text-foreground'>
+                                            {fmt(summary.totalMem, 'B')}
+                                        </strong>
+                                        {summary.totalMemPct != null && (
+                                            <span className='font-mono text-[11px] text-sky-300'>
+                                                {summary.totalMemPct.toFixed(1)}%
+                                            </span>
+                                        )}
+                                    </div>
+                                    <div className='mt-2 h-1.5 overflow-hidden rounded-full bg-[#24262e]'>
+                                        <div
+                                            className='h-full rounded-full bg-gradient-to-r from-cyan-400 to-indigo-400 transition-[width] duration-300'
+                                            style={{ width: `${Math.min(100, summary.totalMemPct ?? 0)}%` }}
+                                        />
+                                    </div>
+                                </div>
+
+                                <div className='rounded-xl border border-emerald-500/25 bg-gradient-to-br from-emerald-500/12 via-[#1a1b20] to-[#17181c] p-3'>
+                                    <div className='flex items-center justify-between text-xs text-emerald-200'>
+                                        <span className='inline-flex items-center gap-1.5 font-medium'>
+                                            <LuHardDrive className='size-3.5 text-emerald-400' aria-hidden='true' />
+                                            {platformMeta.ioLabel}
+                                        </span>
+                                        <span className='font-mono text-[11px] text-muted-foreground'>per tick</span>
+                                    </div>
+                                    <div className='mt-2 grid grid-cols-2 gap-2 font-mono text-xs tabular-nums'>
+                                        <div className='rounded-lg border border-cyan-500/25 bg-cyan-500/10 px-2 py-1'>
+                                            <span className='inline-flex items-center gap-1 text-[10px] text-cyan-300'>
+                                                <LuArrowDown className='size-3' aria-hidden='true' />
+                                                READ
+                                            </span>
+                                            <div className='mt-0.5 font-semibold text-foreground'>
+                                                {fmt(summary.diskRead, 'B')}
+                                            </div>
+                                        </div>
+                                        <div className='rounded-lg border border-amber-500/25 bg-amber-500/10 px-2 py-1'>
+                                            <span className='inline-flex items-center gap-1 text-[10px] text-amber-300'>
+                                                <LuArrowUp className='size-3' aria-hidden='true' />
+                                                WRITE
+                                            </span>
+                                            <div className='mt-0.5 font-semibold text-foreground'>
+                                                {fmt(summary.diskWritten, 'B')}
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </>
                         )}
+                        <TaskManagerHostMetrics
+                            metrics={hostSample?.nodeId === node.id ? hostSample.sample.metrics : []}
+                        />
                     </div>
-                    <div className='flex flex-wrap items-center gap-1.5' role='group' aria-label='Process filters'>
-                        {filterPills.map((pill) => (
-                            <button
-                                key={pill.id}
-                                type='button'
-                                data-active={category === pill.id}
-                                aria-pressed={category === pill.id}
-                                onClick={() => setCategory(pill.id)}
-                                className={`inline-flex items-center gap-1.5 rounded-full border border-[#32343c] bg-[#1a1b20] px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:border-[#464954] hover:text-foreground ${pill.tone}`}
-                            >
-                                <span>{pill.label}</span>
-                                {pill.count != null && (
-                                    <span className='font-mono text-[10px] opacity-80'>{pill.count}</span>
+
+                    {snapshot?.available && (
+                        <div className='flex flex-wrap items-center justify-between gap-2.5'>
+                            <div className='relative flex min-w-[230px] flex-1 items-center rounded-lg border border-[#32343c] bg-[#111215] focus-within:border-primary/60 sm:max-w-sm'>
+                                <LuSearch
+                                    className='pointer-events-none ml-3 size-3.5 shrink-0 text-muted-foreground'
+                                    aria-hidden='true'
+                                />
+                                <input
+                                    type='search'
+                                    aria-label='Filter processes'
+                                    placeholder='Filter name, app, PID, user, path…'
+                                    value={filter}
+                                    onChange={(event) => setFilter(event.target.value)}
+                                    className='min-w-0 flex-1 bg-transparent px-2.5 py-1.5 text-xs text-foreground outline-none placeholder:text-muted-foreground/70'
+                                />
+                                {filter && (
+                                    <button
+                                        type='button'
+                                        aria-label='Clear filter'
+                                        className='mr-1.5 rounded p-1 text-muted-foreground hover:text-foreground'
+                                        onClick={() => setFilter('')}
+                                    >
+                                        <LuX className='size-3' aria-hidden='true' />
+                                    </button>
                                 )}
-                            </button>
-                        ))}
-                    </div>
-                </div>
-            )}
+                            </div>
+                            <div
+                                className='flex flex-wrap items-center gap-1.5'
+                                role='group'
+                                aria-label='Process filters'
+                            >
+                                {filterPills.map((pill) => (
+                                    <button
+                                        key={pill.id}
+                                        type='button'
+                                        data-active={category === pill.id}
+                                        aria-pressed={category === pill.id}
+                                        onClick={() => setCategory(pill.id)}
+                                        className={`inline-flex items-center gap-1.5 rounded-full border border-[#32343c] bg-[#1a1b20] px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:border-[#464954] hover:text-foreground ${pill.tone}`}
+                                    >
+                                        <span>{pill.label}</span>
+                                        {pill.count != null && (
+                                            <span className='font-mono text-[10px] opacity-80'>{pill.count}</span>
+                                        )}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                    )}
 
-            {error && (
-                <p
-                    role='alert'
-                    className='rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-300'
-                >
-                    {error}
-                </p>
-            )}
-            {actionError && (
-                <p
-                    role='alert'
-                    className='rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-300'
-                >
-                    {actionError}
-                </p>
-            )}
-            {job && (
-                <p
-                    role='status'
-                    className='inline-flex items-center gap-2 rounded-lg border border-[#343640] bg-[#1a1b20] px-3 py-2 text-xs text-foreground'
-                >
-                    <LuShieldAlert className='size-3.5 shrink-0 text-amber-300' aria-hidden='true' />
-                    <span>
-                        <strong>{job.name}</strong> (PID {job.pid}) · {getJobMessage(job.status)}
-                    </span>
-                </p>
-            )}
-            {!snapshot && !error && (
-                <p role='status' className='py-6 text-center text-sm text-muted-foreground'>
-                    Loading processes…
-                </p>
-            )}
-            {snapshot && !snapshot.available && (
-                <p className='rounded-lg border border-[#2d2f36] bg-[#18191e] p-4 text-sm text-muted-foreground'>
-                    {local
-                        ? 'Process readings are available while the local collector is running.'
-                        : 'Bring this node online and enable remote Task Manager in its Desktop Settings.'}
-                </p>
-            )}
+                    {error && (
+                        <p
+                            role='alert'
+                            className='rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-300'
+                        >
+                            {error}
+                        </p>
+                    )}
+                    {actionError && (
+                        <p
+                            role='alert'
+                            className='rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-300'
+                        >
+                            {actionError}
+                        </p>
+                    )}
+                    {job && (
+                        <p
+                            role='status'
+                            className='inline-flex items-center gap-2 rounded-lg border border-[#343640] bg-[#1a1b20] px-3 py-2 text-xs text-foreground'
+                        >
+                            <LuShieldAlert className='size-3.5 shrink-0 text-amber-300' aria-hidden='true' />
+                            <span>
+                                <strong>{job.name}</strong> (PID {job.pid}) · {getJobMessage(job.status)}
+                            </span>
+                        </p>
+                    )}
+                    {!snapshot && !error && (
+                        <p role='status' className='py-6 text-center text-sm text-muted-foreground'>
+                            Loading processes…
+                        </p>
+                    )}
+                    {snapshot && !snapshot.available && (
+                        <p className='rounded-lg border border-[#2d2f36] bg-[#18191e] p-4 text-sm text-muted-foreground'>
+                            {local
+                                ? 'Process readings are available while the local collector is running.'
+                                : 'Bring this node online and enable remote Task Manager in its Desktop Settings.'}
+                        </p>
+                    )}
 
-            {snapshot?.available && (
-                <TaskTable
-                    processes={filteredProcesses}
-                    maxProcessMem={summary.maxProcessMem}
-                    sortBy={sortBy}
-                    sortDir={sortDir}
-                    selectedKey={selectedKey}
-                    standalone={standalone}
-                    platformMeta={platformMeta}
-                    quitGate={quitGate}
-                    actionDisabled={actionDisabled}
-                    onToggleSort={toggleSort}
-                    onToggleSelect={(key) => setSelectedKey((prev) => toggleSelectedKey(prev, key))}
-                    onRequestForceQuit={setTarget}
-                />
-            )}
+                    {snapshot?.available && (
+                        <TaskTable
+                            processes={filteredProcesses}
+                            maxProcessMem={summary.maxProcessMem}
+                            sortBy={sortBy}
+                            sortDir={sortDir}
+                            selectedKey={selectedKey}
+                            standalone={standalone}
+                            platformMeta={platformMeta}
+                            quitGate={quitGate}
+                            actionDisabled={actionDisabled}
+                            onToggleSort={toggleSort}
+                            onToggleSelect={(key) => setSelectedKey((prev) => toggleSelectedKey(prev, key))}
+                            onRequestForceQuit={setTarget}
+                        />
+                    )}
 
-            {selectedItem && (
-                <TaskDetailsPanel
-                    item={selectedItem}
-                    platformMeta={platformMeta}
-                    quitGate={quitGate}
-                    actionDisabled={actionDisabled}
-                    copiedField={copiedField}
-                    onCopy={(field, value) => void copyValue(field, value)}
-                    onRequestForceQuit={setTarget}
-                    onClose={() => setSelectedKey(null)}
-                />
-            )}
+                    {selectedItem && (
+                        <TaskDetailsPanel
+                            item={selectedItem}
+                            platformMeta={platformMeta}
+                            quitGate={quitGate}
+                            actionDisabled={actionDisabled}
+                            copiedField={copiedField}
+                            onCopy={(field, value) => void copyValue(field, value)}
+                            onRequestForceQuit={setTarget}
+                            onClose={() => setSelectedKey(null)}
+                        />
+                    )}
 
-            <TaskActionDialogs
-                nodeName={node.name}
-                target={target}
-                confirmDisabled={Boolean(busy || error || !snapshot?.available || !quitGate.enabled)}
-                onOpenChange={(open) => {
-                    if (!open) setTarget(null)
-                }}
-                onConfirmForceQuit={() => void forceQuit()}
-            />
+                    <TaskActionDialogs
+                        nodeName={node.name}
+                        target={target}
+                        confirmDisabled={Boolean(busy || error || !snapshot?.available || !quitGate.enabled)}
+                        onOpenChange={(open) => {
+                            if (!open) setTarget(null)
+                        }}
+                        onConfirmForceQuit={() => void forceQuit()}
+                    />
+                </>
+            )}
         </section>
     )
 }

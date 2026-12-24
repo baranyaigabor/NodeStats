@@ -12,6 +12,7 @@ import type { GetNodeTree200NodesItemCapabilitiesReasonsKubernetesControl } from
 import type { GetNodeTree200NodesItemCapabilitiesReasonsLogRead } from './getNodeTree200NodesItemCapabilitiesReasonsLogRead'
 import type { GetNodeTree200NodesItemCapabilitiesReasonsNetworkInventory } from './getNodeTree200NodesItemCapabilitiesReasonsNetworkInventory'
 import type { GetNodeTree200NodesItemCapabilitiesReasonsProcessKill } from './getNodeTree200NodesItemCapabilitiesReasonsProcessKill'
+import type { GetNodeTree200NodesItemCapabilitiesReasonsStartupInventory } from './getNodeTree200NodesItemCapabilitiesReasonsStartupInventory'
 import type { GetNodeTree200NodesItemCapabilitiesReasonsStress } from './getNodeTree200NodesItemCapabilitiesReasonsStress'
 import type { GetNodeTree200NodesItemCapabilitiesReasonsTrafficSummary } from './getNodeTree200NodesItemCapabilitiesReasonsTrafficSummary'
 import type { GetNodeTree200NodesItemCapabilitiesReasonsUpdater } from './getNodeTree200NodesItemCapabilitiesReasonsUpdater'
@@ -30,4 +31,5 @@ export type GetNodeTree200NodesItemCapabilitiesReasons = {
     vpnInventory?: GetNodeTree200NodesItemCapabilitiesReasonsVpnInventory
     auditEvents?: GetNodeTree200NodesItemCapabilitiesReasonsAuditEvents
     trafficSummary?: GetNodeTree200NodesItemCapabilitiesReasonsTrafficSummary
+    startupInventory?: GetNodeTree200NodesItemCapabilitiesReasonsStartupInventory
 }

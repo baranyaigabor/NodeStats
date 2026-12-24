@@ -18,4 +18,5 @@ export type GetWorkloadActions200CapabilitiesEffective = {
     vpnInventory?: boolean
     auditEvents?: boolean
     trafficSummary?: boolean
+    startupInventory?: boolean
 }
