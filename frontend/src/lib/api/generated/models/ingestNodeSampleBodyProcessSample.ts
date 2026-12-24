@@ -12,6 +12,28 @@ export type IngestNodeSampleBodyProcessSample =
            * @maximum 200
            */
           limit?: number
+          selection?: {
+              /**
+               * @minimum 1
+               * @maximum 200
+               */
+              cpu: number
+              /**
+               * @minimum 1
+               * @maximum 200
+               */
+              memory: number
+              /**
+               * @minimum 1
+               * @maximum 200
+               */
+              disk: number
+              /**
+               * @minimum 1
+               * @maximum 200
+               */
+              network: number
+          }
           /** @maxItems 200 */
           processes: {
               /**

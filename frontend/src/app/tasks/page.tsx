@@ -29,6 +29,10 @@ function TaskManagerWindowContent() {
     const initialOsVersion = search.get('osVersion')?.trim() || undefined
     const initialArch = search.get('arch')?.trim() || undefined
     const initialRefreshMs = normalizeLocalRefreshIntervalMs(Number(search.get('refreshMs')))
+    const rawTab = search.get('tab')?.trim()
+    const initialTab: 'processes' | 'startup' | 'history' =
+        rawTab === 'history' || rawTab === 'startup' ? rawTab : 'processes'
+    const initialHistoryAt = search.get('at')?.trim() || undefined
 
     const [remoteLookup, setRemoteLookup] = useState<{
         id: string
@@ -154,7 +158,13 @@ function TaskManagerWindowContent() {
 
     return (
         <main className='min-h-dvh p-3 sm:p-5'>
-            <NodeTasks node={node} local={local} standalone />
+            <NodeTasks
+                node={node}
+                local={local}
+                standalone
+                initialTab={initialTab}
+                initialHistoryAt={initialHistoryAt}
+            />
         </main>
     )
 }

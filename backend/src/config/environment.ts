@@ -44,6 +44,10 @@ const schema = z
         CACHE_URL: z.url().refine((value) => /^rediss?:\/\//.test(value)),
         RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().positive().optional(),
         RATE_LIMIT_WINDOW_SECONDS: z.coerce.number().int().positive().optional(),
+        NODESTATS_PROCESS_HISTORY_DAYS: z.preprocess(
+            (value) => (value === '' ? undefined : value),
+            z.coerce.number().int().min(1).max(30).optional(),
+        ),
         LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).optional(),
         OTEL_ENABLED: flag,
         OTEL_SERVICE_NAME: z

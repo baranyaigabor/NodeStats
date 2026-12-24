@@ -119,6 +119,7 @@ export async function prepareElectron(source, development = false) {
     ])
     cpSync(resolve(root, 'shared/dist/workspace-panel.cjs'), resolve(generated, 'workspace-panel.cjs'))
     cpSync(resolve(root, 'shared/dist/prometheus-alerts.cjs'), resolve(generated, 'prometheus-alerts.cjs'))
+    cpSync(resolve(root, 'shared/dist/process-history-core.cjs'), resolve(generated, 'process-history-core.cjs'))
     for (const { crate, filename } of binaries)
         cpSync(resolve(root, crate, 'target/release', filename), resolve(collector, filename))
     const renderer = resolve(desktop, 'renderer')

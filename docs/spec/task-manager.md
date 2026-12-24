@@ -150,7 +150,26 @@ CASCADE, collected_at timestamptz, payload jsonb)` (never bloating `monitor_node
     - Target validation in `backend/src/monitor/control/command-gate.ts` (`labelOf`) checks fresh `monitor_node_task_list` rows
       in addition to `monitor_node.task_state` (loaded by `CommandService` for `processForceQuit`), so remote Force quit works on
       `canQuit: true` processes outside the top 200 while still rejecting `canQuit: false` and mismatched `started` identities.
-- **`processSample` section:** keeps its existing `PROCESS_SAMPLE_LIMIT` (`25`) cut in `client/src/process_sample.rs`.
+- **`processSample` section (TM6):** selects the union of the top 25 by CPU, top 15 by memory, top 10 by disk (read + written,
+  non-zero only), and top 10 by network (received + sent per second, non-zero only), capped safely under `MAX_SECTION_BYTES`,
+  and reports `selection: { cpu: 25, memory: 15, disk: 10, network: 10 }` alongside `limit: 60`. `desktop_local` now registers
+  `ProcessSampler` so local desktop also records `processSample`.
+- **Stored process history (TM6):**
+    - Shared pure minute aggregation in `shared/src/process-history-core.cts` (re-exported from `shared/src/process-history.ts`
+      and loaded via `desktop/src/process-history.cjs`) groups rows by `appName || name` and keeps at most **40 entries per UTC
+      minute**: `{ name, cpuAvg, cpuPeak, memoryPeak, diskBytes, networkBytes, maxProcesses, seenSamples }` plus `sampleCount`.
+      Command lines, paths, PIDs, and user names are never stored (Decision D4). `cpuAvg` is computed over `seenSamples`.
+    - **Backend:** `monitor_process_minute(node_id, bucket_start, sample_count, rows)` (migration `0027_process_history`), fed
+      by `ProcessSampleSink` (`backend/src/monitor/processes/process-sample-sink.ts`). Retention is controlled by
+      `NODESTATS_PROCESS_HISTORY_DAYS` (1..30, default `7`) via `expireProcessHistory` in `rollup-steps.ts`. Account-scoped read
+      API: `GET /api/monitor/nodes/:id/processes/history?from=<iso>&to=<iso>[&name=<name>][&limit=<n>]`.
+    - **Desktop:** `process_minutes(bucket_start INTEGER PRIMARY KEY, sample_count INTEGER, rows TEXT)` in
+      `local-history.sqlite` (7-day retention), fed by `local-collector.cjs` on fresh `processSample` events and exposed via
+      `desktop:local-process-history` (`localProcessHistory`).
+    - **UI:** the **History** tab (`TaskHistoryTab.tsx`) offers presets, a minute picker, top list with coverage
+      (`seenSamples / totalSamples`), per-entry drilldown charts with explicit gaps (`present: false`), and explicit
+      `"Not among the busiest"` wording for missing entries (never zero). Host CPU and memory charts include a
+      `"Show processes at this time"` button opening Task Manager on the History tab focused on that minute.
 - **Local desktop (`LocalCommand::Processes`):** writes `{ id, processes, totals, truncated }` as a single newline-delimited
   JSON line with all rows up to `MAX_PROCESSES` (`4096`). The desktop bridge reads stdout with `readline.createInterface`,
   which imposes no fixed `maxBuffer` limit and handles multi-chunk lines with 1,000+ rows cleanly. `localCollector.tasks()`

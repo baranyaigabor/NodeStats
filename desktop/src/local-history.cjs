@@ -1,5 +1,12 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- Electron main process module. */
 const { DatabaseSync } = require('node:sqlite')
+const {
+    PROCESS_HISTORY_DEFAULT_DAYS,
+    PROCESS_HISTORY_MAX_ENTRIES,
+    mergeProcessSampleIntoBucket,
+    processHistoryBucketStartMs,
+    summarizeProcessHistoryBuckets,
+} = require('./process-history.cjs')
 
 const minute = 60_000
 const day = 1440 * minute
@@ -131,6 +138,11 @@ function openLocalHistory(path) {
             UNIQUE(kind, value)
         );
         CREATE TABLE IF NOT EXISTS benchmark_runs (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, run TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS process_minutes (
+            bucket_start INTEGER PRIMARY KEY,
+            sample_count INTEGER NOT NULL,
+            rows TEXT NOT NULL
+        );
     `)
     const insert = db.prepare('INSERT OR REPLACE INTO samples VALUES (?, ?)')
     const readLatest = db.prepare('SELECT sample FROM latest WHERE id = 1')
@@ -226,6 +238,14 @@ function openLocalHistory(path) {
         'DELETE FROM benchmark_runs WHERE id NOT IN (SELECT id FROM benchmark_runs ORDER BY created_at DESC, id DESC LIMIT ?)',
     )
     const selectBenchmarkRuns = db.prepare('SELECT run FROM benchmark_runs ORDER BY created_at DESC, id DESC')
+    const selectProcessMinute = db.prepare('SELECT sample_count, rows FROM process_minutes WHERE bucket_start = ?')
+    const upsertProcessMinute = db.prepare(
+        'INSERT OR REPLACE INTO process_minutes (bucket_start, sample_count, rows) VALUES (?, ?, ?)',
+    )
+    const trimProcessMinutes = db.prepare('DELETE FROM process_minutes WHERE bucket_start < ?')
+    const selectProcessMinutesRange = db.prepare(
+        'SELECT bucket_start, sample_count, rows FROM process_minutes WHERE bucket_start >= ? AND bucket_start <= ? ORDER BY bucket_start ASC',
+    )
     const series = prepareSeriesReader(db)
     let rolledThrough = (db.prepare('SELECT max(at) AS at FROM minutes').get().at ?? -minute) + minute
     let workloadSlot = Math.floor((db.prepare('SELECT max(at) AS at FROM samples').get().at ?? -10_000) / 10_000)
@@ -492,6 +512,76 @@ function openLocalHistory(path) {
          * @returns {object[]} The runs, newest first.
          */
         benchmarkRuns: () => selectBenchmarkRuns.all().map(({ run }) => JSON.parse(run)),
+        /**
+         * Merges one `processSample` snapshot into its UTC minute bucket in `process_minutes`
+         * and prunes buckets older than 7 days using the shared aggregation logic.
+         *
+         * @param {object[]} processes Process rows from the `processSample` section.
+         * @param {number} atMs Collection timestamp in epoch milliseconds.
+         */
+        recordProcessSample(processes, atMs) {
+            if (!Array.isArray(processes) || !Number.isFinite(atMs)) return
+            const bucketStart = processHistoryBucketStartMs(atMs)
+            const cutoff = bucketStart - PROCESS_HISTORY_DEFAULT_DAYS * day
+            db.exec('BEGIN')
+            try {
+                const existing = selectProcessMinute.get(bucketStart)
+                let parsedRows = []
+                if (existing?.rows) {
+                    try {
+                        const value = JSON.parse(existing.rows)
+                        if (Array.isArray(value)) parsedRows = value
+                    } catch {
+                        parsedRows = []
+                    }
+                }
+                const merged = mergeProcessSampleIntoBucket(
+                    bucketStart,
+                    existing ? { sampleCount: existing.sample_count, rows: parsedRows } : null,
+                    processes,
+                    PROCESS_HISTORY_MAX_ENTRIES,
+                )
+                upsertProcessMinute.run(merged.bucketStartMs, merged.sampleCount, JSON.stringify(merged.rows))
+                trimProcessMinutes.run(cutoff)
+                db.exec('COMMIT')
+            } catch (error) {
+                if (db.isTransaction) db.exec('ROLLBACK')
+                throw error
+            }
+        },
+        /**
+         * Summarizes stored local `process_minutes` across `[fromMs, toMs]`, and optionally returns
+         * the minute-by-minute series for a single app or process name.
+         *
+         * @param {number} fromMs Inclusive range start in epoch milliseconds.
+         * @param {number} toMs Inclusive range end in epoch milliseconds.
+         * @param {{ name?: string, limit?: number }} [options] Optional drilldown name and top limit.
+         */
+        processHistory(fromMs, toMs, options = {}) {
+            const start = processHistoryBucketStartMs(fromMs)
+            const end = processHistoryBucketStartMs(toMs)
+            const rows = selectProcessMinutesRange.all(start, end)
+            const buckets = rows.map((row) => {
+                let parsedRows = []
+                try {
+                    const value = JSON.parse(row.rows)
+                    if (Array.isArray(value)) parsedRows = value
+                } catch {
+                    parsedRows = []
+                }
+                return {
+                    bucketStartMs: row.bucket_start,
+                    sampleCount: row.sample_count,
+                    rows: parsedRows,
+                }
+            })
+            return summarizeProcessHistoryBuckets(buckets, {
+                fromMs,
+                toMs,
+                name: options.name,
+                limit: options.limit,
+            })
+        },
         close: () => db.close(),
     }
 }

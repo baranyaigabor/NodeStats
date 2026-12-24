@@ -25,6 +25,7 @@ import {
     type MonitorTasks,
     type MonitorTaskTarget,
     type ProcessActionArgs,
+    type ProcessHistoryResponse,
     type WorkloadActions,
     type WorkloadOperation,
 } from '@fullstack-starter/shared'
@@ -205,6 +206,8 @@ export type TaskManagerWindowTarget = {
     osVersion?: string | null
     arch?: string | null
     refreshIntervalMs?: number | null
+    tab?: 'processes' | 'startup' | 'history'
+    at?: string
 }
 
 export type AlertChannel = 'discord' | 'telegram' | 'slack' | 'email' | 'ntfy' | 'webhook'
@@ -382,6 +385,7 @@ interface DesktopPlatform {
     setLocalWorkloadManagement?(enabled: boolean): Promise<void>
     localWorkloadActions?(target: string, operation?: WorkloadOperation): Promise<WorkloadActions>
     localTasks(): Promise<MonitorTasks>
+    localProcessHistory?(from: number, to: number, name?: string, limit?: number): Promise<ProcessHistoryResponse>
     forceQuitLocalTask(pid: MonitorTaskTarget['pid'], started: MonitorTaskTarget['started']): Promise<void>
     localProcessAction?(args: ProcessActionArgs): Promise<NonNullable<MonitorTasks['job']>>
     showLocalProcessFile?(

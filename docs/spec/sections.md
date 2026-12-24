@@ -115,6 +115,6 @@ export const SAMPLE_SECTION_SCHEMAS = {
 ```
 
 2. That is all for storage and reading: the section is validated, stored `typed` and served by the read API.
-3. Optional behavior goes into a sink (`@Injectable() @SectionSink()`, listed in `SectionsModule`): `ingest` to derive something from a current value (alerts, rollups) and `stateChanged` to react when the status changes, for example from `ok` to `denied`. A sink that keeps the section in its own table sets `persist = false`.
+3. Optional behavior goes into a sink (`@Injectable() @SectionSink()`, listed in `SectionsModule` or any module imported by `MonitorModule`, such as `DriftModule` or `ProcessesModule`): `ingest` to derive something from a current value (alerts, rollups) and `stateChanged` to react when the status changes, for example from `ok` to `denied`. A sink that keeps the section in its own table sets `persist = false`.
 
 A section a package does not need to validate needs nothing at all: it is stored `unvalidated` as long as it follows the rules.

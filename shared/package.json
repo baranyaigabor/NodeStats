@@ -15,6 +15,10 @@
         "./prometheus-alerts": {
             "types": "./dist/prometheus-alerts.d.cts",
             "default": "./dist/prometheus-alerts.cjs"
+        },
+        "./process-history": {
+            "types": "./dist/process-history-core.d.cts",
+            "default": "./dist/process-history-core.cjs"
         }
     },
     "scripts": {

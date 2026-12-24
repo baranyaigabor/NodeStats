@@ -193,11 +193,11 @@ The hooks run once per accepted sample inside the transaction that holds the nod
 
 ### Built-in sections
 
-| Section            | Sink                                                           | Stored in                                                                                                                                                                                       |
-| ------------------ | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `capabilities`     | `CapabilitiesSink`                                             | `monitor_node.capabilities` (without metadata). An older `reportedAt` never replaces a newer one.                                                                                               |
-| `processSample`    | none, the shared schema only                                   | The generic section store. The retention override keeps it for 15 minutes (`NODESTATS_SECTION_RETENTION_OVERRIDES`), because revoked task sharing only shows as the section no longer arriving. |
-| `watchedProcesses` | none, the shared schema only (`WatchedProcessesSectionSchema`) | The generic section store. Also read by `MemoryHistory` so watched quiet processes outside `processSample` keep recording memory bytes.                                                         |
+| Section            | Sink                                                           | Stored in                                                                                                                                                                                                                                   |
+| ------------------ | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `capabilities`     | `CapabilitiesSink`                                             | `monitor_node.capabilities` (without metadata). An older `reportedAt` never replaces a newer one.                                                                                                                                           |
+| `processSample`    | `ProcessSampleSink`                                            | The generic section store (15-minute override for live snapshot reads) and `monitor_process_minute` (UTC minute aggregates, up to 40 entries/min, no command lines/paths/users, retained `NODESTATS_PROCESS_HISTORY_DAYS`, default 7 days). |
+| `watchedProcesses` | none, the shared schema only (`WatchedProcessesSectionSchema`) | The generic section store. Also read by `MemoryHistory` so watched quiet processes outside `processSample` keep recording memory bytes.                                                                                                     |
 
 ## Status cache location
 

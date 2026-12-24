@@ -175,6 +175,22 @@ export const monitorNodeTaskList = pgTable(
     (table) => [index('monitor_node_task_list_collected_idx').on(table.collectedAt)],
 )
 
+export const monitorProcessMinute = pgTable(
+    'monitor_process_minute',
+    {
+        nodeId: uuid('node_id')
+            .notNull()
+            .references(() => monitorNode.id, { onDelete: 'cascade' }),
+        bucketStart: timestamp('bucket_start', { withTimezone: true }).notNull(),
+        sampleCount: integer('sample_count').notNull(),
+        rows: jsonb('rows').notNull().default([]),
+    },
+    (table) => [
+        primaryKey({ columns: [table.nodeId, table.bucketStart] }),
+        index('monitor_process_minute_bucket_idx').on(table.bucketStart),
+    ],
+)
+
 export const monitorCommand = pgTable(
     'monitor_command',
     {

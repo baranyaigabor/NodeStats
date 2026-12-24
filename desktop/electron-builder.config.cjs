@@ -59,6 +59,7 @@ module.exports = {
         '.generated/config.json',
         '.generated/workspace-panel.cjs',
         '.generated/prometheus-alerts.cjs',
+        '.generated/process-history-core.cjs',
         '.generated/tray*.png',
         'package.json',
     ],

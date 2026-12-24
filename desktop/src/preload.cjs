@@ -70,6 +70,8 @@ contextBridge.exposeInMainWorld('nodeStatsDesktop', {
     localWorkloadActions: (target, operation) =>
         ipcRenderer.invoke('desktop:local-workload-actions', target, operation),
     localTasks: () => ipcRenderer.invoke('desktop:local-tasks'),
+    localProcessHistory: (from, to, name, limit) =>
+        ipcRenderer.invoke('desktop:local-process-history', from, to, name, limit),
     forceQuitLocalTask: (pid, started) => ipcRenderer.invoke('desktop:local-force-quit', pid, started),
     localProcessAction: (args) => ipcRenderer.invoke('desktop:local-process-action', args),
     showLocalProcessFile: (pid, started) => ipcRenderer.invoke('desktop:local-show-process-file', pid, started),

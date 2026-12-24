@@ -34,6 +34,7 @@ import { RateLimitModule } from '../rate-limit/rate-limit.module.js'
 import { AuditModule } from './audit-events/audit.module.js'
 import { DriftModule } from './drift/drift.module.js'
 import { EnergyModule } from './energy/energy.module.js'
+import { ProcessesModule } from './processes/processes.module.js'
 import { MonitorController } from './monitor.controller.js'
 import { MonitorService } from './monitor.service.js'
 import { RetentionService } from './retention.service.js'
@@ -58,6 +59,7 @@ import { SummaryFeedSource } from './summary-feed/summary-feed-source.js'
         CleanupModule,
         UpdateJobModule,
         DriftModule,
+        ProcessesModule,
         AuditModule,
         UptimeModule,
         ServiceMapModule,

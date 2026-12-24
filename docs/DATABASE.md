@@ -83,6 +83,29 @@ latest lean process list (capped at 1 MB serialized before compression, omitting
 it in its own table avoids bloating `monitor_node`. Rows older than 60 seconds are treated as unavailable and pruned by
 `expireTaskLists`.
 
+### Stored process history
+
+Migration `0027_process_history` adds `monitor_process_minute(node_id, bucket_start, sample_count, rows)` with primary key
+`(node_id, bucket_start)`, foreign key `node_id -> monitor_node(id) ON DELETE CASCADE`, and index
+`monitor_process_minute_bucket_idx` on `bucket_start`. `ProcessSampleSink` merges each fresh `processSample` section (union of
+top 25 CPU, top 15 memory, top 10 disk, top 10 network) into the node's UTC minute bucket using the shared pure aggregator in
+`shared/src/process-history-core.cts`. Each bucket keeps at most 40 entries with `{ name, cpuAvg, cpuPeak, memoryPeak, diskBytes, networkBytes, maxProcesses, seenSamples }` (no command lines, paths, PIDs, or user names).
+
+Retention is controlled by `NODESTATS_PROCESS_HISTORY_DAYS` (integer 1..30, default `7`) and enforced by
+`expireProcessHistory` in `backend/src/monitor/rollup/rollup-steps.ts` in batches of 5,000 rows. Desktop local history keeps the
+same schema in `local-history.sqlite` (`process_minutes(bucket_start PRIMARY KEY, sample_count, rows)`) with 7-day retention.
+
+**7-day storage estimate (1 node):**
+
+| Metric                                | Estimate                           | Notes                                                              |
+| ------------------------------------- | ---------------------------------- | ------------------------------------------------------------------ |
+| Buckets per 7 days                    | `10,080` rows                      | `7 × 24 × 60` UTC minutes                                          |
+| Average JSON entry (8 aggregate keys) | `~155 bytes` (max `~265 bytes`)    | Typical 12–20 char app name (worst case: 120 char name)            |
+| Uncompressed payload per bucket (40)  | `~6.2 KB` (max `~10.6 KB`)         | Plus `~56 B` heap tuple header and `~140 B` across PK + time index |
+| PostgreSQL on-disk (7 days, 1 node)   | **`~18–26 MB`**                    | JSONB TOAST compresses repeated keys (`~1.5–2.2 KB`/row) + indexes |
+| PostgreSQL worst-case uncompressed    | `~65 MB` (`~109 MB` w/ 120ch name) | Upper bound without compression                                    |
+| Desktop SQLite (7 days, 1 node)       | **`~15–40 MB`** (cap `~63 MB`)     | Uncompressed JSON TEXT; typically 10–25 busy apps/min on a desktop |
+
 ### Backfill receipts
 
 Migration `0023_backfill_receipts` adds `monitor_backfill_receipt(node_id, segment_id, received_at)` with primary key

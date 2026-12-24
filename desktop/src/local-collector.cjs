@@ -167,6 +167,22 @@ function createLocalCollector({
                     ? localSections.snapshot()?.cleanupInventory
                     : undefined
                 localSections.accept(event)
+                if (
+                    event.processSample &&
+                    Array.isArray(event.processSample.processes) &&
+                    (event.processSample.status === undefined || event.processSample.status === 'ok')
+                ) {
+                    const parsedAt =
+                        typeof event.processSample.collectedAt === 'string'
+                            ? Date.parse(event.processSample.collectedAt)
+                            : Date.parse(event.sample.at)
+                    const observedAt = Number.isFinite(parsedAt) ? parsedAt : Date.now()
+                    try {
+                        storage().recordProcessSample(event.processSample.processes, observedAt)
+                    } catch (error) {
+                        if (!historyError) console.error('Could not save local process history', error)
+                    }
+                }
                 if (event.cleanupInventory || event.workloadInventory) {
                     const sections = localSections.snapshot()
                     const parsedAt =
@@ -431,6 +447,15 @@ function createLocalCollector({
          * @returns {object[]} The runs, newest first.
          */
         benchmarkRuns: () => storage().benchmarkRuns(),
+        /**
+         * Reads stored local process history across `[fromMs, toMs]`.
+         *
+         * @param {number} fromMs Window start in epoch milliseconds.
+         * @param {number} toMs Window end in epoch milliseconds.
+         * @param {string} [name] Optional app or process name for per-minute drilldown.
+         * @param {number} [limit] Optional maximum entries returned.
+         */
+        processHistory: (fromMs, toMs, name, limit) => storage().processHistory(fromMs, toMs, { name, limit }),
         async tasks() {
             const result = await request('processes')
             if (!result?.processes) return emptyTasks

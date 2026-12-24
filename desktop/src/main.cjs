@@ -857,6 +857,21 @@ ipcMain.handle('desktop:local-tasks', (event) => {
     authorize(event, { allowTaskWindow: true })
     return localCollector.tasks()
 })
+ipcMain.handle('desktop:local-process-history', (event, from, to, name, limit) => {
+    authorize(event, { allowTaskWindow: true })
+    if (
+        !Number.isSafeInteger(from) ||
+        !Number.isSafeInteger(to) ||
+        from < 0 ||
+        to <= from ||
+        to > Date.now() + 60_000 ||
+        to - from > 30 * 86_400_000 ||
+        (name !== undefined && (typeof name !== 'string' || !name.trim() || name.trim().length > 120)) ||
+        (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 200))
+    )
+        throw new Error('Invalid local process history query')
+    return localCollector.processHistory(from, to, name?.trim(), limit)
+})
 ipcMain.handle('desktop:local-force-quit', (event, pid, started) => {
     authorize(event, { allowTaskWindow: true })
     if (
@@ -1047,14 +1062,8 @@ ipcMain.handle('desktop:open-task-manager', async (event, input) => {
               ? input.refreshIntervalMs
               : null
 
-    const key = local ? 'this-machine' : id.toLowerCase()
-    const existing = taskWindows.get(key)
-    if (existing && !existing.isDestroyed()) {
-        if (existing.isMinimized()) existing.restore()
-        existing.show()
-        existing.focus()
-        return
-    }
+    const tab = ['processes', 'startup', 'history'].includes(input.tab) ? input.tab : undefined
+    const at = typeof input.at === 'string' && Number.isFinite(Date.parse(input.at)) ? input.at : undefined
 
     const params = new URLSearchParams({ node: id, name })
     if (local) params.set('local', '1')
@@ -1062,6 +1071,19 @@ ipcMain.handle('desktop:open-task-manager', async (event, input) => {
     if (osVersion) params.set('osVersion', osVersion)
     if (arch) params.set('arch', arch)
     if (refreshIntervalMs != null) params.set('refreshMs', String(refreshIntervalMs))
+    if (tab) params.set('tab', tab)
+    if (at) params.set('at', at)
+    const targetUrl = appOrigin + '/tasks/?' + params.toString()
+
+    const key = local ? 'this-machine' : id.toLowerCase()
+    const existing = taskWindows.get(key)
+    if (existing && !existing.isDestroyed()) {
+        if (tab || at) await existing.loadURL(targetUrl)
+        if (existing.isMinimized()) existing.restore()
+        existing.show()
+        existing.focus()
+        return
+    }
 
     const win = new BrowserWindow({
         width: 1120,
@@ -1088,7 +1110,7 @@ ipcMain.handle('desktop:open-task-manager', async (event, input) => {
     win.on('closed', () => {
         if (taskWindows.get(key) === win) taskWindows.delete(key)
     })
-    await win.loadURL(appOrigin + '/tasks/?' + params.toString())
+    await win.loadURL(targetUrl)
 })
 function overlaySettings(settings) {
     if (!settings || typeof settings !== 'object' || Array.isArray(settings) || !Array.isArray(settings.metrics))

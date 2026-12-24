@@ -1335,7 +1335,7 @@ fn desktop_local(
         },
         interval,
     );
-    let mut registry = sections::standard(&scheduler, &policy, false);
+    let mut registry = sections::standard(&scheduler, &policy, true);
     let (commands, requests) = mpsc::sync_channel(8);
     thread::spawn(move || {
         for line in io::stdin().lock().lines().map_while(Result::ok) {

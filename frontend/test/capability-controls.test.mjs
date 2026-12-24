@@ -255,6 +255,7 @@ function renderForceQuit(capabilities) {
         './TaskManagerHostMetrics': () => null,
         './tasks/TaskActionDialogs': TaskActionDialogs,
         './tasks/TaskDetailsPanel': TaskDetailsPanel,
+        './tasks/TaskHistoryTab': { default: () => null },
         './tasks/TaskStartupTab': { default: () => null },
         './tasks/TaskTable': TaskTable,
         './tasks/task-model': taskModel,
