@@ -8240,6 +8240,16 @@
                                                     "exclusiveMinimum": true,
                                                     "maximum": 2147483647
                                                 },
+                                                "started": { "type": "string", "pattern": "^\\d{1,24}$" },
+                                                "action": {
+                                                    "type": "string",
+                                                    "enum": ["quit", "forceQuit", "suspend", "resume", "setPriority"]
+                                                },
+                                                "scope": { "type": "string", "enum": ["process", "tree"] },
+                                                "priority": {
+                                                    "type": "string",
+                                                    "enum": ["low", "belowNormal", "normal"]
+                                                },
                                                 "status": {
                                                     "type": "string",
                                                     "enum": [
@@ -8249,9 +8259,37 @@
                                                         "unknown",
                                                         "stopped",
                                                         "unavailable",
-                                                        "failed"
+                                                        "failed",
+                                                        "exited",
+                                                        "stillRunning",
+                                                        "done",
+                                                        "notSupported",
+                                                        "denied"
                                                     ]
-                                                }
+                                                },
+                                                "counts": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                        "done": {
+                                                            "type": "integer",
+                                                            "minimum": 0,
+                                                            "maximum": 9007199254740991
+                                                        },
+                                                        "skipped": {
+                                                            "type": "integer",
+                                                            "minimum": 0,
+                                                            "maximum": 9007199254740991
+                                                        },
+                                                        "failed": {
+                                                            "type": "integer",
+                                                            "minimum": 0,
+                                                            "maximum": 9007199254740991
+                                                        }
+                                                    },
+                                                    "required": ["done", "skipped", "failed"],
+                                                    "additionalProperties": false
+                                                },
+                                                "reason": { "type": "string", "maxLength": 300 }
                                             },
                                             "required": ["id", "name", "pid", "status"],
                                             "additionalProperties": false
@@ -8484,7 +8522,8 @@
                                             },
                                             "required": ["state", "connected", "effective", "reasons"],
                                             "additionalProperties": false
-                                        }
+                                        },
+                                        "processActionSupported": { "type": "boolean" }
                                     },
                                     "required": ["available", "processes", "job"],
                                     "additionalProperties": false
@@ -8835,6 +8874,261 @@
                                     "started": { "type": "string", "pattern": "^\\d{1,24}$" }
                                 },
                                 "required": ["pid", "started"],
+                                "additionalProperties": false
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/monitor/nodes/{id}/tasks/action": {
+            "post": {
+                "operationId": "runNodeTaskAction",
+                "parameters": [{ "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }],
+                "responses": {
+                    "201": {
+                        "description": "Successful response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "ok": { "type": "boolean", "enum": [true] },
+                                        "id": {
+                                            "type": "string",
+                                            "format": "uuid",
+                                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                        },
+                                        "state": {
+                                            "type": "string",
+                                            "enum": [
+                                                "queued",
+                                                "sent",
+                                                "acked",
+                                                "running",
+                                                "succeeded",
+                                                "failed",
+                                                "expired",
+                                                "cancelled"
+                                            ]
+                                        }
+                                    },
+                                    "required": ["ok", "id", "state"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "410": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Stable API error with a request ID",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statusCode": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "code": { "type": "string" },
+                                        "message": { "type": "string" },
+                                        "requestId": { "type": "string" },
+                                        "details": { "type": "array", "items": { "type": "string" } }
+                                    },
+                                    "required": ["statusCode", "code", "message", "requestId"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    }
+                },
+                "tags": ["monitoring"],
+                "summary": "Request a process action (quit, force quit, suspend, resume, priority) for a process or tree",
+                "security": [{ "session": [] }],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "pid": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "exclusiveMinimum": true,
+                                        "maximum": 2147483647
+                                    },
+                                    "started": { "type": "string", "pattern": "^\\d{1,24}$" },
+                                    "action": {
+                                        "type": "string",
+                                        "enum": ["quit", "forceQuit", "suspend", "resume", "setPriority"]
+                                    },
+                                    "scope": { "default": "process", "type": "string", "enum": ["process", "tree"] },
+                                    "priority": { "type": "string", "enum": ["low", "belowNormal", "normal"] }
+                                },
+                                "required": ["pid", "started", "action"],
                                 "additionalProperties": false
                             }
                         }
@@ -10163,6 +10457,7 @@
                                             "type": "string",
                                             "enum": [
                                                 "processForceQuit",
+                                                "processAction",
                                                 "workloadAction",
                                                 "workloadLogs",
                                                 "selfUpdate",
@@ -10430,6 +10725,51 @@
                                     {
                                         "type": "object",
                                         "properties": {
+                                            "kind": { "type": "string", "enum": ["processAction"] },
+                                            "args": {
+                                                "type": "object",
+                                                "properties": {
+                                                    "pid": {
+                                                        "type": "integer",
+                                                        "minimum": 0,
+                                                        "exclusiveMinimum": true,
+                                                        "maximum": 2147483647
+                                                    },
+                                                    "started": { "type": "string", "pattern": "^\\d{1,24}$" },
+                                                    "action": {
+                                                        "type": "string",
+                                                        "enum": [
+                                                            "quit",
+                                                            "forceQuit",
+                                                            "suspend",
+                                                            "resume",
+                                                            "setPriority"
+                                                        ]
+                                                    },
+                                                    "scope": {
+                                                        "default": "process",
+                                                        "type": "string",
+                                                        "enum": ["process", "tree"]
+                                                    },
+                                                    "priority": {
+                                                        "type": "string",
+                                                        "enum": ["low", "belowNormal", "normal"]
+                                                    }
+                                                },
+                                                "required": ["pid", "started", "action"],
+                                                "additionalProperties": false
+                                            },
+                                            "requestId": {
+                                                "type": "string",
+                                                "format": "uuid",
+                                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                            }
+                                        },
+                                        "required": ["kind", "args"]
+                                    },
+                                    {
+                                        "type": "object",
+                                        "properties": {
                                             "kind": { "type": "string", "enum": ["workloadAction"] },
                                             "args": {
                                                 "type": "object",
@@ -10561,6 +10901,7 @@
                                             "type": "string",
                                             "enum": [
                                                 "processForceQuit",
+                                                "processAction",
                                                 "workloadAction",
                                                 "workloadLogs",
                                                 "selfUpdate",

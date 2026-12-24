@@ -16,7 +16,15 @@ import {
     LuShieldAlert,
     LuX,
 } from 'react-icons/lu'
-import { capabilityGate, formatRefreshInterval, type MonitorTasks } from '@fullstack-starter/shared'
+import {
+    capabilityGate,
+    formatRefreshInterval,
+    type MonitorProcessActionKind,
+    type MonitorProcessActionScope,
+    type MonitorProcessPriority,
+    type MonitorTasks,
+} from '@fullstack-starter/shared'
+import { Button } from '@/components/ui/button'
 import { desktopPlatform } from '@/lib/native/desktop'
 import { fmt, monitor, online, type NodeInfo, type Sample } from './data'
 import TaskManagerHostMetrics from './TaskManagerHostMetrics'
@@ -27,17 +35,22 @@ import TaskStartupTab from './tasks/TaskStartupTab'
 import {
     TASK_MANAGER_REFRESH_MS,
     buildFilterPills,
-    getJobMessage,
+    collectDescendantTargets,
+    formatProcessActionJobMessage,
+    getElevatedAgentHint,
     getSearchPlaceholder,
     getTaskPlatformMeta,
+    isUnixPlatform,
     resolveSelectedProcess,
     resolveTaskTotals,
+    shouldConfirmProcessAction,
     summarizeProcesses,
     toggleSelectedKey,
     toggleSortState,
     type CopiedField,
     type FilterCategory,
     type MonitorTasksSnapshot,
+    type PendingTaskAction,
     type SortDir,
     type SortKey,
     type TaskTarget,
@@ -81,7 +94,7 @@ export default function NodeTasks({
     const [copiedField, setCopiedField] = useState<CopiedField | null>(null)
     const [error, setError] = useState('')
     const [actionError, setActionError] = useState('')
-    const [target, setTarget] = useState<TaskTarget | null>(null)
+    const [target, setTarget] = useState<PendingTaskAction | null>(null)
     const [sending, setSending] = useState(false)
     const [hostSample, setHostSample] = useState<{ nodeId: string; sample: Sample }>()
     const [viewMode, setViewMode] = useState<TaskViewMode>('list')
@@ -93,6 +106,11 @@ export default function NodeTasks({
     const job = snapshot?.job
     const busy = sending || job?.status === 'queued' || job?.status === 'sent'
     const quitGate = capabilityGate(snapshot?.capabilities, 'processKill')
+    const processActionSupported = local
+        ? Boolean(platform?.localProcessAction)
+        : Boolean(snapshot?.processActionSupported)
+    const showFileSupported = Boolean(local && platform?.showLocalProcessFile)
+    const elevatedHint = getElevatedAgentHint(snapshot?.capabilities)
     const actionDisabled = Boolean(busy || error || !quitGate.enabled)
 
     const effectiveRefreshMs = TASK_MANAGER_REFRESH_MS
@@ -176,22 +194,80 @@ export default function NodeTasks({
         }
     }
 
-    async function forceQuit() {
-        if (!target || busy || !quitGate.enabled) return
+    async function executeAction(pending: PendingTaskAction) {
+        if (busy || !quitGate.enabled) return
         setSending(true)
         setActionError('')
         try {
+            const useLegacy = !processActionSupported && pending.action === 'forceQuit' && pending.scope === 'process'
             if (local) {
-                await platform!.forceQuitLocalTask(target.pid, target.started)
+                if (!useLegacy && platform?.localProcessAction) {
+                    await platform.localProcessAction({
+                        pid: pending.target.pid,
+                        started: pending.target.started,
+                        action: pending.action,
+                        scope: pending.scope,
+                        ...(pending.priority ? { priority: pending.priority } : {}),
+                    })
+                } else {
+                    await platform!.forceQuitLocalTask(pending.target.pid, pending.target.started)
+                }
                 setSnapshot(await platform!.localTasks())
             } else {
-                await monitor(endpoint + '/force-quit', 'POST', { pid: target.pid, started: target.started })
+                if (!useLegacy) {
+                    await monitor(endpoint + '/action', 'POST', {
+                        pid: pending.target.pid,
+                        started: pending.target.started,
+                        action: pending.action,
+                        scope: pending.scope,
+                        ...(pending.priority ? { priority: pending.priority } : {}),
+                    })
+                } else {
+                    await monitor(endpoint + '/force-quit', 'POST', {
+                        pid: pending.target.pid,
+                        started: pending.target.started,
+                    })
+                }
                 setSnapshot(await monitor<MonitorTasks>(endpoint))
             }
+            setTarget(null)
         } catch (e) {
-            setActionError(e instanceof Error ? e.message : 'Could not submit the force quit request.')
+            setActionError(e instanceof Error ? e.message : 'Could not submit the process action request.')
         } finally {
             setSending(false)
+        }
+    }
+
+    function requestAction(
+        actionTarget: TaskTarget,
+        action: MonitorProcessActionKind,
+        scope: MonitorProcessActionScope,
+        priority?: MonitorProcessPriority,
+    ) {
+        if (busy || !quitGate.enabled) return
+        const pending: PendingTaskAction = {
+            target: actionTarget,
+            action,
+            scope,
+            ...(priority ? { priority } : {}),
+            ...(scope === 'tree' ? { descendants: collectDescendantTargets(allProcesses, actionTarget) } : {}),
+            ...(action === 'setPriority' && isUnixPlatform(node.platform) ? { isUnixLowerPriorityWarning: true } : {}),
+        }
+        if (shouldConfirmProcessAction(action, scope, node.platform)) {
+            setTarget(pending)
+        } else {
+            void executeAction(pending)
+        }
+    }
+
+    async function showFile(pid: number, started: string) {
+        if (!local || !platform?.showLocalProcessFile) return
+        setActionError('')
+        try {
+            const result = await platform.showLocalProcessFile(pid, started)
+            if (!result.ok && result.reason) setActionError(result.reason)
+        } catch (e) {
+            setActionError(e instanceof Error ? e.message : 'Could not reveal the executable file.')
         }
     }
 
@@ -598,16 +674,45 @@ export default function NodeTasks({
                             {actionError}
                         </p>
                     )}
-                    {job && (
+                    {elevatedHint && (
                         <p
                             role='status'
-                            className='inline-flex items-center gap-2 rounded-lg border border-[#343640] bg-[#1a1b20] px-3 py-2 text-xs text-foreground'
+                            className='flex items-start gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-200'
                         >
-                            <LuShieldAlert className='size-3.5 shrink-0 text-amber-300' aria-hidden='true' />
-                            <span>
-                                <strong>{job.name}</strong> (PID {job.pid}) · {getJobMessage(job.status)}
-                            </span>
+                            <LuShieldAlert className='mt-0.5 size-3.5 shrink-0 text-amber-300' aria-hidden='true' />
+                            <span>{elevatedHint}</span>
                         </p>
+                    )}
+                    {job && (
+                        <div
+                            role='status'
+                            className='flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#343640] bg-[#1a1b20] px-3 py-2 text-xs text-foreground'
+                        >
+                            <span className='inline-flex items-center gap-2'>
+                                <LuShieldAlert className='size-3.5 shrink-0 text-amber-300' aria-hidden='true' />
+                                <span>
+                                    <strong>{job.name}</strong> (PID {job.pid}) · {formatProcessActionJobMessage(job)}
+                                </span>
+                            </span>
+                            {job.status === 'stillRunning' && job.started && quitGate.visible && (
+                                <Button
+                                    type='button'
+                                    variant='outline'
+                                    size='sm'
+                                    disabled={actionDisabled}
+                                    onClick={() =>
+                                        requestAction(
+                                            { pid: job.pid, started: job.started!, name: job.name },
+                                            'forceQuit',
+                                            job.scope ?? 'process',
+                                        )
+                                    }
+                                    className='h-6 border-rose-500/40 bg-rose-500/15 px-2 text-[11px] text-rose-300 hover:bg-rose-500/25'
+                                >
+                                    Force quit
+                                </Button>
+                            )}
+                        </div>
                     )}
                     {!snapshot && !error && (
                         <p role='status' className='py-6 text-center text-sm text-muted-foreground'>
@@ -633,40 +738,52 @@ export default function NodeTasks({
                             sortDir={sortDir}
                             selectedKey={selectedKey}
                             standalone={standalone}
+                            local={local}
+                            platform={node.platform}
                             platformMeta={platformMeta}
                             quitGate={quitGate}
+                            processActionSupported={processActionSupported}
+                            showFileSupported={showFileSupported}
                             actionDisabled={actionDisabled}
                             onToggleSort={toggleSort}
                             onToggleSelect={(key) => setSelectedKey((prev) => toggleSelectedKey(prev, key))}
                             onSelectKey={setSelectedKey}
                             onToggleExpand={handleToggleExpand}
                             onSetExpanded={handleSetExpanded}
-                            onRequestForceQuit={setTarget}
+                            onRequestAction={requestAction}
+                            onShowFile={(pid, started) => void showFile(pid, started)}
                         />
                     )}
 
                     {selectedItem && (
                         <TaskDetailsPanel
                             item={selectedItem}
+                            platform={node.platform}
+                            local={local}
                             platformMeta={platformMeta}
                             quitGate={quitGate}
+                            processActionSupported={processActionSupported}
+                            showFileSupported={showFileSupported}
                             actionDisabled={actionDisabled}
                             copiedField={copiedField}
                             liveSamples={selectedSamples}
                             onCopy={(field, value) => void copyValue(field, value)}
-                            onRequestForceQuit={setTarget}
+                            onRequestAction={requestAction}
+                            onShowFile={(pid, started) => void showFile(pid, started)}
                             onClose={() => setSelectedKey(null)}
                         />
                     )}
 
                     <TaskActionDialogs
                         nodeName={node.name}
-                        target={target}
+                        pending={target}
                         confirmDisabled={Boolean(busy || error || !snapshot?.available || !quitGate.enabled)}
                         onOpenChange={(open) => {
                             if (!open) setTarget(null)
                         }}
-                        onConfirmForceQuit={() => void forceQuit()}
+                        onConfirm={() => {
+                            if (target) void executeAction(target)
+                        }}
                     />
                 </>
             )}

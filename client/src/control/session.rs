@@ -20,8 +20,9 @@ use super::{
     transport::Socket,
     tuning::Tuning,
     wire::{
-        AckStatus, AgentMessage, DecodeError, EncodeError, FEATURE_LOG_STREAM, MAX_LOG_CHARS,
-        ServerError, ServerMessage, Welcome, close_code, decode, encode,
+        AckStatus, AgentMessage, DecodeError, EncodeError, FEATURE_LOG_STREAM,
+        FEATURE_PROCESS_ACTION, MAX_LOG_CHARS, ServerError, ServerMessage, Welcome, close_code,
+        decode, encode,
     },
 };
 use crate::benchmark::ChannelLink;
@@ -192,15 +193,22 @@ impl Session<'_> {
     fn establish(&mut self) -> Result<Link, EndReason> {
         let environment = self.environment;
         let report = environment.capabilities.report();
+        let mut features = Vec::new();
+        if environment.logs.is_some() {
+            features.push(FEATURE_LOG_STREAM);
+        }
+        if environment
+            .dispatcher
+            .kinds()
+            .contains(&super::executors::process::ACTION_KIND)
+        {
+            features.push(FEATURE_PROCESS_ACTION);
+        }
         let hello = AgentMessage::Hello {
             agent_version: env!("CARGO_PKG_VERSION"),
             capabilities: Some(report.clone()),
             resume: environment.ledger.resume(),
-            features: if environment.logs.is_some() {
-                &[FEATURE_LOG_STREAM]
-            } else {
-                &[]
-            },
+            features,
         };
         self.send(&hello).map_err(EndReason::Lost)?;
         let deadline = Instant::now() + environment.tuning.welcome_timeout;

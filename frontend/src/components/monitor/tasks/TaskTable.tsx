@@ -1,15 +1,36 @@
 'use client'
 
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { LuAppWindow, LuArrowUpDown, LuChevronDown, LuChevronRight, LuClock3, LuCpu, LuLayers } from 'react-icons/lu'
-import type { CapabilityGate } from '@fullstack-starter/shared'
+import { createPortal } from 'react-dom'
+import {
+    LuAppWindow,
+    LuArrowUpDown,
+    LuChevronDown,
+    LuChevronRight,
+    LuClock3,
+    LuCpu,
+    LuFolderOpen,
+    LuLayers,
+    LuEllipsis,
+    LuPause,
+    LuPlay,
+} from 'react-icons/lu'
+import type {
+    CapabilityGate,
+    MonitorProcessActionKind,
+    MonitorProcessActionScope,
+    MonitorProcessPriority,
+} from '@fullstack-starter/shared'
 import { Button } from '@/components/ui/button'
 import { fmt } from '../data'
 import ProcessTransfer from './ProcessTransfer'
 import {
+    PRIORITY_OPTIONS,
     cpuHeatColor,
     formatRunTime,
+    getShowFileLabel,
     hashTone,
+    isSuspendedProcess,
     statusStyles,
     toTaskTarget,
     type SortDir,
@@ -36,15 +57,34 @@ export interface TaskTableProps {
     sortDir: SortDir
     selectedKey: string | null
     standalone: boolean
+    local: boolean
+    platform?: string
     platformMeta: TaskPlatformMeta
     quitGate: CapabilityGate
+    processActionSupported: boolean
+    showFileSupported: boolean
     actionDisabled: boolean
     onToggleSort: (column: SortKey) => void
     onToggleSelect: (key: string) => void
     onSelectKey: (key: string) => void
     onToggleExpand: (key: string) => void
     onSetExpanded: (key: string, expanded: boolean) => void
-    onRequestForceQuit: (target: TaskTarget) => void
+    onRequestAction: (
+        target: TaskTarget,
+        action: MonitorProcessActionKind,
+        scope: MonitorProcessActionScope,
+        priority?: MonitorProcessPriority,
+    ) => void
+    onShowFile: (pid: number, started: string) => void
+}
+
+interface MenuAnchor {
+    rowKey: string
+    target: TaskTarget
+    canQuit: boolean
+    suspended: boolean
+    top: number
+    left: number
 }
 
 interface TaskRowProps {
@@ -52,12 +92,21 @@ interface TaskRowProps {
     isTreeGrid: boolean
     isSelected: boolean
     maxProcessMem: number
+    local: boolean
     platformMeta: TaskPlatformMeta
     quitGate: CapabilityGate
+    processActionSupported: boolean
+    showFileSupported: boolean
     actionDisabled: boolean
     onRowClick: (row: TaskTableRow) => void
     onToggleExpand: (key: string) => void
-    onRequestForceQuit: (target: TaskTarget) => void
+    onRequestAction: (
+        target: TaskTarget,
+        action: MonitorProcessActionKind,
+        scope: MonitorProcessActionScope,
+        priority?: MonitorProcessPriority,
+    ) => void
+    onOpenMenu: (anchor: MenuAnchor) => void
 }
 
 function buildColumns(platformMeta: TaskPlatformMeta): readonly (readonly [SortKey, string, string?])[] {
@@ -88,14 +137,19 @@ function TaskRow({
     isTreeGrid,
     isSelected,
     maxProcessMem,
+    local,
     platformMeta,
     quitGate,
+    processActionSupported,
+    showFileSupported,
     actionDisabled,
     onRowClick,
     onToggleExpand,
-    onRequestForceQuit,
+    onRequestAction,
+    onOpenMenu,
 }: TaskRowProps) {
     const item = row.item
+    const suspended = item ? isSuspendedProcess(item) : false
     const metrics = row.metrics
     const cpuHeat = cpuHeatColor(metrics.cpu)
     const memShare = rowMemoryShare(row, maxProcessMem)
@@ -170,6 +224,11 @@ function TaskRow({
                             <span className='truncate font-medium text-foreground' title={row.displayName}>
                                 {row.displayName}
                             </span>
+                            {suspended && (
+                                <span className='shrink-0 rounded-full border border-amber-500/40 bg-amber-500/15 px-1.5 py-px text-[10px] font-medium text-amber-200'>
+                                    Suspended
+                                </span>
+                            )}
                             {row.isAggregated && (
                                 <span
                                     className='shrink-0 rounded bg-[#252832] px-1.5 py-px font-mono text-[10px] tabular-nums text-muted-foreground'
@@ -304,22 +363,67 @@ function TaskRow({
                 className='whitespace-nowrap px-3 py-1 text-right'
                 onClick={(event) => event.stopPropagation()}
             >
-                {item?.canQuit && quitGate.visible && (
-                    <Button
-                        type='button'
-                        variant='outline'
-                        size='sm'
-                        disabled={actionDisabled}
-                        title={quitGate.reason}
-                        className='h-7 border-rose-500/35 bg-rose-500/10 px-2.5 text-[11px] text-rose-300 hover:border-rose-400/60 hover:bg-rose-500/20 hover:text-rose-200'
-                        onClick={() => onRequestForceQuit(toTaskTarget(item))}
-                    >
-                        Force quit
-                        <span className='sr-only'>
-                            {' '}
-                            {item.name}, PID {item.pid}
-                        </span>
-                    </Button>
+                {item && (
+                    <div className='inline-flex items-center justify-end gap-1'>
+                        {item.canQuit && quitGate.visible && processActionSupported && suspended && (
+                            <Button
+                                type='button'
+                                variant='outline'
+                                size='sm'
+                                disabled={actionDisabled}
+                                title={quitGate.reason}
+                                className='h-7 border-emerald-500/40 bg-emerald-500/15 px-2 text-[11px] text-emerald-300 hover:bg-emerald-500/25'
+                                onClick={() => onRequestAction(toTaskTarget(item), 'resume', 'process')}
+                            >
+                                Resume
+                                <span className='sr-only'>
+                                    {' '}
+                                    {item.name}, PID {item.pid}
+                                </span>
+                            </Button>
+                        )}
+                        {item.canQuit && quitGate.visible && !processActionSupported && (
+                            <Button
+                                type='button'
+                                variant='outline'
+                                size='sm'
+                                disabled={actionDisabled}
+                                title={quitGate.reason}
+                                className='h-7 border-rose-500/35 bg-rose-500/10 px-2.5 text-[11px] text-rose-300 hover:border-rose-400/60 hover:bg-rose-500/20 hover:text-rose-200'
+                                onClick={() => onRequestAction(toTaskTarget(item), 'forceQuit', 'process')}
+                            >
+                                Force quit
+                                <span className='sr-only'>
+                                    {' '}
+                                    {item.name}, PID {item.pid}
+                                </span>
+                            </Button>
+                        )}
+                        {((item.canQuit && quitGate.visible && processActionSupported) ||
+                            (local && showFileSupported)) && (
+                            <Button
+                                type='button'
+                                variant='outline'
+                                size='sm'
+                                aria-label={`Actions for ${item.name}, PID ${item.pid}`}
+                                aria-haspopup='menu'
+                                className='h-7 border-[#353844] bg-[#1e2028] px-1.5 text-muted-foreground hover:bg-[#2a2d38] hover:text-foreground'
+                                onClick={(event) => {
+                                    const rect = event.currentTarget.getBoundingClientRect()
+                                    onOpenMenu({
+                                        rowKey: row.key,
+                                        target: toTaskTarget(item),
+                                        canQuit: item.canQuit && quitGate.visible && processActionSupported,
+                                        suspended,
+                                        top: Math.min(window.innerHeight - 280, rect.bottom + 4),
+                                        left: Math.max(8, Math.min(window.innerWidth - 208, rect.right - 196)),
+                                    })
+                                }}
+                            >
+                                <LuEllipsis className='size-3.5' aria-hidden='true' />
+                            </Button>
+                        )}
+                    </div>
                 )}
             </td>
         </tr>
@@ -336,21 +440,43 @@ export default function TaskTable({
     sortDir,
     selectedKey,
     standalone,
+    local,
+    platform,
     platformMeta,
     quitGate,
+    processActionSupported,
+    showFileSupported,
     actionDisabled,
     onToggleSort,
     onToggleSelect,
     onSelectKey,
     onToggleExpand,
     onSetExpanded,
-    onRequestForceQuit,
+    onRequestAction,
+    onShowFile,
 }: TaskTableProps) {
     const columns = buildColumns(platformMeta)
     const isTreeGrid = viewMode === 'apps' || viewMode === 'tree'
     const scrollRef = useRef<HTMLDivElement | null>(null)
     const [scrollTop, setScrollTop] = useState(0)
     const [viewportHeight, setViewportHeight] = useState(standalone ? 640 : 460)
+    const [menu, setMenu] = useState<MenuAnchor | null>(null)
+
+    useEffect(() => {
+        if (!menu) return
+        const close = () => setMenu(null)
+        const onKey = (event: globalThis.KeyboardEvent) => {
+            if (event.key === 'Escape') setMenu(null)
+        }
+        window.addEventListener('click', close)
+        window.addEventListener('resize', close)
+        window.addEventListener('keydown', onKey)
+        return () => {
+            window.removeEventListener('click', close)
+            window.removeEventListener('resize', close)
+            window.removeEventListener('keydown', onKey)
+        }
+    }, [menu])
 
     useEffect(() => {
         const element = scrollRef.current
@@ -459,7 +585,7 @@ export default function TaskTable({
                     <col className='w-[170px]' />
                     <col className='w-[132px]' />
                     <col className='w-[92px]' />
-                    <col className='w-[98px]' />
+                    <col className='w-[138px]' />
                 </colgroup>
                 <thead className='sticky top-0 z-10 border-b border-[#282a31] bg-[#17181d]/95 text-[11px] font-medium uppercase tracking-wider text-muted-foreground backdrop-blur'>
                     <tr role={isTreeGrid ? 'row' : undefined}>
@@ -509,12 +635,18 @@ export default function TaskTable({
                             isTreeGrid={isTreeGrid}
                             isSelected={selectedKey === row.key}
                             maxProcessMem={maxProcessMem}
+                            local={local}
                             platformMeta={platformMeta}
                             quitGate={quitGate}
+                            processActionSupported={processActionSupported}
+                            showFileSupported={showFileSupported}
                             actionDisabled={actionDisabled}
                             onRowClick={handleRowClick}
                             onToggleExpand={onToggleExpand}
-                            onRequestForceQuit={onRequestForceQuit}
+                            onRequestAction={onRequestAction}
+                            onOpenMenu={(anchor) =>
+                                setMenu((current) => (current?.rowKey === anchor.rowKey ? null : anchor))
+                            }
                         />
                     ))}
                     {windowRange.virtualized && windowRange.bottomSpacerPx > 0 && (
@@ -535,6 +667,146 @@ export default function TaskTable({
                     )}
                 </tbody>
             </table>
+            {menu &&
+                typeof document !== 'undefined' &&
+                createPortal(
+                    <div
+                        role='menu'
+                        aria-label={`Actions for ${menu.target.name}`}
+                        className='fixed z-50 w-48 rounded-lg border border-[#343744] bg-[#181a20] p-1 text-xs shadow-2xl'
+                        style={{ top: `${menu.top}px`, left: `${menu.left}px` }}
+                        onClick={(event) => event.stopPropagation()}
+                    >
+                        {menu.canQuit && (
+                            <>
+                                <button
+                                    type='button'
+                                    role='menuitem'
+                                    disabled={actionDisabled}
+                                    onClick={() => {
+                                        const t = menu.target
+                                        setMenu(null)
+                                        onRequestAction(t, 'quit', 'process')
+                                    }}
+                                    className='flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-foreground hover:bg-[#252832] disabled:opacity-50'
+                                >
+                                    Quit
+                                </button>
+                                <button
+                                    type='button'
+                                    role='menuitem'
+                                    disabled={actionDisabled}
+                                    onClick={() => {
+                                        const t = menu.target
+                                        setMenu(null)
+                                        onRequestAction(t, 'forceQuit', 'process')
+                                    }}
+                                    className='flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-rose-300 hover:bg-rose-500/15 disabled:opacity-50'
+                                >
+                                    Force quit
+                                </button>
+                                <div className='my-1 border-t border-[#282b36]' />
+                                <button
+                                    type='button'
+                                    role='menuitem'
+                                    disabled={actionDisabled}
+                                    onClick={() => {
+                                        const t = menu.target
+                                        setMenu(null)
+                                        onRequestAction(t, 'quit', 'tree')
+                                    }}
+                                    className='flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-foreground hover:bg-[#252832] disabled:opacity-50'
+                                >
+                                    Quit tree
+                                </button>
+                                <button
+                                    type='button'
+                                    role='menuitem'
+                                    disabled={actionDisabled}
+                                    onClick={() => {
+                                        const t = menu.target
+                                        setMenu(null)
+                                        onRequestAction(t, 'forceQuit', 'tree')
+                                    }}
+                                    className='flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-rose-300 hover:bg-rose-500/15 disabled:opacity-50'
+                                >
+                                    Force quit tree
+                                </button>
+                                <div className='my-1 border-t border-[#282b36]' />
+                                {menu.suspended ? (
+                                    <button
+                                        type='button'
+                                        role='menuitem'
+                                        disabled={actionDisabled}
+                                        onClick={() => {
+                                            const t = menu.target
+                                            setMenu(null)
+                                            onRequestAction(t, 'resume', 'process')
+                                        }}
+                                        className='flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-emerald-300 hover:bg-emerald-500/15 disabled:opacity-50'
+                                    >
+                                        <LuPlay className='size-3.5' aria-hidden='true' />
+                                        Resume
+                                    </button>
+                                ) : (
+                                    <button
+                                        type='button'
+                                        role='menuitem'
+                                        disabled={actionDisabled}
+                                        onClick={() => {
+                                            const t = menu.target
+                                            setMenu(null)
+                                            onRequestAction(t, 'suspend', 'process')
+                                        }}
+                                        className='flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-amber-200 hover:bg-amber-500/15 disabled:opacity-50'
+                                    >
+                                        <LuPause className='size-3.5' aria-hidden='true' />
+                                        Suspend
+                                    </button>
+                                )}
+                                <div className='my-1 border-t border-[#282b36]' />
+                                <div className='px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground'>
+                                    Priority
+                                </div>
+                                {PRIORITY_OPTIONS.map((opt) => (
+                                    <button
+                                        key={opt.value}
+                                        type='button'
+                                        role='menuitem'
+                                        disabled={actionDisabled}
+                                        onClick={() => {
+                                            const t = menu.target
+                                            setMenu(null)
+                                            onRequestAction(t, 'setPriority', 'process', opt.value)
+                                        }}
+                                        className='flex w-full items-center gap-2 rounded-md px-2.5 py-1 text-left text-foreground hover:bg-[#252832] disabled:opacity-50'
+                                    >
+                                        {opt.label}
+                                    </button>
+                                ))}
+                            </>
+                        )}
+                        {local && showFileSupported && (
+                            <>
+                                {menu.canQuit && <div className='my-1 border-t border-[#282b36]' />}
+                                <button
+                                    type='button'
+                                    role='menuitem'
+                                    onClick={() => {
+                                        const t = menu.target
+                                        setMenu(null)
+                                        onShowFile(t.pid, t.started)
+                                    }}
+                                    className='flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-foreground hover:bg-[#252832]'
+                                >
+                                    <LuFolderOpen className='size-3.5' aria-hidden='true' />
+                                    {getShowFileLabel(platform)}
+                                </button>
+                            </>
+                        )}
+                    </div>,
+                    document.body,
+                )}
         </div>
     )
 }

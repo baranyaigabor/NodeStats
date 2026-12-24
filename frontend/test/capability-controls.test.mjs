@@ -226,6 +226,7 @@ function renderForceQuit(capabilities) {
     }).default
     const TaskTable = compileModule('../src/components/monitor/tasks/TaskTable.tsx', {
         react: reactMock,
+        'react-dom': { createPortal: (node) => node },
         'react-icons/lu': icons,
         '@/components/ui/button': button,
         '../data': data,
@@ -248,6 +249,7 @@ function renderForceQuit(capabilities) {
         react: reactMock,
         'react-icons/lu': icons,
         '@fullstack-starter/shared': shared,
+        '@/components/ui/button': button,
         '@/lib/native/desktop': { desktopPlatform: () => undefined },
         './data': data,
         './TaskManagerHostMetrics': () => null,

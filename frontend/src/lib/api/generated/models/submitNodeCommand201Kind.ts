@@ -9,6 +9,7 @@ export type SubmitNodeCommand201Kind = (typeof SubmitNodeCommand201Kind)[keyof t
 
 export const SubmitNodeCommand201Kind = {
     processForceQuit: 'processForceQuit',
+    processAction: 'processAction',
     workloadAction: 'workloadAction',
     workloadLogs: 'workloadLogs',
     selfUpdate: 'selfUpdate',

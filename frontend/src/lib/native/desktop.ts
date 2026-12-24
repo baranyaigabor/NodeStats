@@ -24,6 +24,7 @@ import {
     type MonitorSeries,
     type MonitorTasks,
     type MonitorTaskTarget,
+    type ProcessActionArgs,
     type WorkloadActions,
     type WorkloadOperation,
 } from '@fullstack-starter/shared'
@@ -382,6 +383,11 @@ interface DesktopPlatform {
     localWorkloadActions?(target: string, operation?: WorkloadOperation): Promise<WorkloadActions>
     localTasks(): Promise<MonitorTasks>
     forceQuitLocalTask(pid: MonitorTaskTarget['pid'], started: MonitorTaskTarget['started']): Promise<void>
+    localProcessAction?(args: ProcessActionArgs): Promise<NonNullable<MonitorTasks['job']>>
+    showLocalProcessFile?(
+        pid: MonitorTaskTarget['pid'],
+        started: MonitorTaskTarget['started'],
+    ): Promise<{ ok: boolean; reason?: string }>
     localCleanupJobs?(): Promise<LocalCleanupJobRecord[]>
     localCleanupDryRun?(items: LocalCleanupRef[]): Promise<LocalCleanupAnswer>
     localCleanupExecute?(

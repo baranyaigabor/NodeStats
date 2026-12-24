@@ -31,6 +31,8 @@ pub(crate) const MAX_ERROR_CODE_CHARS: usize = 64;
 pub(crate) const MAX_ERROR_MESSAGE_CHARS: usize = 512;
 /// The optional extension of version 1 that streams the logs of a workload.
 pub(crate) const FEATURE_LOG_STREAM: &str = "logStream.v1";
+/// The optional extension of version 1 that supports `processAction`.
+pub(crate) const FEATURE_PROCESS_ACTION: &str = "processAction.v1";
 
 /// Application close codes of the control channel and the standard ones the agent reacts to.
 pub(crate) mod close_code {
@@ -74,8 +76,8 @@ pub(crate) enum AgentMessage {
         #[serde(skip_serializing_if = "Option::is_none")]
         capabilities: Option<Value>,
         resume: Resume,
-        #[serde(skip_serializing_if = "<[_]>::is_empty")]
-        features: &'static [&'static str],
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        features: Vec<&'static str>,
     },
     /// The capability report after a change, a resync request or an hour without one.
     Capabilities { capabilities: Value },
@@ -420,7 +422,7 @@ mod tests {
                 inflight: vec![COMMAND_ID.into()],
                 unconfirmed: vec![],
             },
-            features: &[],
+            features: vec![],
         })
         .unwrap();
         assert_eq!(
@@ -441,7 +443,7 @@ mod tests {
             agent_version: "0.3.0",
             capabilities: None,
             resume: Resume::default(),
-            features: &[FEATURE_LOG_STREAM],
+            features: vec![FEATURE_LOG_STREAM],
         })
         .unwrap();
         assert_eq!(parse(&frame)["features"], json!(["logStream.v1"]));

@@ -1,4 +1,12 @@
-import type { MonitorTaskProcess, MonitorTasks, MonitorTaskTarget } from '@fullstack-starter/shared'
+import type {
+    MonitorProcessActionKind,
+    MonitorProcessActionScope,
+    MonitorProcessPriority,
+    MonitorTaskProcess,
+    MonitorTasks,
+    MonitorTaskTarget,
+    NodeCapabilityStatus,
+} from '@fullstack-starter/shared'
 
 export const TASK_MANAGER_REFRESH_MS = 1000
 
@@ -6,8 +14,24 @@ export type SortKey = 'name' | 'status' | 'user' | 'pid' | 'cpu' | 'memory' | 'g
 export type SortDir = 'asc' | 'desc'
 export type FilterCategory = 'all' | 'active' | 'apps' | 'memory' | 'io'
 export type CopiedField = 'exe' | 'command'
-export type TaskJobStatus = NonNullable<MonitorTasks['job']>['status']
+export type TaskJob = NonNullable<MonitorTasks['job']>
+export type TaskJobStatus = TaskJob['status']
 export type TaskTarget = MonitorTaskTarget & { name: string }
+
+export interface PendingTaskAction {
+    target: TaskTarget
+    action: MonitorProcessActionKind
+    scope: MonitorProcessActionScope
+    priority?: MonitorProcessPriority
+    descendants?: TaskTarget[]
+    isUnixLowerPriorityWarning?: boolean
+}
+
+export const PRIORITY_OPTIONS: readonly { value: MonitorProcessPriority; label: string }[] = [
+    { value: 'low', label: 'Low' },
+    { value: 'belowNormal', label: 'Below normal' },
+    { value: 'normal', label: 'Normal' },
+]
 
 export interface TaskTotals {
     count: number
@@ -68,8 +92,101 @@ export const jobMessages: Record<TaskJobStatus, string> = {
     expired: 'Request expired before delivery',
     unknown: 'The node did not report a result',
     stopped: 'Force quit accepted by the host',
-    unavailable: 'The process changed or could no longer be force quit',
-    failed: 'The host could not force quit this process',
+    exited: 'Process exited',
+    stillRunning: 'Still running — the app may be asking to save unsaved work',
+    done: 'Action completed',
+    notSupported: 'Action is not supported for this process or host',
+    denied: 'Action was denied by policy or permissions',
+    unavailable: 'The process changed or could no longer be modified',
+    failed: 'The host could not complete this action',
+}
+
+export function getShowFileLabel(platform?: string): string {
+    if (platform === 'macos' || platform === 'darwin') return 'Show in Finder'
+    if (platform === 'windows') return 'Show in Explorer'
+    return 'Show in file manager'
+}
+
+export function isSuspendedProcess(item: Pick<MonitorTaskProcess, 'status'>): boolean {
+    return item.status === 'Stopped'
+}
+
+export function isUnixPlatform(platform?: string): boolean {
+    return platform === 'linux' || platform === 'macos' || platform === 'darwin'
+}
+
+export function shouldConfirmProcessAction(
+    action: MonitorProcessActionKind,
+    _scope: MonitorProcessActionScope,
+    platform?: string,
+): boolean {
+    if (action === 'resume') return false
+    if (action === 'setPriority') return isUnixPlatform(platform)
+    return true
+}
+
+export function formatProcessActionJobMessage(job: TaskJob): string {
+    const base = job.reason || jobMessages[job.status]
+    if (!job.counts) return base
+    const { done, skipped, failed } = job.counts
+    const parts = [`${done} done`]
+    if (skipped > 0) parts.push(`${skipped} skipped`)
+    if (failed > 0) parts.push(`${failed} failed`)
+    return `${base} (${parts.join(', ')})`
+}
+
+export function getElevatedAgentHint(capabilities?: NodeCapabilityStatus): string | undefined {
+    if (capabilities?.reasons?.processKill === 'engineDenied') {
+        return 'Process actions are disabled because the agent runs with elevated privileges (root on Unix or an elevated token on Windows). Run the agent as a normal user to enable process actions.'
+    }
+    return undefined
+}
+
+/**
+ * Collects live descendant processes of `root` for previewing tree actions in confirmation dialogs.
+ * Guards against parent PID reuse and cycles.
+ */
+export function collectDescendantTargets(
+    processes: readonly MonitorTaskProcess[],
+    root: Pick<MonitorTaskProcess, 'pid' | 'started'>,
+): TaskTarget[] {
+    const byParent = new Map<number, MonitorTaskProcess[]>()
+    let rootItem: MonitorTaskProcess | undefined
+    for (const proc of processes) {
+        if (proc.pid === root.pid && proc.started === root.started) rootItem = proc
+        if (proc.parentPid != null && proc.parentPid >= 2) {
+            const list = byParent.get(proc.parentPid)
+            if (list) list.push(proc)
+            else byParent.set(proc.parentPid, [proc])
+        }
+    }
+    const visited = new Set<number>([root.pid])
+    const queue: Array<{ pid: number; started: number }> = [
+        { pid: root.pid, started: Number(rootItem?.started ?? root.started) },
+    ]
+    const out: TaskTarget[] = []
+    while (queue.length > 0) {
+        const current = queue.shift()!
+        const children = byParent.get(current.pid)
+        if (!children) continue
+        for (const child of children) {
+            if (visited.has(child.pid)) continue
+            const childStart = Number(child.started)
+            if (
+                Number.isFinite(childStart) &&
+                Number.isFinite(current.started) &&
+                childStart > 0 &&
+                current.started > 0 &&
+                childStart < current.started
+            ) {
+                continue
+            }
+            visited.add(child.pid)
+            out.push(toTaskTarget(child))
+            queue.push({ pid: child.pid, started: childStart })
+        }
+    }
+    return out
 }
 
 export const badgeTones = [

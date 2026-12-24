@@ -10,7 +10,7 @@ import {
     serverLogEndFields,
 } from './monitor-log-stream.js'
 import { SelfUpdateArgsSchema } from './monitor-enrollment.js'
-import { MonitorTaskTargetSchema } from './monitor-tasks.js'
+import { MonitorTaskTargetSchema, ProcessActionArgsSchema } from './monitor-tasks.js'
 import { WorkloadTargetSchema } from './monitor-workload-actions.js'
 
 /** Version of the control channel wire protocol documented in `docs/spec/control-protocol.md`. */
@@ -73,6 +73,7 @@ const envelope = <Type extends string>(type: Type) => ({
 /** Command kinds the server can dispatch today. There is no general remote shell or exec kind. */
 export const SUPPORTED_COMMAND_KINDS = [
     'processForceQuit',
+    'processAction',
     'workloadAction',
     'workloadLogs',
     'selfUpdate',
@@ -108,6 +109,7 @@ const commandRequest = <Kind extends SupportedCommandKind, Args extends z.ZodTyp
 /** A command the server may queue, with validated arguments per kind. */
 export const ControlCommandRequestSchema = z.discriminatedUnion('kind', [
     commandRequest('processForceQuit', ProcessForceQuitArgsSchema),
+    commandRequest('processAction', ProcessActionArgsSchema),
     commandRequest('workloadAction', WorkloadActionArgsSchema),
     commandRequest('workloadLogs', WorkloadLogsArgsSchema),
     commandRequest('selfUpdate', SelfUpdateArgsSchema),
@@ -127,6 +129,7 @@ const idempotencyKey = { requestId: commandId.optional() }
 /** Body of the generic command endpoint. `requestId` makes the submission idempotent per node. */
 export const ControlCommandSubmitSchema = z.discriminatedUnion('kind', [
     commandRequest('processForceQuit', ProcessForceQuitArgsSchema).extend(idempotencyKey),
+    commandRequest('processAction', ProcessActionArgsSchema).extend(idempotencyKey),
     commandRequest('workloadAction', WorkloadActionArgsSchema).extend(idempotencyKey),
     commandRequest('workloadLogs', WorkloadLogsArgsSchema).extend(idempotencyKey),
     commandRequest('selfUpdate', SelfUpdateArgsSchema).extend(idempotencyKey),
@@ -159,6 +162,7 @@ const resultOutput = z.object({
     logs: z.string().max(CONTROL_LOG_MAX_CHARS).optional(),
     benchmark: z.unknown().optional(),
     cleanup: z.unknown().optional(),
+    processAction: z.unknown().optional(),
 })
 
 const resume = z.object({
@@ -303,6 +307,7 @@ const commandBase = {
 /** A command for the agent. The agent must refuse it after `expiresAt` and deduplicate it by `id`. */
 export const CommandMessageSchema = z.discriminatedUnion('kind', [
     z.object({ ...commandBase, kind: z.literal('processForceQuit'), args: ProcessForceQuitArgsSchema }),
+    z.object({ ...commandBase, kind: z.literal('processAction'), args: ProcessActionArgsSchema }),
     z.object({ ...commandBase, kind: z.literal('workloadAction'), args: WorkloadActionArgsSchema }),
     z.object({ ...commandBase, kind: z.literal('workloadLogs'), args: WorkloadLogsArgsSchema }),
     z.object({ ...commandBase, kind: z.literal('selfUpdate'), args: SelfUpdateArgsSchema }),
@@ -363,6 +368,7 @@ export type NodeControlStatus = z.infer<typeof NodeControlStatusSchema>
 export function capabilityForCommand(command: ControlCommandRequest): ControlCapability | null {
     switch (command.kind) {
         case 'processForceQuit':
+        case 'processAction':
             return 'processKill'
         case 'workloadAction':
             return command.args.target.startsWith('workload.kubernetes.') ? 'kubernetesControl' : 'dockerControl'

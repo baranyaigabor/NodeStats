@@ -53,6 +53,58 @@ test('cpuHeatColor, hashTone, and platform metadata return expected visual and l
 
     assert.equal(model.getJobMessage('queued'), 'Waiting for the node')
     assert.equal(model.getJobMessage('stopped'), 'Force quit accepted by the host')
+    assert.equal(model.getJobMessage('exited'), 'Process exited')
+    assert.match(model.getJobMessage('stillRunning'), /save/i)
+    assert.equal(model.getShowFileLabel('macos'), 'Show in Finder')
+    assert.equal(model.getShowFileLabel('darwin'), 'Show in Finder')
+    assert.equal(model.getShowFileLabel('windows'), 'Show in Explorer')
+    assert.equal(model.getShowFileLabel('linux'), 'Show in file manager')
+    assert.equal(model.isSuspendedProcess({ status: 'Stopped' }), true)
+    assert.equal(model.isSuspendedProcess({ status: 'Running' }), false)
+    assert.equal(model.shouldConfirmProcessAction('resume', 'process', 'macos'), false)
+    assert.equal(model.shouldConfirmProcessAction('quit', 'process', 'macos'), true)
+    assert.equal(model.shouldConfirmProcessAction('suspend', 'process', 'windows'), true)
+    assert.equal(model.shouldConfirmProcessAction('setPriority', 'process', 'linux'), true)
+    assert.equal(model.shouldConfirmProcessAction('setPriority', 'process', 'windows'), false)
+    assert.equal(
+        model.formatProcessActionJobMessage({
+            id: '00000000-0000-4000-8000-000000000001',
+            name: 'Editor',
+            pid: 42,
+            status: 'done',
+            counts: { done: 3, skipped: 1, failed: 0 },
+        }),
+        'Action completed (3 done, 1 skipped)',
+    )
+    assert.match(
+        model.getElevatedAgentHint({
+            state: 'current',
+            connected: true,
+            effective: { processKill: false },
+            reasons: { processKill: 'engineDenied' },
+        }) ?? '',
+        /elevated/i,
+    )
+    assert.equal(
+        model.getElevatedAgentHint({
+            state: 'current',
+            connected: true,
+            effective: { processKill: true },
+            reasons: {},
+        }),
+        undefined,
+    )
+    const descendants = model.collectDescendantTargets(
+        [
+            makeProcess({ pid: 10, started: '100', name: 'parent', parentPid: 1 }),
+            makeProcess({ pid: 11, started: '200', name: 'child', parentPid: 10 }),
+            makeProcess({ pid: 12, started: '300', name: 'grandchild', parentPid: 11 }),
+            makeProcess({ pid: 13, started: '50', name: 'reused-parent-child', parentPid: 10 }),
+            makeProcess({ pid: 99, started: '400', name: 'other', parentPid: 1 }),
+        ],
+        { pid: 10, started: '100' },
+    )
+    assert.deepEqual(plain(descendants.map((item) => item.pid)), [11, 12])
 })
 
 test('display name, subtitle, target, and memorySharePercent derive UI fields consistently', () => {

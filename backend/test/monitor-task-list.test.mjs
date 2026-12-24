@@ -109,7 +109,12 @@ function createHarness({ cache, now = Date.now(), initialTaskList = null, initia
         query: (sql, params) => client.query(sql, params),
     }
     const quota = { remember() {}, forget() {}, setInterval() {} }
-    const control = { handleSample: async () => ({}), capabilityView: () => undefined, taskJob: async () => null }
+    const control = {
+        handleSample: async () => ({}),
+        capabilityView: () => undefined,
+        taskJob: async () => null,
+        supportsProcessAction: () => false,
+    }
     const sections = { ingest: async () => {} }
     const service = new MonitorService({ pool }, quota, control, sections, undefined, cache)
     const makeSample = (offsetMs, extra = {}) =>

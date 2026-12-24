@@ -1,5 +1,10 @@
 import { Injectable, Optional } from '@nestjs/common'
-import type { AgentCapabilities, ControlResultStatus, HelloMessage } from '@fullstack-starter/shared'
+import {
+    MonitorProcessActionResultSchema,
+    type AgentCapabilities,
+    type ControlResultStatus,
+    type HelloMessage,
+} from '@fullstack-starter/shared'
 import { WorkloadLogCache } from '../workload-log-cache.js'
 import { CommandOutputRegistry, type CommandOutput } from './command-output.js'
 import { CommandDispatcher } from './command-dispatcher.js'
@@ -57,12 +62,17 @@ export class AgentReports {
 
     /** Records the final outcome. A repeated result changes nothing and reports the stored state again. */
     async finish(nodeId: string, result: ReportedResult): Promise<ApplyOutcome> {
+        const parsedAction =
+            result.output?.processAction !== undefined
+                ? MonitorProcessActionResultSchema.safeParse(result.output.processAction)
+                : undefined
         const event = {
             type: 'result',
             at: new Date(),
             status: result.status,
             ...(result.error ? { error: result.error } : {}),
             ...(result.logs === undefined ? {} : { logChars: result.logs.length }),
+            ...(parsedAction?.success ? { processAction: parsedAction.data } : {}),
         } as const
         const outcome = await this.store.transaction(async (client) => {
             const applied = await this.store.apply(client, nodeId, result.commandId, event)

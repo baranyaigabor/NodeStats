@@ -88,6 +88,39 @@ Force quit never looks up a target inside a previously captured or truncated pro
   local collector without re-fetching or searching `processes`. It uses the cached display name from the last `tasks()` call
   if available, or `Process <pid>` otherwise.
 
+## Extended process actions (`processAction`, TM5)
+
+`processAction` extends the Task Manager with graceful quit, force quit, suspend/resume, priority changes, tree scope, and
+local-only reveal-file support while keeping `processForceQuit` for older agents:
+
+- **Command:** `processAction` with `{ pid, started, action: "quit" | "forceQuit" | "suspend" | "resume" | "setPriority", scope: "process" | "tree", priority?: "low" | "belowNormal" | "normal" }`.
+  `priority` is required for `setPriority` and forbidden for all other actions; `high`/`realtime` are rejected.
+- **Capability & feature gate:** requires `processKill` (family `process`) and a live control channel. Agents advertise
+  `"processAction.v1"` in `hello.features`. `GET /api/monitor/nodes/:id/tasks` returns `processActionSupported`, and
+  `POST /api/monitor/nodes/:id/tasks/action` returns `409` `PROCESS_ACTION_UNSUPPORTED` if the connected agent lacks it.
+  Older agents fall back to Force quit via legacy `processForceQuit`.
+- **Platform behavior (re-verifies `can_quit_in` + start identity right before every signal):**
+    - `quit`: macOS attempts `NSRunningApplication.terminate` via AppKit (no Apple Events / Automation prompt; falls back to
+      `SIGTERM` for non-GUI or prohibited helper processes); Linux uses `pidfd_send_signal(SIGTERM)`; Windows sends `WM_CLOSE`
+      to visible top-level windows (returning `notSupported` with reason in session 0 or for windowless processes). Waits up
+      to 5 seconds and returns `exited` or `stillRunning` without auto-escalating.
+    - `forceQuit`: `SIGKILL` (Linux via `pidfd`) / Windows `TerminateProcess`.
+    - `suspend` / `resume`: `SIGSTOP` / `SIGCONT` (Linux via `pidfd`) / Windows `NtSuspendProcess` / `NtResumeProcess`.
+      Suspending the agent, the NodeStats desktop app, or anything matched by `protected_executable` is denied.
+    - `setPriority`: Unix `setpriority` (`low` = 19, `belowNormal` = 10, `normal` = 0); Windows `SetPriorityClass`. On Unix,
+      lowering succeeds for normal users while raising back up returns `denied` with an explanation.
+- **Tree scope (`scope: "tree"`):** collects descendants before the first signal (guarding against cycles and reused parent
+  PIDs), acts on parent first, then re-scans for newly spawned children up to 3 passes. Each member passes its own
+  `can_quit_in` and start-identity check. Returns `{ status, counts: { done, skipped, failed }, reason? }`.
+- **Local desktop & Show file:** `LocalCommand::ProcessAction` shares the exact same Rust execution path on a worker thread
+  over IPC `desktop:local-process-action` (`localProcessAction`). `Show in Finder / Explorer / file manager` is local-only:
+  the renderer sends only `(pid, started)` via `desktop:local-show-process-file` (`showLocalProcessFile`), the main process
+  queries `LocalCommand::ProcessPath` for the verified live executable path, and invokes `shell.showItemInFolder(path)`.
+- **UI:** row actions menu and details panel expose Quit, Force quit, Quit tree, Force quit tree, Suspend/Resume, Priority,
+  and local-only Show file. Stopped rows show a **Suspended** badge and direct **Resume** button. Tree dialogs list affected
+  descendants, Suspend dialogs note processes stay suspended when NodeStats closes, Unix priority changes warn before lowering,
+  `stillRunning` offers an explicit Force quit button, and elevated agents (`engineDenied`) explain why actions are disabled.
+
 ## Compatibility and transport
 
 - **Legacy remote sample (`sample.tasks.processes`):** explicitly truncated to `LEGACY_TASK_LIMIT` (`200`) rows in

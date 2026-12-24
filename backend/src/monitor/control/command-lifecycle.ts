@@ -98,6 +98,7 @@ function report(command: CommandRecord, event: Extract<CommandEvent, { type: 're
         status: event.status,
         ...(event.error ? { error: event.error } : {}),
         ...(event.logChars === undefined ? {} : { logChars: event.logChars }),
+        ...(event.processAction ? { processAction: event.processAction } : {}),
     }
     return finish(event.at, state, failureCode, result)
 }

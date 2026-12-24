@@ -3,7 +3,7 @@ use crate::{
     policy::{Authority, Capability},
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 #[cfg(windows)]
 use std::fmt::Write;
 use std::{
@@ -251,6 +251,101 @@ pub struct TaskCommand {
 pub struct TaskResult {
     pub id: String,
     pub status: &'static str,
+}
+
+/// Process action supported by `processAction` and `LocalCommand::ProcessAction`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ProcessActionKind {
+    Quit,
+    ForceQuit,
+    Suspend,
+    Resume,
+    SetPriority,
+}
+
+/// Whether a process action targets one process or the process together with its descendants.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ProcessActionScope {
+    #[default]
+    Process,
+    Tree,
+}
+
+/// Allowed priority levels (no high/realtime by design).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ProcessPriority {
+    Low,
+    BelowNormal,
+    Normal,
+}
+
+/// Request arguments for `processAction` / `LocalCommand::ProcessAction`.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessActionCommand {
+    pub id: String,
+    pub pid: u32,
+    pub started: String,
+    pub action: ProcessActionKind,
+    #[serde(default)]
+    pub scope: ProcessActionScope,
+    #[serde(default)]
+    pub priority: Option<ProcessPriority>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub expires_at: Option<OffsetDateTime>,
+}
+
+/// Per-member counts returned for `scope: "tree"` actions.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessActionCounts {
+    pub done: u32,
+    pub skipped: u32,
+    pub failed: u32,
+}
+
+/// Outcome of a `processAction` command.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessActionResult {
+    pub id: String,
+    pub status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub counts: Option<ProcessActionCounts>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// Verified executable path returned by `LocalCommand::ProcessPath` for "Show in Finder / Explorer".
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessPathResult {
+    pub id: String,
+    pub status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
+const QUIT_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
+const QUIT_POLL_INTERVAL: Duration = Duration::from_millis(50);
+const MAX_TREE_PASSES: usize = 3;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SignalOutcome {
+    /// Signal was accepted by the OS.
+    Done,
+    /// Process vanished, changed identity, or failed `can_quit_in`.
+    Unavailable,
+    /// Action refused by policy or protection rules (e.g. suspend on protected app, raising priority on Unix).
+    Denied(&'static str),
+    /// Action is not supported for this process or session (e.g. Windows session 0 / windowless app for `quit`).
+    #[cfg_attr(any(target_os = "linux", target_os = "macos"), allow(dead_code))]
+    NotSupported(&'static str),
+    /// OS call failed for another reason.
+    Failed(&'static str),
 }
 
 /// The operating system's identifier of a process owner: the numeric user id on Unix.
@@ -806,6 +901,512 @@ impl Tasks {
             "unavailable"
         }
     }
+
+    /// Resolves and verifies the live absolute executable path of `(pid, started)`.
+    /// Used by the desktop "Show the file" action so the renderer never supplies a path.
+    pub fn process_path(&self, task: TaskCommand) -> ProcessPathResult {
+        let Some(expected) = parse_target_identity(task.pid, &task.started, 1) else {
+            return ProcessPathResult {
+                id: task.id,
+                status: "unavailable",
+                path: None,
+            };
+        };
+        if platform::identity(task.pid) != Some(expected) {
+            return ProcessPathResult {
+                id: task.id,
+                status: "unavailable",
+                path: None,
+            };
+        }
+        let target_pid = Pid::from_u32(task.pid);
+        let mut fresh = System::new();
+        fresh.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[target_pid]),
+            false,
+            ProcessRefreshKind::nothing().with_exe(UpdateKind::Always),
+        );
+        if platform::identity(task.pid) != Some(expected) {
+            return ProcessPathResult {
+                id: task.id,
+                status: "unavailable",
+                path: None,
+            };
+        }
+        let path = fresh
+            .process(target_pid)
+            .and_then(Process::exe)
+            .filter(|exe| exe.is_absolute() && exe.exists())
+            .map(|exe| exe.to_string_lossy().into_owned());
+        match path {
+            Some(path) => ProcessPathResult {
+                id: task.id,
+                status: "ok",
+                path: Some(path),
+            },
+            None => ProcessPathResult {
+                id: task.id,
+                status: "unavailable",
+                path: None,
+            },
+        }
+    }
+
+    /// Executes a `processAction` (`quit`, `forceQuit`, `suspend`, `resume`, `setPriority`) on
+    /// either a single process or its descendant tree, after re-authorizing against `authority`.
+    pub fn process_action(
+        &self,
+        command: ProcessActionCommand,
+        authority: &Authority,
+    ) -> ProcessActionResult {
+        if let Err(denial) = authority.authorize(
+            Capability::ProcessKill,
+            Some(EngineKind::Processes),
+            command.expires_at,
+        ) {
+            eprintln!("Process action {} refused: {denial}.", command.id);
+            return ProcessActionResult {
+                id: command.id,
+                status: "denied",
+                counts: None,
+                reason: Some(denial.to_string()),
+            };
+        }
+        if command.action == ProcessActionKind::SetPriority && command.priority.is_none() {
+            return ProcessActionResult {
+                id: command.id,
+                status: "failed",
+                counts: None,
+                reason: Some(String::from("Priority level is required.")),
+            };
+        }
+        if command.action != ProcessActionKind::SetPriority && command.priority.is_some() {
+            return ProcessActionResult {
+                id: command.id,
+                status: "failed",
+                counts: None,
+                reason: Some(String::from("Priority is only valid for setPriority.")),
+            };
+        }
+        let Some(expected) = parse_target_identity(command.pid, &command.started, 2) else {
+            return ProcessActionResult {
+                id: command.id,
+                status: "unavailable",
+                counts: None,
+                reason: Some(String::from("The process is gone, changed or invalid.")),
+            };
+        };
+        if platform::identity(command.pid) != Some(expected) {
+            return ProcessActionResult {
+                id: command.id,
+                status: "unavailable",
+                counts: None,
+                reason: Some(String::from("The process exited or its PID was reused.")),
+            };
+        }
+        match command.scope {
+            ProcessActionScope::Process => self.execute_single_action(&command, expected),
+            ProcessActionScope::Tree => self.execute_tree_action(&command, expected),
+        }
+    }
+
+    fn execute_single_action(
+        &self,
+        command: &ProcessActionCommand,
+        expected: u64,
+    ) -> ProcessActionResult {
+        let outcome = self.signal_verified(command.pid, expected, command.action, command.priority);
+        match outcome {
+            SignalOutcome::Done => {
+                if command.action == ProcessActionKind::Quit {
+                    if wait_for_exit(&[(command.pid, expected)], QUIT_WAIT_TIMEOUT) {
+                        ProcessActionResult {
+                            id: command.id.clone(),
+                            status: "exited",
+                            counts: None,
+                            reason: None,
+                        }
+                    } else {
+                        ProcessActionResult {
+                            id: command.id.clone(),
+                            status: "stillRunning",
+                            counts: None,
+                            reason: Some(String::from(
+                                "The process is still running and may be asking to save unsaved work.",
+                            )),
+                        }
+                    }
+                } else {
+                    ProcessActionResult {
+                        id: command.id.clone(),
+                        status: "done",
+                        counts: None,
+                        reason: None,
+                    }
+                }
+            }
+            SignalOutcome::Unavailable => ProcessActionResult {
+                id: command.id.clone(),
+                status: "unavailable",
+                counts: None,
+                reason: Some(String::from(
+                    "The process is gone, changed or may not be modified.",
+                )),
+            },
+            SignalOutcome::Denied(reason) => ProcessActionResult {
+                id: command.id.clone(),
+                status: "denied",
+                counts: None,
+                reason: Some(String::from(reason)),
+            },
+            SignalOutcome::NotSupported(reason) => ProcessActionResult {
+                id: command.id.clone(),
+                status: "notSupported",
+                counts: None,
+                reason: Some(String::from(reason)),
+            },
+            SignalOutcome::Failed(reason) => ProcessActionResult {
+                id: command.id.clone(),
+                status: "failed",
+                counts: None,
+                reason: Some(String::from(reason)),
+            },
+        }
+    }
+
+    fn execute_tree_action(
+        &self,
+        command: &ProcessActionCommand,
+        root_started: u64,
+    ) -> ProcessActionResult {
+        let root_check =
+            check_action_target(command.pid, self.own_pid, self.can_signal, command.action);
+        if let Err(reason) = root_check {
+            return match reason {
+                TargetRejection::Unavailable => ProcessActionResult {
+                    id: command.id.clone(),
+                    status: "unavailable",
+                    counts: Some(ProcessActionCounts {
+                        done: 0,
+                        skipped: 1,
+                        failed: 0,
+                    }),
+                    reason: Some(String::from(
+                        "The target process is gone, changed or may not be modified.",
+                    )),
+                },
+                TargetRejection::Denied(message) => ProcessActionResult {
+                    id: command.id.clone(),
+                    status: "denied",
+                    counts: Some(ProcessActionCounts {
+                        done: 0,
+                        skipped: 1,
+                        failed: 0,
+                    }),
+                    reason: Some(String::from(message)),
+                },
+            };
+        }
+
+        // Collect all descendants before sending the first signal, because children lose their
+        // parent PID once the parent exits.
+        let mut system = System::new();
+        let initial_descendants =
+            snapshot_and_collect_descendants(&mut system, command.pid, root_started);
+        let mut seen: HashSet<u32> = HashSet::new();
+        let mut counts = ProcessActionCounts::default();
+        let mut quit_targets: Vec<(u32, u64)> = Vec::new();
+        let mut last_reason: Option<String> = None;
+
+        for pass in 0..MAX_TREE_PASSES {
+            let batch: Vec<(u32, u64)> = if pass == 0 {
+                let mut list = Vec::with_capacity(1 + initial_descendants.len());
+                list.push((command.pid, root_started));
+                list.extend(initial_descendants.iter().copied());
+                list
+            } else {
+                let newly_found =
+                    snapshot_and_collect_descendants(&mut system, command.pid, root_started);
+                let fresh: Vec<(u32, u64)> = newly_found
+                    .into_iter()
+                    .filter(|(pid, _)| !seen.contains(pid))
+                    .collect();
+                if fresh.is_empty() {
+                    break;
+                }
+                fresh
+            };
+
+            let mut acted_this_pass = false;
+            for (pid, started) in batch {
+                if !seen.insert(pid) {
+                    continue;
+                }
+                acted_this_pass = true;
+                match self.signal_verified(pid, started, command.action, command.priority) {
+                    SignalOutcome::Done => {
+                        counts.done = counts.done.saturating_add(1);
+                        if command.action == ProcessActionKind::Quit {
+                            quit_targets.push((pid, started));
+                        }
+                    }
+                    SignalOutcome::Unavailable | SignalOutcome::Denied(_) => {
+                        counts.skipped = counts.skipped.saturating_add(1);
+                    }
+                    SignalOutcome::NotSupported(reason) => {
+                        counts.failed = counts.failed.saturating_add(1);
+                        last_reason.get_or_insert_with(|| String::from(reason));
+                    }
+                    SignalOutcome::Failed(reason) => {
+                        counts.failed = counts.failed.saturating_add(1);
+                        last_reason.get_or_insert_with(|| String::from(reason));
+                    }
+                }
+            }
+            if !acted_this_pass {
+                break;
+            }
+        }
+
+        if command.action == ProcessActionKind::Quit && !quit_targets.is_empty() {
+            if wait_for_exit(&quit_targets, QUIT_WAIT_TIMEOUT) {
+                return ProcessActionResult {
+                    id: command.id.clone(),
+                    status: "exited",
+                    counts: Some(counts),
+                    reason: last_reason,
+                };
+            }
+            return ProcessActionResult {
+                id: command.id.clone(),
+                status: "stillRunning",
+                counts: Some(counts),
+                reason: Some(String::from(
+                    "Some processes are still running and may be asking to save unsaved work.",
+                )),
+            };
+        }
+
+        let status = if counts.done > 0 {
+            "done"
+        } else if counts.failed > 0 {
+            "failed"
+        } else {
+            "unavailable"
+        };
+        ProcessActionResult {
+            id: command.id.clone(),
+            status,
+            counts: Some(counts),
+            reason: last_reason,
+        }
+    }
+
+    fn signal_verified(
+        &self,
+        pid: u32,
+        expected: u64,
+        action: ProcessActionKind,
+        priority: Option<ProcessPriority>,
+    ) -> SignalOutcome {
+        if !(2..=i32::MAX as u32).contains(&pid) {
+            return SignalOutcome::Unavailable;
+        }
+        if platform::identity(pid) != Some(expected) {
+            return SignalOutcome::Unavailable;
+        }
+        if let Err(rejection) = check_action_target(pid, self.own_pid, self.can_signal, action) {
+            return match rejection {
+                TargetRejection::Unavailable => SignalOutcome::Unavailable,
+                TargetRejection::Denied(reason) => SignalOutcome::Denied(reason),
+            };
+        }
+        if platform::identity(pid) != Some(expected) {
+            return SignalOutcome::Unavailable;
+        }
+        match action {
+            ProcessActionKind::Quit => platform::quit(pid, expected),
+            ProcessActionKind::ForceQuit => match platform::force_quit(pid, expected) {
+                "stopped" => SignalOutcome::Done,
+                "unavailable" => SignalOutcome::Unavailable,
+                _ => SignalOutcome::Failed("The operating system refused to stop the process."),
+            },
+            ProcessActionKind::Suspend => platform::suspend(pid, expected),
+            ProcessActionKind::Resume => platform::resume(pid, expected),
+            ProcessActionKind::SetPriority => match priority {
+                Some(level) => platform::set_priority(pid, expected, level),
+                None => SignalOutcome::Failed("Priority level is required."),
+            },
+        }
+    }
+}
+
+enum TargetRejection {
+    Unavailable,
+    Denied(&'static str),
+}
+
+fn parse_target_identity(pid: u32, started: &str, min_pid: u32) -> Option<u64> {
+    if !(min_pid..=i32::MAX as u32).contains(&pid) {
+        return None;
+    }
+    started.parse::<u64>().ok()
+}
+
+fn check_action_target(
+    pid: u32,
+    own_pid: Pid,
+    can_signal: bool,
+    action: ProcessActionKind,
+) -> Result<(), TargetRejection> {
+    let target_pid = Pid::from_u32(pid);
+    if target_pid == own_pid {
+        return if action == ProcessActionKind::Suspend {
+            Err(TargetRejection::Denied(
+                "Suspending NodeStats or protected system processes is not allowed.",
+            ))
+        } else {
+            Err(TargetRejection::Unavailable)
+        };
+    }
+    let mut fresh = System::new();
+    fresh.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[target_pid, own_pid]),
+        false,
+        refresh_kind(),
+    );
+    let mut cursor = fresh.process(own_pid).and_then(Process::parent);
+    for _ in 0..128 {
+        let Some(parent_pid) = cursor else {
+            break;
+        };
+        if parent_pid.as_u32() == 0 {
+            break;
+        }
+        if parent_pid == target_pid {
+            return if action == ProcessActionKind::Suspend {
+                Err(TargetRejection::Denied(
+                    "Suspending NodeStats or protected system processes is not allowed.",
+                ))
+            } else {
+                Err(TargetRejection::Unavailable)
+            };
+        }
+        if fresh.process(parent_pid).is_some() {
+            break;
+        }
+        fresh.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[parent_pid]),
+            false,
+            refresh_kind(),
+        );
+        cursor = fresh.process(parent_pid).and_then(Process::parent);
+    }
+    let Some(process) = fresh.process(target_pid) else {
+        return Err(TargetRejection::Unavailable);
+    };
+    if action == ProcessActionKind::Suspend
+        && let Some(exe) = process.exe().filter(|path| path.is_absolute())
+        && (protected_executable(exe) || is_desktop_app_executable(exe))
+    {
+        return Err(TargetRejection::Denied(
+            "Suspending NodeStats or protected system processes is not allowed.",
+        ));
+    }
+    if can_quit_in(&fresh, own_pid, can_signal, process) {
+        Ok(())
+    } else {
+        Err(TargetRejection::Unavailable)
+    }
+}
+
+fn is_desktop_app_executable(exe: &Path) -> bool {
+    if exe.ancestors().any(|path| {
+        path.extension().is_some_and(|ext| ext == "app")
+            && path
+                .file_stem()
+                .is_some_and(|stem| stem.to_string_lossy().eq_ignore_ascii_case("nodestats"))
+    }) {
+        return true;
+    }
+    exe.file_name().is_some_and(|name| {
+        let lower = name.to_string_lossy().to_ascii_lowercase();
+        matches!(
+            lower.as_str(),
+            "nodestats" | "nodestats.exe" | "nodestats-desktop" | "nodestats-desktop.exe"
+        )
+    })
+}
+
+fn snapshot_and_collect_descendants(
+    system: &mut System,
+    root_pid: u32,
+    root_started: u64,
+) -> Vec<(u32, u64)> {
+    system.refresh_processes_specifics(ProcessesToUpdate::All, true, refresh_kind());
+    let mut children_by_parent: HashMap<u32, Vec<(u32, u64, u64)>> = HashMap::new();
+    for proc_info in system.processes().values() {
+        let pid = proc_info.pid().as_u32();
+        if !(2..=i32::MAX as u32).contains(&pid) {
+            continue;
+        }
+        let Some(parent_pid) = proc_info.parent().map(Pid::as_u32) else {
+            continue;
+        };
+        if parent_pid < 2 {
+            continue;
+        }
+        if let Some(identity) = platform::identity(pid) {
+            children_by_parent.entry(parent_pid).or_default().push((
+                pid,
+                identity,
+                proc_info.start_time(),
+            ));
+        }
+    }
+    let root_start_time = system
+        .process(Pid::from_u32(root_pid))
+        .map(Process::start_time)
+        .unwrap_or(0);
+    let mut visited: HashSet<u32> = HashSet::new();
+    visited.insert(root_pid);
+    let mut queue: Vec<(u32, u64, u64)> = vec![(root_pid, root_started, root_start_time)];
+    let mut ordered: Vec<(u32, u64)> = Vec::new();
+    while let Some((parent_pid, parent_identity, parent_start_time)) = queue.pop() {
+        let Some(children) = children_by_parent.get(&parent_pid) else {
+            continue;
+        };
+        for &(child_pid, child_identity, child_start_time) in children {
+            if !visited.insert(child_pid) {
+                continue;
+            }
+            // Ignore processes that started before their reported parent (reused parent PID).
+            if child_identity < parent_identity && child_start_time < parent_start_time {
+                continue;
+            }
+            ordered.push((child_pid, child_identity));
+            queue.push((child_pid, child_identity, child_start_time));
+        }
+    }
+    ordered
+}
+
+fn wait_for_exit(targets: &[(u32, u64)], timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let any_alive = targets
+            .iter()
+            .any(|&(pid, started)| platform::identity(pid) == Some(started));
+        if !any_alive {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(
+            QUIT_POLL_INTERVAL.min(deadline.saturating_duration_since(Instant::now())),
+        );
+    }
 }
 
 fn resolve_for_quit(pid: u32, own_pid: Pid, can_signal: bool) -> bool {
@@ -918,6 +1519,7 @@ fn protected_executable(exe: &Path) -> bool {
 
 #[cfg(target_os = "linux")]
 mod platform {
+    use super::{ProcessPriority, SignalOutcome};
     use std::{
         fs,
         os::fd::{AsRawFd, FromRawFd, OwnedFd},
@@ -953,30 +1555,88 @@ mod platform {
         Some((read, written))
     }
 
-    pub fn force_quit(pid: u32, expected: u64) -> &'static str {
+    fn send_pidfd_signal(pid: u32, expected: u64, signal: libc::c_int) -> SignalOutcome {
         let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0u32) };
         if fd < 0 {
-            return "failed";
+            return SignalOutcome::Unavailable;
         }
         let fd = unsafe { OwnedFd::from_raw_fd(fd as i32) };
         if identity(pid) != Some(expected) {
-            return "unavailable";
+            return SignalOutcome::Unavailable;
         }
         let result = unsafe {
             libc::syscall(
                 libc::SYS_pidfd_send_signal,
                 fd.as_raw_fd(),
-                libc::SIGKILL,
+                signal,
                 std::ptr::null::<libc::siginfo_t>(),
                 0u32,
             )
         };
-        if result == 0 { "stopped" } else { "failed" }
+        if result == 0 {
+            SignalOutcome::Done
+        } else {
+            let err = std::io::Error::last_os_error();
+            if matches!(err.raw_os_error(), Some(libc::EPERM | libc::EACCES)) {
+                SignalOutcome::Denied(
+                    "The operating system denied permission to signal this process.",
+                )
+            } else {
+                SignalOutcome::Failed("The operating system refused to signal this process.")
+            }
+        }
+    }
+
+    pub fn force_quit(pid: u32, expected: u64) -> &'static str {
+        match send_pidfd_signal(pid, expected, libc::SIGKILL) {
+            SignalOutcome::Done => "stopped",
+            SignalOutcome::Unavailable => "unavailable",
+            _ => "failed",
+        }
+    }
+
+    pub fn quit(pid: u32, expected: u64) -> SignalOutcome {
+        send_pidfd_signal(pid, expected, libc::SIGTERM)
+    }
+
+    pub fn suspend(pid: u32, expected: u64) -> SignalOutcome {
+        send_pidfd_signal(pid, expected, libc::SIGSTOP)
+    }
+
+    pub fn resume(pid: u32, expected: u64) -> SignalOutcome {
+        send_pidfd_signal(pid, expected, libc::SIGCONT)
+    }
+
+    pub fn set_priority(pid: u32, expected: u64, level: ProcessPriority) -> SignalOutcome {
+        if identity(pid) != Some(expected) {
+            return SignalOutcome::Unavailable;
+        }
+        let nice = match level {
+            ProcessPriority::Low => 19,
+            ProcessPriority::BelowNormal => 10,
+            ProcessPriority::Normal => 0,
+        };
+        let rc = unsafe { libc::setpriority(libc::PRIO_PROCESS, pid as libc::id_t, nice) };
+        if rc == 0 {
+            return SignalOutcome::Done;
+        }
+        let err = std::io::Error::last_os_error();
+        if matches!(err.raw_os_error(), Some(libc::EACCES | libc::EPERM)) {
+            SignalOutcome::Denied(
+                "Permission denied. Normal users on Unix cannot raise process priority back up.",
+            )
+        } else if err.raw_os_error() == Some(libc::ESRCH) {
+            SignalOutcome::Unavailable
+        } else {
+            SignalOutcome::Failed("The operating system refused to change process priority.")
+        }
     }
 }
 
 #[cfg(target_os = "macos")]
 mod platform {
+    use super::{ProcessPriority, SignalOutcome, macos};
+
     pub fn identity(pid: u32) -> Option<u64> {
         let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::uninit();
         let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
@@ -1010,29 +1670,109 @@ mod platform {
         Some((usage.ri_diskio_bytesread, usage.ri_diskio_byteswritten))
     }
 
-    pub fn force_quit(pid: u32, expected: u64) -> &'static str {
+    fn send_signal(pid: u32, expected: u64, signal: libc::c_int) -> SignalOutcome {
         if identity(pid) != Some(expected) {
-            return "unavailable";
+            return SignalOutcome::Unavailable;
         }
-        if unsafe { libc::kill(pid as i32, libc::SIGKILL) } == 0 {
-            "stopped"
+        if unsafe { libc::kill(pid as i32, signal) } == 0 {
+            SignalOutcome::Done
         } else {
-            "failed"
+            let err = std::io::Error::last_os_error();
+            if err.raw_os_error() == Some(libc::ESRCH) {
+                SignalOutcome::Unavailable
+            } else if matches!(err.raw_os_error(), Some(libc::EPERM | libc::EACCES)) {
+                SignalOutcome::Denied(
+                    "The operating system denied permission to signal this process.",
+                )
+            } else {
+                SignalOutcome::Failed("The operating system refused to signal this process.")
+            }
+        }
+    }
+
+    pub fn force_quit(pid: u32, expected: u64) -> &'static str {
+        match send_signal(pid, expected, libc::SIGKILL) {
+            SignalOutcome::Done => "stopped",
+            SignalOutcome::Unavailable => "unavailable",
+            _ => "failed",
+        }
+    }
+
+    pub fn quit(pid: u32, expected: u64) -> SignalOutcome {
+        match macos::request_app_terminate(pid, expected) {
+            macos::AppTerminateOutcome::Requested => SignalOutcome::Done,
+            macos::AppTerminateOutcome::Unavailable => SignalOutcome::Unavailable,
+            macos::AppTerminateOutcome::NotGuiApp => send_signal(pid, expected, libc::SIGTERM),
+        }
+    }
+
+    pub fn suspend(pid: u32, expected: u64) -> SignalOutcome {
+        send_signal(pid, expected, libc::SIGSTOP)
+    }
+
+    pub fn resume(pid: u32, expected: u64) -> SignalOutcome {
+        send_signal(pid, expected, libc::SIGCONT)
+    }
+
+    pub fn set_priority(pid: u32, expected: u64, level: ProcessPriority) -> SignalOutcome {
+        if identity(pid) != Some(expected) {
+            return SignalOutcome::Unavailable;
+        }
+        let nice = match level {
+            ProcessPriority::Low => 19,
+            ProcessPriority::BelowNormal => 10,
+            ProcessPriority::Normal => 0,
+        };
+        let rc = unsafe { libc::setpriority(libc::PRIO_PROCESS, pid as libc::id_t, nice) };
+        if rc == 0 {
+            return SignalOutcome::Done;
+        }
+        let err = std::io::Error::last_os_error();
+        if matches!(err.raw_os_error(), Some(libc::EACCES | libc::EPERM)) {
+            SignalOutcome::Denied(
+                "Permission denied. Normal users on Unix cannot raise process priority back up.",
+            )
+        } else if err.raw_os_error() == Some(libc::ESRCH) {
+            SignalOutcome::Unavailable
+        } else {
+            SignalOutcome::Failed("The operating system refused to change process priority.")
         }
     }
 }
 
 #[cfg(target_os = "windows")]
 mod platform {
+    use super::{ProcessPriority, SignalOutcome};
     use windows_sys::Win32::{
         Foundation::{CloseHandle, FILETIME, HANDLE},
         Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation},
         System::Threading::{
-            GetCurrentProcess, GetProcessIoCounters, GetProcessTimes, IO_COUNTERS, OpenProcess,
-            OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
-            TerminateProcess,
+            BELOW_NORMAL_PRIORITY_CLASS, GetCurrentProcess, GetCurrentProcessId,
+            GetProcessIoCounters, GetProcessTimes, IDLE_PRIORITY_CLASS, IO_COUNTERS,
+            NORMAL_PRIORITY_CLASS, OpenProcess, OpenProcessToken,
+            PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION, PROCESS_SUSPEND_RESUME,
+            PROCESS_TERMINATE, SetPriorityClass, TerminateProcess,
         },
     };
+
+    const WM_CLOSE: u32 = 0x0010;
+    type WndEnumProc = unsafe extern "system" fn(isize, isize) -> i32;
+    type NtProcessFn = unsafe extern "system" fn(HANDLE) -> i32;
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn EnumWindows(callback: WndEnumProc, lparam: isize) -> i32;
+        fn GetWindowThreadProcessId(hwnd: isize, process_id: *mut u32) -> u32;
+        fn IsWindowVisible(hwnd: isize) -> i32;
+        fn PostMessageW(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetModuleHandleW(module_name: *const u16) -> isize;
+        fn GetProcAddress(module: isize, proc_name: *const u8) -> *const core::ffi::c_void;
+        fn ProcessIdToSessionId(process_id: u32, session_id: *mut u32) -> i32;
+    }
 
     struct Handle(HANDLE);
     impl Drop for Handle {
@@ -1095,10 +1835,111 @@ mod platform {
             "failed"
         }
     }
+
+    struct CloseState {
+        pid: u32,
+        posted: u32,
+    }
+
+    unsafe extern "system" fn close_window_cb(hwnd: isize, lparam: isize) -> i32 {
+        let state = unsafe { &mut *(lparam as *mut CloseState) };
+        let mut wpid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, &mut wpid) };
+        if wpid == state.pid
+            && unsafe { IsWindowVisible(hwnd) } != 0
+            && unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) } != 0
+        {
+            state.posted = state.posted.saturating_add(1);
+        }
+        1
+    }
+
+    pub fn quit(pid: u32, expected: u64) -> SignalOutcome {
+        if identity(pid) != Some(expected) {
+            return SignalOutcome::Unavailable;
+        }
+        let mut session_id = u32::MAX;
+        if unsafe { ProcessIdToSessionId(GetCurrentProcessId(), &mut session_id) } != 0
+            && session_id == 0
+        {
+            return SignalOutcome::NotSupported(
+                "Graceful quit is not supported from a Windows service in session 0.",
+            );
+        }
+        let mut state = CloseState { pid, posted: 0 };
+        unsafe { EnumWindows(close_window_cb, (&mut state as *mut CloseState) as isize) };
+        if state.posted == 0 {
+            SignalOutcome::NotSupported(
+                "This process has no visible top-level window to receive a close request.",
+            )
+        } else {
+            SignalOutcome::Done
+        }
+    }
+
+    fn nt_process_action(pid: u32, expected: u64, symbol: &[u8]) -> SignalOutcome {
+        let Some(handle) = open(
+            pid,
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SUSPEND_RESUME,
+        ) else {
+            return SignalOutcome::Unavailable;
+        };
+        if started(&handle) != Some(expected) {
+            return SignalOutcome::Unavailable;
+        }
+        let module_name: Vec<u16> = "ntdll.dll\0".encode_utf16().collect();
+        let ntdll = unsafe { GetModuleHandleW(module_name.as_ptr()) };
+        if ntdll == 0 {
+            return SignalOutcome::NotSupported("ntdll.dll is unavailable on this host.");
+        }
+        let proc = unsafe { GetProcAddress(ntdll, symbol.as_ptr()) };
+        if proc.is_null() {
+            return SignalOutcome::NotSupported("Process suspend/resume API is unavailable.");
+        }
+        let func: NtProcessFn = unsafe { std::mem::transmute(proc) };
+        let status = unsafe { func(handle.0) };
+        if status == 0 {
+            SignalOutcome::Done
+        } else {
+            SignalOutcome::Failed("Windows refused to suspend or resume this process.")
+        }
+    }
+
+    pub fn suspend(pid: u32, expected: u64) -> SignalOutcome {
+        nt_process_action(pid, expected, b"NtSuspendProcess\0")
+    }
+
+    pub fn resume(pid: u32, expected: u64) -> SignalOutcome {
+        nt_process_action(pid, expected, b"NtResumeProcess\0")
+    }
+
+    pub fn set_priority(pid: u32, expected: u64, level: ProcessPriority) -> SignalOutcome {
+        let Some(handle) = open(
+            pid,
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_INFORMATION,
+        ) else {
+            return SignalOutcome::Unavailable;
+        };
+        if started(&handle) != Some(expected) {
+            return SignalOutcome::Unavailable;
+        }
+        let class = match level {
+            ProcessPriority::Low => IDLE_PRIORITY_CLASS,
+            ProcessPriority::BelowNormal => BELOW_NORMAL_PRIORITY_CLASS,
+            ProcessPriority::Normal => NORMAL_PRIORITY_CLASS,
+        };
+        if unsafe { SetPriorityClass(handle.0, class) } != 0 {
+            SignalOutcome::Done
+        } else {
+            SignalOutcome::Failed("Windows refused to change process priority.")
+        }
+    }
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 mod platform {
+    use super::{ProcessPriority, SignalOutcome};
+
     pub fn identity(_: u32) -> Option<u64> {
         None
     }
@@ -1107,6 +1948,18 @@ mod platform {
     }
     pub fn force_quit(_: u32, _: u64) -> &'static str {
         "unavailable"
+    }
+    pub fn quit(_: u32, _: u64) -> SignalOutcome {
+        SignalOutcome::NotSupported("Graceful quit is not supported on this platform.")
+    }
+    pub fn suspend(_: u32, _: u64) -> SignalOutcome {
+        SignalOutcome::NotSupported("Suspend is not supported on this platform.")
+    }
+    pub fn resume(_: u32, _: u64) -> SignalOutcome {
+        SignalOutcome::NotSupported("Resume is not supported on this platform.")
+    }
+    pub fn set_priority(_: u32, _: u64, _: ProcessPriority) -> SignalOutcome {
+        SignalOutcome::NotSupported("Setting priority is not supported on this platform.")
     }
 }
 
@@ -1119,6 +1972,7 @@ mod tests {
     };
     #[cfg(target_os = "linux")]
     use std::fs;
+    use std::sync::Arc;
 
     fn synthetic_entry(pid: u32, cpu: f32, memory: u64, status: &'static str) -> TaskProcess {
         TaskProcess {
@@ -1471,6 +2325,400 @@ mod tests {
                 .any(|item| item.pid == process::id())
         );
         assert!(snapshot.processes.iter().all(|item| item.pid != thread_id));
+    }
+
+    fn authority_for(
+        flags: Flags,
+        config: Option<&str>,
+    ) -> (
+        tempfile::TempDir,
+        FixedReachability,
+        Arc<policy::PolicyHandle>,
+    ) {
+        let (dir, policy) = policy::testing::handle(EntryPoint::DesktopLocal, flags);
+        if let Some(config) = config {
+            std::fs::write(dir.path().join(crate::config::CONFIG_FILE), config).unwrap();
+        }
+        (dir, FixedReachability(EngineState::Available), policy)
+    }
+
+    fn action_cmd(
+        pid: u32,
+        started: String,
+        action: ProcessActionKind,
+        scope: ProcessActionScope,
+        priority: Option<ProcessPriority>,
+    ) -> ProcessActionCommand {
+        ProcessActionCommand {
+            id: String::from("test-action"),
+            pid,
+            started,
+            action,
+            scope,
+            priority,
+            expires_at: None,
+        }
+    }
+
+    #[test]
+    fn reused_pid_and_policy_refusals_block_every_process_action() {
+        let executable = if cfg!(target_os = "macos") {
+            "/bin/sleep"
+        } else {
+            "/usr/bin/sleep"
+        };
+        let Ok(mut child) = std::process::Command::new(executable).arg("30").spawn() else {
+            return;
+        };
+        let manager = Tasks::new();
+        let started = platform::identity(child.id()).unwrap();
+        let wrong = started.saturating_add(1).to_string();
+        let (_dir, reachability, policy) = authority_for(Flags::default(), None);
+        let auth = Authority {
+            policy: &policy,
+            reachability: &reachability,
+            freshness: Freshness {
+                state_age: Duration::ZERO,
+                max_state_age: Duration::from_secs(5),
+            },
+        };
+
+        for (action, priority) in [
+            (ProcessActionKind::Quit, None),
+            (ProcessActionKind::ForceQuit, None),
+            (ProcessActionKind::Suspend, None),
+            (ProcessActionKind::Resume, None),
+            (ProcessActionKind::SetPriority, Some(ProcessPriority::Low)),
+        ] {
+            let res = manager.process_action(
+                action_cmd(
+                    child.id(),
+                    wrong.clone(),
+                    action,
+                    ProcessActionScope::Process,
+                    priority,
+                ),
+                &auth,
+            );
+            assert_eq!(res.status, "unavailable", "action={action:?}");
+        }
+
+        // Read-only mode refuses every action.
+        let (_ro_dir, ro_reach, ro_policy) = authority_for(
+            Flags {
+                read_only: true,
+                ..Flags::default()
+            },
+            None,
+        );
+        let ro_auth = Authority {
+            policy: &ro_policy,
+            reachability: &ro_reach,
+            freshness: Freshness {
+                state_age: Duration::ZERO,
+                max_state_age: Duration::from_secs(5),
+            },
+        };
+        for (action, priority) in [
+            (ProcessActionKind::Quit, None),
+            (ProcessActionKind::ForceQuit, None),
+            (ProcessActionKind::Suspend, None),
+            (ProcessActionKind::Resume, None),
+            (ProcessActionKind::SetPriority, Some(ProcessPriority::Low)),
+        ] {
+            let res = manager.process_action(
+                action_cmd(
+                    child.id(),
+                    started.to_string(),
+                    action,
+                    ProcessActionScope::Process,
+                    priority,
+                ),
+                &ro_auth,
+            );
+            assert_eq!(res.status, "denied", "read-only action={action:?}");
+        }
+
+        // Revoked allow_process_kill refuses every action.
+        let (_rk_dir, rk_reach, rk_policy) =
+            authority_for(Flags::default(), Some("allow_process_kill = false\n"));
+        let rk_auth = Authority {
+            policy: &rk_policy,
+            reachability: &rk_reach,
+            freshness: Freshness {
+                state_age: Duration::ZERO,
+                max_state_age: Duration::from_secs(5),
+            },
+        };
+        for (action, priority) in [
+            (ProcessActionKind::Quit, None),
+            (ProcessActionKind::ForceQuit, None),
+            (ProcessActionKind::Suspend, None),
+            (ProcessActionKind::Resume, None),
+            (ProcessActionKind::SetPriority, Some(ProcessPriority::Low)),
+        ] {
+            let res = manager.process_action(
+                action_cmd(
+                    child.id(),
+                    started.to_string(),
+                    action,
+                    ProcessActionScope::Process,
+                    priority,
+                ),
+                &rk_auth,
+            );
+            assert_eq!(res.status, "denied", "revoked action={action:?}");
+        }
+
+        // Suspend is refused for our own process and protected executables.
+        let own_pid = process::id();
+        let own_started = platform::identity(own_pid).unwrap().to_string();
+        assert_eq!(
+            manager
+                .process_action(
+                    action_cmd(
+                        own_pid,
+                        own_started,
+                        ProcessActionKind::Suspend,
+                        ProcessActionScope::Process,
+                        None,
+                    ),
+                    &auth,
+                )
+                .status,
+            "denied"
+        );
+        assert!(is_desktop_app_executable(Path::new(
+            "/Applications/NodeStats.app/Contents/MacOS/NodeStats"
+        )));
+        assert!(is_desktop_app_executable(Path::new(
+            "/usr/local/bin/nodestats"
+        )));
+        assert!(!is_desktop_app_executable(Path::new("/bin/sleep")));
+
+        // Verify process_path resolves verified live path and rejects wrong identity.
+        let valid_path = manager.process_path(TaskCommand {
+            id: String::from("p1"),
+            pid: child.id(),
+            started: started.to_string(),
+            expires_at: None,
+        });
+        assert_eq!(valid_path.status, "ok");
+        assert!(valid_path.path.is_some());
+        let bad_path = manager.process_path(TaskCommand {
+            id: String::from("p2"),
+            pid: child.id(),
+            started: wrong,
+            expires_at: None,
+        });
+        assert_eq!(bad_path.status, "unavailable");
+        assert!(bad_path.path.is_none());
+
+        assert!(child.try_wait().unwrap().is_none());
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[test]
+    fn tree_force_quit_stops_parent_child_and_grandchild_and_touches_nothing_else() {
+        let manager = Tasks::new();
+        if !manager.can_signal {
+            return;
+        }
+        let sleep_bin = if cfg!(target_os = "macos") {
+            "/bin/sleep"
+        } else {
+            "/usr/bin/sleep"
+        };
+        let Ok(mut bystander) = std::process::Command::new(sleep_bin).arg("30").spawn() else {
+            return;
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let pid_file = tmp.path().join("pids.txt");
+        let script = format!(
+            "sh -c '{sleep_bin} 30 & g=$!; echo \"$!\" >> \"{path}\"; wait' & c=$!; echo \"$c\" >> \"{path}\"; wait",
+            path = pid_file.display()
+        );
+        let Ok(mut parent) = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(&script)
+            .spawn()
+        else {
+            let _ = bystander.kill();
+            let _ = bystander.wait();
+            return;
+        };
+
+        let mut descendant_pids: Vec<u32> = Vec::new();
+        for _ in 0..40 {
+            if let Ok(content) = std::fs::read_to_string(&pid_file) {
+                descendant_pids = content
+                    .lines()
+                    .filter_map(|line| line.trim().parse::<u32>().ok())
+                    .collect();
+                if descendant_pids.len() >= 2 {
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(
+            descendant_pids.len() >= 2,
+            "expected child and grandchild PIDs, got {descendant_pids:?}"
+        );
+
+        let parent_started = platform::identity(parent.id()).unwrap().to_string();
+        let (_dir, reachability, policy) = authority_for(Flags::default(), None);
+        let auth = Authority {
+            policy: &policy,
+            reachability: &reachability,
+            freshness: Freshness {
+                state_age: Duration::ZERO,
+                max_state_age: Duration::from_secs(5),
+            },
+        };
+        let res = manager.process_action(
+            action_cmd(
+                parent.id(),
+                parent_started,
+                ProcessActionKind::ForceQuit,
+                ProcessActionScope::Tree,
+                None,
+            ),
+            &auth,
+        );
+        let _ = parent.wait();
+        assert_eq!(res.status, "done", "{res:?}");
+        let counts = res.counts.expect("tree action reports counts");
+        assert!(
+            counts.done >= 3,
+            "expected parent + child + grandchild, got {counts:?}"
+        );
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let any_alive = descendant_pids
+                .iter()
+                .any(|&pid| platform::identity(pid).is_some());
+            if !any_alive || Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        for pid in descendant_pids {
+            assert!(
+                platform::identity(pid).is_none(),
+                "descendant PID {pid} should have exited"
+            );
+        }
+        // Bystander was not part of the tree and must stay alive.
+        assert!(bystander.try_wait().unwrap().is_none());
+        let _ = bystander.kill();
+        let _ = bystander.wait();
+    }
+
+    #[test]
+    fn quit_suspend_resume_and_priority_work_on_real_child() {
+        let manager = Tasks::new();
+        if !manager.can_signal {
+            return;
+        }
+        let sleep_bin = if cfg!(target_os = "macos") {
+            "/bin/sleep"
+        } else {
+            "/usr/bin/sleep"
+        };
+        let Ok(mut child) = std::process::Command::new(sleep_bin).arg("30").spawn() else {
+            return;
+        };
+        let started = platform::identity(child.id()).unwrap().to_string();
+        let (_dir, reachability, policy) = authority_for(Flags::default(), None);
+        let auth = Authority {
+            policy: &policy,
+            reachability: &reachability,
+            freshness: Freshness {
+                state_age: Duration::ZERO,
+                max_state_age: Duration::from_secs(5),
+            },
+        };
+
+        assert_eq!(
+            manager
+                .process_action(
+                    action_cmd(
+                        child.id(),
+                        started.clone(),
+                        ProcessActionKind::Suspend,
+                        ProcessActionScope::Process,
+                        None,
+                    ),
+                    &auth,
+                )
+                .status,
+            "done"
+        );
+        assert_eq!(
+            manager
+                .process_action(
+                    action_cmd(
+                        child.id(),
+                        started.clone(),
+                        ProcessActionKind::Resume,
+                        ProcessActionScope::Process,
+                        None,
+                    ),
+                    &auth,
+                )
+                .status,
+            "done"
+        );
+
+        let lower = manager.process_action(
+            action_cmd(
+                child.id(),
+                started.clone(),
+                ProcessActionKind::SetPriority,
+                ProcessActionScope::Process,
+                Some(ProcessPriority::Low),
+            ),
+            &auth,
+        );
+        assert_eq!(lower.status, "done", "{lower:?}");
+
+        let raise = manager.process_action(
+            action_cmd(
+                child.id(),
+                started.clone(),
+                ProcessActionKind::SetPriority,
+                ProcessActionScope::Process,
+                Some(ProcessPriority::Normal),
+            ),
+            &auth,
+        );
+        assert_eq!(
+            raise.status, "denied",
+            "non-root raise should be denied: {raise:?}"
+        );
+        assert!(
+            raise
+                .reason
+                .as_deref()
+                .is_some_and(|r| r.to_ascii_lowercase().contains("raise")),
+            "{raise:?}"
+        );
+
+        let quit = manager.process_action(
+            action_cmd(
+                child.id(),
+                started,
+                ProcessActionKind::Quit,
+                ProcessActionScope::Process,
+                None,
+            ),
+            &auth,
+        );
+        let _ = child.wait();
+        assert_eq!(quit.status, "exited", "{quit:?}");
     }
 }
 

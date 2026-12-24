@@ -32,6 +32,7 @@ import {
     type MonitorSample,
     type MonitorTasks,
     type MonitorTaskTarget,
+    type ProcessActionArgs,
     type WorkloadActionInput,
     type WorkloadActions,
 } from '@fullstack-starter/shared'
@@ -526,6 +527,7 @@ export class MonitorService {
         await this.renewTaskListLease(id)
         const now = Date.now()
         const capabilities = this.control.capabilityView(node, now)
+        const processActionSupported = this.control.supportsProcessAction(id)
         const {
             rows: [taskListRow],
         } = await this.database.pool.query<{ collected_at: Date | string; payload: unknown }>(
@@ -549,6 +551,7 @@ export class MonitorService {
                         complete: true,
                         lean: true,
                         job: await this.control.taskJob(id, now),
+                        processActionSupported,
                         ...(node.refresh_interval_ms != null ? { refreshIntervalMs: node.refresh_interval_ms } : {}),
                         ...(capabilities ? { capabilities } : {}),
                     }
@@ -561,6 +564,7 @@ export class MonitorService {
             available,
             processes: available ? state!.processes : [],
             job: await this.control.taskJob(id, now),
+            processActionSupported,
             ...(node.refresh_interval_ms != null ? { refreshIntervalMs: node.refresh_interval_ms } : {}),
             ...(capabilities ? { capabilities } : {}),
         }
@@ -569,6 +573,11 @@ export class MonitorService {
     async forceQuit(user: string, id: string, target: MonitorTaskTarget) {
         await this.control.forceQuit(user, id, target)
         return { ok: true }
+    }
+
+    async processAction(user: string, id: string, args: ProcessActionArgs) {
+        const command = await this.control.processAction(user, id, args)
+        return { ok: true, id: command.id, state: command.state }
     }
 
     async workloadActions(user: string, id: string, target: string): Promise<WorkloadActions> {
