@@ -91,6 +91,13 @@ Migration `0023_backfill_receipts` adds `monitor_backfill_receipt(node_id, segme
 inserts its receipt in the same transaction as its `monitor_sample` inserts, preventing post-rollup double counting
 when a segment is replayed within the 48-hour retention window.
 
+Migration `0027_backfill_receipt_window` adds nullable columns `earliest_at` (`timestamptz`), `latest_at`
+(`timestamptz`), and `stored_count` (`integer`) to `monitor_backfill_receipt`. `MonitorService.backfill()` records the
+earliest/latest stored sample timestamps and stored count for the segment (leaving `earliest_at`/`latest_at` `NULL`
+when `stored_count = 0`). The history endpoints query overlapping rows with `stored_count > 0` and merge
+contiguous/nearby windows into `backfilled` for the timeline note. Old rows with `NULL` columns remain valid and are
+simply omitted from timeline notes.
+
 ### Percentiles
 
 `percentiles=true` on the history endpoints adds `p95` to every point. The hot tier computes it from the raw

@@ -12,6 +12,190 @@ const maxOutputBytes = 1_000_000
 const commandTimeoutMs = 15_000
 const schemaVersion = 1
 
+const BACKLOG_ENABLED_DEFAULT = true
+const BACKLOG_MAX_MB_DEFAULT = 64
+const BACKLOG_MAX_MB_MIN = 1
+const BACKLOG_MAX_MB_MAX = 4096
+
+function clampBacklogMaxMb(value) {
+    return Math.min(BACKLOG_MAX_MB_MAX, Math.max(BACKLOG_MAX_MB_MIN, value))
+}
+
+function stripTomlComment(raw) {
+    let inSingle = false
+    let inDouble = false
+    let escaped = false
+    for (let i = 0; i < raw.length; i++) {
+        const ch = raw[i]
+        if (escaped) {
+            escaped = false
+            continue
+        }
+        if (inDouble && ch === '\\') {
+            escaped = true
+            continue
+        }
+        if (!inSingle && ch === '"') inDouble = !inDouble
+        else if (!inDouble && ch === "'") inSingle = !inSingle
+        else if (!inSingle && !inDouble && ch === '#') return raw.slice(0, i)
+    }
+    return raw
+}
+
+function findBacklogSection(lines) {
+    const start = lines.findIndex((line) => /^[ \t]*\[backlog\][ \t]*(?:#.*)?$/.test(line))
+    if (start === -1) return null
+    let end = lines.length
+    for (let i = start + 1; i < lines.length; i++) {
+        if (/^[ \t]*\[/.test(lines[i])) {
+            end = i
+            break
+        }
+    }
+    return { start, end }
+}
+
+/**
+ * Reads the `[backlog]` table (`enabled`, `max_mb`) from a TOML document.
+ *
+ * @param {string | null | undefined} text TOML source text.
+ * @returns {{ enabled?: boolean, max_mb?: number }} Parsed values, omitting missing or unrecognized keys.
+ */
+function parseBacklogToml(text) {
+    if (typeof text !== 'string' || text.length === 0) return {}
+    const lines = text.split(/\r?\n/)
+    const section = findBacklogSection(lines)
+    if (!section) return {}
+    const result = {}
+    for (let i = section.start + 1; i < section.end; i++) {
+        const body = stripTomlComment(lines[i]).trim()
+        if (!body) continue
+        const match = /^([a-z_]+)\s*=\s*(.+)$/.exec(body)
+        if (!match) continue
+        const [, key, rawValue] = match
+        const value = rawValue.trim()
+        if (key === 'enabled' && (value === 'true' || value === 'false')) {
+            result.enabled = value === 'true'
+        } else if (key === 'max_mb' && /^-?\d+$/.test(value)) {
+            const parsed = Number.parseInt(value, 10)
+            if (Number.isSafeInteger(parsed)) result.max_mb = parsed
+        }
+    }
+    return result
+}
+
+/**
+ * Replaces, appends, or removes the `[backlog]` table in a TOML document while preserving all other sections.
+ *
+ * @param {string | null | undefined} text Existing TOML document.
+ * @param {{ enabled?: boolean, max_mb?: number } | null | undefined} backlog Desired `[backlog]` entries.
+ * @returns {string} Updated TOML document.
+ */
+function writeBacklogToml(text, backlog) {
+    const source = typeof text === 'string' ? text : ''
+    const hasEnabled = typeof backlog?.enabled === 'boolean'
+    const hasMaxMb = Number.isInteger(backlog?.max_mb)
+    const sectionLines = hasEnabled || hasMaxMb ? ['[backlog]'] : []
+    if (hasEnabled) sectionLines.push(`enabled = ${backlog.enabled}`)
+    if (hasMaxMb) sectionLines.push(`max_mb = ${backlog.max_mb}`)
+
+    const lines = source.length === 0 ? [] : source.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n')
+    const existing = findBacklogSection(lines)
+
+    if (existing) {
+        let { start, end } = existing
+        const hasFollowingSection = end < lines.length
+        if (sectionLines.length === 0) {
+            while (start > 0 && lines[start - 1].trim() === '' && (end === lines.length || lines[end].trim() === '')) {
+                start--
+            }
+            const next = [...lines.slice(0, start), ...lines.slice(end)]
+            return next.length === 0 ? '' : `${next.join('\n')}\n`
+        }
+        const replacement = hasFollowingSection ? [...sectionLines, ''] : sectionLines
+        return `${[...lines.slice(0, start), ...replacement, ...lines.slice(end)].join('\n')}\n`
+    }
+
+    if (sectionLines.length === 0) return source
+    const trimmed = [...lines]
+    while (trimmed.length > 0 && trimmed[trimmed.length - 1].trim() === '') trimmed.pop()
+    const next = trimmed.length === 0 ? sectionLines : [...trimmed, '', ...sectionLines]
+    return `${next.join('\n')}\n`
+}
+
+/**
+ * Validates a `backlog` JSON merge-patch object before writing `desktop-settings.toml`.
+ *
+ * @param {unknown} value The `patch.backlog` payload.
+ * @returns {{ errors: { key: string, reason: string }[], updates: { enabled?: boolean | null, max_mb?: number | null } }}
+ */
+function validateBacklogPatch(value) {
+    if (value === null) {
+        return { errors: [], updates: { enabled: null, max_mb: null } }
+    }
+    if (typeof value !== 'object' || Array.isArray(value)) {
+        return {
+            errors: [{ key: 'backlog', reason: 'must be an object or null' }],
+            updates: {},
+        }
+    }
+    const errors = []
+    const updates = {}
+    for (const key of Object.keys(value)) {
+        if (key !== 'enabled' && key !== 'max_mb') {
+            errors.push({ key: `backlog.${key}`, reason: 'unknown setting' })
+        }
+    }
+    if (Object.hasOwn(value, 'enabled')) {
+        const enabled = value.enabled
+        if (enabled === null || typeof enabled === 'boolean') updates.enabled = enabled
+        else errors.push({ key: 'backlog.enabled', reason: 'must be true, false or null' })
+    }
+    if (Object.hasOwn(value, 'max_mb')) {
+        const maxMb = value.max_mb
+        if (maxMb === null) {
+            updates.max_mb = null
+        } else if (
+            typeof maxMb === 'number' &&
+            Number.isInteger(maxMb) &&
+            maxMb >= BACKLOG_MAX_MB_MIN &&
+            maxMb <= BACKLOG_MAX_MB_MAX
+        ) {
+            updates.max_mb = maxMb
+        } else {
+            errors.push({
+                key: 'backlog.max_mb',
+                reason: `must be a whole number between ${BACKLOG_MAX_MB_MIN} and ${BACKLOG_MAX_MB_MAX}`,
+            })
+        }
+    }
+    return { errors, updates }
+}
+
+function hasAnyBacklogValue(backlog) {
+    return typeof backlog?.enabled === 'boolean' || Number.isInteger(backlog?.max_mb)
+}
+
+function mergeBacklogValues(current, updates) {
+    const next = { ...current }
+    if (Object.hasOwn(updates, 'enabled')) {
+        if (updates.enabled === null) delete next.enabled
+        else next.enabled = updates.enabled
+    }
+    if (Object.hasOwn(updates, 'max_mb')) {
+        if (updates.max_mb === null) delete next.max_mb
+        else next.max_mb = updates.max_mb
+    }
+    return next
+}
+
+function hasNativeBacklog(state) {
+    return (
+        Array.isArray(state?.keys) &&
+        state.keys.some((entry) => entry.key === 'backlog.enabled' || entry.key === 'backlog.max_mb')
+    )
+}
+
 const privilegeLabels = {
     allow_cleanup: 'Delete unused Docker images, volumes and build cache',
     allow_benchmark: 'Run the processor, memory and disk benchmark',
@@ -225,14 +409,87 @@ function createAgentSettings({
         return parseDocument(await call(directory, 'show', ['--json']), isState)
     }
 
-    async function readOverlay(directory) {
+    async function readTextIfPresent(filePath) {
+        if (!filePath) return null
         try {
-            const text = await readFile(join(directory, overlayFile), 'utf8')
+            const text = await readFile(filePath, 'utf8')
             if (text.length > maxOverlayBytes) throw failure('The settings file is too large.')
             return text
         } catch (error) {
             if (error?.code === 'ENOENT') return null
             throw error
+        }
+    }
+
+    async function readOverlay(directory) {
+        return readTextIfPresent(join(directory, overlayFile))
+    }
+
+    async function writeFileAtomic(destination, text) {
+        const directory = dirname(destination)
+        await mkdir(directory, { recursive: true, mode: 0o700 })
+        const temporary = join(directory, `.desktop-settings.${randomUUID()}.tmp`)
+        try {
+            await writeFile(temporary, text, { mode: 0o600 })
+            await rename(temporary, destination)
+        } catch (error) {
+            await unlink(temporary).catch(() => undefined)
+            throw error
+        }
+    }
+
+    async function enrichBacklogState(state) {
+        if (!state || hasNativeBacklog(state)) return state
+        const [overlayText, fileText] = await Promise.all([
+            readTextIfPresent(state.files?.overlay?.path),
+            readTextIfPresent(state.files?.file?.path),
+        ])
+        const overlay = parseBacklogToml(overlayText)
+        const file = parseBacklogToml(fileText)
+        const enabledOverlay = typeof overlay.enabled === 'boolean' ? overlay.enabled : null
+        const enabledFile = typeof file.enabled === 'boolean' ? file.enabled : null
+        const enabledSource = enabledFile !== null ? 'file' : enabledOverlay !== null ? 'overlay' : 'default'
+        const enabledEffective = enabledFile ?? enabledOverlay ?? BACKLOG_ENABLED_DEFAULT
+
+        const maxMbOverlay = Number.isInteger(overlay.max_mb) ? clampBacklogMaxMb(overlay.max_mb) : null
+        const maxMbFile = Number.isInteger(file.max_mb) ? clampBacklogMaxMb(file.max_mb) : null
+        const maxMbSource = maxMbFile !== null ? 'file' : maxMbOverlay !== null ? 'overlay' : 'default'
+        const maxMbEffective = maxMbFile ?? maxMbOverlay ?? BACKLOG_MAX_MB_DEFAULT
+
+        return {
+            ...state,
+            keys: [
+                ...state.keys,
+                {
+                    key: 'backlog.enabled',
+                    group: 'backlog',
+                    kind: 'bool',
+                    editable: true,
+                    locked: enabledFile !== null,
+                    restartRequired: false,
+                    raisesPrivilegeWhen: null,
+                    layers: { overlay: enabledOverlay, file: enabledFile, env: null, flag: null },
+                    effective: enabledEffective,
+                    source: enabledSource,
+                },
+                {
+                    key: 'backlog.max_mb',
+                    group: 'backlog',
+                    kind: 'mb',
+                    editable: true,
+                    locked: maxMbFile !== null,
+                    restartRequired: false,
+                    raisesPrivilegeWhen: null,
+                    layers: { overlay: maxMbOverlay, file: maxMbFile, env: null, flag: null },
+                    effective: maxMbEffective,
+                    source: maxMbSource,
+                    bounds: {
+                        min: BACKLOG_MAX_MB_MIN,
+                        max: BACKLOG_MAX_MB_MAX,
+                        default: BACKLOG_MAX_MB_DEFAULT,
+                    },
+                },
+            ],
         }
     }
 
@@ -245,15 +502,7 @@ function createAgentSettings({
             })
             return
         }
-        await mkdir(to, { recursive: true, mode: 0o700 })
-        const temporary = join(to, `.desktop-settings.${randomUUID()}.tmp`)
-        try {
-            await writeFile(temporary, text, { mode: 0o600 })
-            await rename(temporary, destination)
-        } catch (error) {
-            await unlink(temporary).catch(() => undefined)
-            throw error
-        }
+        await writeFileAtomic(destination, text)
     }
 
     async function matchPaired(localDirectory, directory) {
@@ -269,7 +518,7 @@ function createAgentSettings({
         if (!existsSync(directory)) return null
         try {
             await matchPaired(dirname(local.files.overlay.path), directory)
-            return { state: await show(directory) }
+            return { state: await enrichBacklogState(await show(directory)) }
         } catch (error) {
             return { error: error.message }
         }
@@ -283,8 +532,9 @@ function createAgentSettings({
          * @returns {Promise<{ local: object, paired: { state?: object, error?: string } | null }>} Both states.
          */
         async read(account) {
-            const local = await show(undefined)
-            return { local, paired: await readPaired(account, local) }
+            const rawLocal = await show(undefined)
+            const local = await enrichBacklogState(rawLocal)
+            return { local, paired: await readPaired(account, rawLocal) }
         },
 
         /**
@@ -302,39 +552,111 @@ function createAgentSettings({
             }
             const input = JSON.stringify(patch)
             if (input.length > maxPatchBytes) throw failure('The settings change is too large.')
-            const before = await show(undefined)
-            const escalations = escalationsOf(before, patch)
-            if (escalations.length > 0) {
-                const allowed = await confirm({
-                    title: 'Allow changes on this computer?',
-                    message: 'NodeStats wants to allow actions that change this computer.',
-                    detail: escalations.map(({ label }) => `• ${label}`).join('\n'),
-                })
-                if (allowed !== true) return { ok: false, cancelled: true, local: before }
+            const rawBefore = await show(undefined)
+            const before = await enrichBacklogState(rawBefore)
+            const nativeBacklog = hasNativeBacklog(rawBefore)
+            const hasBacklogPatch = !nativeBacklog && Object.hasOwn(patch, 'backlog')
+            let backlogUpdates = {}
+            if (hasBacklogPatch) {
+                const validation = validateBacklogPatch(patch.backlog)
+                if (validation.errors.length > 0) {
+                    return { ok: false, errors: validation.errors, local: before }
+                }
+                const lockedErrors = []
+                if (
+                    Object.hasOwn(validation.updates, 'enabled') &&
+                    before.keys.find((entry) => entry.key === 'backlog.enabled')?.locked
+                ) {
+                    lockedErrors.push({ key: 'backlog.enabled', reason: 'Pinned in config.toml. Edit it there.' })
+                }
+                if (
+                    Object.hasOwn(validation.updates, 'max_mb') &&
+                    before.keys.find((entry) => entry.key === 'backlog.max_mb')?.locked
+                ) {
+                    lockedErrors.push({ key: 'backlog.max_mb', reason: 'Pinned in config.toml. Edit it there.' })
+                }
+                if (lockedErrors.length > 0) {
+                    return { ok: false, errors: lockedErrors, local: before }
+                }
+                backlogUpdates = validation.updates
             }
-            const outcome = parseDocument(await call(undefined, 'apply', [], input), isOutcome)
-            if (!outcome.ok) {
-                return { ok: false, errors: outcome.errors ?? [], local: outcome.state ?? before }
-            }
-            const result = {
-                ok: true,
-                clamped: outcome.clamped ?? [],
-                replacedInvalidOverlay: outcome.replacedInvalidOverlay === true,
-                previousRevision: { local: outcome.previousPolicyRevision, paired: null },
-                restart: { local: outcome.restartRequired === true, paired: false },
-                local: outcome.state,
-                paired: null,
+            const restPatch = hasBacklogPatch
+                ? Object.fromEntries(Object.entries(patch).filter(([key]) => key !== 'backlog'))
+                : patch
+            const hasRestPatch = Object.keys(restPatch).length > 0
+            const overlayPath = rawBefore.files.overlay.path
+            const previousOverlayText = nativeBacklog ? null : await readTextIfPresent(overlayPath)
+            const previousBacklog = parseBacklogToml(previousOverlayText)
+
+            let result
+            if (hasRestPatch || !hasBacklogPatch) {
+                const escalations = escalationsOf(rawBefore, restPatch)
+                if (escalations.length > 0) {
+                    const allowed = await confirm({
+                        title: 'Allow changes on this computer?',
+                        message: 'NodeStats wants to allow actions that change this computer.',
+                        detail: escalations.map(({ label }) => `• ${label}`).join('\n'),
+                    })
+                    if (allowed !== true) return { ok: false, cancelled: true, local: before }
+                }
+                const outcome = parseDocument(
+                    await call(undefined, 'apply', [], hasBacklogPatch ? JSON.stringify(restPatch) : input),
+                    isOutcome,
+                )
+                if (!outcome.ok) {
+                    return {
+                        ok: false,
+                        errors: outcome.errors ?? [],
+                        local: await enrichBacklogState(outcome.state ?? rawBefore),
+                    }
+                }
+                const nextBacklog = hasBacklogPatch
+                    ? mergeBacklogValues(previousBacklog, backlogUpdates)
+                    : previousBacklog
+                if (!nativeBacklog && (hasBacklogPatch || hasAnyBacklogValue(previousBacklog))) {
+                    const writtenPath = outcome.state.files.overlay.path
+                    const writtenText = await readTextIfPresent(writtenPath)
+                    await writeFileAtomic(writtenPath, writeBacklogToml(writtenText, nextBacklog))
+                }
+                result = {
+                    ok: true,
+                    clamped: outcome.clamped ?? [],
+                    replacedInvalidOverlay: outcome.replacedInvalidOverlay === true,
+                    previousRevision: { local: outcome.previousPolicyRevision, paired: null },
+                    restart: { local: outcome.restartRequired === true, paired: false },
+                    local: await enrichBacklogState(outcome.state),
+                    paired: null,
+                }
+            } else {
+                const nextBacklog = mergeBacklogValues(previousBacklog, backlogUpdates)
+                const nextText = writeBacklogToml(previousOverlayText, nextBacklog)
+                if (nextText === '' && previousOverlayText !== null) {
+                    await unlink(overlayPath).catch((error) => {
+                        if (error?.code !== 'ENOENT') throw error
+                    })
+                } else if (nextText !== '') {
+                    await writeFileAtomic(overlayPath, nextText)
+                }
+                result = {
+                    ok: true,
+                    clamped: [],
+                    replacedInvalidOverlay: false,
+                    previousRevision: { local: rawBefore.policy.revision, paired: null },
+                    restart: { local: false, paired: false },
+                    local: await enrichBacklogState(await show(undefined)),
+                    paired: null,
+                }
             }
             if (!account) return result
             const directory = pairedDirectory(account)
             if (!existsSync(directory)) return result
             try {
                 const pairedBefore = await show(directory)
-                await copyOverlay(dirname(outcome.state.files.overlay.path), directory)
+                await copyOverlay(dirname(result.local.files.overlay.path), directory)
                 const pairedAfter = await show(directory)
                 result.previousRevision.paired = pairedBefore.policy.revision
                 result.restart.paired = restartNeeded(pairedBefore, pairedAfter)
-                result.paired = { state: pairedAfter }
+                result.paired = { state: await enrichBacklogState(pairedAfter) }
             } catch (error) {
                 result.paired = { error: error.message }
             }
@@ -355,4 +677,11 @@ function createAgentSettings({
     }
 }
 
-module.exports = { createAgentSettings, escalationsOf, restartNeeded }
+module.exports = {
+    createAgentSettings,
+    escalationsOf,
+    parseBacklogToml,
+    restartNeeded,
+    validateBacklogPatch,
+    writeBacklogToml,
+}

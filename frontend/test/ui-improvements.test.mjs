@@ -701,6 +701,9 @@ test('panel-data and Timeline helpers follow configured per-node refresh interva
         './chart-markers': compileModule('../src/components/monitor/chart-markers.ts'),
         './chart-axis': compileModule('../src/components/monitor/chart-axis.ts'),
         './paired-ping': compileModule('../src/components/monitor/paired-ping.ts'),
+        './backlog-status': compileModule('../src/components/monitor/backlog-status.ts', {
+            '@fullstack-starter/shared': shared,
+        }),
         react: {
             useEffect: () => {},
             useMemo: (fn) => fn(),

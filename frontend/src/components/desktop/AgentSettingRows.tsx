@@ -74,6 +74,35 @@ export function ToggleRow({ entry, field, busy, errors, apply }: SettingRowProps
 
 /** A number of seconds inside the limits the agent reports for the key. */
 export function SecondsRow({ entry, field, busy, errors, apply }: SettingRowProps) {
+    return (
+        <BoundedNumberRow
+            entry={entry}
+            field={field}
+            busy={busy}
+            errors={errors}
+            apply={apply}
+            suffix='s'
+            unit='seconds'
+        />
+    )
+}
+
+/** A size in megabytes inside the limits the agent reports for the key. */
+export function MegabytesRow({ entry, field, busy, errors, apply }: SettingRowProps) {
+    return (
+        <BoundedNumberRow entry={entry} field={field} busy={busy} errors={errors} apply={apply} suffix='MB' unit='MB' />
+    )
+}
+
+function BoundedNumberRow({
+    entry,
+    field,
+    busy,
+    errors,
+    apply,
+    suffix,
+    unit,
+}: SettingRowProps & { suffix: string; unit: string }) {
     const { bounds } = entry
     const value = typeof entry.effective === 'number' ? entry.effective : bounds?.default
     const editable = isEditable(entry)
@@ -99,7 +128,7 @@ export function SecondsRow({ entry, field, busy, errors, apply }: SettingRowProp
                         value={value}
                         min={bounds.min}
                         max={bounds.max}
-                        suffix='s'
+                        suffix={suffix}
                         disabled={busy || !editable}
                         onChange={(next) => void apply(patchFor(entry.key, next))}
                     />
@@ -107,7 +136,7 @@ export function SecondsRow({ entry, field, busy, errors, apply }: SettingRowProp
             </div>
             <Caption entry={entry} field={field} errors={errors} />
             <span className='block text-xs text-muted-foreground'>
-                Between {bounds.min} and {bounds.max} seconds, {bounds.default} by default.
+                Between {bounds.min} and {bounds.max} {unit}, {bounds.default} by default.
             </span>
         </div>
     )

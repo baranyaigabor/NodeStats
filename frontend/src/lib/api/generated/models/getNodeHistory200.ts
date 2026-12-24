@@ -4,6 +4,7 @@
  * Fullstack application API
  * OpenAPI spec version: 1.0.0
  */
+import type { GetNodeHistory200BackfilledItem } from './getNodeHistory200BackfilledItem'
 import type { GetNodeHistory200GapsItem } from './getNodeHistory200GapsItem'
 import type { GetNodeHistory200PointsItem } from './getNodeHistory200PointsItem'
 import type { GetNodeHistory200Tier } from './getNodeHistory200Tier'
@@ -16,5 +17,6 @@ export type GetNodeHistory200 = {
     resolutionSeconds: number
     tier?: GetNodeHistory200Tier
     gaps?: GetNodeHistory200GapsItem[]
+    backfilled?: GetNodeHistory200BackfilledItem[]
     points: GetNodeHistory200PointsItem[]
 }

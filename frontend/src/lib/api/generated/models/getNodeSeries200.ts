@@ -4,6 +4,7 @@
  * Fullstack application API
  * OpenAPI spec version: 1.0.0
  */
+import type { GetNodeSeries200BackfilledItem } from './getNodeSeries200BackfilledItem'
 import type { GetNodeSeries200Gaps } from './getNodeSeries200Gaps'
 import type { GetNodeSeries200Series } from './getNodeSeries200Series'
 import type { GetNodeSeries200Tier } from './getNodeSeries200Tier'
@@ -16,5 +17,6 @@ export type GetNodeSeries200 = {
     resolutionSeconds: number
     tier?: GetNodeSeries200Tier
     gaps?: GetNodeSeries200Gaps
+    backfilled?: GetNodeSeries200BackfilledItem[]
     series: GetNodeSeries200Series
 }
