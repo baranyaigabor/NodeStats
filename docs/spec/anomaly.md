@@ -38,10 +38,7 @@ Sources:
 
 - **Workloads:** the known `workload.*.memory.used` readings (unit `B`) of the sample. The workload name comes from the
   `.present` metric, the limit from `.memory.limit` and the replica count from `.storage.coverage.expected`.
-- **Processes:** the `processSample` section of the agent (`partial`, top N by CPU) while its status is current (`ok` or
-  absent; `stale`, `denied`, `unsupported` and `unknown` are never replayed) or the Task Manager list of the sample, only for
-  names the account watches on that node. When several instances share a name the largest one is followed and its start
-  identifier (`started`) becomes the `epoch` of the point.
+- **Processes:** the `watchedProcesses` section (preferred when its status is current, covering quiet processes outside the top busiest by scanning the full process table; an entry with `instances: 0` yields no reading instead of falling back to a stale snapshot) and, for older agents or uncovered names, the `processSample` section (`partial`, top N by CPU) while its status is current (`ok` or absent; `stale`, `denied`, `unsupported` and `unknown` are never replayed) or the Task Manager list of the sample, only for names the account watches on that node. For `watchedProcesses` the summed `memory` bytes and `newestStarted ?? oldestStarted` epoch are recorded; for `processSample`, when several instances share a name the largest one is followed and its start identifier (`started`) becomes the `epoch` of the point.
 
 Rules of the history:
 

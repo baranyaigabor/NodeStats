@@ -10,7 +10,9 @@ import {
 import {
     processMemoryReadings,
     processSubjectId,
+    sampleProcessMemoryReadings,
     sampleProcesses,
+    watchedProcessMemoryReadings,
     workloadMemoryReadings,
 } from '../dist/monitor/anomaly/memory-readings.js'
 
@@ -168,4 +170,75 @@ test('memory growth is a server only rule family with its own label', () => {
     })
     assert.equal(message.title, 'Sustained memory growth alert')
     assert.match(message.body, /^web-1 · api memory grows/)
+})
+
+test('watchedProcesses is preferred for memory readings and falls back cleanly to processSample', () => {
+    const base = {
+        at: '2026-12-24T12:00:00Z',
+        metrics: [metric('cpu.usage', 5, '%', { group: 'cpu' })],
+    }
+    const entry = (pid, name, memory) => ({ pid, started: String(pid), name, cpu: 0, memory, canQuit: false })
+    const sample = MonitorSampleSchema.parse({
+        ...base,
+        processSample: { status: 'ok', processes: [entry(1, 'postgres', 100 * MIB), entry(2, 'redis', 50 * MIB)] },
+        watchedProcesses: {
+            status: 'ok',
+            complete: true,
+            processes: [
+                {
+                    name: 'postgres',
+                    instances: 2,
+                    cpu: 1.5,
+                    memory: 350 * MIB,
+                    oldestStarted: '10',
+                    newestStarted: '42',
+                    starts: 0,
+                },
+                {
+                    name: 'stopped',
+                    instances: 0,
+                    cpu: 0,
+                    memory: 0,
+                    starts: 0,
+                },
+            ],
+        },
+    })
+
+    const { readings, covered } = watchedProcessMemoryReadings(
+        sample.watchedProcesses.processes,
+        new Set(['postgres', 'stopped']),
+    )
+    assert.deepEqual([...covered].sort(), ['postgres', 'stopped'])
+    assert.equal(readings.length, 1)
+    assert.equal(readings[0].bytes, 350 * MIB)
+    assert.equal(readings[0].epoch, '42')
+
+    // postgres comes from watchedProcesses, redis falls back to processSample, stopped stays empty.
+    const combined = sampleProcessMemoryReadings(sample, new Set(['postgres', 'redis', 'stopped']))
+    const byName = new Map(combined.map((item) => [item.subject.name, item]))
+    assert.equal(byName.get('postgres')?.bytes, 350 * MIB)
+    assert.equal(byName.get('postgres')?.epoch, '42')
+    assert.equal(byName.get('redis')?.bytes, 50 * MIB)
+    assert.equal(byName.has('stopped'), false)
+
+    // Stopped process reported by watchedProcesses must not fall back to a stale processSample row.
+    const stoppedSample = MonitorSampleSchema.parse({
+        ...base,
+        processSample: { status: 'ok', processes: [entry(9, 'postgres', 80 * MIB)] },
+        watchedProcesses: {
+            status: 'ok',
+            complete: true,
+            processes: [{ name: 'postgres', instances: 0, cpu: 0, memory: 0, starts: 0 }],
+        },
+    })
+    assert.deepEqual(sampleProcessMemoryReadings(stoppedSample, new Set(['postgres'])), [])
+
+    // Denied or stale watchedProcesses falls back to processSample for older/partial behavior.
+    const deniedSample = MonitorSampleSchema.parse({
+        ...base,
+        processSample: { status: 'ok', processes: [entry(9, 'postgres', 80 * MIB)] },
+        watchedProcesses: { status: 'denied' },
+    })
+    assert.equal(sampleProcessMemoryReadings(deniedSample, new Set(['postgres']))[0]?.bytes, 80 * MIB)
 })

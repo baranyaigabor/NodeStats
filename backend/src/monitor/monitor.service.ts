@@ -15,6 +15,8 @@ import {
     MONITOR_TASK_LIST_MAX_AGE_MS,
     MONITOR_TASK_LIST_MAX_BYTES,
     MONITOR_TASK_VIEWER_LEASE_SECONDS,
+    WATCHED_PROCESSES_LIMIT,
+    WATCHED_PROCESS_NAME_MAX_LEN,
     MonitorTaskListSchema,
     MonitorWorkloadLevelSchema,
     deduplicateMonitorNodes,
@@ -87,10 +89,31 @@ export function filterSampleReadings(
 
 export const TASK_LIST_LEASE_KEY_PREFIX = 'monitor:tasks:lease:'
 
+/** Extensible hook for additional watched process name sources (e.g. B2's `monitor_process_rule`). */
+export type ProcessWatchProvider = (nodeId: string, client: PoolClient) => Promise<readonly string[]>
+
+/**
+ * Normalizes, deduplicates (preserving first-seen order), and caps the watched process names
+ * delivered to a node agent.
+ */
+export function normalizeProcessWatches(names: readonly string[], limit = WATCHED_PROCESSES_LIMIT): string[] {
+    const seen = new Set<string>()
+    const result: string[] = []
+    for (const raw of names) {
+        const name = raw.trim()
+        if (!name || name.length > WATCHED_PROCESS_NAME_MAX_LEN || seen.has(name)) continue
+        seen.add(name)
+        result.push(name)
+        if (result.length >= limit) break
+    }
+    return result
+}
+
 @Injectable()
 export class MonitorService {
     private readonly lastHistoryWrite = new Map<string, number>()
     private readonly fallbackTaskLeases = new Map<string, number>()
+    private readonly extraProcessWatchProviders: ProcessWatchProvider[] = []
     private readonly retentionPolicy = retentionPolicyFromEnvironment(process.env)
     constructor(
         private readonly database: DatabaseService,
@@ -100,6 +123,34 @@ export class MonitorService {
         @Optional() private readonly memoryHistory?: MemoryHistory,
         @Optional() private readonly cache?: CacheService,
     ) {}
+
+    /**
+     * Registers an additional source of watched process names for ingest responses.
+     * B2 can plug in `monitor_process_rule` here without modifying the ingest loop.
+     */
+    registerProcessWatchProvider(provider: ProcessWatchProvider): void {
+        this.extraProcessWatchProviders.push(provider)
+    }
+
+    /**
+     * Collects up to {@link WATCHED_PROCESSES_LIMIT} deduplicated watched process names for a node
+     * from `monitor_anomaly_watch` and any registered extra providers.
+     */
+    async processWatchesForNode(client: PoolClient, nodeId: string): Promise<string[]> {
+        const { rows } = await client.query<{ process_name: string }>(
+            `SELECT process_name FROM monitor_anomaly_watch
+             WHERE node_id=$1
+             ORDER BY created_at ASC, id ASC
+             LIMIT $2`,
+            [nodeId, WATCHED_PROCESSES_LIMIT],
+        )
+        const names: string[] = rows.map((row) => row.process_name)
+        for (const provider of this.extraProcessWatchProviders) {
+            const extra = await provider(nodeId, client)
+            names.push(...extra)
+        }
+        return normalizeProcessWatches(names, WATCHED_PROCESSES_LIMIT)
+    }
 
     private taskListLeaseKey(nodeId: string): string {
         return `${TASK_LIST_LEASE_KEY_PREFIX}${nodeId}`
@@ -304,9 +355,11 @@ export class MonitorService {
             const refreshMeta = node.refresh_interval_ms != null ? { refreshIntervalMs: node.refresh_interval_ms } : {}
             const leaseMeta =
                 tasksSupported(node) && (await this.isTaskListLeaseActive(node.id)) ? { taskList: 'full' as const } : {}
+            const processWatches = tasksSupported(node) ? await this.processWatchesForNode(client, node.id) : []
+            const watchMeta = processWatches.length > 0 ? { processWatches } : {}
             const sampleTime = timestamp.getTime()
             if (node.sample_at && sampleTime === new Date(node.sample_at).getTime()) {
-                return { ok: true, ...refreshMeta, ...leaseMeta }
+                return { ok: true, ...refreshMeta, ...leaseMeta, ...watchMeta }
             }
             const fastHistory = node.refresh_interval_ms != null && node.refresh_interval_ms < 1000
             const prevWrite = fastHistory ? (this.lastHistoryWrite.get(node.id) ?? 0) : 0
@@ -319,7 +372,7 @@ export class MonitorService {
                     'INSERT INTO monitor_sample(node_id,at,readings) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
                     [node.id, timestamp, readings],
                 )
-                if (!inserted.rowCount) return { ok: true, ...refreshMeta, ...leaseMeta }
+                if (!inserted.rowCount) return { ok: true, ...refreshMeta, ...leaseMeta, ...watchMeta }
                 if (fastHistory) this.lastHistoryWrite.set(node.id, sampleTime)
             }
 
@@ -343,7 +396,7 @@ export class MonitorService {
                  WHERE id=$1 AND (sample_at IS NULL OR sample_at < $2)`,
                 [node.id, timestamp, JSON.stringify(sample.metrics), state],
             )
-            if (!saved.rowCount) return { ok: true, ...refreshMeta, ...leaseMeta }
+            if (!saved.rowCount) return { ok: true, ...refreshMeta, ...leaseMeta, ...watchMeta }
             if (fresh && sample.taskList) {
                 const taskListJson = JSON.stringify(sample.taskList)
                 if (Buffer.byteLength(taskListJson) <= MONITOR_TASK_LIST_MAX_BYTES) {
@@ -370,6 +423,7 @@ export class MonitorService {
                 ok: true,
                 ...refreshMeta,
                 ...leaseMeta,
+                ...watchMeta,
                 ...(handoff.task ? { task: handoff.task } : {}),
                 ...(handoff.workloadCommand ? { workloadCommand: handoff.workloadCommand } : {}),
             }

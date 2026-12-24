@@ -18,4 +18,10 @@ export type IngestNodeSample201 = {
     task?: IngestNodeSample201Task
     workloadCommand?: IngestNodeSample201WorkloadCommand
     taskList?: IngestNodeSample201TaskList
+    /**
+     * @maxItems 20
+     * @items.minLength 1
+     * @items.maxLength 120
+     */
+    processWatches?: string[]
 }
