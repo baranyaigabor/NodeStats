@@ -18,4 +18,5 @@ export type GetNodeTasks200CapabilitiesEffective = {
     vpnInventory?: boolean
     auditEvents?: boolean
     trafficSummary?: boolean
+    startupInventory?: boolean
 }

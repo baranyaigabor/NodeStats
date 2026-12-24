@@ -47,6 +47,8 @@ pub(crate) enum Capability {
     AuditEvents,
     /// Reads the established TCP connections of the workloads to draw observed service map edges.
     TrafficSummary,
+    /// Reads startup items and services (launchd, systemd, XDG autostart, Windows startup).
+    StartupInventory,
 }
 
 impl Capability {
@@ -67,7 +69,8 @@ impl Capability {
             | Self::NetworkInventory
             | Self::VpnInventory
             | Self::AuditEvents
-            | Self::TrafficSummary => false,
+            | Self::TrafficSummary
+            | Self::StartupInventory => false,
         }
     }
 
@@ -91,7 +94,8 @@ impl Capability {
             | Self::NetworkInventory
             | Self::VpnInventory
             | Self::AuditEvents
-            | Self::TrafficSummary => None,
+            | Self::TrafficSummary
+            | Self::StartupInventory => None,
         }
     }
 
@@ -113,6 +117,7 @@ impl Capability {
             Self::VpnInventory => "vpnInventory",
             Self::AuditEvents => "auditEvents",
             Self::TrafficSummary => "trafficSummary",
+            Self::StartupInventory => "startupInventory",
         }
     }
 }
@@ -166,6 +171,7 @@ pub(crate) struct Grants {
     pub vpn_inventory: bool,
     pub audit_events: bool,
     pub traffic_summary: bool,
+    pub startup_inventory: bool,
 }
 
 impl Grants {
@@ -179,6 +185,7 @@ impl Grants {
                 kubernetes_control: true,
                 process_kill: true,
                 log_read: true,
+                startup_inventory: true,
                 ..Self::default()
             },
         }
@@ -202,6 +209,7 @@ impl Grants {
             Capability::VpnInventory => self.vpn_inventory,
             Capability::AuditEvents => self.audit_events,
             Capability::TrafficSummary => self.traffic_summary,
+            Capability::StartupInventory => self.startup_inventory,
         }
     }
 
@@ -222,6 +230,7 @@ impl Grants {
             Capability::VpnInventory => self.vpn_inventory = value,
             Capability::AuditEvents => self.audit_events = value,
             Capability::TrafficSummary => self.traffic_summary = value,
+            Capability::StartupInventory => self.startup_inventory = value,
         }
     }
 
@@ -258,6 +267,7 @@ impl Grants {
             (Capability::VpnInventory, layer.allow_vpn_inventory),
             (Capability::AuditEvents, layer.allow_audit_events),
             (Capability::TrafficSummary, layer.allow_traffic_summary),
+            (Capability::StartupInventory, layer.allow_startup_inventory),
         ] {
             if let Some(value) = value {
                 self.set(capability, value);
@@ -493,6 +503,11 @@ impl PolicyHandle {
                 logged_overlay,
             }),
         })
+    }
+
+    /// The entry point whose defaults this policy handle resolves.
+    pub(crate) fn entry_point(&self) -> EntryPoint {
+        self.entry
     }
 
     /// The state directory the policy and the agent's own files live in, when there is one.

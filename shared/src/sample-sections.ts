@@ -17,6 +17,7 @@ import {
     meshVpnSectionSchema,
     uptimeChecksSectionSchema,
 } from './sections/network.js'
+import { StartupItemsSectionSchema } from './sections/startup-items.js'
 import { WORKLOAD_SECTION_SCHEMAS } from './sections/workloads.js'
 
 /**
@@ -51,6 +52,7 @@ export const SAMPLE_SECTION_SCHEMAS = {
     imageFreshness: WORKLOAD_SECTION_SCHEMAS.imageFreshness,
     benchmark: WORKLOAD_SECTION_SCHEMAS.benchmark,
     hardwareHealth: withSectionMeta(HardwareHealthSectionSchema),
+    startupItems: StartupItemsSectionSchema,
 } as const
 
 export type SampleSectionName = keyof typeof SAMPLE_SECTION_SCHEMAS

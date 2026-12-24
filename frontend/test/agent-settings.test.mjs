@@ -193,6 +193,7 @@ test('the policy revision is read from the capability report of the local snapsh
             'vpnInventory',
             'auditEvents',
             'trafficSummary',
+            'startupInventory',
         ].map((name) => [name, false]),
     )
     const report = {

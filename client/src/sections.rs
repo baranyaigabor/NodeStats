@@ -20,6 +20,7 @@ use crate::{
         Availability, Context, Grant, Handle, Provider, Reading, Registration, Scheduler,
         SectionReport, Status, Tier,
     },
+    startup_items::StartupItems,
     workload_sections,
 };
 use ring::digest::{self, Digest};
@@ -553,6 +554,7 @@ pub(crate) fn standard_with_engines(
     crate::hardware_health::register(&mut sections, scheduler);
     host::register(&mut sections, scheduler, policy);
     crate::network_sections::register(&mut sections, scheduler, policy);
+    log_registration(sections.register(scheduler, StartupItems::new(Arc::clone(policy))));
     workload_sections::register(&mut sections, scheduler, policy);
     (sections, engines)
 }

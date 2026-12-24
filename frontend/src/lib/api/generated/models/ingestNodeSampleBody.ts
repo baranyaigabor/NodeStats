@@ -25,6 +25,7 @@ import type { IngestNodeSampleBodyPower } from './ingestNodeSampleBodyPower'
 import type { IngestNodeSampleBodyPowerSources } from './ingestNodeSampleBodyPowerSources'
 import type { IngestNodeSampleBodyProcessSample } from './ingestNodeSampleBodyProcessSample'
 import type { IngestNodeSampleBodySections } from './ingestNodeSampleBodySections'
+import type { IngestNodeSampleBodyStartupItems } from './ingestNodeSampleBodyStartupItems'
 import type { IngestNodeSampleBodyTasks } from './ingestNodeSampleBodyTasks'
 import type { IngestNodeSampleBodyUptimeChecks } from './ingestNodeSampleBodyUptimeChecks'
 import type { IngestNodeSampleBodyWorkloadControl } from './ingestNodeSampleBodyWorkloadControl'
@@ -62,6 +63,7 @@ export type IngestNodeSampleBody = {
     imageFreshness?: IngestNodeSampleBodyImageFreshness
     benchmark?: IngestNodeSampleBodyBenchmark
     hardwareHealth?: IngestNodeSampleBodyHardwareHealth
+    startupItems?: IngestNodeSampleBodyStartupItems
     sections?: IngestNodeSampleBodySections
     [key: string]: unknown
 }

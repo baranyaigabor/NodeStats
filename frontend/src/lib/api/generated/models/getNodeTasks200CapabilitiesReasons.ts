@@ -12,6 +12,7 @@ import type { GetNodeTasks200CapabilitiesReasonsKubernetesControl } from './getN
 import type { GetNodeTasks200CapabilitiesReasonsLogRead } from './getNodeTasks200CapabilitiesReasonsLogRead'
 import type { GetNodeTasks200CapabilitiesReasonsNetworkInventory } from './getNodeTasks200CapabilitiesReasonsNetworkInventory'
 import type { GetNodeTasks200CapabilitiesReasonsProcessKill } from './getNodeTasks200CapabilitiesReasonsProcessKill'
+import type { GetNodeTasks200CapabilitiesReasonsStartupInventory } from './getNodeTasks200CapabilitiesReasonsStartupInventory'
 import type { GetNodeTasks200CapabilitiesReasonsStress } from './getNodeTasks200CapabilitiesReasonsStress'
 import type { GetNodeTasks200CapabilitiesReasonsTrafficSummary } from './getNodeTasks200CapabilitiesReasonsTrafficSummary'
 import type { GetNodeTasks200CapabilitiesReasonsUpdater } from './getNodeTasks200CapabilitiesReasonsUpdater'
@@ -30,4 +31,5 @@ export type GetNodeTasks200CapabilitiesReasons = {
     vpnInventory?: GetNodeTasks200CapabilitiesReasonsVpnInventory
     auditEvents?: GetNodeTasks200CapabilitiesReasonsAuditEvents
     trafficSummary?: GetNodeTasks200CapabilitiesReasonsTrafficSummary
+    startupInventory?: GetNodeTasks200CapabilitiesReasonsStartupInventory
 }

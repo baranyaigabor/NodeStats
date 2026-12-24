@@ -43,22 +43,31 @@ export type ControlCapability = z.infer<typeof ControlCapabilitySchema>
  * are no command kinds, so they are not part of `CONTROL_CAPABILITIES`, and they are never cleared by read-only mode.
  * A report of an older agent does not carry them: the policy flag is then absent, which is not the same as `false`.
  * `trafficSummary` is off in the agent by default and lets the `serviceMap` section carry observed edges.
+ * `startupInventory` is off by default on remote host agents and enabled locally on desktop agents.
  */
-export const SECTION_CAPABILITIES = ['networkInventory', 'vpnInventory', 'auditEvents', 'trafficSummary'] as const
+export const SECTION_CAPABILITIES = [
+    'networkInventory',
+    'vpnInventory',
+    'auditEvents',
+    'trafficSummary',
+    'startupInventory',
+] as const
 
 export const SectionCapabilitySchema = z.enum(SECTION_CAPABILITIES)
 export type SectionCapability = z.infer<typeof SectionCapabilitySchema>
 
 /**
- * The section each section capability switches on. `networkInventory`, `vpnInventory` and `auditEvents` gate their
- * section as a whole, so a section the policy switched off carries nothing. `trafficSummary` gates only the observed
- * edges and the traffic summary of `serviceMap`, whose configured part is never opt-in.
+ * The section each section capability switches on. `networkInventory`, `vpnInventory`, `auditEvents` and
+ * `startupInventory` gate their section as a whole, so a section the policy switched off carries nothing.
+ * `trafficSummary` gates only the observed edges and the traffic summary of `serviceMap`, whose configured part is
+ * never opt-in.
  */
 export const SECTION_CAPABILITY_SECTIONS = {
     networkInventory: 'listeners',
     vpnInventory: 'meshVpn',
     auditEvents: 'authEvents',
     trafficSummary: 'serviceMap',
+    startupInventory: 'startupItems',
 } as const satisfies Record<SectionCapability, string>
 
 /** The section capabilities that gate their section as a whole. */
@@ -66,6 +75,7 @@ export const WHOLE_SECTION_CAPABILITIES = [
     'networkInventory',
     'vpnInventory',
     'auditEvents',
+    'startupInventory',
 ] as const satisfies readonly SectionCapability[]
 
 export type WholeSectionCapability = (typeof WHOLE_SECTION_CAPABILITIES)[number]
@@ -98,6 +108,7 @@ export const AgentPolicySchema = z.object({
     vpnInventory: optionalFlag,
     auditEvents: optionalFlag,
     trafficSummary: optionalFlag,
+    startupInventory: optionalFlag,
     remoteExec: z.literal(false).default(false),
 })
 
@@ -122,6 +133,7 @@ export const EffectiveCapabilitiesSchema = z.object({
     vpnInventory: optionalFlag,
     auditEvents: optionalFlag,
     trafficSummary: optionalFlag,
+    startupInventory: optionalFlag,
 })
 export type EffectiveCapabilities = z.infer<typeof EffectiveCapabilitiesSchema>
 
@@ -168,6 +180,7 @@ const denialReasons = z.object({
     vpnInventory: CapabilityDenialReasonSchema.optional(),
     auditEvents: CapabilityDenialReasonSchema.optional(),
     trafficSummary: CapabilityDenialReasonSchema.optional(),
+    startupInventory: CapabilityDenialReasonSchema.optional(),
 })
 
 /** Capability view of a node exposed to the UI. The UI enables a control only from `effective`. */
@@ -200,6 +213,7 @@ const engineForCapability = (report: AgentCapabilities, capability: GatedCapabil
         case 'vpnInventory':
         case 'auditEvents':
         case 'trafficSummary':
+        case 'startupInventory':
             return 'available'
         default: {
             const unreachable: never = capability

@@ -96,6 +96,7 @@ export type StreamNodeSummaryFeed200 =
                       vpnInventory?: boolean
                       auditEvents?: boolean
                       trafficSummary?: boolean
+                      startupInventory?: boolean
                   }
                   reasons: {
                       processKill?:
@@ -198,6 +199,15 @@ export type StreamNodeSummaryFeed200 =
                           | 'engineUnknown'
                           | 'notSupported'
                       trafficSummary?:
+                          | 'unknown'
+                          | 'stale'
+                          | 'readOnly'
+                          | 'capabilityMissing'
+                          | 'engineUnavailable'
+                          | 'engineDenied'
+                          | 'engineUnknown'
+                          | 'notSupported'
+                      startupInventory?:
                           | 'unknown'
                           | 'stale'
                           | 'readOnly'
@@ -405,6 +415,7 @@ export type StreamNodeSummaryFeed200 =
                       vpnInventory?: boolean
                       auditEvents?: boolean
                       trafficSummary?: boolean
+                      startupInventory?: boolean
                   }
                   reasons: {
                       processKill?:
@@ -507,6 +518,15 @@ export type StreamNodeSummaryFeed200 =
                           | 'engineUnknown'
                           | 'notSupported'
                       trafficSummary?:
+                          | 'unknown'
+                          | 'stale'
+                          | 'readOnly'
+                          | 'capabilityMissing'
+                          | 'engineUnavailable'
+                          | 'engineDenied'
+                          | 'engineUnknown'
+                          | 'notSupported'
+                      startupInventory?:
                           | 'unknown'
                           | 'stale'
                           | 'readOnly'

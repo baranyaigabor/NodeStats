@@ -80,7 +80,8 @@ fn report_has_exactly_the_shape_of_the_contract() {
                 "networkInventory": false,
                 "vpnInventory": false,
                 "auditEvents": false,
-                "trafficSummary": false
+                "trafficSummary": false,
+                "startupInventory": false
             },
             "engines": {
                 "docker": "available",

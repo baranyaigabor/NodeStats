@@ -27,6 +27,7 @@ const report = (policy = {}, overrides = {}) => ({
         vpnInventory: false,
         auditEvents: false,
         trafficSummary: false,
+        startupInventory: true,
         ...policy,
     },
     engines: { docker: 'available', kubernetes: 'unavailable', processes: 'available' },

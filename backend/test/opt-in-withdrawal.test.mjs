@@ -104,16 +104,15 @@ test('the gating map names the section of every section capability and the whole
         vpnInventory: 'meshVpn',
         auditEvents: 'authEvents',
         trafficSummary: 'serviceMap',
+        startupInventory: 'startupItems',
     })
     assert.deepEqual(capabilitiesGatingSection('serviceMap'), ['trafficSummary'])
+    assert.deepEqual(capabilitiesGatingSection('startupItems'), ['startupInventory'])
     assert.deepEqual(capabilitiesGatingSection('uptimeChecks'), [])
-    assert.deepEqual(['listeners', 'meshVpn', 'authEvents', 'serviceMap', 'inventory'].map(wholeSectionCapabilityOf), [
-        'networkInventory',
-        'vpnInventory',
-        'auditEvents',
-        undefined,
-        undefined,
-    ])
+    assert.deepEqual(
+        ['listeners', 'meshVpn', 'authEvents', 'startupItems', 'serviceMap', 'inventory'].map(wholeSectionCapabilityOf),
+        ['networkInventory', 'vpnInventory', 'auditEvents', 'startupInventory', undefined, undefined],
+    )
 })
 
 test('a report revokes only the opt-in capabilities its policy or its effective flags switch off', () => {

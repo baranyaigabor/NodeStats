@@ -97,3 +97,30 @@ Force quit never looks up a target inside a previously captured or truncated pro
   JSON line with all rows up to `MAX_PROCESSES` (`4096`). The desktop bridge reads stdout with `readline.createInterface`,
   which imposes no fixed `maxBuffer` limit and handles multi-chunk lines with 1,000+ rows cleanly. `localCollector.tasks()`
   forwards `available`, `processes`, `job`, and when present `totals` and `truncated`.
+
+## Startup items (read-only, TM8)
+
+The **Startup** tab in the Task Manager displays startup items and services reported by the slow-tier `startupItems` section
+(`shared/src/sections/startup-items.ts`, `client/src/startup_items/`).
+
+- **Capability:** gated by the read capability `startupInventory` (`allow_startup_inventory` /
+  `NODESTATS_ALLOW_STARTUP_INVENTORY`). It is `false` by default on remote host agents (`EntryPoint::Host`), `true` by default
+  on the local desktop collector (`EntryPoint::DesktopLocal`), and unaffected by `read_only` mode.
+- **Section payload (`StartupItemsPayloadSchema`):** `platform`, `items` (capped at `512` and budgeted to fit
+  `SECTION_BUDGET_BYTES`), `partialReasons: string[]`, optional `total` and `truncated`. Each item has a deterministic `id`,
+  `name`, `kind` (`launchAgent`, `launchDaemon`, `systemdUnit`, `xdgAutostart`, `registryRun`, `startupFolder`,
+  `windowsService`, `scheduledTask`), optional `publisher`, optional `path`, `scope` (`user` | `system`), `enabled`,
+  `running`, optional `pid`, `changeable`, and optional `changeReason`.
+- **Platform sources (no root/elevation requested):**
+    - **macOS:** `~/Library/LaunchAgents`, `/Library/LaunchAgents`, `/Library/LaunchDaemons`, `launchctl print-disabled`
+      overrides (`gui/<uid>`/`user/<uid>` and `system`), and `launchctl list` PIDs. Unreadable directories, plist parse errors,
+      or failed `launchctl` probes are listed in `partialReasons`. The UI notes that Login Items added through System Settings
+      cannot be read reliably without root and links to System Settings → General → Login Items.
+    - **Linux:** `systemctl` system and user units (`list-unit-files`, `list-units`, `MainPID`) and XDG autostart `.desktop`
+      files (`~/.config/autostart` or `$XDG_CONFIG_HOME/autostart`, `/etc/xdg/autostart`).
+    - **Windows:** `HKCU`/`HKLM`/`HKLM\WOW6432Node` Run keys, user/common Startup folders, `StartupApproved` byte flags,
+      automatic `Win32_Service` entries, and logon scheduled tasks (`MSFT_TaskLogonTrigger`) via PowerShell.
+- **Protection rules:** `changeable` is `false` with a `changeReason` for NodeStats itself, `/System/*` paths, Windows core
+  services, SSH/network/firewall units on remote nodes, and system-scoped items (`"Needs administrator rights"`).
+- **Read-only UI:** `TaskStartupTab.tsx` provides scope/status filtering, search, `partialReasons` alerts, capability-off
+  guidance, and read-only rows. Write actions (`serviceControl` / `startupItemAction`) are deferred to TM9.
