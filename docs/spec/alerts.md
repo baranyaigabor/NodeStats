@@ -151,6 +151,29 @@ in `shared/src/alert-evidence.ts` (`AlertEvidenceSchema`, `extractAlertEvidence`
 - **Shape.** `{ kind: "evidence", collectedAt, resource, staleAgeSeconds?, topProcesses, recentChanges }`, stored under
   `monitor_alert_event.data.evidence` alongside any existing keys (`{ ...(existingData ?? {}), evidence }`). When both
   `topProcesses` and `recentChanges` are empty, nothing is attached.
+- **Stored text has no evidence.** The event `title` and `body` are formatted without it, because one event fans out to channels
+  with different settings. `channelAlertText` (`backend/src/monitor/alerts/alert-message.ts`) adds the evidence per channel when the
+  dispatcher builds the message. The desktop channel layer applies the same rule to its own deliveries.
+- **Wording.** The lines are `Top: ffmpeg 612%, postgres 88%, node 41%` and `Shortly before: container api updated 1.4.2 -> 1.5.0
+(6 min earlier)`. Process amounts follow the rule's resource (percent for CPU, bytes for memory, disk and network). An offline alert
+  marks the age of its processes after the top line, for example `(5 min before going offline)`. The words "caused by" never appear:
+  these are facts close in time, not a proof.
+- **Text limits.** Names and change summaries go through `safeEvidenceText`: control characters, bidirectional marks and Markdown
+  markers (`\ * _ ~ \` [ ] | < @`) become spaces, the text stays on one line, and the block is cut at `DETAIL_LIMIT` (300 characters).
+  A process name in the body therefore never changes the layout of Discord, Slack, Telegram or email.
+
+### Per-channel "Include likely cause"
+
+Each channel has `includeLikelyCause` (`monitor_notification_channel.include_likely_cause`). It is **on by default for a new email
+channel and off for every other channel**, and every channel that existed before migration `0030` is off until the user turns it on.
+A save without the field keeps the stored value. The switch covers likely-cause evidence only:
+
+- **Off:** the channel receives no `Top:` or `Shortly before:` lines and no `data.evidence`. Other `data` keys (such as
+  `memory_growth`) stay in the webhook body.
+- **Process alerts always name the process.** A `process:*` alert carries its watched process name in the title, and the title is
+  sent on every channel, whatever the switch says. The rule editor says so.
+- **Desktop channels** follow the same default and rule. Alerts evaluated on the device pass their evidence as `evidenceLines`; these
+  reach a channel only when its switch is on, and `data.evidence` never reaches a desktop provider.
 
 With a secret the request carries `X-NodeStats-Signature: t=<unix seconds>,v1=<hex>`, where `v1` is the HMAC-SHA256 of
 `<t>.<raw body>` with the secret. Receivers reject timestamps older than a few minutes and deduplicate on `id`.

@@ -1,0 +1,1 @@
+ALTER TABLE "monitor_notification_channel" ADD COLUMN "include_likely_cause" boolean DEFAULT false NOT NULL;

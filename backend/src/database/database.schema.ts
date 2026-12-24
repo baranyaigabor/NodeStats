@@ -510,6 +510,7 @@ export const monitorNotificationChannel = pgTable(
         enabled: boolean('enabled').notNull(),
         destination: text('destination').notNull(),
         excludedNodeIds: uuid('excluded_node_ids').array().notNull(),
+        includeLikelyCause: boolean('include_likely_cause').notNull().default(false),
     },
     (table) => [primaryKey({ columns: [table.userId, table.channel] })],
 )

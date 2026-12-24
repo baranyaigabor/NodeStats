@@ -50,12 +50,12 @@ test('encrypted channel settings persist, serialize independent saves and isolat
     ])
     const reloaded = create()
     assert.deepEqual(await reloaded.get('alice'), {
-        discord: { configured: true, enabled: true, excludedNodeIds: [] },
-        telegram: { configured: true, enabled: false, excludedNodeIds: [] },
-        slack: { configured: true, enabled: true, excludedNodeIds: [] },
-        email: { configured: false, enabled: false, excludedNodeIds: [] },
-        ntfy: { configured: false, enabled: false, excludedNodeIds: [] },
-        webhook: { configured: false, enabled: false, excludedNodeIds: [] },
+        discord: { configured: true, enabled: true, excludedNodeIds: [], includeLikelyCause: false },
+        telegram: { configured: true, enabled: false, excludedNodeIds: [], includeLikelyCause: false },
+        slack: { configured: true, enabled: true, excludedNodeIds: [], includeLikelyCause: false },
+        email: { configured: false, enabled: false, excludedNodeIds: [], includeLikelyCause: true },
+        ntfy: { configured: false, enabled: false, excludedNodeIds: [], includeLikelyCause: false },
+        webhook: { configured: false, enabled: false, excludedNodeIds: [], includeLikelyCause: false },
     })
     for (const scope of [undefined, 'bob']) {
         assert.equal((await reloaded.get(scope)).discord.configured, false)
@@ -68,11 +68,13 @@ test('encrypted channel settings persist, serialize independent saves and isolat
         configured: true,
         enabled: true,
         excludedNodeIds: [],
+        includeLikelyCause: false,
     })
     assert.deepEqual(await reloaded.save('alice', 'discord', { enabled: false, destination: null }), {
         configured: false,
         enabled: false,
         excludedNodeIds: [],
+        includeLikelyCause: false,
     })
 })
 
@@ -217,6 +219,7 @@ test('ntfy and webhook channels persist encrypted, expose only a host label and 
         configured: true,
         enabled: true,
         excludedNodeIds: [],
+        includeLikelyCause: false,
         destination: { label: 'ntfy.example.com' },
     })
     const saved = await service.save('alice', 'webhook', { enabled: true, destination: webhook })

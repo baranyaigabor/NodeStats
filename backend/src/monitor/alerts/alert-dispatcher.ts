@@ -2,6 +2,7 @@ import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@ne
 import type { NotificationKind, NotificationMessage } from '@fullstack-starter/shared'
 import { DatabaseService } from '../../database/database.service.js'
 import { NotificationChannelsService, type Channel, type ChannelRow } from '../notification-channels.service.js'
+import { channelAlertText, type ChannelAlertOptions } from './alert-message.js'
 import { destinationFingerprint } from './event-repository.js'
 import { PeriodicTask } from './periodic-task.js'
 import { SINGLE_ATTEMPT_POLICY } from './providers/contract.js'
@@ -117,7 +118,7 @@ export class AlertDispatcher implements OnModuleInit, OnModuleDestroy {
             const outcome = await this.channels.attempt(
                 delivery.user_id,
                 row,
-                toMessage(delivery),
+                toMessage(delivery, { includeLikelyCause: row.include_likely_cause }),
                 SINGLE_ATTEMPT_POLICY,
             )
             if (outcome.status === 'delivered') return await this.finish(delivery, 'delivered', null, now)
@@ -157,15 +158,17 @@ export class AlertDispatcher implements OnModuleInit, OnModuleDestroy {
     }
 }
 
-function toMessage(delivery: ClaimedDelivery): NotificationMessage {
+/** Builds the message of one channel. Likely-cause text and evidence depend on that channel's switch. */
+function toMessage(delivery: ClaimedDelivery, options: ChannelAlertOptions): NotificationMessage {
+    const text = channelAlertText({ title: delivery.title, body: delivery.body, data: delivery.data }, options)
     return {
-        title: delivery.title,
-        body: delivery.body,
+        title: text.title,
+        body: text.body,
         kind: kinds[delivery.transition],
         id: delivery.event_id,
         at: delivery.occurred_at.getTime(),
         rule: delivery.rule_key,
         node: delivery.node_id ? { id: delivery.node_id, name: delivery.node_name } : null,
-        ...(delivery.data ? { data: delivery.data } : {}),
+        ...(text.data ? { data: text.data } : {}),
     }
 }

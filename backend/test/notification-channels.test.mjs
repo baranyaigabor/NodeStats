@@ -33,7 +33,7 @@ function setup(context, { onClaim, allow = () => true, respond = () => Response.
         requests.push({ url, options })
         return respond()
     })
-    async function query(sql, [user, channel, enabled, destination, excluded_node_ids] = []) {
+    async function query(sql, [user, channel, enabled, destination, excluded_node_ids, include_likely_cause] = []) {
         const key = JSON.stringify([user, channel])
         if (sql.startsWith('SELECT channel')) {
             return {
@@ -41,7 +41,7 @@ function setup(context, { onClaim, allow = () => true, respond = () => Response.
             }
         }
         if (sql.startsWith('INSERT INTO monitor_notification_channel')) {
-            const row = { user, channel, enabled, destination, excluded_node_ids }
+            const row = { user, channel, enabled, destination, excluded_node_ids, include_likely_cause }
             rows.set(key, row)
             return { rows: [row] }
         }
@@ -98,7 +98,7 @@ function setup(context, { onClaim, allow = () => true, respond = () => Response.
 test('web delivery stores account credentials privately and enables new nodes by default', async (context) => {
     const { controller, rows, requests, quotas } = setup(context)
     const created = await controller.save(session, 'discord', { enabled: true, destination: discord })
-    assert.deepEqual(created, { configured: true, enabled: true, excludedNodeIds: [] })
+    assert.deepEqual(created, { configured: true, enabled: true, excludedNodeIds: [], includeLikelyCause: false })
     assert.equal(JSON.stringify([...rows.values()]).includes('example-secret'), false)
     const stored = await controller.save(session, 'discord', {
         enabled: true,
@@ -109,6 +109,7 @@ test('web delivery stores account credentials privately and enables new nodes by
         configured: false,
         enabled: false,
         excludedNodeIds: [],
+        includeLikelyCause: false,
     })
 
     const hostAlerts = {
@@ -301,6 +302,7 @@ test('web ntfy and webhook channels validate targets, hide secrets and deliver t
         configured: true,
         enabled: true,
         excludedNodeIds: [],
+        includeLikelyCause: false,
         destination: { label: 'hooks.example.com' },
     })
     const ntfy = await controller.save(session, 'ntfy', {

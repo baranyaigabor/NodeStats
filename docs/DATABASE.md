@@ -244,6 +244,11 @@ double counts.
 | `monitor_service_map`          | The latest service map graph of a node with its access state and engines.                | Overwritten by every graph delivery.        |
 | `monitor_service_map_snapshot` | Earlier topologies, added only when the topology changes.                                | 30 days and 20 per node, newest two kept.   |
 
+Migration `0030_channel_likely_cause` adds `include_likely_cause boolean NOT NULL DEFAULT false` to
+`monitor_notification_channel`, the per-channel "Include likely cause" switch. Every channel that exists at the migration
+stays off. The service sets the default when a channel is first saved (`defaultIncludeLikelyCause` in
+`shared/src/alerts.ts`: on for `email`, off for every other channel). A save without the field keeps the stored value.
+
 The specifications are `docs/spec/drift.md`, `docs/spec/audit-events.md`, `docs/spec/uptime.md` and `docs/spec/service-map.md`.
 
 ## Benchmark runs and cleanup jobs

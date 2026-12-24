@@ -234,6 +234,7 @@ export type AlertChannelState = {
     configured: boolean
     enabled: boolean
     excludedNodeIds: string[]
+    includeLikelyCause: boolean
     destination?: { label: string }
     lastError?: string
 }
@@ -366,7 +367,12 @@ interface DesktopPlatform {
     saveNotificationChannel<K extends AlertChannel>(
         account: string | undefined,
         channel: K,
-        input: { enabled: boolean; destination?: AlertDestinations[K] | null; excludedNodeIds?: string[] },
+        input: {
+            enabled: boolean
+            destination?: AlertDestinations[K] | null
+            excludedNodeIds?: string[]
+            includeLikelyCause?: boolean
+        },
     ): Promise<AlertChannelState>
     testNotificationChannel(account: string | undefined, channel: AlertChannel): Promise<void>
     testNotification(): Promise<boolean>

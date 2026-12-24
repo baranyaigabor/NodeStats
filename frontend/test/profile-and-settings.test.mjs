@@ -37,6 +37,11 @@ function findElements(node, predicate, results = []) {
     return results
 }
 
+/** Checkboxes of a channel card except the "Include likely cause" switch, so node rows keep their positions. */
+function isChannelCheckbox(element) {
+    return element.props.type === 'checkbox' && element.props['aria-label'] !== 'Include likely cause'
+}
+
 function textContent(node) {
     if (node == null || typeof node === 'boolean') return ''
     if (typeof node === 'string' || typeof node === 'number') return String(node)
@@ -405,6 +410,7 @@ function renderChannelSettings({
         'react-icons/si': makeNamedModule('Si'),
         '@/components/ui/button': { Button: (props) => jsx('button', props) },
         '@/components/ui/input': { Input: (props) => jsx('input', props) },
+        './likely-cause': compileModule('../src/components/desktop/likely-cause.ts'),
     })
     return renderTree(NotificationChannels({ user: 'u1', nodes }))
 }
@@ -450,15 +456,15 @@ test('optional channels manage and test saved destinations independently', () =>
     assert.match(textContent(email), /Email\s*Not set up/)
     const control = (row, label) =>
         findElements(row, (element) => element.type === 'button' && textContent(element) === label)[0]
-    const toggle = findElements(discord, (element) => element.props.type === 'checkbox')[0]
+    const toggle = findElements(discord, isChannelCheckbox)[0]
     assert.equal(toggle.props.checked, false)
     assert.equal(control(discord, 'Send test to Discord').props.disabled, false)
     assert.equal(control(email, 'Send test to Email'), undefined)
-    const [, existingNode, newNode, localNode] = findElements(telegram, (element) => element.props.type === 'checkbox')
+    const [, existingNode, newNode, localNode] = findElements(telegram, isChannelCheckbox)
     assert.equal(existingNode.props.checked, false)
     assert.equal(newNode.props.checked, true)
     assert.equal(localNode.props.checked, false)
-    assert.equal(findElements(discord, (element) => element.props.type === 'checkbox').length, 1)
+    assert.equal(findElements(discord, isChannelCheckbox).length, 1)
 
     const report = (event) => subscriptions.forEach((listener) => listener(event))
     report({ account: 'different-account', channel: 'telegram', lastError: 'Wrong account' })
@@ -535,7 +541,7 @@ test('browser channel node exclusions save through the account API without nativ
     })
     assert.match(textContent(tree), /Destinations are saved to your account/)
     const [discord] = findElements(tree, (element) => element.props.id === 'delivery-discord')
-    const [, node] = findElements(discord, (element) => element.props.type === 'checkbox')
+    const [, node] = findElements(discord, isChannelCheckbox)
     assert.equal(node.props.checked, true)
     node.props.onChange({ target: { checked: false } })
     assert.deepEqual(calls, [

@@ -12,6 +12,7 @@ import {
     type AlertChannelStates,
     type AlertDestinations,
 } from '@/lib/native/desktop'
+import { defaultIncludeLikelyCause, likelyCausePrivacyNote } from './likely-cause'
 
 const channels = [
     {
@@ -220,6 +221,7 @@ function ChannelSettings({
         enabled: boolean
         destination?: AlertDestinations[AlertChannel] | null
         excludedNodeIds?: string[]
+        includeLikelyCause?: boolean
     }) {
         if (!isDesktop) {
             setState(await monitor<AlertChannelState>(webPath, 'PUT', input))
@@ -275,6 +277,28 @@ function ChannelSettings({
                         }}
                     />
                     Deliver alerts to {name}
+                </label>
+            )}
+            {state.configured && (
+                <label className='flex w-fit max-w-prose items-start gap-2 text-sm'>
+                    <input
+                        aria-label='Include likely cause'
+                        className='mt-1 accent-primary'
+                        type='checkbox'
+                        checked={state.includeLikelyCause}
+                        disabled={busy || editing}
+                        onChange={(event) => {
+                            const includeLikelyCause = event.target.checked
+                            void run(
+                                () => save({ enabled: state.enabled, includeLikelyCause }),
+                                includeLikelyCause ? 'Likely cause included.' : 'Likely cause left out.',
+                            )
+                        }}
+                    />
+                    <span className='grid gap-0.5'>
+                        Include likely cause
+                        <span className='text-xs text-muted-foreground'>{likelyCausePrivacyNote}</span>
+                    </span>
                 </label>
             )}
             {state.configured && accountEmail && email && (
@@ -388,6 +412,9 @@ function ChannelSettings({
                                             await monitor<AlertChannelState>(webPath, 'PUT', {
                                                 enabled: true,
                                                 destination: {},
+                                                ...(state.configured
+                                                    ? {}
+                                                    : { includeLikelyCause: defaultIncludeLikelyCause(channel) }),
                                             }),
                                         )
                                         closeEditor()
@@ -407,7 +434,13 @@ function ChannelSettings({
                             cancel={closeEditor}
                             save={(destination) =>
                                 void run(async () => {
-                                    await save({ enabled: state.enabled, destination })
+                                    await save({
+                                        enabled: state.enabled,
+                                        destination,
+                                        ...(state.configured
+                                            ? {}
+                                            : { includeLikelyCause: defaultIncludeLikelyCause(channel) }),
+                                    })
                                     closeEditor()
                                 }, 'Destination saved.')
                             }

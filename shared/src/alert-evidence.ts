@@ -83,6 +83,23 @@ export function extractAlertEvidence(data: Record<string, unknown> | null | unde
     return parsed.success ? parsed.data : null
 }
 
+/** Leading words of the two likely-cause lines. Facts close in time, never "caused by". */
+export const ALERT_EVIDENCE_TOP_LABEL = 'Top:'
+export const ALERT_EVIDENCE_BEFORE_LABEL = 'Shortly before:'
+
+/**
+ * Returns a copy of event `data` without `evidence`, or `undefined` when nothing else remains. Other top-level keys
+ * (such as memory-growth metadata or the watched process of a process rule) are kept.
+ */
+export function withoutAlertEvidence(
+    data: Record<string, unknown> | null | undefined,
+): Record<string, unknown> | undefined {
+    if (!data) return undefined
+    const rest: Record<string, unknown> = { ...data }
+    delete rest[ALERT_EVIDENCE_DATA_KEY]
+    return Object.keys(rest).length ? rest : undefined
+}
+
 /**
  * Returns a new event `data` object carrying `evidence` under `data.evidence` without
  * disturbing any existing top-level keys (such as memory-growth metadata).

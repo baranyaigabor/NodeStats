@@ -2,6 +2,7 @@ import { BadRequestException, HttpException, HttpStatus, Injectable, ServiceUnav
 import {
     NOTIFICATION_CHANNEL_IDS,
     alertDeliverySource,
+    defaultIncludeLikelyCause,
     type NotificationChannelId,
     type NotificationMessage,
 } from '@fullstack-starter/shared'
@@ -39,18 +40,21 @@ export type ChannelRow = {
     enabled: boolean
     destination: string
     excluded_node_ids: string[]
+    include_likely_cause: boolean
 }
 
 type ChannelUpdate = {
     enabled: boolean
     destination?: object | null
     excludedNodeIds?: string[]
+    /** Omitted keeps the stored value; a new channel starts with the channel default (see `defaultIncludeLikelyCause`). */
+    includeLikelyCause?: boolean
 }
 
 /** Result of one delivery attempt. A rate limited attempt is always worth retrying. */
 export type DeliveryOutcome = { status: 'delivered' } | { status: 'failed'; retryable: boolean; rateLimited: boolean }
 
-const columns = 'channel, enabled, destination, excluded_node_ids'
+const columns = 'channel, enabled, destination, excluded_node_ids, include_likely_cause'
 const deliveryError = 'Delivery failed. Check this channel’s settings and try again.'
 const rateLimitedError = 'This destination has received too many notifications. Try again shortly.'
 const DESTINATION_RATE_LIMIT = 12
@@ -98,6 +102,7 @@ export class NotificationChannelsService {
                 channel,
                 await this.status(
                     userId,
+                    channel,
                     rows.find((row) => row.channel === channel),
                 ),
             ]),
@@ -105,13 +110,14 @@ export class NotificationChannelsService {
         return Object.fromEntries(states)
     }
 
-    private async status(userId: string, row?: ChannelRow) {
+    private async status(userId: string, channel: Channel, row?: ChannelRow) {
         const lastError = row?.enabled ? await this.cache.get(errorKey(userId, row)) : null
         const destination = row && this.describe(userId, row)
         return {
             configured: Boolean(row),
             enabled: row?.enabled === true,
             excludedNodeIds: row?.excluded_node_ids ?? [],
+            includeLikelyCause: row?.include_likely_cause ?? defaultIncludeLikelyCause(channel),
             ...(destination && { destination }),
             ...(lastError && { lastError }),
         }
@@ -163,15 +169,18 @@ export class NotificationChannelsService {
                     const owned = new Set(rows.map(({ id }) => id))
                     exclusions = ids.filter((id) => owned.has(id))
                 }
+                const includeLikelyCause =
+                    update.includeLikelyCause ?? previous?.include_likely_cause ?? defaultIncludeLikelyCause(channel)
                 const saved = await client.query<ChannelRow>(
-                    `INSERT INTO monitor_notification_channel (user_id,channel,enabled,destination,excluded_node_ids)
-                     VALUES ($1,$2,$3,$4,$5)
+                    `INSERT INTO monitor_notification_channel (user_id,channel,enabled,destination,excluded_node_ids,include_likely_cause)
+                     VALUES ($1,$2,$3,$4,$5,$6)
                      ON CONFLICT (user_id,channel) DO UPDATE SET
                          enabled=EXCLUDED.enabled,
                          destination=EXCLUDED.destination,
-                         excluded_node_ids=EXCLUDED.excluded_node_ids
+                         excluded_node_ids=EXCLUDED.excluded_node_ids,
+                         include_likely_cause=EXCLUDED.include_likely_cause
                      RETURNING ` + columns,
-                    [userId, channel, update.enabled, destination, exclusions],
+                    [userId, channel, update.enabled, destination, exclusions, includeLikelyCause],
                 )
                 row = saved.rows[0]
             } else if (previous) {
@@ -187,7 +196,7 @@ export class NotificationChannelsService {
         } finally {
             client.release()
         }
-        return this.status(userId, row)
+        return this.status(userId, channel, row)
     }
 
     /**

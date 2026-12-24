@@ -326,6 +326,7 @@ const notificationChannelState = z.object({
     configured: z.boolean(),
     enabled: z.boolean(),
     excludedNodeIds: z.array(z.uuid()),
+    includeLikelyCause: z.boolean(),
     destination: z.object({ label: z.string() }).optional(),
     lastError: z.string().optional(),
 })

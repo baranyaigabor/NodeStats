@@ -16,6 +16,8 @@ export const notificationChannel = notificationChannelIdSchema
 const saveOptions = z.object({
     enabled: z.boolean(),
     excludedNodeIds: z.array(z.uuid()).max(10_000).optional(),
+    /** Omitted keeps the stored switch; a new channel starts with its default (email on, others off). */
+    includeLikelyCause: z.boolean().optional(),
 })
 export const notificationChannelInput = saveOptions.extend({
     destination: z

@@ -10,13 +10,79 @@ const alertRule = /^[a-z0-9:_.-]{1,160}$/i
 const nodeUuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 const NODE_NAME_LIMIT = 128
 const testMessage = { title: 'NodeStats test notification', body: 'This channel can receive NodeStats alerts.' }
+const LIKELY_CAUSE_LIMIT = 300
+const MARKDOWN_MARKERS = /[\\*_~`[\]|<@]/g
 
-function summarize(alerts) {
-    if (alerts.length === 1) return alerts[0]
+/** Control characters, C1 controls and bidirectional marks: each becomes a space in evidence text. */
+function isControlCharacter(character) {
+    const code = character.codePointAt(0)
+    return (
+        code <= 0x1f ||
+        (code >= 0x7f && code <= 0x9f) ||
+        (code >= 0x202a && code <= 0x202e) ||
+        (code >= 0x2066 && code <= 0x2069)
+    )
+}
+
+/**
+ * Default of the "Include likely cause" switch of a channel without a stored setting: email on, every other channel off
+ * until the user turns it on. Channels saved before the switch existed read as off.
+ * @param channel Channel identifier.
+ */
+function defaultIncludeLikelyCause(channel) {
+    return channel === 'email'
+}
+
+/**
+ * Text lines of the likely cause that an alert carries as `evidenceLines`, made safe for every provider. Returns an
+ * empty string when the channel switch is off, so no evidence text is sent.
+ * @param {object} alert Alert with an optional `evidenceLines` array of already formatted lines.
+ * @param {boolean} includeLikelyCause Channel switch.
+ */
+function likelyCauseText(alert, includeLikelyCause) {
+    if (!includeLikelyCause || !Array.isArray(alert.evidenceLines)) return ''
+    return alert.evidenceLines
+        .filter((line) => typeof line === 'string')
+        .map((line) =>
+            Array.from(line.replace(MARKDOWN_MARKERS, ' '), (character) =>
+                isControlCharacter(character) ? ' ' : character,
+            )
+                .join('')
+                .replace(/\s+/g, ' ')
+                .trim(),
+        )
+        .filter(Boolean)
+        .join('\n')
+        .slice(0, LIKELY_CAUSE_LIMIT)
+}
+
+function alertBody(alert, includeLikelyCause) {
+    return [alert.body, likelyCauseText(alert, includeLikelyCause)].filter(Boolean).join('\n')
+}
+
+/**
+ * Copy of an alert without likely-cause evidence: `evidenceLines` and `data.evidence` never reach a provider. Other data
+ * keys are kept.
+ * @param {object} alert Alert as produced by the evaluator.
+ */
+function withoutEvidence(alert) {
+    const copy = { ...alert }
+    delete copy.evidenceLines
+    if (copy.data && typeof copy.data === 'object' && !Array.isArray(copy.data)) {
+        copy.data = { ...copy.data }
+        delete copy.data.evidence
+    }
+    return copy
+}
+
+function summarize(alerts, includeLikelyCause) {
+    if (alerts.length === 1) return { ...withoutEvidence(alerts[0]), body: alertBody(alerts[0], includeLikelyCause) }
     return {
         title: alerts.length + ' NodeStats alerts',
         body: [
-            ...alerts.slice(0, 6).map(({ title, body }) => title + ' · ' + body.slice(0, 170)),
+            ...alerts
+                .slice(0, 6)
+                .map((alert) => alert.title + ' · ' + alertBody(alert, includeLikelyCause).slice(0, 170)),
             ...(alerts.length > 6 ? ['Open NodeStats for the full list.'] : []),
         ].join('\n'),
     }
@@ -100,6 +166,7 @@ function createNotificationChannels({ fileFor, encrypt, decrypt, send = sendNoti
             configured: Boolean(config),
             enabled: config?.enabled === true,
             excludedNodeIds: config?.excludedNodeIds ?? [],
+            includeLikelyCause: config ? config.includeLikelyCause === true : defaultIncludeLikelyCause(channel),
             ...(destination && { destination }),
             ...(lastError && { lastError }),
         }
@@ -117,6 +184,8 @@ function createNotificationChannels({ fileFor, encrypt, decrypt, send = sendNoti
     async function save(scope, channel, input) {
         checkChannel(channel)
         if (typeof input?.enabled !== 'boolean') throw new Error('Invalid notification channel settings.')
+        if (input.includeLikelyCause !== undefined && typeof input.includeLikelyCause !== 'boolean')
+            throw new Error('Invalid notification channel settings.')
         const exclusions = input.excludedNodeIds
         if (
             exclusions !== undefined &&
@@ -139,11 +208,16 @@ function createNotificationChannels({ fileFor, encrypt, decrypt, send = sendNoti
                           : undefined
                 if (input.enabled && !destination) throw new Error('Save a destination before enabling this channel.')
                 if (destination) {
+                    const storedSwitch = previous
+                        ? previous.includeLikelyCause === true
+                        : defaultIncludeLikelyCause(channel)
                     config[channel] = {
                         enabled: input.enabled,
                         destination,
                         excludedNodeIds:
                             exclusions === undefined ? (previous?.excludedNodeIds ?? []) : [...new Set(exclusions)],
+                        includeLikelyCause:
+                            typeof input.includeLikelyCause === 'boolean' ? input.includeLikelyCause : storedSwitch,
                         revision:
                             input.destination === undefined && input.enabled === previous?.enabled
                                 ? previous.revision
@@ -192,7 +266,9 @@ function createNotificationChannels({ fileFor, encrypt, decrypt, send = sendNoti
             queue.updated = false
             let lastError
             try {
-                await send(channel, config.destination, summarize(selected), { meta: deliveryMeta(selected, test) })
+                await send(channel, config.destination, summarize(selected, config.includeLikelyCause === true), {
+                    meta: deliveryMeta(selected, test),
+                })
             } catch {
                 lastError = 'Delivery failed. Check this channel’s settings and try again.'
             }

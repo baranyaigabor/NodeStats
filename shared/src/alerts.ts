@@ -326,6 +326,15 @@ export const notificationChannelIdSchema = z.enum(NOTIFICATION_CHANNEL_IDS)
 export type NotificationChannelId = z.infer<typeof notificationChannelIdSchema>
 export type ReservedNotificationChannelId = (typeof RESERVED_NOTIFICATION_CHANNEL_IDS)[number]
 
+/**
+ * Default of the per-channel "Include likely cause" switch for a channel that has no stored setting yet. Email is on,
+ * every other channel is off until the user turns it on (owner decision Q5).
+ * @param channel Channel the switch belongs to.
+ */
+export function defaultIncludeLikelyCause(channel: NotificationChannelId): boolean {
+    return channel === 'email'
+}
+
 export const NTFY_DEFAULT_SERVER = 'https://ntfy.sh'
 export const WEBHOOK_HEADER_LIMIT = 5
 export const WEBHOOK_SIGNATURE_HEADER = 'X-NodeStats-Signature'
