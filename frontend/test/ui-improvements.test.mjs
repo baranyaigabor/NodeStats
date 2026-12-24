@@ -429,6 +429,30 @@ test('NodeTasks displays process details and keeps host readings visible when pr
     }
     let processSnapshot = richSnapshot
     let stateCall = 0
+    const icons = makeNamedModule('Lu')
+    const button = { Button: (props) => jsx('button', props) }
+    const alertDialog = makeNamedModule('AlertDialog')
+    const taskModel = compileModule('../src/components/monitor/tasks/task-model.ts')
+    const ProcessTransfer = compileModule('../src/components/monitor/tasks/ProcessTransfer.tsx', {
+        '../data': data,
+    }).default
+    const TaskTable = compileModule('../src/components/monitor/tasks/TaskTable.tsx', {
+        'react-icons/lu': icons,
+        '@/components/ui/button': button,
+        '../data': data,
+        './ProcessTransfer': ProcessTransfer,
+        './task-model': taskModel,
+    }).default
+    const TaskDetailsPanel = compileModule('../src/components/monitor/tasks/TaskDetailsPanel.tsx', {
+        'react-icons/lu': icons,
+        '@/components/ui/button': button,
+        '../data': data,
+        './ProcessTransfer': ProcessTransfer,
+        './task-model': taskModel,
+    }).default
+    const TaskActionDialogs = compileModule('../src/components/monitor/tasks/TaskActionDialogs.tsx', {
+        '@/components/ui/alert-dialog': alertDialog,
+    }).default
     const NodeTasks = compileModule('../src/components/monitor/NodeTasks.tsx', {
         react: {
             useCallback: (fn) => fn,
@@ -443,14 +467,15 @@ test('NodeTasks displays process details and keeps host readings visible when pr
                 return [typeof initial === 'function' ? initial() : initial, () => {}]
             },
         },
-        'react-icons/lu': makeNamedModule('Lu'),
+        'react-icons/lu': icons,
         '@fullstack-starter/shared': shared,
         '@/lib/native/desktop': { desktopPlatform: () => undefined },
-        '@/lib/task-manager-window': { subscribeNodeRefreshChange: () => () => {} },
-        '@/components/ui/button': { Button: (props) => jsx('button', props) },
-        '@/components/ui/alert-dialog': makeNamedModule('AlertDialog'),
         './data': data,
         './TaskManagerHostMetrics': hostMetrics,
+        './tasks/TaskActionDialogs': TaskActionDialogs,
+        './tasks/TaskDetailsPanel': TaskDetailsPanel,
+        './tasks/TaskTable': TaskTable,
+        './tasks/task-model': taskModel,
     }).default
 
     const renderTasks = (nodeId = 'node-1', platform = 'macos') => {
@@ -1116,7 +1141,7 @@ test('WorkloadCharts groups child workloads, supports Others bucket, and NodeTas
         )
     }
 
-    const tasksSrc = readFileSync(new URL('../src/components/monitor/NodeTasks.tsx', import.meta.url), 'utf8')
+    const tasksSrc = readFileSync(new URL('../src/components/monitor/tasks/TaskTable.tsx', import.meta.url), 'utf8')
     assert.match(tasksSrc, /table-fixed/)
     assert.match(tasksSrc, /<colgroup>/)
 })
