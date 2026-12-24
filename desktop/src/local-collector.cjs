@@ -60,6 +60,7 @@ function createLocalCollector({
     let benchmarkPending = false
     let workloadManagement = false
     const requests = new Map()
+    const taskNames = new Map()
 
     function storage() {
         if (!history) {
@@ -190,6 +191,7 @@ function createLocalCollector({
         if (enabled && !child) start()
         if (!enabled) {
             job = null
+            taskNames.clear()
             localSections.clear()
             child?.kill()
         }
@@ -359,17 +361,30 @@ function createLocalCollector({
         benchmarkRuns: () => storage().benchmarkRuns(),
         async tasks() {
             const result = await request('processes')
-            return result?.processes ? { available: true, processes: result.processes, job } : emptyTasks
+            if (!result?.processes) return emptyTasks
+            taskNames.clear()
+            for (const item of result.processes) {
+                if (
+                    typeof item?.pid === 'number' &&
+                    typeof item?.started === 'string' &&
+                    typeof item?.name === 'string'
+                ) {
+                    taskNames.set(`${item.pid}:${item.started}`, item.name)
+                }
+            }
+            const response = { available: true, processes: result.processes, job }
+            if (result.totals && typeof result.totals === 'object') response.totals = result.totals
+            if (typeof result.truncated === 'boolean') response.truncated = result.truncated
+            return response
         },
         async forceQuit(pid, started) {
             if (job?.status === 'sent') throw new Error('A force quit is already in progress.')
-            const result = await request('processes')
-            const target = result?.processes.find(
-                (item) => item.pid === pid && item.started === started && item.canQuit,
-            )
-            if (!target) throw new Error('This process is no longer eligible for force quit.')
-            if (job?.status === 'sent') throw new Error('A force quit is already in progress.')
-            const current = { id: randomUUID(), name: target.name, pid, status: 'sent' }
+            const current = {
+                id: randomUUID(),
+                name: taskNames.get(`${pid}:${started}`) ?? `Process ${pid}`,
+                pid,
+                status: 'sent',
+            }
             job = current
             const outcome = await request('forceQuit', { pid, started })
             if (job === current) job = { ...current, status: outcome?.status ?? 'unknown' }

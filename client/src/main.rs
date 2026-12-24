@@ -1026,11 +1026,12 @@ fn run(options: RunOptions) -> Result<()> {
             &mut tasks,
             host && policy.allows(Capability::TaskManagement),
         );
-        let task_processes = tasks.as_mut().map(tasks::Tasks::snapshot);
+        let task_snapshot = tasks.as_mut().map(tasks::Tasks::snapshot);
         let command_sample = if tasks.is_some() || manage_workloads {
             let mut value = serde_json::to_value(&sample)?;
-            if let Some(processes) = &task_processes {
-                let mut report = json!({"processes": processes});
+            if let Some(snapshot) = &task_snapshot {
+                let legacy_count = snapshot.processes.len().min(tasks::LEGACY_TASK_LIMIT);
+                let mut report = json!({"processes": &snapshot.processes[..legacy_count]});
                 if let Some(result) = &task_result {
                     report["result"] = serde_json::to_value(result)?;
                 }
@@ -1100,10 +1101,8 @@ fn run(options: RunOptions) -> Result<()> {
                         let workload_command = body
                             .workload_command
                             .filter(|command| !handled(command.id()));
-                        if let (Some(manager), Some(processes), Some(task)) =
-                            (&tasks, &task_processes, task)
-                        {
-                            task_result = Some(manager.force_quit(task, processes, &authority));
+                        if let (Some(manager), Some(task)) = (&tasks, task) {
+                            task_result = Some(manager.force_quit(task, &authority));
                         }
                         if manage_workloads && let Some(command) = workload_command {
                             workload_result = Some(
@@ -1202,6 +1201,8 @@ struct LocalSample<'a> {
 struct LocalProcesses<'a> {
     id: &'a str,
     processes: &'a [tasks::TaskProcess],
+    totals: &'a tasks::TaskTotals,
+    truncated: bool,
 }
 
 fn write_json_line(buffer: &mut Vec<u8>, value: &impl Serialize) -> Result<()> {
@@ -1280,8 +1281,6 @@ fn desktop_local(
     });
 
     let mut tasks = tasks::Tasks::new();
-    let mut processes = Vec::new();
-    let mut processes_at = Instant::now();
     let mut workload_inventory = Vec::new();
     let mut inventory_at = Instant::now();
     let mut workload_action: Option<thread::JoinHandle<()>> = None;
@@ -1294,30 +1293,25 @@ fn desktop_local(
     loop {
         match requests.recv_timeout(next_sample.saturating_duration_since(Instant::now())) {
             Ok(LocalCommand::Processes { id }) => {
-                processes = if policy.allows(Capability::TaskManagement) {
+                let snapshot = if policy.allows(Capability::TaskManagement) {
                     tasks.snapshot()
                 } else {
-                    Vec::new()
+                    tasks::TaskSnapshot::empty()
                 };
-                processes_at = Instant::now();
                 write_json_line(
                     &mut output,
                     &LocalProcesses {
                         id: &id,
-                        processes: &processes,
+                        processes: &snapshot.processes,
+                        totals: &snapshot.totals,
+                        truncated: snapshot.truncated,
                     },
                 )?;
             }
             Ok(LocalCommand::ForceQuit(command)) => {
-                let authority = Authority::system(
-                    &policy,
-                    processes_at.elapsed(),
-                    local_state_max_age(interval),
-                );
-                write_json_line(
-                    &mut output,
-                    &tasks.force_quit(command, &processes, &authority),
-                )?;
+                let authority =
+                    Authority::system(&policy, Duration::ZERO, local_state_max_age(interval));
+                write_json_line(&mut output, &tasks.force_quit(command, &authority))?;
             }
             Ok(LocalCommand::WorkloadAction(command)) => {
                 if workload_action

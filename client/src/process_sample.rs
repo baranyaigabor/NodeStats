@@ -54,7 +54,11 @@ impl SectionProvider for ProcessSampler {
             self.tasks = None;
             return None;
         }
-        let mut processes = self.tasks.get_or_insert_with(Tasks::new).snapshot();
+        let mut processes = self
+            .tasks
+            .get_or_insert_with(Tasks::new)
+            .snapshot()
+            .processes;
         processes.truncate(PROCESS_SAMPLE_LIMIT);
         let processes = serde_json::to_value(&processes).ok()?;
         Some(json!({"limit": PROCESS_SAMPLE_LIMIT, "processes": processes}))
