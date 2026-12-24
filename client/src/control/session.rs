@@ -20,8 +20,9 @@ use super::{
     transport::Socket,
     tuning::Tuning,
     wire::{
-        AckStatus, AgentMessage, DecodeError, EncodeError, FEATURE_LOG_STREAM, MAX_LOG_CHARS,
-        ServerError, ServerMessage, Welcome, close_code, decode, encode,
+        AckStatus, AgentMessage, DecodeError, EncodeError, FEATURE_CLEANUP_BUNDLES,
+        FEATURE_LOG_STREAM, MAX_LOG_CHARS, ServerError, ServerMessage, Welcome, close_code, decode,
+        encode,
     },
 };
 use crate::benchmark::ChannelLink;
@@ -188,6 +189,9 @@ enum Incoming {
     Violation(String),
 }
 
+const FEATURES_BASE: &[&str] = &[FEATURE_CLEANUP_BUNDLES];
+const FEATURES_WITH_LOGS: &[&str] = &[FEATURE_LOG_STREAM, FEATURE_CLEANUP_BUNDLES];
+
 impl Session<'_> {
     fn establish(&mut self) -> Result<Link, EndReason> {
         let environment = self.environment;
@@ -197,9 +201,9 @@ impl Session<'_> {
             capabilities: Some(report.clone()),
             resume: environment.ledger.resume(),
             features: if environment.logs.is_some() {
-                &[FEATURE_LOG_STREAM]
+                FEATURES_WITH_LOGS
             } else {
-                &[]
+                FEATURES_BASE
             },
         };
         self.send(&hello).map_err(EndReason::Lost)?;

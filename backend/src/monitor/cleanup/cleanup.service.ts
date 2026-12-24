@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto'
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common'
+import { ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common'
 import {
     CLEANUP_APPROVAL_WINDOW_MS,
+    CLEANUP_BUNDLES_FEATURE,
     CLEANUP_MAX_PROTECTIONS_PER_NODE,
     CLEANUP_UNTICK_SUGGESTION_THRESHOLD,
     retryableCleanupItems,
+    sortCleanupItemsByDependency,
     type CleanupApprovalInput,
     type CleanupArgs,
     type CleanupChoiceInput,
@@ -24,6 +26,7 @@ import {
 import type { PoolClient } from 'pg'
 import { capabilityRefusal, missingRefusal } from '../control/capability-errors.js'
 import { CommandService } from '../control/command-service.js'
+import { ConnectionRegistry } from '../control/connection-registry.js'
 import { buildNodeControlState, nodeCapabilityStatus, type NodeControlRow } from '../control/node-control-state.js'
 import { NodeControlStore } from '../control/node-control-store.js'
 import type { Queryable } from '../domain-transaction.js'
@@ -94,7 +97,13 @@ export class CleanupService {
         private readonly store: CleanupStore,
         private readonly nodes: NodeControlStore,
         private readonly commands: CommandService,
+        @Optional() private readonly registry?: ConnectionRegistry,
     ) {}
+
+    private bundlesSupported(nodeId: string): boolean {
+        const connection = this.registry?.get(nodeId)
+        return Boolean(connection?.ready && connection.features.has(CLEANUP_BUNDLES_FEATURE))
+    }
 
     /** The inventory of a node as the wizard shows it. */
     async inventory(userId: string, nodeId: string): Promise<CleanupInventoryView> {
@@ -105,11 +114,17 @@ export class CleanupService {
             this.store.observations(this.store.reader, nodeId),
             this.store.regrets(this.store.reader, nodeId),
         ])
-        return inventoryView(inventory, new Date(), protections, {
-            lastSeenRunning: observations.lastSeenRunning,
-            historySince: observations.historySince,
-            regrets: toRegretEntries(regrets),
-        })
+        return inventoryView(
+            inventory,
+            new Date(),
+            protections,
+            {
+                lastSeenRunning: observations.lastSeenRunning,
+                historySince: observations.historySince,
+                regrets: toRegretEntries(regrets),
+            },
+            { bundlesSupported: this.bundlesSupported(nodeId) },
+        )
     }
 
     /** Active pin suggestions surfaced after objects/patterns were unticked 3 times after "Select recommended". */
@@ -200,15 +215,16 @@ export class CleanupService {
             if (prior) return { stored: prior, created: false }
             const inventory = await this.usableInventory(client, nodeId)
             const protections = await this.store.protections(client, userId, nodeId)
+            const bundlesSupported = this.bundlesSupported(nodeId)
             this.requireUnprotected(input.items, inventory, protections)
-            this.requireUnchanged(input.items, inventory, protections)
+            this.requireUnchanged(input.items, inventory, protections, bundlesSupported)
             this.requireEngineControl(node, input.items)
             await this.requireIdle(client, nodeId)
             const byId = new Map(inventory.resources.map((resource) => [resource.id, resource]))
-            const items = input.items.map(({ id }, index) => {
-                const resource = byId.get(id)!
-                return this.fresh(resource, index, resource.estimatedBytes ?? null, 0, resource.facts?.composeProject)
-            })
+            const ordered = sortCleanupItemsByDependency(input.items.map(({ id }) => byId.get(id)!))
+            const items = ordered.map((resource, index) =>
+                this.fresh(resource, index, resource.estimatedBytes ?? null, 0, resource.facts?.composeProject),
+            )
             return {
                 stored: await this.insert(client, jobId, userId, nodeId, 'dryRun', inventory.revision, items),
                 created: true,
@@ -235,12 +251,14 @@ export class CleanupService {
             if (selected.length === 0) throw conflict('NOTHING_TO_REMOVE', 'The dry run found nothing to remove')
             const inventory = await this.usableInventory(client, nodeId)
             const protections = await this.store.protections(client, userId, nodeId)
+            const bundlesSupported = this.bundlesSupported(nodeId)
             this.requireUnprotected(selected, inventory, protections)
-            this.requireUnchanged(selected, inventory, protections)
+            this.requireUnchanged(selected, inventory, protections, bundlesSupported)
             this.requireEngineControl(node, selected)
             await this.requireIdle(client, nodeId)
             const byId = new Map(inventory.resources.map((resource) => [resource.id, resource]))
-            const items = selected.map((item, index) =>
+            const ordered = sortCleanupItemsByDependency(selected)
+            const items = ordered.map((item, index) =>
                 this.fresh(
                     item,
                     index,
@@ -346,8 +364,9 @@ export class CleanupService {
         items: readonly { id: string; instance: string }[],
         inventory: StoredInventory,
         protections: readonly CleanupProtection[],
+        bundlesSupported = false,
     ): void {
-        const changes = selectionChanges(items, inventory, protections)
+        const changes = selectionChanges(items, inventory, protections, { bundlesSupported })
         if (changes.length > 0) throw inventoryChanged(changes)
     }
 

@@ -2,8 +2,10 @@ import { createHash } from 'node:crypto'
 import {
     CLEANUP_INVENTORY_STALE_MS,
     assessCleanupInventory,
+    cleanupBundleSelectionBlock,
     cleanupIsProtected,
-    cleanupSelectionBlock,
+    cleanupMissingBundleHolders,
+    computeCleanupBundles,
     matchCleanupProtection,
     type CleanupAccess,
     type CleanupInventoryChange,
@@ -23,6 +25,12 @@ export type CleanupInventoryHistory = {
     lastSeenRunning?: ReadonlyMap<string, number> | Readonly<Record<string, number>>
     historySince?: number | null
     regrets?: readonly CleanupRegretEntry[]
+}
+
+/** Optional capability flags when projecting or validating a cleanup inventory. */
+export type CleanupInventoryOptions = {
+    /** Whether the node agent advertises `cleanupBundles.v1` and executes jobs in dependency order. */
+    bundlesSupported?: boolean
 }
 
 /** The inventory of a node as it is stored: what the last `cleanupInventory` section reported. */
@@ -72,7 +80,9 @@ export function inventoryView(
     now: Date,
     protections: readonly CleanupProtectionRule[] = [],
     history: CleanupInventoryHistory = {},
+    options: CleanupInventoryOptions = {},
 ): CleanupInventoryView {
+    const bundlesSupported = options.bundlesSupported === true
     if (!inventory) {
         return {
             state: 'unknown',
@@ -84,6 +94,8 @@ export function inventoryView(
             systemLog: null,
             summary: [],
             resources: [],
+            bundlesSupported,
+            bundles: [],
         }
     }
     const stale = inventoryIsStale(inventory, now)
@@ -97,6 +109,8 @@ export function inventoryView(
             regrets: history.regrets,
         },
     )
+    const bundles = computeCleanupBundles(inventory.resources, assessments)
+    const byId = new Map(inventory.resources.map((resource) => [resource.id, resource]))
     return {
         state: stale ? 'stale' : 'available',
         revision: inventory.revision,
@@ -107,7 +121,9 @@ export function inventoryView(
         systemLog: inventory.systemLog,
         summary: inventory.summary,
         resources: inventory.resources.map((resource) => {
-            const blockedReason = stale ? 'The inventory is stale' : cleanupSelectionBlock(resource, protections)
+            const blockedReason = stale
+                ? 'The inventory is stale'
+                : cleanupBundleSelectionBlock(resource, byId, protections, bundlesSupported)
             const selectable = blockedReason === null
             const assessment = assessments.get(resource.id) ?? null
             return {
@@ -118,6 +134,8 @@ export function inventoryView(
                 assessment: assessment ? { ...assessment, recommended: assessment.recommended && selectable } : null,
             }
         }),
+        bundlesSupported,
+        bundles,
     }
 }
 
@@ -169,8 +187,11 @@ export function selectionChanges(
     items: readonly CleanupItemRef[],
     inventory: Pick<StoredInventory, 'resources'>,
     protections: readonly CleanupProtectionRule[] = [],
+    options: CleanupInventoryOptions = {},
 ): CleanupInventoryChange[] {
+    const bundlesSupported = options.bundlesSupported === true
     const byId = new Map(inventory.resources.map((resource) => [resource.id, resource]))
+    const selectedIds = new Set(items.map((item) => item.id))
     const changes: CleanupInventoryChange[] = []
     for (const { id, instance } of items) {
         const current = byId.get(id)
@@ -178,7 +199,22 @@ export function selectionChanges(
         else if (current.instance !== instance) changes.push({ id, change: 'recreated' })
         else if (!current.executable || current.kind === 'systemLog' || cleanupIsProtected(current, protections)) {
             changes.push({ id, change: 'notSelectable' })
-        } else if (current.inUse) changes.push({ id, change: 'inUse' })
+        } else if (current.inUse) {
+            if (!bundlesSupported) {
+                changes.push({ id, change: 'inUse' })
+                continue
+            }
+            const missingHolders = cleanupMissingBundleHolders(current, selectedIds, byId)
+            if (missingHolders === null || missingHolders.length > 0) {
+                changes.push({ id, change: 'inUse' })
+                continue
+            }
+            const holderProtected = (current.facts?.usedBy ?? []).some((holderId) => {
+                const holder = byId.get(holderId)
+                return holder !== undefined && cleanupIsProtected(holder, protections)
+            })
+            if (holderProtected) changes.push({ id, change: 'notSelectable' })
+        }
     }
     return changes
 }

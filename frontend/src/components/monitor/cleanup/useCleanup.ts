@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+    type CleanupBundle,
     type CleanupInventoryChange,
     type CleanupInventoryView,
     type CleanupJob,
@@ -17,7 +18,8 @@ import {
     pollDelayMs,
     selectionDrift,
     selectionItems,
-    toggleSelection,
+    toggleBundleSelection,
+    toggleSelectionWithBundles,
     type Selection,
 } from './cleanup-model'
 import { nativeRisks } from './cleanup-risk'
@@ -55,6 +57,7 @@ export type CleanupController = {
     refusal: { changes: readonly CleanupInventoryChange[]; message: string } | null
     protectedRefusal: { items: readonly CleanupProtectedItem[]; message: string } | null
     toggle: (resource: CleanupResourceView) => void
+    toggleBundle: (bundle: CleanupBundle) => void
     replaceSelection: (selection: Selection) => void
     markRecommendedSelected: (ids: readonly string[]) => void
     dropChangedItems: () => void
@@ -292,7 +295,7 @@ export function useCleanup(nodeId: string, active: boolean, local = false): Clea
         protectedRefusal: protectedRefused?.nodeId === nodeId ? protectedRefused : null,
         toggle: (resource) => {
             const wasSelected = resource.id in selection
-            setChosen({ nodeId, selection: toggleSelection(selection, resource) })
+            setChosen({ nodeId, selection: toggleSelectionWithBundles(selection, resource, view) })
             if (
                 wasSelected &&
                 recommendedIdsRef.current.nodeId === nodeId &&
@@ -303,6 +306,10 @@ export function useCleanup(nodeId: string, active: boolean, local = false): Clea
                     .then(() => refresh.current())
                     .catch(() => undefined)
             }
+        },
+        toggleBundle: (bundle) => {
+            if (!view) return
+            setChosen({ nodeId, selection: toggleBundleSelection(selection, bundle, view) })
         },
         replaceSelection: (next) => setChosen({ nodeId, selection: next }),
         markRecommendedSelected,

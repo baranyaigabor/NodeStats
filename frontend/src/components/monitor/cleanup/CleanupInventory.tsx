@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { LuPin, LuPinOff } from 'react-icons/lu'
 import {
+    type CleanupBundle,
     type CleanupInventoryView,
     type CleanupPinSuggestion,
     type CleanupProtection,
@@ -10,6 +11,7 @@ import {
     type CleanupResourceView,
 } from '@fullstack-starter/shared'
 import { formatBytes } from '../operation-format'
+import CleanupBundles from './CleanupBundles'
 import CleanupPinSuggestions from './CleanupPinSuggestions'
 import CleanupProtections from './CleanupProtections'
 import CleanupRiskBadge from './CleanupRiskBadge'
@@ -134,6 +136,7 @@ function ResourceRow({
     resource,
     checked,
     disabled,
+    bundlesSupported,
     protections,
     pinBusy,
     choosing,
@@ -146,6 +149,7 @@ function ResourceRow({
     resource: CleanupResourceView
     checked: boolean
     disabled: boolean
+    bundlesSupported: boolean
     protections: readonly CleanupProtection[]
     pinBusy: boolean
     choosing: boolean
@@ -157,6 +161,7 @@ function ResourceRow({
 }) {
     const locked = disabled || !resource.selectable
     const assessment = assessmentOf(resource)
+    const needsAgentUpdate = !bundlesSupported && resource.inUse && Boolean(assessment?.bundleId)
     return (
         <li
             className='flex items-start gap-2.5 px-3.5 py-2 text-xs'
@@ -183,6 +188,11 @@ function ResourceRow({
                     </p>
                 )}
                 {resource.blockedReason && <p className='mt-0.5 text-muted-foreground'>{resource.blockedReason}</p>}
+                {needsAgentUpdate && (
+                    <p className='mt-0.5 text-[11px] text-amber-200'>
+                        Updating the agent enables bundled removal with its stopped container.
+                    </p>
+                )}
                 {assessment && <CleanupRiskDetails assessment={assessment} kind={resource.kind} />}
             </div>
             <div className='flex shrink-0 flex-col items-end gap-1.5 sm:flex-row sm:items-center'>
@@ -259,6 +269,7 @@ export default function CleanupInventory({
     pinBusy,
     disabled,
     onToggle,
+    onToggleBundle,
     onSelect,
     onRecommendedSelected,
     onAddProtection,
@@ -272,6 +283,7 @@ export default function CleanupInventory({
     pinBusy: boolean
     disabled: boolean
     onToggle: (resource: CleanupResourceView) => void
+    onToggleBundle?: (bundle: CleanupBundle) => void
     onSelect: (selection: Selection) => void
     onRecommendedSelected?: (ids: string[]) => void
     onAddProtection: (input: CleanupProtectionInput) => void
@@ -319,6 +331,15 @@ export default function CleanupInventory({
                     onRecommendedSelected={onRecommendedSelected}
                 />
             )}
+            {onToggleBundle && (
+                <CleanupBundles
+                    view={view}
+                    selection={selection}
+                    disabled={disabled}
+                    onToggleBundle={onToggleBundle}
+                    onToggleMember={onToggle}
+                />
+            )}
             {view.state === 'available' && sections.length === 0 && (
                 <p className='px-3.5 py-2 text-xs text-muted-foreground'>
                     The host reports nothing that can be cleaned up.
@@ -337,6 +358,7 @@ export default function CleanupInventory({
                                 resource={resource}
                                 checked={resource.id in selection}
                                 disabled={disabled || view.state !== 'available'}
+                                bundlesSupported={view.bundlesSupported}
                                 protections={protections}
                                 pinBusy={pinBusy}
                                 choosing={choosingId === resource.id}

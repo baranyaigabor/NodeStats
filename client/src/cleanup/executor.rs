@@ -15,6 +15,7 @@
 use super::{
     docker::{self, parse_size},
     engine::{CleanupExecutor, ExecError, Probe, Selection},
+    inspect::Inspected,
     model::{Resource, ResourceKind},
 };
 use crate::engine_access::{Access, DockerEngine};
@@ -171,7 +172,8 @@ impl DockerExecutor {
             let usage = docker::read_usage(&self.engine)
                 .map_err(|_| failed("the Docker daemon could not be read", true))?;
             self.snapshot = Some(
-                docker::resources(&usage)
+                docker::inventory(&usage, &Inspected::default())
+                    .resources
                     .into_iter()
                     .map(|resource| (resource.id.clone(), resource))
                     .collect(),
@@ -322,6 +324,22 @@ impl CleanupExecutor for DockerExecutor {
             expected,
             self.is_gone(item),
         ))
+    }
+
+    fn stopped_holders(&mut self, item: &Selection) -> Option<Vec<String>> {
+        if !matches!(item.kind, ResourceKind::Image | ResourceKind::Volume) {
+            return None;
+        }
+        let facts = self.current(&item.id).ok()??.facts.as_ref()?;
+        if facts.used_by_running != Some(0) {
+            return None;
+        }
+        let holders = facts.used_by.as_ref()?;
+        (!holders.is_empty()).then(|| holders.clone())
+    }
+
+    fn ensure_unprotected(&mut self, item: &Selection) -> Result<(), ExecError> {
+        ensure_not_keep_labeled(&self.engine, item)
     }
 }
 

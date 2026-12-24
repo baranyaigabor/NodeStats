@@ -153,6 +153,45 @@ export const CleanupRiskReasonSchema = z.object({
 })
 export type CleanupRiskReason = z.infer<typeof CleanupRiskReasonSchema>
 
+/**
+ * Dependency execution rank for cleanup items: stopped containers first, then images (and dangling layers),
+ * then volumes, then build cache, then read-only/other kinds.
+ * @param kind The kind of inventory object.
+ */
+export function cleanupExecutionOrder(kind: CleanupResourceKind): number {
+    switch (kind) {
+        case 'stoppedContainer':
+            return 0
+        case 'image':
+        case 'danglingLayer':
+            return 1
+        case 'volume':
+            return 2
+        case 'buildCache':
+            return 3
+        case 'unusedClaim':
+        case 'finishedPod':
+        case 'systemLog':
+            return 4
+        default: {
+            const unreachable: never = kind
+            return unreachable
+        }
+    }
+}
+
+/**
+ * Sorts cleanup items by dependency order (stopped containers → images → volumes → build cache), preserving
+ * the relative order of items with the same rank. Does not mutate the input array.
+ * @param items The items to order.
+ */
+export function sortCleanupItemsByDependency<T extends { kind: CleanupResourceKind }>(items: readonly T[]): T[] {
+    return items
+        .map((item, index) => ({ item, index, rank: cleanupExecutionOrder(item.kind) }))
+        .sort((left, right) => left.rank - right.rank || left.index - right.index)
+        .map(({ item }) => item)
+}
+
 /** How risky removing one object is, and why. Computed by `assessCleanupInventory`, never sent by the agent. */
 export const CleanupAssessmentSchema = z.object({
     level: CleanupRiskLevelSchema,
@@ -163,10 +202,23 @@ export const CleanupAssessmentSchema = z.object({
     reasons: z.array(CleanupRiskReasonSchema).min(1).max(12),
     /** Whether "Select recommended" ticks it (`safe` or `low`, selectable, not protected). */
     recommended: z.boolean(),
+    /** Stopped container bundle id when this object belongs to a single-container bundle, otherwise `null`. */
+    bundleId: z.string().min(1).max(820).nullable().optional(),
     /** Version of the rule table that produced it. */
     ruleset: z.number().int().min(1),
 })
 export type CleanupAssessment = z.infer<typeof CleanupAssessmentSchema>
+
+/** A stopped container grouped with images and volumes held exclusively by it. */
+export const CleanupBundleSchema = z.object({
+    bundleId: CleanupItemIdSchema,
+    containerId: CleanupItemIdSchema,
+    containerName: shortText(300),
+    memberIds: z.array(CleanupItemIdSchema).min(2).max(CLEANUP_INVENTORY_MAX_RESOURCES),
+    reclaimableBytes: z.number().int().min(0),
+    level: CleanupRiskLevelSchema,
+})
+export type CleanupBundle = z.infer<typeof CleanupBundleSchema>
 
 /** A resource of the inventory as the account sees it, with the reason it cannot be selected, if any, and its assessment. */
 export const CleanupResourceViewSchema = CleanupInventoryResourceSchema.extend({
@@ -190,6 +242,10 @@ export const CleanupInventoryViewSchema = z.object({
     systemLog: CleanupAccessSchema.nullable(),
     summary: z.array(CleanupKindTotalsSchema),
     resources: z.array(CleanupResourceViewSchema).max(CLEANUP_INVENTORY_MAX_RESOURCES),
+    /** Whether the node agent reports `cleanupBundles.v1` and executes jobs in dependency order. */
+    bundlesSupported: z.boolean().default(false),
+    /** Stopped containers grouped with images and volumes held exclusively by them. */
+    bundles: z.array(CleanupBundleSchema).max(CLEANUP_INVENTORY_MAX_RESOURCES).default([]),
 })
 export type CleanupInventoryView = z.infer<typeof CleanupInventoryViewSchema>
 

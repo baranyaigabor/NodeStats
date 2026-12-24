@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test, { describe } from 'node:test'
 import * as shared from '@fullstack-starter/shared'
 import { loadTs, plain } from './support/load-ts.mjs'
+import { loadTsModule } from './ts-graph.mjs'
 
 const plainResult = (value) =>
     value === undefined || Object.prototype.toString.call(value) === '[object Map]' ? value : plain(value)
@@ -815,5 +816,138 @@ describe('smart cleanup risk', () => {
         const full = risk.selectSafe(view(many), first.selection)
         assert.equal(full.added, 0)
         assert.match(full.note, /already holds 64 items, so no safe object was added\. 2 more did not fit/)
+    })
+})
+
+describe('smart cleanup bundles', () => {
+    const { bundleHeadline } = loadTsModule(
+        new URL('../src/components/monitor/cleanup/CleanupBundles.tsx', import.meta.url),
+        {
+            '@fullstack-starter/shared': shared,
+            '../operation-format': format,
+            './CleanupRiskBadge': { default: () => null },
+            './cleanup-model': model,
+            './cleanup-risk': { assessmentOf: (entry) => entry.assessment ?? null },
+        },
+    )
+
+    const ctr = resource('stoppedContainer', 'old-web', {
+        estimatedBytes: 100 * MIB,
+        inUse: false,
+        selectable: true,
+        assessment: {
+            level: 'low',
+            recoverability: 'regenerable',
+            stillNeeded: 'unlikely',
+            disruption: 'none',
+            reasons: [{ code: 'baseline', direction: 'baseline', strength: 'fact', text: 'Stopped' }],
+            recommended: true,
+            bundleId: ID('stoppedContainer', 'old-web'),
+            ruleset: 1,
+        },
+    })
+    const img = resource('image', 'old-web:dev', {
+        estimatedBytes: 300 * MIB,
+        inUse: true,
+        selectable: true,
+        facts: { usedBy: [ctr.id], usedByRunning: 0 },
+        assessment: {
+            level: 'medium',
+            recoverability: 'repullable',
+            stillNeeded: 'possible',
+            disruption: 'restartCost',
+            reasons: [{ code: 'usedByStoppedOnly', direction: 'raise', strength: 'fact', text: 'Used by stopped' }],
+            recommended: false,
+            bundleId: ctr.id,
+            ruleset: 1,
+        },
+    })
+    const vol = resource('volume', 'old-web_data', {
+        estimatedBytes: 200 * MIB,
+        inUse: true,
+        selectable: false,
+        blockedReason: 'Pinned by user',
+        facts: { usedBy: [ctr.id], usedByRunning: 0 },
+        assessment: {
+            level: 'protected',
+            recoverability: 'irrecoverable',
+            stillNeeded: 'likely',
+            disruption: 'breaksService',
+            reasons: [{ code: 'userPin', direction: 'protect', strength: 'fact', text: 'Pinned by user' }],
+            recommended: false,
+            bundleId: ctr.id,
+            ruleset: 1,
+        },
+    })
+    const bundle = {
+        bundleId: ctr.id,
+        containerId: ctr.id,
+        containerName: ctr.name,
+        memberIds: [ctr.id, img.id, vol.id],
+        reclaimableBytes: 600 * MIB,
+        level: 'protected',
+    }
+    const bundleView = (overrides = {}) => ({
+        state: 'available',
+        revision: 'rev-1',
+        collectedAt: '2026-01-01T00:00:00.000Z',
+        receivedAt: '2026-01-01T00:00:01.000Z',
+        complete: true,
+        engines: { docker: 'available', kubernetes: 'unsupported' },
+        systemLog: null,
+        summary: [],
+        resources: [ctr, img, vol],
+        bundlesSupported: true,
+        bundles: [bundle],
+        ...overrides,
+    })
+
+    test('bundleHeadline formats container name and reclaimable size', () => {
+        assert.equal(bundleHeadline(bundle), 'Bundle: stopped container old-web · frees 600 MiB')
+        assert.equal(bundleHeadline({ ...bundle, reclaimableBytes: 0 }), 'Bundle: stopped container old-web')
+    })
+
+    test('ticking a bundle ticks non-protected members and unticking all removes them', () => {
+        const supported = bundleView()
+        const ticked = model.toggleBundleSelection({}, bundle, supported)
+        assert.deepEqual(Object.keys(ticked).sort(), [img.id, ctr.id].sort())
+        const unticked = model.toggleBundleSelection(ticked, bundle, supported)
+        assert.deepEqual(unticked, {})
+
+        // Unsupported agent refuses bundle selection
+        const unsupported = bundleView({ bundlesSupported: false })
+        assert.deepEqual(model.toggleBundleSelection({}, bundle, unsupported), {})
+    })
+
+    test('unticking the holding stopped container cascades untick to dependent members', () => {
+        const supported = bundleView()
+        const initial = model.toggleBundleSelection({}, bundle, supported)
+        assert.deepEqual(Object.keys(initial).sort(), [img.id, ctr.id].sort())
+
+        // Unticking dependent image keeps container ticked
+        const withoutImg = model.toggleSelectionWithBundles(initial, img, supported)
+        assert.deepEqual(Object.keys(withoutImg), [ctr.id])
+
+        // Unticking container automatically unticks dependent image
+        const withoutCtr = model.toggleSelectionWithBundles(initial, ctr, supported)
+        assert.deepEqual(withoutCtr, {})
+
+        // Ticking dependent image automatically ticks its non-protected holding container
+        const autoHolder = model.toggleSelectionWithBundles({}, img, supported)
+        assert.deepEqual(Object.keys(autoHolder).sort(), [img.id, ctr.id].sort())
+    })
+
+    test('inventoryDrift allows bundle selection only when bundles are supported and all holders are present', () => {
+        const both = [
+            { id: ctr.id, instance: ctr.instance },
+            { id: img.id, instance: img.instance },
+        ]
+        assert.deepEqual(model.inventoryDrift(both, bundleView({ bundlesSupported: true })), [])
+        assert.deepEqual(model.inventoryDrift(both, bundleView({ bundlesSupported: false })), [
+            { id: img.id, change: 'inUse' },
+        ])
+        assert.deepEqual(model.inventoryDrift([both[1]], bundleView({ bundlesSupported: true })), [
+            { id: img.id, change: 'inUse' },
+        ])
     })
 })

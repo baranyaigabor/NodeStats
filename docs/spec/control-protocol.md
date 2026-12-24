@@ -81,14 +81,15 @@ stayed established for one heartbeat window. Honor `Retry-After` on 429 and 503.
     "agentVersion": "0.3.0",
     "capabilities": { "...": "capability report, see docs/spec/contracts.md" },
     "resume": { "inflight": ["<command id>"], "unconfirmed": ["<command id>"] },
-    "features": ["logStream.v1"]
+    "features": ["logStream.v1", "cleanupBundles.v1"]
 }
 ```
 
 - `capabilities` is optional. An agent without it keeps the legacy behavior.
 - `features` is optional (at most 16 names of at most 32 characters). It lists the optional extensions of version 1 the agent
   implements. The server sends the messages of an extension only to agents that list it, so old agents never receive a
-  message they do not know, and an old server ignores the field. Defined: `logStream.v1` (see "Log streams").
+  message they do not know, and an old server ignores the field. Defined: `logStream.v1` (see "Log streams") and
+  `cleanupBundles.v1` (dependency-ordered cleanup execution for stopped-container bundles; see `docs/spec/cleanup.md`).
 - `resume.inflight` (at most 16 ids): commands the agent still holds and works on or has queued locally.
 - `resume.unconfirmed` (at most 64 ids): commands the agent has a result for but never saw `stored` for.
 - Reconciliation of the server side, for commands delivered over the socket of this node that the agent did not list:

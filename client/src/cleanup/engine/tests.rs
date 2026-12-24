@@ -491,3 +491,226 @@ fn a_keep_label_detected_during_remove_refuses_without_retry_or_probe_fallback()
     );
     assert!(fake.removals.is_empty());
 }
+
+fn typed_selection(id: &str, kind: ResourceKind) -> Selection {
+    Selection {
+        id: id.to_owned(),
+        kind,
+        name: id.to_owned(),
+        instance: format!("instance-{id}"),
+    }
+}
+
+/// Fake executor that models stopped-container dependencies: an image or volume is reported
+/// `in_use: true` while any listed holder container still exists in `world`.
+struct DependencyFake {
+    inner: Fake,
+    holders: BTreeMap<String, Vec<String>>,
+    probe_order: Vec<String>,
+}
+
+impl DependencyFake {
+    fn new(inner: Fake, holders: &[(&str, &[&str])]) -> Self {
+        Self {
+            inner,
+            holders: holders
+                .iter()
+                .map(|(id, list)| {
+                    (
+                        (*id).to_owned(),
+                        list.iter().map(|h| (*h).to_owned()).collect(),
+                    )
+                })
+                .collect(),
+            probe_order: Vec::new(),
+        }
+    }
+}
+
+impl CleanupExecutor for DependencyFake {
+    fn probe(&mut self, item: &Selection) -> Result<Probe, ExecError> {
+        self.probe_order.push(item.id.clone());
+        let held = self.holders.get(&item.id).is_some_and(|list| {
+            list.iter()
+                .any(|holder_id| self.inner.world.contains_key(holder_id))
+        });
+        if held {
+            let bytes = self.inner.world.get(&item.id).and_then(|obj| obj.bytes);
+            return Ok(Probe::Present {
+                in_use: true,
+                estimated_bytes: bytes,
+            });
+        }
+        self.inner.probe(item)
+    }
+
+    fn remove(&mut self, item: &Selection) -> Result<Option<u64>, ExecError> {
+        self.inner.remove(item)
+    }
+
+    fn stopped_holders(&mut self, item: &Selection) -> Option<Vec<String>> {
+        self.holders.get(&item.id).cloned()
+    }
+
+    fn ensure_unprotected(&mut self, item: &Selection) -> Result<(), ExecError> {
+        if self.inner.protected.contains(&item.id) {
+            return Err(ExecError::Protected {
+                message: "protected by the label nodestats.cleanup=keep".to_owned(),
+            });
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn jobs_execute_in_dependency_order_and_preserve_order_within_each_kind() {
+    let mut fake = Fake::with(&[
+        ("cache-1", false, Some(1)),
+        ("vol-1", false, Some(2)),
+        ("img-1", false, Some(3)),
+        ("cache-2", false, Some(4)),
+        ("c-1", false, Some(5)),
+        ("vol-2", false, Some(6)),
+        ("dangling-1", false, Some(7)),
+        ("c-2", false, Some(8)),
+    ]);
+    let request = Request {
+        items: vec![
+            typed_selection("cache-1", ResourceKind::BuildCache),
+            typed_selection("vol-1", ResourceKind::Volume),
+            typed_selection("img-1", ResourceKind::Image),
+            typed_selection("cache-2", ResourceKind::BuildCache),
+            typed_selection("c-1", ResourceKind::StoppedContainer),
+            typed_selection("vol-2", ResourceKind::Volume),
+            typed_selection("dangling-1", ResourceKind::DanglingLayer),
+            typed_selection("c-2", ResourceKind::StoppedContainer),
+        ],
+        dry_run: false,
+    };
+    let outcome = run(&mut fake, &request, &no_cancel()).unwrap();
+    assert_eq!(outcome.totals.removed, 8);
+    assert_eq!(
+        fake.removals,
+        vec![
+            "c-1",
+            "c-2",
+            "img-1",
+            "dangling-1",
+            "vol-1",
+            "vol-2",
+            "cache-1",
+            "cache-2",
+        ]
+    );
+    assert_eq!(
+        outcome
+            .results
+            .iter()
+            .map(|r| r.id.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            "c-1",
+            "c-2",
+            "img-1",
+            "dangling-1",
+            "vol-1",
+            "vol-2",
+            "cache-1",
+            "cache-2",
+        ]
+    );
+}
+
+#[test]
+fn a_bundle_removes_container_image_and_volume_in_one_job_when_container_succeeds() {
+    let inner = Fake::with(&[
+        ("vol", false, Some(100)),
+        ("img", false, Some(200)),
+        ("ctr", false, Some(50)),
+    ]);
+    let mut fake = DependencyFake::new(inner, &[("img", &["ctr"]), ("vol", &["ctr"])]);
+    let request = Request {
+        items: vec![
+            typed_selection("vol", ResourceKind::Volume),
+            typed_selection("img", ResourceKind::Image),
+            typed_selection("ctr", ResourceKind::StoppedContainer),
+        ],
+        dry_run: false,
+    };
+    let outcome = run(&mut fake, &request, &no_cancel()).unwrap();
+    assert_eq!(fake.inner.removals, vec!["ctr", "img", "vol"]);
+    assert_eq!(outcome.totals.removed, 3);
+    assert_eq!(outcome.totals.reclaimed_bytes, 350);
+    assert!(fake.inner.world.is_empty());
+}
+
+#[test]
+fn a_failed_or_protected_container_keeps_dependent_image_and_volume_as_skipped_in_use() {
+    // Case 1: Container removal fails
+    let mut failing = Fake::with(&[
+        ("vol", false, Some(100)),
+        ("img", false, Some(200)),
+        ("ctr", false, Some(50)),
+    ]);
+    failing.fail_removal("ctr", vec![transient()]);
+    let mut dep = DependencyFake::new(failing, &[("img", &["ctr"]), ("vol", &["ctr"])]);
+    let request = Request {
+        items: vec![
+            typed_selection("vol", ResourceKind::Volume),
+            typed_selection("img", ResourceKind::Image),
+            typed_selection("ctr", ResourceKind::StoppedContainer),
+        ],
+        dry_run: false,
+    };
+    let outcome = run(&mut dep, &request, &no_cancel()).unwrap();
+    assert_eq!(dep.probe_order, vec!["ctr", "ctr", "img", "vol"]);
+    assert_eq!(status_of(&outcome, "ctr"), Status::Failed);
+    assert_eq!(status_of(&outcome, "img"), Status::SkippedInUse);
+    assert_eq!(status_of(&outcome, "vol"), Status::SkippedInUse);
+    assert!(dep.inner.removals.is_empty());
+    assert!(dep.inner.world.contains_key("ctr"));
+    assert!(dep.inner.world.contains_key("img"));
+    assert!(dep.inner.world.contains_key("vol"));
+
+    // Case 2: Container is protected by keep label
+    let mut protected = Fake::with(&[
+        ("vol", false, Some(100)),
+        ("img", false, Some(200)),
+        ("ctr", false, Some(50)),
+    ]);
+    protected.protected.insert("ctr".to_owned());
+    let mut dep = DependencyFake::new(protected, &[("img", &["ctr"]), ("vol", &["ctr"])]);
+    let outcome = run(&mut dep, &request, &no_cancel()).unwrap();
+    assert_eq!(status_of(&outcome, "ctr"), Status::Failed);
+    assert!(!outcome.results[0].retryable);
+    assert_eq!(status_of(&outcome, "img"), Status::SkippedInUse);
+    assert_eq!(status_of(&outcome, "vol"), Status::SkippedInUse);
+    assert!(dep.inner.removals.is_empty());
+    assert!(dep.inner.world.contains_key("img"));
+    assert!(dep.inner.world.contains_key("vol"));
+}
+
+#[test]
+fn a_bundle_dry_run_simulates_release_in_dependency_order_and_respects_protection() {
+    let mut inner = Fake::with(&[
+        ("vol", false, Some(100)),
+        ("img", false, Some(200)),
+        ("ctr", false, Some(50)),
+    ]);
+    inner.protected.insert("vol".to_owned());
+    let mut dep = DependencyFake::new(inner, &[("img", &["ctr"]), ("vol", &["ctr"])]);
+    let request = Request {
+        items: vec![
+            typed_selection("vol", ResourceKind::Volume),
+            typed_selection("img", ResourceKind::Image),
+            typed_selection("ctr", ResourceKind::StoppedContainer),
+        ],
+        dry_run: true,
+    };
+    let outcome = run(&mut dep, &request, &no_cancel()).unwrap();
+    assert_eq!(status_of(&outcome, "ctr"), Status::WouldRemove);
+    assert_eq!(status_of(&outcome, "img"), Status::WouldRemove);
+    assert_eq!(status_of(&outcome, "vol"), Status::Failed);
+    assert!(!outcome.results[2].retryable);
+    assert!(dep.inner.removals.is_empty());
+}

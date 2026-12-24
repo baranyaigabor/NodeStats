@@ -729,3 +729,69 @@ test('local history persists observations, regrets (48h window, 5m compose grace
         rmSync(dir, { recursive: true, force: true })
     }
 })
+
+test('local cleanup supports bundles, orders items by dependency, and enforces protections', async () => {
+    const ctr = {
+        id: 'docker/local/_/stoppedContainer/old-web',
+        kind: 'stoppedContainer',
+        engine: 'docker',
+        name: 'old-web',
+        instance,
+        estimatedBytes: 100,
+        inUse: false,
+        executable: true,
+    }
+    const img = resource('old-web:dev', {
+        inUse: true,
+        facts: { usedBy: [ctr.id], usedByRunning: 0 },
+    })
+    const vol = {
+        id: 'docker/local/_/volume/old-web_cache',
+        kind: 'volume',
+        engine: 'docker',
+        name: 'old-web_cache',
+        instance: 'old-web_cache',
+        estimatedBytes: 500,
+        inUse: true,
+        executable: true,
+        facts: { usedBy: [ctr.id], usedByRunning: 0 },
+    }
+    const cache = {
+        id: 'docker/local/_/buildCache/cache1',
+        kind: 'buildCache',
+        engine: 'docker',
+        name: 'cache1',
+        instance: 'cache1',
+        estimatedBytes: 200,
+        inUse: false,
+        executable: true,
+    }
+    const collector = fakeCollector({ resources: [cache, vol, img, ctr] })
+    const { local } = setup({ collector })
+
+    // Selecting dependent image without its stopped container is rejected as inUse
+    const partial = await local.dryRun([refOf(img)])
+    assert.equal(partial.status, 'changed')
+    assert.deepEqual(partial.changes, [{ id: img.id, change: 'inUse' }])
+
+    // Full bundle + build cache runs in dependency order: container -> image -> volume -> buildCache
+    const dry = await local.dryRun([refOf(cache), refOf(vol), refOf(img), refOf(ctr)])
+    assert.equal(dry.status, 'job')
+    assert.deepEqual(
+        collector.calls.at(-1).items.map((entry) => entry.kind),
+        ['stoppedContainer', 'image', 'volume', 'buildCache'],
+    )
+    const exec = await local.execute(dry.job.id, [refOf(vol), refOf(cache), refOf(ctr), refOf(img)])
+    assert.equal(exec.status, 'job')
+    assert.deepEqual(
+        collector.calls.at(-1).items.map((entry) => entry.kind),
+        ['stoppedContainer', 'image', 'volume', 'buildCache'],
+    )
+
+    // Pinning the stopped container blocks the bundle
+    local.addProtection({ kind: 'item', value: ctr.id, label: ctr.name })
+    const blocked = await local.dryRun([refOf(ctr), refOf(img)])
+    assert.equal(blocked.status, 'protected')
+    assert.equal(blocked.code, 'PROTECTED')
+    assert.deepEqual(blocked.protectedIds, [ctr.id])
+})

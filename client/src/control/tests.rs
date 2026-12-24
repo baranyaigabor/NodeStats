@@ -1077,13 +1077,19 @@ fn the_hello_offers_log_streams_only_to_an_agent_that_can_serve_them() {
     let streaming = start_streaming(&server, &logs);
     server.connected();
     let hello = server.frame("hello");
-    assert_eq!(hello["features"], json!(["logStream.v1"]));
+    assert_eq!(
+        hello["features"],
+        json!(["logStream.v1", "cleanupBundles.v1"])
+    );
     drop(streaming);
     settle_events(&server);
 
     let _plain = start_channel(&server, vec![]);
     server.connected();
-    assert!(server.frame("hello").get("features").is_none());
+    assert_eq!(
+        server.frame("hello")["features"],
+        json!(["cleanupBundles.v1"])
+    );
 }
 
 #[test]

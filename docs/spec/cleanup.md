@@ -107,6 +107,23 @@ examples are in [`smart-cleanup.md`](../plans/smart-cleanup.md).
   on both dry run and execution, and directly in the agent right before removing any Docker image, container or volume
   (failing closed if the label cannot be verified, non-retryable).
 - **Stale inventory.** The assessment is kept, but nothing in a stale inventory is selectable or recommended.
+- **Bundles (phase 5).** Each stopped container that exclusively holds one or more `inUse` images or volumes
+  (`usedByRunning === 0`, non-empty `usedBy`, every holder in `usedBy` is an executable `stoppedContainer` in the inventory)
+  is grouped into a `CleanupBundle` (`bundleId`, `containerId`, `containerName`, `memberIds`, `reclaimableBytes`, `level` =
+  highest risk level among its members). Single-container bundles attach `bundleId` to the container and each exclusive
+  member's `assessment`; multi-holder objects stay unbundled (`bundleId: null`) but are still allowed when every holder in
+  `usedBy` is included in the same selection. D1 protections (pins, patterns, `nodestats.cleanup=keep`) always win: a
+  protected member or a member held by a protected stopped container cannot be selected.
+    - _Capability gate._ Agents that support dependency-ordered execution advertise `cleanupBundles.v1` in `hello.features`
+      (`CLEANUP_BUNDLES_FEATURE`). The server exposes `bundlesSupported: boolean` and `bundles: CleanupBundle[]` on
+      `CleanupInventoryView`. On older agents without `cleanupBundles.v1`, `inUse` objects remain non-selectable and the UI
+      explains that updating the agent enables bundled removal. The desktop local transport always sets `bundlesSupported: true`.
+    - _Execution & dry-run order._ The server, local transport and agent sort items by dependency:
+      **stopped containers → images (and dangling layers) → volumes → build cache**, preserving relative order within each kind.
+      In a dry run, the agent simulates release of stopped containers that pass probing as `wouldRemove` (still checking
+      `nodestats.cleanup=keep` on simulated members). In a real run, every item is probed live against Docker with no
+      simulation: if removing the stopped container fails or is protected, dependent images and volumes report `skippedInUse`
+      and stay intact.
 - **Learning from history (phase 6).**
     - _Last seen running._ Running/in-use objects observed in `cleanupInventory` (`repositories.runningTags`, `inUse`/`usedByRunning`)
       and `workloadInventory` are recorded per node (`monitor_cleanup_observation` on the server, `cleanup_observations` in
@@ -191,20 +208,20 @@ returns the stored job and queues nothing.
 
 All routes are account scoped. A node or job of another account is `404`.
 
-| Route                                                                   | Purpose                                                                       |
-| ----------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `GET  /api/monitor/nodes/:id/cleanup/inventory`                         | The inventory with `selectable`, `blockedReason`, and `assessment`.           |
-| `GET  /api/monitor/nodes/:id/cleanup/protections`                       | Explicit object pins and pattern protections configured for the node.         |
-| `POST /api/monitor/nodes/:id/cleanup/protections`                       | Body `{ kind, value, label? }`. `201` with the stored protection.             |
-| `DELETE /api/monitor/nodes/:id/cleanup/protections/:protectionId`       | Removes one protection rule (`204`).                                          |
-| `GET  /api/monitor/nodes/:id/cleanup/suggestions`                       | Active pin suggestions (unticked 3+ times, not dismissed or protected).       |
-| `POST /api/monitor/nodes/:id/cleanup/choices/untick`                    | Body `{ kind, value, label? }`. Records an untick after "Select recommended". |
-| `POST /api/monitor/nodes/:id/cleanup/suggestions/:suggestionId/dismiss` | Dismisses one pin suggestion (`204`).                                         |
-| `GET  /api/monitor/nodes/:id/cleanup/jobs`                              | Jobs of the node, newest first, with every item.                              |
-| `GET  /api/monitor/nodes/:id/cleanup/jobs/:jobId`                       | One job.                                                                      |
-| `POST /api/monitor/nodes/:id/cleanup/dry-runs`                          | Body `{ jobId?, items: [{ id, instance }] }`. `202` with the job.             |
-| `POST /api/monitor/nodes/:id/cleanup/approvals`                         | Body `{ jobId?, dryRunId }`. `202` with the job.                              |
-| `POST /api/monitor/nodes/:id/cleanup/jobs/:jobId/retry`                 | Body `{ jobId? }`. `202` with the new job.                                    |
+| Route                                                                   | Purpose                                                                                            |
+| ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `GET  /api/monitor/nodes/:id/cleanup/inventory`                         | The inventory with `selectable`, `blockedReason`, `assessment`, `bundlesSupported`, and `bundles`. |
+| `GET  /api/monitor/nodes/:id/cleanup/protections`                       | Explicit object pins and pattern protections configured for the node.                              |
+| `POST /api/monitor/nodes/:id/cleanup/protections`                       | Body `{ kind, value, label? }`. `201` with the stored protection.                                  |
+| `DELETE /api/monitor/nodes/:id/cleanup/protections/:protectionId`       | Removes one protection rule (`204`).                                                               |
+| `GET  /api/monitor/nodes/:id/cleanup/suggestions`                       | Active pin suggestions (unticked 3+ times, not dismissed or protected).                            |
+| `POST /api/monitor/nodes/:id/cleanup/choices/untick`                    | Body `{ kind, value, label? }`. Records an untick after "Select recommended".                      |
+| `POST /api/monitor/nodes/:id/cleanup/suggestions/:suggestionId/dismiss` | Dismisses one pin suggestion (`204`).                                                              |
+| `GET  /api/monitor/nodes/:id/cleanup/jobs`                              | Jobs of the node, newest first, with every item.                                                   |
+| `GET  /api/monitor/nodes/:id/cleanup/jobs/:jobId`                       | One job.                                                                                           |
+| `POST /api/monitor/nodes/:id/cleanup/dry-runs`                          | Body `{ jobId?, items: [{ id, instance }] }`. `202` with the job.                                  |
+| `POST /api/monitor/nodes/:id/cleanup/approvals`                         | Body `{ jobId?, dryRunId }`. `202` with the job.                                                   |
+| `POST /api/monitor/nodes/:id/cleanup/jobs/:jobId/retry`                 | Body `{ jobId? }`. `202` with the new job.                                                         |
 
 A job carries `canApprove` (a successful dry run inside its window with something to remove and no active job), `approvableUntil`,
 `canRetry`, `retryOf`, `approvedJobId`, `retryJobIds`, the `totals` and the `items`. Refusals are `403` and `409` capability codes,
