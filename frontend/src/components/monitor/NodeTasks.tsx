@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
     LuActivity,
     LuArrowDown,
@@ -26,19 +26,36 @@ import TaskTable from './tasks/TaskTable'
 import {
     TASK_MANAGER_REFRESH_MS,
     buildFilterPills,
-    filterAndSortProcesses,
     getJobMessage,
+    getSearchPlaceholder,
     getTaskPlatformMeta,
     resolveSelectedProcess,
+    resolveTaskTotals,
     summarizeProcesses,
     toggleSelectedKey,
     toggleSortState,
     type CopiedField,
     type FilterCategory,
+    type MonitorTasksSnapshot,
     type SortDir,
     type SortKey,
     type TaskTarget,
 } from './tasks/task-model'
+import {
+    clearLiveHistory,
+    createLiveHistory,
+    getProcessLiveSamples,
+    recordLiveSamples,
+    type ProcessHistorySample,
+    type ProcessLiveHistory,
+} from './tasks/task-live-history'
+import { buildTaskTableRows, readTaskViewMode, writeTaskViewMode, type TaskViewMode } from './tasks/task-tree'
+
+const VIEW_MODES: readonly { id: TaskViewMode; label: string }[] = [
+    { id: 'list', label: 'List' },
+    { id: 'apps', label: 'Apps' },
+    { id: 'tree', label: 'Tree' },
+]
 
 export default function NodeTasks({
     node,
@@ -52,7 +69,7 @@ export default function NodeTasks({
     const nodeEndpoint = '/nodes/' + encodeURIComponent(node.id)
     const endpoint = nodeEndpoint + '/tasks'
     const platform = local ? desktopPlatform() : undefined
-    const [snapshot, setSnapshot] = useState<MonitorTasks>()
+    const [snapshot, setSnapshot] = useState<MonitorTasksSnapshot>()
     const [filter, setFilter] = useState('')
     const [category, setCategory] = useState<FilterCategory>('all')
     const [sortBy, setSortBy] = useState<SortKey>('cpu')
@@ -66,6 +83,11 @@ export default function NodeTasks({
     const [target, setTarget] = useState<TaskTarget | null>(null)
     const [sending, setSending] = useState(false)
     const [hostSample, setHostSample] = useState<{ nodeId: string; sample: Sample }>()
+    const [viewMode, setViewMode] = useState<TaskViewMode>('list')
+    const [expandedKeys, setExpandedKeys] = useState<Set<string>>(() => new Set())
+    const [selectedSamples, setSelectedSamples] = useState<ProcessHistorySample[]>([])
+    const liveHistoryRef = useRef<ProcessLiveHistory | null>(null)
+    const historyNodeIdRef = useRef<string>(node.id)
     const job = snapshot?.job
     const busy = sending || job?.status === 'queued' || job?.status === 'sent'
     const quitGate = capabilityGate(snapshot?.capabilities, 'processKill')
@@ -187,14 +209,68 @@ export default function NodeTasks({
         setSortDir(next.sortDir)
     }
 
+    useEffect(() => {
+        setViewMode(readTaskViewMode(node.id))
+        setExpandedKeys(new Set())
+        setSelectedKey(null)
+    }, [node.id])
+
+    useEffect(() => {
+        if (!liveHistoryRef.current) liveHistoryRef.current = createLiveHistory()
+        if (historyNodeIdRef.current !== node.id) {
+            clearLiveHistory(liveHistoryRef.current)
+            historyNodeIdRef.current = node.id
+        }
+        if (snapshot?.available) {
+            recordLiveSamples(liveHistoryRef.current, snapshot.processes, Date.now())
+        }
+        setSelectedSamples(getProcessLiveSamples(liveHistoryRef.current, selectedKey))
+    }, [node.id, selectedKey, snapshot])
+
+    function changeViewMode(nextMode: TaskViewMode) {
+        setViewMode(nextMode)
+        writeTaskViewMode(node.id, nextMode)
+    }
+
+    const handleToggleExpand = useCallback((key: string) => {
+        setExpandedKeys((prev) => {
+            const next = new Set(prev)
+            if (next.has(key)) next.delete(key)
+            else next.add(key)
+            return next
+        })
+    }, [])
+
+    const handleSetExpanded = useCallback((key: string, expanded: boolean) => {
+        setExpandedKeys((prev) => {
+            if (expanded === prev.has(key)) return prev
+            const next = new Set(prev)
+            if (expanded) next.add(key)
+            else next.delete(key)
+            return next
+        })
+    }, [])
+
     const allProcesses = useMemo(() => snapshot?.processes ?? [], [snapshot?.processes])
     const summary = useMemo(() => summarizeProcesses(allProcesses), [allProcesses])
-    const filteredProcesses = useMemo(
-        () => filterAndSortProcesses(allProcesses, filter, category, sortBy, sortDir),
-        [allProcesses, category, filter, sortBy, sortDir],
+    const totals = useMemo(() => resolveTaskTotals(snapshot, summary), [snapshot, summary])
+    const tableRows = useMemo(
+        () =>
+            buildTaskTableRows({
+                processes: allProcesses,
+                viewMode,
+                filter,
+                category,
+                includeDetails: local,
+                sortBy,
+                sortDir,
+                expandedKeys,
+            }),
+        [allProcesses, category, expandedKeys, filter, local, sortBy, sortDir, viewMode],
     )
     const selectedItem = useMemo(() => resolveSelectedProcess(allProcesses, selectedKey), [allProcesses, selectedKey])
-    const filterPills = buildFilterPills(allProcesses.length, summary.apps, platformMeta.ioLabel)
+    const filterPills = buildFilterPills(totals.count, summary.apps, platformMeta.ioLabel)
+    const searchPlaceholder = getSearchPlaceholder(local)
 
     return (
         <section
@@ -282,18 +358,22 @@ export default function NodeTasks({
                                     <LuLayers className='size-3.5 text-violet-400' aria-hidden='true' />
                                     Processes
                                 </span>
-                                <span className='font-mono text-[11px] text-muted-foreground'>top 200</span>
+                                {totals.truncated && (
+                                    <span className='rounded border border-amber-500/35 bg-amber-500/10 px-1.5 py-px font-mono text-[10px] text-amber-200'>
+                                        Showing {totals.shownCount} of {totals.count}
+                                    </span>
+                                )}
                             </div>
                             <div className='mt-1.5 flex items-baseline justify-between gap-2'>
                                 <strong className='font-mono text-2xl font-semibold tabular-nums text-foreground'>
-                                    {summary.count}
+                                    {totals.count}
                                 </strong>
                                 <div className='flex items-center gap-1.5 text-[11px]'>
                                     <span className='rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-emerald-300'>
-                                        {summary.running} run
+                                        {totals.running} run
                                     </span>
                                     <span className='rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-sky-300'>
-                                        {summary.sleeping} sleep
+                                        {totals.sleeping} sleep
                                     </span>
                                 </div>
                             </div>
@@ -316,14 +396,14 @@ export default function NodeTasks({
                             </div>
                             <div className='mt-1.5 flex items-baseline justify-between gap-2'>
                                 <strong className='font-mono text-2xl font-semibold tabular-nums text-foreground'>
-                                    {fmt(summary.totalCpu, '%')}
+                                    {fmt(totals.cpu, '%')}
                                 </strong>
                                 <span className='font-mono text-[11px] text-muted-foreground'>sum across cores</span>
                             </div>
                             <div className='mt-2 h-1.5 overflow-hidden rounded-full bg-[#24262e]'>
                                 <div
                                     className='h-full rounded-full bg-gradient-to-r from-amber-400 via-[#ff8248] to-rose-500 transition-[width] duration-300'
-                                    style={{ width: `${Math.min(100, summary.totalCpu)}%` }}
+                                    style={{ width: `${Math.min(100, totals.cpu)}%` }}
                                 />
                             </div>
                         </div>
@@ -345,7 +425,7 @@ export default function NodeTasks({
                             </div>
                             <div className='mt-1.5 flex items-baseline justify-between gap-2'>
                                 <strong className='font-mono text-2xl font-semibold tabular-nums text-foreground'>
-                                    {fmt(summary.totalMem, 'B')}
+                                    {fmt(totals.memory, 'B')}
                                 </strong>
                                 {summary.totalMemPct != null && (
                                     <span className='font-mono text-[11px] text-sky-300'>
@@ -405,7 +485,7 @@ export default function NodeTasks({
                         <input
                             type='search'
                             aria-label='Filter processes'
-                            placeholder='Filter name, app, PID, user, path…'
+                            placeholder={searchPlaceholder}
                             value={filter}
                             onChange={(event) => setFilter(event.target.value)}
                             className='min-w-0 flex-1 bg-transparent px-2.5 py-1.5 text-xs text-foreground outline-none placeholder:text-muted-foreground/70'
@@ -421,22 +501,46 @@ export default function NodeTasks({
                             </button>
                         )}
                     </div>
-                    <div className='flex flex-wrap items-center gap-1.5' role='group' aria-label='Process filters'>
-                        {filterPills.map((pill) => (
-                            <button
-                                key={pill.id}
-                                type='button'
-                                data-active={category === pill.id}
-                                aria-pressed={category === pill.id}
-                                onClick={() => setCategory(pill.id)}
-                                className={`inline-flex items-center gap-1.5 rounded-full border border-[#32343c] bg-[#1a1b20] px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:border-[#464954] hover:text-foreground ${pill.tone}`}
-                            >
-                                <span>{pill.label}</span>
-                                {pill.count != null && (
-                                    <span className='font-mono text-[10px] opacity-80'>{pill.count}</span>
-                                )}
-                            </button>
-                        ))}
+                    <div className='flex flex-wrap items-center gap-2'>
+                        <div
+                            className='inline-flex items-center rounded-lg border border-[#32343c] bg-[#111215] p-0.5'
+                            role='group'
+                            aria-label='Process view mode'
+                        >
+                            {VIEW_MODES.map((mode) => (
+                                <button
+                                    key={mode.id}
+                                    type='button'
+                                    data-active={viewMode === mode.id}
+                                    aria-pressed={viewMode === mode.id}
+                                    onClick={() => changeViewMode(mode.id)}
+                                    className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                                        viewMode === mode.id
+                                            ? 'bg-primary/20 text-[#ffc5a6]'
+                                            : 'text-muted-foreground hover:text-foreground'
+                                    }`}
+                                >
+                                    {mode.label}
+                                </button>
+                            ))}
+                        </div>
+                        <div className='flex flex-wrap items-center gap-1.5' role='group' aria-label='Process filters'>
+                            {filterPills.map((pill) => (
+                                <button
+                                    key={pill.id}
+                                    type='button'
+                                    data-active={category === pill.id}
+                                    aria-pressed={category === pill.id}
+                                    onClick={() => setCategory(pill.id)}
+                                    className={`inline-flex items-center gap-1.5 rounded-full border border-[#32343c] bg-[#1a1b20] px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:border-[#464954] hover:text-foreground ${pill.tone}`}
+                                >
+                                    <span>{pill.label}</span>
+                                    {pill.count != null && (
+                                        <span className='font-mono text-[10px] opacity-80'>{pill.count}</span>
+                                    )}
+                                </button>
+                            ))}
+                        </div>
                     </div>
                 </div>
             )}
@@ -483,7 +587,10 @@ export default function NodeTasks({
 
             {snapshot?.available && (
                 <TaskTable
-                    processes={filteredProcesses}
+                    rows={tableRows}
+                    viewMode={viewMode}
+                    totalCount={totals.count}
+                    truncated={totals.truncated}
                     maxProcessMem={summary.maxProcessMem}
                     sortBy={sortBy}
                     sortDir={sortDir}
@@ -494,6 +601,9 @@ export default function NodeTasks({
                     actionDisabled={actionDisabled}
                     onToggleSort={toggleSort}
                     onToggleSelect={(key) => setSelectedKey((prev) => toggleSelectedKey(prev, key))}
+                    onSelectKey={setSelectedKey}
+                    onToggleExpand={handleToggleExpand}
+                    onSetExpanded={handleSetExpanded}
                     onRequestForceQuit={setTarget}
                 />
             )}
@@ -505,6 +615,7 @@ export default function NodeTasks({
                     quitGate={quitGate}
                     actionDisabled={actionDisabled}
                     copiedField={copiedField}
+                    liveSamples={selectedSamples}
                     onCopy={(field, value) => void copyValue(field, value)}
                     onRequestForceQuit={setTarget}
                     onClose={() => setSelectedKey(null)}

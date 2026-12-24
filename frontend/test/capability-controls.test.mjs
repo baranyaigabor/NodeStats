@@ -197,7 +197,9 @@ function renderForceQuit(capabilities) {
     const reactMock = {
         useCallback: (fn) => fn,
         useEffect: () => {},
+        useId: () => 'r1',
         useMemo: (fn) => fn(),
+        useRef: (initial) => ({ current: initial }),
         useState: (initial) => {
             const index = stateCall++
             if (index === 0) return [snapshot, () => {}]
@@ -208,21 +210,35 @@ function renderForceQuit(capabilities) {
     const button = { Button: (props) => jsx('button', props) }
     const alertDialog = makeNamedModule('AlertDialog')
     const taskModel = compileModule('../src/components/monitor/tasks/task-model.ts')
+    const taskTree = compileModule('../src/components/monitor/tasks/task-tree.ts', {
+        './task-model': taskModel,
+    })
+    const taskLiveHistory = compileModule('../src/components/monitor/tasks/task-live-history.ts', {
+        './task-model': taskModel,
+    })
+    const TaskLiveChart = compileModule('../src/components/monitor/tasks/TaskLiveChart.tsx', {
+        react: reactMock,
+        '../data': data,
+        './task-live-history': taskLiveHistory,
+    }).default
     const ProcessTransfer = compileModule('../src/components/monitor/tasks/ProcessTransfer.tsx', {
         '../data': data,
     }).default
     const TaskTable = compileModule('../src/components/monitor/tasks/TaskTable.tsx', {
+        react: reactMock,
         'react-icons/lu': icons,
         '@/components/ui/button': button,
         '../data': data,
         './ProcessTransfer': ProcessTransfer,
         './task-model': taskModel,
+        './task-tree': taskTree,
     }).default
     const TaskDetailsPanel = compileModule('../src/components/monitor/tasks/TaskDetailsPanel.tsx', {
         'react-icons/lu': icons,
         '@/components/ui/button': button,
         '../data': data,
         './ProcessTransfer': ProcessTransfer,
+        './TaskLiveChart': TaskLiveChart,
         './task-model': taskModel,
     }).default
     const TaskActionDialogs = compileModule('../src/components/monitor/tasks/TaskActionDialogs.tsx', {
@@ -239,6 +255,8 @@ function renderForceQuit(capabilities) {
         './tasks/TaskDetailsPanel': TaskDetailsPanel,
         './tasks/TaskTable': TaskTable,
         './tasks/task-model': taskModel,
+        './tasks/task-live-history': taskLiveHistory,
+        './tasks/task-tree': taskTree,
     }).default
     const tree = renderTree(
         NodeTasks({

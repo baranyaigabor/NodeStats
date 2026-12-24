@@ -433,37 +433,59 @@ test('NodeTasks displays process details and keeps host readings visible when pr
     const button = { Button: (props) => jsx('button', props) }
     const alertDialog = makeNamedModule('AlertDialog')
     const taskModel = compileModule('../src/components/monitor/tasks/task-model.ts')
+    const taskTreeMod = compileModule('../src/components/monitor/tasks/task-tree.ts', {
+        './task-model': taskModel,
+    })
+    const taskLiveHistory = compileModule('../src/components/monitor/tasks/task-live-history.ts', {
+        './task-model': taskModel,
+    })
+    const TaskLiveChart = compileModule('../src/components/monitor/tasks/TaskLiveChart.tsx', {
+        react: { useId: () => 'r1' },
+        '../data': data,
+        './task-live-history': taskLiveHistory,
+    }).default
     const ProcessTransfer = compileModule('../src/components/monitor/tasks/ProcessTransfer.tsx', {
         '../data': data,
     }).default
     const TaskTable = compileModule('../src/components/monitor/tasks/TaskTable.tsx', {
+        react: {
+            useEffect: () => {},
+            useRef: (initial) => ({ current: initial }),
+            useState: (initial) => [typeof initial === 'function' ? initial() : initial, () => {}],
+        },
         'react-icons/lu': icons,
         '@/components/ui/button': button,
         '../data': data,
         './ProcessTransfer': ProcessTransfer,
         './task-model': taskModel,
+        './task-tree': taskTreeMod,
     }).default
     const TaskDetailsPanel = compileModule('../src/components/monitor/tasks/TaskDetailsPanel.tsx', {
         'react-icons/lu': icons,
         '@/components/ui/button': button,
         '../data': data,
         './ProcessTransfer': ProcessTransfer,
+        './TaskLiveChart': TaskLiveChart,
         './task-model': taskModel,
     }).default
     const TaskActionDialogs = compileModule('../src/components/monitor/tasks/TaskActionDialogs.tsx', {
         '@/components/ui/alert-dialog': alertDialog,
     }).default
+    let currentViewMode = 'list'
+    let currentLocal = false
     const NodeTasks = compileModule('../src/components/monitor/NodeTasks.tsx', {
         react: {
             useCallback: (fn) => fn,
             useEffect: () => {},
             useMemo: (fn) => fn(),
+            useRef: (initial) => ({ current: initial }),
             useState: (initial) => {
                 const idx = stateCall++
-                // States: snapshot(0), filter(1), category(2), sortBy(3), sortDir(4), paused(5), refreshing(6), selectedKey(7)
+                // States: snapshot(0), filter(1), category(2), sortBy(3), sortDir(4), paused(5), refreshing(6), selectedKey(7), ..., hostSample(13), viewMode(14)
                 if (idx === 0) return [processSnapshot, () => {}]
                 if (idx === 7) return ['4242:100', () => {}]
                 if (idx === 13) return [hostSample, () => {}]
+                if (idx === 14) return [currentViewMode, () => {}]
                 return [typeof initial === 'function' ? initial() : initial, () => {}]
             },
         },
@@ -476,9 +498,11 @@ test('NodeTasks displays process details and keeps host readings visible when pr
         './tasks/TaskDetailsPanel': TaskDetailsPanel,
         './tasks/TaskTable': TaskTable,
         './tasks/task-model': taskModel,
+        './tasks/task-live-history': taskLiveHistory,
+        './tasks/task-tree': taskTreeMod,
     }).default
 
-    const renderTasks = (nodeId = 'node-1', platform = 'macos') => {
+    const renderTasks = (nodeId = 'node-1', platform = 'macos', local = currentLocal) => {
         stateCall = 0
         return renderTree(
             NodeTasks({
@@ -494,7 +518,7 @@ test('NodeTasks displays process details and keeps host readings visible when pr
                     position: 0,
                     lastSeen: null,
                 },
-                local: false,
+                local,
                 standalone: true,
             }),
         )
@@ -546,6 +570,28 @@ test('NodeTasks displays process details and keeps host readings visible when pr
     const otherNode = textContent(renderTasks('node-2'))
     assert.match(otherNode, /Download\s*Unavailable/)
     assert.doesNotMatch(otherNode, /38%|1 KiB\/s/)
+
+    // Showing N of M only appears when truncated is true, and search placeholder reflects scope.
+    processSnapshot = {
+        ...richSnapshot,
+        totals: { count: 820, running: 4, sleeping: 816, cpu: 55, memory: 2048 },
+        truncated: false,
+    }
+    const notTruncatedTree = renderTasks('node-1', 'macos', false)
+    assert.doesNotMatch(textContent(notTruncatedTree), /Showing 1 of 820/)
+    assert.match(textContent(notTruncatedTree), /820/)
+    const remoteSearch = findElements(notTruncatedTree, (item) => item.type === 'input')[0]
+    assert.doesNotMatch(remoteSearch.props.placeholder, /path|command/i)
+
+    const localSearch = findElements(renderTasks('node-1', 'macos', true), (item) => item.type === 'input')[0]
+    assert.match(localSearch.props.placeholder, /path.*command/i)
+
+    processSnapshot = { ...processSnapshot, truncated: true }
+    assert.match(textContent(renderTasks('node-1', 'macos', false)), /Showing 1 of 820/)
+
+    currentViewMode = 'tree'
+    const treeGrid = findElements(renderTasks('node-1', 'macos', false), (item) => item.type === 'table')[0]
+    assert.equal(treeGrid.props.role, 'treegrid')
 })
 
 test('WorkloadControls renders compact readiness badge, semantic buttons, and terminal log toolbar', () => {
