@@ -29,6 +29,12 @@ export const MonitorMetricSchema = z.object({
     composeProject: name.optional(),
     composeService: name.optional(),
 })
+export const MonitorBacklogStatusSchema = z.object({
+    pendingSegments: z.number().int().min(0),
+    pendingSamples: z.number().int().min(0),
+    oldestAt: z.iso.datetime({ offset: true }).optional(),
+    uploading: z.boolean().optional(),
+})
 export const MonitorSampleSchema = z
     .looseObject({
         at: z.iso.datetime({ offset: true }),
@@ -36,6 +42,7 @@ export const MonitorSampleSchema = z
         desktopApp: z.boolean().optional(),
         tasks: MonitorTaskReportSchema.optional(),
         workloadControl: WorkloadReportSchema.optional(),
+        backlog: MonitorBacklogStatusSchema.optional(),
         ...sampleSectionFields,
         sections: SectionMetaMapSchema,
     })
@@ -72,6 +79,7 @@ export const MonitorBackfillResultSchema = z.object({
 })
 export type MonitorIdentity = z.infer<typeof MonitorIdentitySchema>
 export type MonitorMetric = z.infer<typeof MonitorMetricSchema>
+export type MonitorBacklogStatus = z.infer<typeof MonitorBacklogStatusSchema>
 export type MonitorSample = z.infer<typeof MonitorSampleSchema>
 export type MonitorBackfillSample = z.infer<typeof MonitorBackfillSampleSchema>
 export type MonitorBackfillRequest = z.infer<typeof MonitorBackfillRequestSchema>

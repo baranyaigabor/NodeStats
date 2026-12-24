@@ -11,6 +11,23 @@ Sign in to the dashboard, choose **Connect node**, and enter the one-time code p
 
 Samples keep their JSON fields and reporting cadence. For larger uploads the agent uses gzip when it saves bytes. If a server rejects gzip with HTTP 415, the agent retries the same sample as plain JSON and keeps using plain JSON until restarted.
 
+## Outage backlog
+
+When a live upload fails before the request body is sent (DNS, connect failure, proxy connect/auth) or the server answers HTTP `429` or `5xx`, the agent buffers `{ at, metrics }` only (never tasks, commands, workload control or sections) under `<state dir>/backlog/`. Connection errors that may happen after the body was transmitted (for example I/O resets or malformed HTTP responses) drop the sample instead of buffering it to avoid double counting.
+
+- **Layout:** `node.json` (the paired node ID) and append-only concatenated gzip segments `<segmentId>.ndjson.gz` (mode `0600` on Unix, directory `0700`). A damaged tail is truncated on recovery; an unreadable segment is deleted with a log line.
+- **Limits:** at most 1 sample every 10 seconds, one segment per 5 minutes (capped at 60 samples per segment), 24 hours age cap, 64 MB disk cap (oldest evicted first), and writes pause when the filesystem has less than 500 MB free. Disk or permission errors are logged and never interrupt live reporting.
+- **Replay:** starts only after a live sample succeeds, uploads newest segment first to `POST /api/monitor/samples/backfill` at most once every 2 seconds (backing off on errors), never exits on `4xx`, drops segments on `400`/`413`, keeps the backlog and retries hourly on `404`, and clears the backlog when paired again or when the node ID changes.
+- **Live status:** while buffered segments remain, live samples include an optional `backlog` object (`pendingSegments`, `pendingSamples`, `oldestAt`, `uploading`).
+
+Configure it in `config.toml`:
+
+```toml
+[backlog]
+enabled = true
+max_mb = 64 # clamped to 1..=4096
+```
+
 ## Start the collector in the background
 
 Install the NodeStats collector for your platform, then run `nodestats setup --server https://nodestats.hu`. On Linux, extract the archive and run `./nodestats setup`. Run setup from your regular account. Approve the printed code in the workspace, then grant the operating system's permission to register startup. An existing pairing is reused.

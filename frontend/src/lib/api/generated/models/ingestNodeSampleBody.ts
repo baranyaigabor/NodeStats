@@ -6,6 +6,7 @@
  */
 import type { IngestNodeSampleBodyAppleSilicon } from './ingestNodeSampleBodyAppleSilicon'
 import type { IngestNodeSampleBodyAuthEvents } from './ingestNodeSampleBodyAuthEvents'
+import type { IngestNodeSampleBodyBacklog } from './ingestNodeSampleBodyBacklog'
 import type { IngestNodeSampleBodyBenchmark } from './ingestNodeSampleBodyBenchmark'
 import type { IngestNodeSampleBodyCapabilities } from './ingestNodeSampleBodyCapabilities'
 import type { IngestNodeSampleBodyCleanupInventory } from './ingestNodeSampleBodyCleanupInventory'
@@ -40,6 +41,7 @@ export type IngestNodeSampleBody = {
     desktopApp?: boolean
     tasks?: IngestNodeSampleBodyTasks
     workloadControl?: IngestNodeSampleBodyWorkloadControl
+    backlog?: IngestNodeSampleBodyBacklog
     capabilities?: IngestNodeSampleBodyCapabilities
     processSample?: IngestNodeSampleBodyProcessSample
     cpuTopology?: IngestNodeSampleBodyCpuTopology

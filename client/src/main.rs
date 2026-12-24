@@ -1,4 +1,5 @@
 mod auth_events;
+mod backlog;
 mod benchmark;
 mod capabilities;
 mod cleanup;
@@ -640,6 +641,7 @@ fn load_identity(
             write_private(&identity_path, &identity)?
                 .persist_noclobber(&identity_path)
                 .context("Saving paired identity")?;
+            backlog::clear(dir);
             Ok(identity)
         }
         Err(e) => Err(e.into()),
@@ -986,9 +988,22 @@ fn run(options: RunOptions) -> Result<()> {
         gzip_enabled: true,
     };
     let mut confirm_update = skip_update;
+    let mut backlog = backlog::Backlog::open(
+        &dir,
+        &identity.node_id,
+        config::BacklogSettings::resolve(&config::load_merged(&dir)),
+    );
+    let mut backlog_config_at = Instant::now();
     loop {
         let start = Instant::now();
         let sampling = policy.sampling();
+        if backlog_config_at.elapsed() >= Duration::from_secs(2) {
+            backlog.apply_settings(
+                config::BacklogSettings::resolve(&config::load_merged(&dir)),
+                OffsetDateTime::now_utc(),
+            );
+            backlog_config_at = Instant::now();
+        }
         scheduler.set_interval(Tier::Medium, sampling.medium);
         scheduler.set_interval(Tier::Slow, sampling.slow);
         let mut sample = if let Some(collector) = &mut collector {
@@ -1017,6 +1032,11 @@ fn run(options: RunOptions) -> Result<()> {
         };
         let mut pending = registry.pending(Instant::now());
         sample.attach(pending.take_sections());
+        if let Some(backlog_status) = backlog.status()
+            && let Ok(value) = serde_json::to_value(&backlog_status)
+        {
+            sample.attach(BTreeMap::from([("backlog", value)]));
+        }
         if let Some(control) = &control {
             control.publish_inventory(sample.workload_inventory());
         }
@@ -1121,6 +1141,12 @@ fn run(options: RunOptions) -> Result<()> {
                     eprintln!("Reporting resumed.");
                 }
                 failing = false;
+                backlog.drain_one(
+                    &http,
+                    &identity.server,
+                    &upload.authorization,
+                    access.as_ref(),
+                );
             }
             Err(error) => match *error {
                 ureq::Error::Status(401 | 403, _) => bail!(
@@ -1130,6 +1156,9 @@ fn run(options: RunOptions) -> Result<()> {
                     return Err(anyhow!("The server rejected this sample (HTTP {s})."));
                 }
                 e => {
+                    if backlog::should_buffer_error(&e) {
+                        backlog.record_sample(&sample);
+                    }
                     if !failing {
                         eprintln!("Reporting interrupted ({e}). Retrying.");
                     }

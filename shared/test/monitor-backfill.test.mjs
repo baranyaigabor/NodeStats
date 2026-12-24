@@ -5,6 +5,8 @@ import {
     MonitorBackfillRequestSchema,
     MonitorBackfillResultSchema,
     MonitorBackfillSampleSchema,
+    MonitorBacklogStatusSchema,
+    MonitorSampleSchema,
 } from '../dist/monitor.js'
 
 const metric = (key = 'cpu.usage', value = 42) => ({
@@ -74,6 +76,46 @@ test('MonitorBackfillResultSchema validates accepted and duplicate responses', (
     })
     assert.equal(
         MonitorBackfillResultSchema.safeParse({ status: 'partial', stored: 1, duplicate: 0, rejected: 0 }).success,
+        false,
+    )
+})
+
+test('MonitorBacklogStatusSchema is optional and validated on MonitorSampleSchema', () => {
+    const baseSample = {
+        at: '2026-12-24T12:00:00Z',
+        metrics: [metric()],
+        sections: {},
+    }
+    assert.equal(MonitorSampleSchema.safeParse(baseSample).success, true)
+
+    const withStatus = MonitorSampleSchema.parse({
+        ...baseSample,
+        backlog: {
+            pendingSegments: 3,
+            pendingSamples: 120,
+            oldestAt: '2026-12-24T09:00:00Z',
+            uploading: true,
+        },
+    })
+    assert.deepEqual(withStatus.backlog, {
+        pendingSegments: 3,
+        pendingSamples: 120,
+        oldestAt: '2026-12-24T09:00:00Z',
+        uploading: true,
+    })
+
+    assert.equal(
+        MonitorBacklogStatusSchema.safeParse({
+            pendingSegments: -1,
+            pendingSamples: 0,
+        }).success,
+        false,
+    )
+    assert.equal(
+        MonitorSampleSchema.safeParse({
+            ...baseSample,
+            backlog: { pendingSegments: 1, pendingSamples: 5, oldestAt: 'not-a-date' },
+        }).success,
         false,
     )
 })

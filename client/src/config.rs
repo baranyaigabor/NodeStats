@@ -33,6 +33,58 @@ pub(crate) const SLOW_INTERVAL_DEFAULT: Duration = Duration::from_secs(300);
 pub(crate) const SLOW_INTERVAL_MIN: Duration = Duration::from_secs(60);
 pub(crate) const SLOW_INTERVAL_MAX: Duration = Duration::from_secs(3600);
 
+/// Bounds and defaults of the outage backlog buffer.
+pub(crate) const BACKLOG_MAX_MB_DEFAULT: u64 = 64;
+pub(crate) const BACKLOG_MAX_MB_MIN: u64 = 1;
+pub(crate) const BACKLOG_MAX_MB_MAX: u64 = 4096;
+
+/// The `[backlog]` table: local disk buffering of samples during server or network outages.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BacklogFileConfig {
+    pub enabled: Option<bool>,
+    pub max_mb: Option<u64>,
+}
+
+/// Validated `[backlog]` settings resolved from configuration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BacklogSettings {
+    pub enabled: bool,
+    pub max_bytes: u64,
+}
+
+impl Default for BacklogSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_bytes: BACKLOG_MAX_MB_DEFAULT * 1024 * 1024,
+        }
+    }
+}
+
+impl BacklogSettings {
+    /// Applies one configuration layer. Out-of-range sizes are clamped, never rejected.
+    pub(crate) fn apply(&mut self, layer: &FileConfig) {
+        if let Some(table) = &layer.backlog {
+            if let Some(enabled) = table.enabled {
+                self.enabled = enabled;
+            }
+            if let Some(max_mb) = table.max_mb {
+                self.max_bytes = max_mb.clamp(BACKLOG_MAX_MB_MIN, BACKLOG_MAX_MB_MAX) * 1024 * 1024;
+            }
+        }
+    }
+
+    /// Resolves the merged configuration layer. A missing or invalid file keeps defaults.
+    pub(crate) fn resolve(file: &ConfigState) -> Self {
+        let mut settings = Self::default();
+        if let ConfigState::Loaded(layer) = file {
+            settings.apply(layer);
+        }
+        settings
+    }
+}
+
 /// Every key accepted in `config.toml`, in the snake case spelling used by the file.
 ///
 /// The environment spells the same keys as `NODESTATS_` plus the upper-case key name.
@@ -64,6 +116,7 @@ pub(crate) struct FileConfig {
     pub uptime: Option<UptimeFileConfig>,
     pub nut: Option<NutSettings>,
     pub registry_check: Option<RegistryCheck>,
+    pub backlog: Option<BacklogFileConfig>,
 }
 
 /// The outcome of looking for `config.toml`.
@@ -89,6 +142,7 @@ impl FileConfig {
                     $($field: higher.$field.clone().or_else(|| self.$field.clone()),)*
                     vpn: merge_vpn(self.vpn.as_ref(), higher.vpn.as_ref()),
                     audit: merge_audit(self.audit.as_ref(), higher.audit.as_ref()),
+                    backlog: merge_backlog(self.backlog.as_ref(), higher.backlog.as_ref()),
                 }
             };
         }
@@ -294,6 +348,23 @@ fn merge_audit(
         .and_then(|table| table.include_sources)
         .or_else(|| lower.and_then(|table| table.include_sources));
     Some(AuditFileConfig { include_sources })
+}
+
+fn merge_backlog(
+    lower: Option<&BacklogFileConfig>,
+    higher: Option<&BacklogFileConfig>,
+) -> Option<BacklogFileConfig> {
+    if lower.is_none() && higher.is_none() {
+        return None;
+    }
+    let (lower, higher) = (
+        lower.cloned().unwrap_or_default(),
+        higher.cloned().unwrap_or_default(),
+    );
+    Some(BacklogFileConfig {
+        enabled: higher.enabled.or(lower.enabled),
+        max_mb: higher.max_mb.or(lower.max_mb),
+    })
 }
 
 fn read_regular_file(file: fs::File) -> Result<String, String> {
@@ -505,5 +576,38 @@ mod tests {
 
         let invalid = Sampling::resolve(&ConfigState::Invalid("broken".into()), &Err("bad".into()));
         assert_eq!(invalid, Sampling::default());
+    }
+
+    #[test]
+    fn backlog_table_parses_merges_and_clamps_max_mb() {
+        let defaults = BacklogSettings::resolve(&ConfigState::Missing);
+        assert!(defaults.enabled);
+        assert_eq!(defaults.max_bytes, 64 * 1024 * 1024);
+
+        let ConfigState::Loaded(low) = parse("[backlog]\nenabled = true\nmax_mb = 128\n") else {
+            panic!("valid backlog config must parse");
+        };
+        let ConfigState::Loaded(high) = parse("[backlog]\nenabled = false\n") else {
+            panic!("valid backlog override must parse");
+        };
+        let merged = low.overridden_by(&high);
+        let settings = BacklogSettings::resolve(&ConfigState::Loaded(merged));
+        assert!(!settings.enabled);
+        assert_eq!(settings.max_bytes, 128 * 1024 * 1024);
+
+        let clamped_low = BacklogSettings::resolve(&parse("[backlog]\nmax_mb = 0\n"));
+        assert_eq!(clamped_low.max_bytes, BACKLOG_MAX_MB_MIN * 1024 * 1024);
+
+        let clamped_high = BacklogSettings::resolve(&parse("[backlog]\nmax_mb = 99999\n"));
+        assert_eq!(clamped_high.max_bytes, BACKLOG_MAX_MB_MAX * 1024 * 1024);
+
+        assert!(matches!(
+            parse("[backlog]\nunknown = true\n"),
+            ConfigState::Invalid(_)
+        ));
+        assert_eq!(
+            BacklogSettings::resolve(&ConfigState::Invalid("broken".into())),
+            defaults
+        );
     }
 }

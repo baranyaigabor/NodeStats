@@ -224,6 +224,8 @@ Storage: hot `monitor_sample` (raw, 15 to 60 minutes, default 60), warm `monitor
 - Zero side effects: backfill never updates `monitor_node` (`last_seen`, `sample_at`, `metrics`, `task_state`), `lastHistoryWrite`, `memoryHistory`, sections, alerts, or commands.
 - Energy reporting: the energy worker cursor does not rewind for late/backfilled readings; energy periods covering an outage keep reporting reduced `coverage` and `partial: true`.
 - Compatibility: older servers return `404` for the endpoint; older agents keep calling only `POST /api/monitor/samples`.
+- Live backlog status: while buffered segments remain, agents may attach an optional `backlog` object (`MonitorBacklogStatusSchema`) to live samples: `{ pendingSegments, pendingSamples, oldestAt?, uploading? }`. It is omitted when the backlog is empty and ignored by older servers.
+- Agent config: `[backlog]` in `config.toml` / `desktop-settings.toml` with `enabled` (default `true`) and `max_mb` (default `64`, clamped to `1..=4096`). Stored in `<state dir>/backlog/` (`node.json` + `<segmentId>.ndjson.gz`, mode `0600` on Unix) and cleared on re-pair or node ID change.
 
 History responses (`GET /api/monitor/nodes/{id}/history` and `/history/batch`):
 
