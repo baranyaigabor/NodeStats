@@ -2,7 +2,7 @@
 
 import { useEffect, type ReactNode } from 'react'
 import { agentSettingsAnchor, type AgentSettingsState } from '@/lib/native/agent-settings'
-import { ReportRow, SecondsRow, ToggleRow, type SettingRowProps } from './AgentSettingRows'
+import { MegabytesRow, ReportRow, SecondsRow, ToggleRow, type SettingRowProps } from './AgentSettingRows'
 import { UpsEditor } from './UpsEditor'
 import { UptimeEditor } from './UptimeEditor'
 import { SETTING_GROUPS, anchorOf, entryOf, errorsByKey, phaseMessage, type SettingGroup } from './agent-settings-model'
@@ -15,6 +15,8 @@ function FieldRow(props: SettingRowProps & { group: SettingGroup }): ReactNode {
             return props.group.id === 'management' ? <ReportRow {...props} /> : <ToggleRow {...props} />
         case 'seconds':
             return <SecondsRow {...props} />
+        case 'mb':
+            return <MegabytesRow {...props} />
         case 'port':
         case 'text':
         case 'list':

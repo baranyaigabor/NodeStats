@@ -18,7 +18,7 @@ import { RateLimitGuard } from '../dist/rate-limit/rate-limit.guard.js'
 const AUTH_HEADER = 'Bearer ns_' + 'b'.repeat(64)
 
 function createBackfillHarness({ refreshIntervalMs = null } = {}) {
-    const receipts = new Set()
+    const receipts = new Map()
     const rawSamples = new Map()
     const nodeState = {
         id: '11111111-1111-4111-8111-111111111111',
@@ -71,8 +71,100 @@ function createBackfillHarness({ refreshIntervalMs = null } = {}) {
                 assert.equal(txOpen, true, 'receipt insert must run inside transaction')
                 const key = `${params[0]}:${params[1]}`
                 if (receipts.has(key)) return { rowCount: 0, rows: [] }
-                receipts.add(key)
+                receipts.set(key, {
+                    nodeId: params[0],
+                    segmentId: params[1],
+                    earliestAt: null,
+                    latestAt: null,
+                    storedCount: null,
+                })
                 return { rowCount: 1, rows: [] }
+            }
+            if (q.startsWith('UPDATE monitor_backfill_receipt')) {
+                assert.equal(txOpen, true, 'receipt window update must run inside transaction')
+                const key = `${params[0]}:${params[1]}`
+                const existing = receipts.get(key)
+                if (!existing) return { rowCount: 0, rows: [] }
+                existing.earliestAt = params[2]
+                existing.latestAt = params[3]
+                existing.storedCount = params[4]
+                return { rowCount: 1, rows: [] }
+            }
+            if (q.startsWith('SELECT earliest_at AS "from", latest_at AS "to", stored_count AS samples')) {
+                const [nodeId, start, end] = params
+                const rows = [...receipts.values()]
+                    .filter(
+                        (r) =>
+                            r.nodeId === nodeId &&
+                            r.storedCount > 0 &&
+                            r.earliestAt &&
+                            r.latestAt &&
+                            r.latestAt >= start &&
+                            r.earliestAt <= end,
+                    )
+                    .sort((a, b) => a.earliestAt.getTime() - b.earliestAt.getTime())
+                    .map((r) => ({ from: r.earliestAt, to: r.latestAt, samples: r.storedCount }))
+                return { rowCount: rows.length, rows }
+            }
+            if (q.startsWith('SELECT id,refresh_interval_ms FROM monitor_node WHERE id=$1 AND user_id=$2')) {
+                return {
+                    rowCount: 1,
+                    rows: [{ id: nodeState.id, refresh_interval_ms: nodeState.refresh_interval_ms }],
+                }
+            }
+            if (q.startsWith('SELECT sample_at AS at,metrics,refresh_interval_ms AS "refreshIntervalMs"')) {
+                return {
+                    rowCount: 1,
+                    rows: [
+                        {
+                            at: nodeState.sample_at,
+                            metrics: nodeState.metrics,
+                            refreshIntervalMs: nodeState.refresh_interval_ms,
+                        },
+                    ],
+                }
+            }
+            if (q.startsWith('SELECT (SELECT COALESCE(json_agg(n')) {
+                return {
+                    rowCount: 1,
+                    rows: [
+                        {
+                            nodes: [
+                                {
+                                    id: nodeState.id,
+                                    name: 'web-1',
+                                    platform: nodeState.platform,
+                                    workload: null,
+                                    hostname: 'web-1',
+                                    arch: 'x86_64',
+                                    osVersion: null,
+                                    folderId: null,
+                                    position: 0,
+                                    refreshIntervalMs: nodeState.refresh_interval_ms,
+                                    lastSeen: nodeState.last_seen,
+                                    capabilityReport: null,
+                                    capabilitiesSeenAt: null,
+                                    controlSeenAt: null,
+                                    desktopApp: false,
+                                },
+                            ],
+                            folders: [],
+                        },
+                    ],
+                }
+            }
+            if (q.startsWith('SELECT pg_advisory_xact_lock')) {
+                return { rowCount: 1, rows: [] }
+            }
+            if (q.startsWith('DELETE FROM monitor_node')) {
+                return { rowCount: 1, rows: [{ token_hash: 'hash-1' }] }
+            }
+            if (
+                q.includes('FROM monitor_sample') ||
+                q.includes('FROM monitor_rollup_') ||
+                q.includes('FROM monitor_minute')
+            ) {
+                return { rowCount: 0, rows: [] }
             }
             if (q.startsWith('INSERT INTO monitor_sample')) {
                 sideEffects.sampleInserts++
@@ -403,4 +495,95 @@ test('RateLimitGuard isolates POST /api/monitor/samples/backfill into its own un
     assert.ok(consumed[1].key.includes(`node-backfill-${nodeId}`))
     assert.equal(consumed[0].limitOverride, 2400)
     assert.equal(consumed[1].limitOverride, undefined)
+})
+
+test('backfill records receipt windows and series/history merge contiguous delivered ranges', async () => {
+    const { service, receipts, nodeState } = createBackfillHarness()
+    const base = Date.now() - 2 * 3600_000
+    const at = (minOffset) => new Date(base + minOffset * 60_000).toISOString()
+
+    await service.backfill(
+        AUTH_HEADER,
+        MonitorBackfillRequestSchema.parse({
+            segmentId: 'seg-a',
+            samples: [
+                { at: at(0), metrics: [cpuMetric(10)] },
+                { at: at(4), metrics: [cpuMetric(20)] },
+            ],
+        }),
+    )
+    await service.backfill(
+        AUTH_HEADER,
+        MonitorBackfillRequestSchema.parse({
+            segmentId: 'seg-b',
+            samples: [
+                { at: at(6), metrics: [cpuMetric(30)] },
+                { at: at(12), metrics: [cpuMetric(40)] },
+            ],
+        }),
+    )
+    // All-rejected segment records stored_count = 0 with null window timestamps.
+    await service.backfill(
+        AUTH_HEADER,
+        MonitorBackfillRequestSchema.parse({
+            segmentId: 'seg-empty',
+            samples: [{ at: new Date(Date.now() - 25 * 3600_000).toISOString(), metrics: [cpuMetric(50)] }],
+        }),
+    )
+
+    const receiptA = receipts.get(`${nodeState.id}:seg-a`)
+    assert.equal(receiptA.storedCount, 2)
+    assert.equal(receiptA.earliestAt.toISOString(), at(0))
+    assert.equal(receiptA.latestAt.toISOString(), at(4))
+    const receiptEmpty = receipts.get(`${nodeState.id}:seg-empty`)
+    assert.equal(receiptEmpty.storedCount, 0)
+    assert.equal(receiptEmpty.earliestAt, null)
+    assert.equal(receiptEmpty.latestAt, null)
+
+    const series = await service.series('user-1', nodeState.id, { from: at(-5), to: at(30) }, ['cpu.usage'])
+    assert.deepEqual(series.backfilled, [{ from: at(0), to: at(12), samples: 4 }])
+
+    const single = await service.history('user-1', nodeState.id, { from: at(-5), to: at(30) }, 'cpu.usage')
+    assert.deepEqual(single.backfilled, [{ from: at(0), to: at(12), samples: 4 }])
+
+    // Window outside any receipt omits `backfilled`.
+    const outside = await service.series('user-1', nodeState.id, { from: at(30), to: at(60) }, ['cpu.usage'])
+    assert.equal(outside.backfilled, undefined)
+})
+
+test('live backlog status is exposed on tree/live and cleared on empty/absent backlog or node removal', async () => {
+    const { service, nodeState } = createBackfillHarness()
+    const base = Date.now()
+    const makeSample = (offsetMs, backlog) =>
+        MonitorSampleSchema.parse({
+            at: new Date(base + offsetMs).toISOString(),
+            metrics: [cpuMetric(42)],
+            ...(backlog !== undefined ? { backlog } : {}),
+        })
+
+    const activeBacklog = {
+        pendingSegments: 3,
+        pendingSamples: 90,
+        oldestAt: new Date(base - 3 * 3600_000).toISOString(),
+        uploading: true,
+    }
+    await service.ingest(AUTH_HEADER, makeSample(1000, activeBacklog))
+    assert.deepEqual((await service.live('user-1', nodeState.id)).backlog, activeBacklog)
+    assert.deepEqual((await service.tree('user-1')).nodes[0].backlog, activeBacklog)
+
+    // Zero pending samples clears backlog status.
+    await service.ingest(AUTH_HEADER, makeSample(2000, { pendingSegments: 0, pendingSamples: 0 }))
+    assert.equal((await service.live('user-1', nodeState.id)).backlog, undefined)
+    assert.equal((await service.tree('user-1')).nodes[0].backlog, undefined)
+
+    // Set again, then clear by omitting backlog field.
+    await service.ingest(AUTH_HEADER, makeSample(3000, activeBacklog))
+    assert.deepEqual((await service.live('user-1', nodeState.id)).backlog, activeBacklog)
+    await service.ingest(AUTH_HEADER, makeSample(4000))
+    assert.equal((await service.live('user-1', nodeState.id)).backlog, undefined)
+
+    // Set again, then clear on node delete.
+    await service.ingest(AUTH_HEADER, makeSample(5000, activeBacklog))
+    await service.remove('user-1', nodeState.id, 'monitor_node')
+    assert.equal((await service.live('user-1', nodeState.id)).backlog, undefined)
 })

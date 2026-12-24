@@ -12,7 +12,7 @@ export type AgentSettingsLayer = 'overlay' | 'file' | 'env' | 'flag'
 export type AgentSettingsSource = 'default' | AgentSettingsLayer
 
 /** How the editor of a key looks. */
-export type AgentSettingsKind = 'bool' | 'seconds' | 'port' | 'text' | 'list'
+export type AgentSettingsKind = 'bool' | 'seconds' | 'mb' | 'port' | 'text' | 'list'
 
 /** Groups of the settings, in the order the page shows them. Each one is a deep link target. */
 export const AGENT_SETTINGS_GROUPS = [
@@ -22,6 +22,7 @@ export const AGENT_SETTINGS_GROUPS = [
     'image-freshness',
     'ups',
     'storage',
+    'backlog',
     'sampling',
     'control',
     'management',

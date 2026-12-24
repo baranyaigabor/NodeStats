@@ -16,7 +16,14 @@ const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 const { PassThrough, Writable } = require('node:stream')
 const { test } = require('node:test')
-const { createAgentSettings, escalationsOf, restartNeeded } = require('../src/agent-settings.cjs')
+const {
+    createAgentSettings,
+    escalationsOf,
+    parseBacklogToml,
+    restartNeeded,
+    validateBacklogPatch,
+    writeBacklogToml,
+} = require('../src/agent-settings.cjs')
 
 const overlayFile = 'desktop-settings.toml'
 const server = 'https://nodestats.test'
@@ -44,7 +51,12 @@ function setup({ account = 'user-1', entryFlags = {}, answers } = {}) {
     const confirmations = []
     const overlayOf = (directory) => {
         const text = readOverlay(directory)
-        return text === null ? {} : JSON.parse(text)
+        if (text === null) return {}
+        try {
+            return JSON.parse(text)
+        } catch {
+            return {}
+        }
     }
     const document = (directory, entry) => {
         const overlay = overlayOf(directory)
@@ -544,4 +556,136 @@ test('every agent settings IPC handler authorizes the sender first and the prelo
     }
     const preload = readFileSync(join(__dirname, '../src/preload.cjs'), 'utf8')
     assert.match(preload, /agentSettings: \{[\s\S]*desktop:agent-settings-read[\s\S]*desktop:agent-settings-apply/)
+})
+
+test('backlog TOML helpers parse, update, preserve other sections, and validate bounds', () => {
+    const initial = '[vpn]\nwireguard = true\n\n[audit]\ninclude_sources = false\n'
+    const added = writeBacklogToml(initial, { enabled: false, max_mb: 128 })
+    assert.match(added, /\[vpn\]\nwireguard = true/)
+    assert.match(added, /\[audit\]\ninclude_sources = false/)
+    assert.match(added, /\[backlog\]\nenabled = false\nmax_mb = 128\n$/)
+    assert.deepEqual(parseBacklogToml(added), { enabled: false, max_mb: 128 })
+
+    const updated = writeBacklogToml(`${added}\n[nut]\nhost = "ups.local"\n`, { enabled: true, max_mb: 256 })
+    assert.deepEqual(parseBacklogToml(updated), { enabled: true, max_mb: 256 })
+    assert.match(updated, /\[nut\]\nhost = "ups\.local"/)
+
+    const commented = '[backlog]\nenabled = true # keep\nmax_mb = 64 # default\n[other]\nflag = 1\n'
+    assert.deepEqual(parseBacklogToml(commented), { enabled: true, max_mb: 64 })
+
+    const removed = writeBacklogToml(added, {})
+    assert.doesNotMatch(removed, /\[backlog\]/)
+    assert.match(removed, /\[vpn\]\nwireguard = true/)
+
+    assert.deepEqual(validateBacklogPatch({ enabled: false, max_mb: 1 }).errors, [])
+    assert.deepEqual(validateBacklogPatch({ max_mb: 4096 }).errors, [])
+    assert.deepEqual(validateBacklogPatch(null).updates, { enabled: null, max_mb: null })
+    assert.equal(validateBacklogPatch({ enabled: 'yes' }).errors[0].key, 'backlog.enabled')
+    assert.equal(validateBacklogPatch({ max_mb: 0 }).errors[0].key, 'backlog.max_mb')
+    assert.equal(validateBacklogPatch({ max_mb: 4097 }).errors[0].key, 'backlog.max_mb')
+    assert.equal(validateBacklogPatch({ max_mb: 12.5 }).errors[0].key, 'backlog.max_mb')
+    assert.equal(validateBacklogPatch({ extra: true }).errors[0].key, 'backlog.extra')
+})
+
+test('agentSettings reads, validates, writes, mirrors, and locks [backlog] in desktop-settings.toml', async () => {
+    const harness = setup()
+    try {
+        mkdirSync(harness.paired, { recursive: true })
+        const initial = await harness.settings.read(harness.account)
+        const enabledDefault = initial.local.keys.find((entry) => entry.key === 'backlog.enabled')
+        const maxMbDefault = initial.local.keys.find((entry) => entry.key === 'backlog.max_mb')
+        assert.equal(enabledDefault.effective, true)
+        assert.equal(enabledDefault.source, 'default')
+        assert.equal(maxMbDefault.effective, 64)
+        assert.equal(maxMbDefault.source, 'default')
+        assert.deepEqual(maxMbDefault.bounds, { min: 1, max: 4096, default: 64 })
+
+        const invalid = await harness.settings.apply(harness.account, { backlog: { max_mb: 5000 } })
+        assert.equal(invalid.ok, false)
+        assert.equal(invalid.errors[0].key, 'backlog.max_mb')
+        assert.equal(readOverlay(harness.localDirectory), null)
+
+        const applied = await harness.settings.apply(harness.account, { backlog: { enabled: false, max_mb: 256 } })
+        assert.equal(applied.ok, true)
+        const localOverlay = readOverlay(harness.localDirectory)
+        assert.match(localOverlay, /\[backlog\]\nenabled = false\nmax_mb = 256/)
+        assert.equal(readOverlay(harness.paired), localOverlay)
+        assert.equal(applied.local.keys.find((entry) => entry.key === 'backlog.enabled').effective, false)
+        assert.equal(applied.local.keys.find((entry) => entry.key === 'backlog.enabled').source, 'overlay')
+        assert.equal(applied.local.keys.find((entry) => entry.key === 'backlog.max_mb').effective, 256)
+        assert.equal(applied.paired.state.keys.find((entry) => entry.key === 'backlog.max_mb').effective, 256)
+
+        // Updating another collector key preserves existing [backlog] in desktop-settings.toml.
+        const withOther = await harness.settings.apply(harness.account, { allow_traffic_summary: true })
+        assert.equal(withOther.ok, true)
+        assert.deepEqual(parseBacklogToml(readOverlay(harness.localDirectory)), { enabled: false, max_mb: 256 })
+
+        // Clearing [backlog] restores defaults.
+        const cleared = await harness.settings.apply(harness.account, { backlog: null })
+        assert.equal(cleared.ok, true)
+        assert.equal(cleared.local.keys.find((entry) => entry.key === 'backlog.enabled').effective, true)
+        assert.equal(cleared.local.keys.find((entry) => entry.key === 'backlog.max_mb').effective, 64)
+    } finally {
+        harness.cleanup()
+    }
+})
+
+test('agentSettings locks [backlog] keys pinned in config.toml and refuses edits', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'nodestats-agent-settings-lock-'))
+    const localDirectory = join(root, 'local')
+    const userData = join(root, 'user-data')
+    const executable = join(root, 'nodestats')
+    mkdirSync(localDirectory)
+    mkdirSync(userData)
+    writeFileSync(executable, '')
+    const configPath = join(localDirectory, 'config.toml')
+    const overlayPath = join(localDirectory, overlayFile)
+    writeFileSync(configPath, '[backlog]\nenabled = false\nmax_mb = 512\n')
+    try {
+        const settings = createAgentSettings({
+            executable,
+            userData: () => userData,
+            server,
+            confirm: async () => true,
+            spawnProcess: () => {
+                const child = new EventEmitter()
+                child.stdout = new PassThrough()
+                child.stderr = new PassThrough()
+                child.stdin = new Writable({ write: (_chunk, _encoding, callback) => callback() })
+                child.kill = () => true
+                setImmediate(() => {
+                    child.stdout.end(
+                        JSON.stringify({
+                            schemaVersion: 1,
+                            stateDir: localDirectory,
+                            entry: 'desktop-local',
+                            files: {
+                                overlay: { path: overlayPath, state: 'missing' },
+                                file: { path: configPath, state: 'loaded' },
+                            },
+                            policy: { revision: 'rev-1' },
+                            keys: [],
+                        }),
+                    )
+                    child.emit('close', 0)
+                })
+                return child
+            },
+        })
+        const read = await settings.read(null)
+        const enabled = read.local.keys.find((entry) => entry.key === 'backlog.enabled')
+        const maxMb = read.local.keys.find((entry) => entry.key === 'backlog.max_mb')
+        assert.equal(enabled.locked, true)
+        assert.equal(enabled.source, 'file')
+        assert.equal(enabled.effective, false)
+        assert.equal(maxMb.locked, true)
+        assert.equal(maxMb.effective, 512)
+
+        const refused = await settings.apply(null, { backlog: { enabled: true } })
+        assert.equal(refused.ok, false)
+        assert.equal(refused.errors[0].key, 'backlog.enabled')
+        assert.match(refused.errors[0].reason, /config\.toml/)
+    } finally {
+        rmSync(root, { recursive: true, force: true })
+    }
 })

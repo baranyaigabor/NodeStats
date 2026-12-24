@@ -20,6 +20,7 @@ import {
     MonitorTaskListSchema,
     MonitorWorkloadLevelSchema,
     deduplicateMonitorNodes,
+    mergeBackfillWindows,
     supportsTaskManager,
     monitorRangeSeconds,
     monitorWorkloadMarker,
@@ -28,6 +29,8 @@ import {
     sameMonitorHost,
     type MonitorBackfillRequest,
     type MonitorBackfillResult,
+    type MonitorBackfillWindow,
+    type MonitorBacklogStatus,
     type MonitorHistoryRange,
     type MonitorIdentity,
     type MonitorMetric,
@@ -115,6 +118,7 @@ export class MonitorService {
     private readonly lastHistoryWrite = new Map<string, number>()
     private readonly fallbackTaskLeases = new Map<string, number>()
     private readonly extraProcessWatchProviders: ProcessWatchProvider[] = []
+    private readonly backlogStatus = new Map<string, MonitorBacklogStatus>()
     private readonly retentionPolicy = retentionPolicyFromEnvironment(process.env)
     constructor(
         private readonly database: DatabaseService,
@@ -398,6 +402,11 @@ export class MonitorService {
                 [node.id, timestamp, JSON.stringify(sample.metrics), state],
             )
             if (!saved.rowCount) return { ok: true, ...refreshMeta, ...leaseMeta, ...watchMeta }
+            if (sample.backlog && sample.backlog.pendingSamples > 0) {
+                this.backlogStatus.set(node.id, sample.backlog)
+            } else {
+                this.backlogStatus.delete(node.id)
+            }
             if (fresh && sample.taskList) {
                 const taskListJson = JSON.stringify(sample.taskList)
                 if (Buffer.byteLength(taskListJson) <= MONITOR_TASK_LIST_MAX_BYTES) {
@@ -468,6 +477,8 @@ export class MonitorService {
             let stored = 0
             let duplicate = 0
             let rejected = 0
+            let earliestAt: Date | null = null
+            let latestAt: Date | null = null
             const seenWorkloadBuckets = new Set<number>()
             for (const sample of payload.samples) {
                 const timestamp = new Date(sample.at)
@@ -489,9 +500,18 @@ export class MonitorService {
                     'INSERT INTO monitor_sample(node_id,at,readings) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
                     [node.id, timestamp, readings],
                 )
-                if (inserted.rowCount) stored++
-                else duplicate++
+                if (inserted.rowCount) {
+                    stored++
+                    if (!earliestAt || sampleTime < earliestAt.getTime()) earliestAt = timestamp
+                    if (!latestAt || sampleTime > latestAt.getTime()) latestAt = timestamp
+                } else duplicate++
             }
+            await client.query(
+                `UPDATE monitor_backfill_receipt
+                 SET earliest_at=$3, latest_at=$4, stored_count=$5
+                 WHERE node_id=$1 AND segment_id=$2`,
+                [node.id, payload.segmentId, earliestAt, latestAt, stored],
+            )
             return { status: 'accepted', stored, duplicate, rejected }
         })
     }
@@ -566,7 +586,13 @@ export class MonitorService {
         const now = Date.now()
         return {
             ...tree,
-            nodes: deduplicateMonitorNodes(tree.nodes.map((node: TreeControlColumns) => exposeCapabilities(node, now))),
+            nodes: deduplicateMonitorNodes(
+                tree.nodes.map((node: TreeControlColumns & { id: string }) => {
+                    const exposed = exposeCapabilities(node, now)
+                    const backlog = this.backlogStatus.get(node.id)
+                    return backlog ? { ...exposed, backlog } : exposed
+                }),
+            ),
         }
     }
 
@@ -783,6 +809,7 @@ export class MonitorService {
             if (table === 'monitor_node') {
                 this.lastHistoryWrite.delete(id)
                 this.fallbackTaskLeases.delete(id)
+                this.backlogStatus.delete(id)
             }
             if (removed.rows[0]?.token_hash) this.nodeQuota.forget(removed.rows[0].token_hash, id)
             if (!removed.rowCount) throw new NotFoundException('Item not found')
@@ -798,11 +825,40 @@ export class MonitorService {
             [id, user],
         )
         if (!node) throw new NotFoundException('Node not found')
+        const backlog = this.backlogStatus.get(id)
         return {
             at: node.at,
             metrics: node.metrics,
             ...(node.refreshIntervalMs != null ? { refreshIntervalMs: node.refreshIntervalMs } : {}),
+            ...(backlog ? { backlog } : {}),
         }
+    }
+
+    private async backfillWindows(nodeId: string, startMs: number, endMs: number): Promise<MonitorBackfillWindow[]> {
+        if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) return []
+        const { rows } = await this.database.pool.query<{
+            from: Date | string
+            to: Date | string
+            samples: number | string
+        }>(
+            `SELECT earliest_at AS "from", latest_at AS "to", stored_count AS samples
+             FROM monitor_backfill_receipt
+             WHERE node_id=$1
+               AND stored_count > 0
+               AND earliest_at IS NOT NULL
+               AND latest_at IS NOT NULL
+               AND latest_at >= $2
+               AND earliest_at <= $3
+             ORDER BY earliest_at ASC`,
+            [nodeId, new Date(startMs), new Date(endMs)],
+        )
+        return mergeBackfillWindows(
+            rows.map((row) => ({
+                from: new Date(row.from).toISOString(),
+                to: new Date(row.to).toISOString(),
+                samples: Number(row.samples),
+            })),
+        )
     }
 
     async history(user: string, id: string, range: MonitorHistoryRange, key: string, percentiles = false) {
@@ -823,16 +879,20 @@ export class MonitorService {
         const end = relative ? now : Date.parse(range.to)
         const start = relative ? now - monitorRangeSeconds(range) * 1000 : Date.parse(range.from)
         if (end > now + 60_000) throw new BadRequestException('The end time must be in the past')
-        return readSeries(this.database.pool, {
-            nodeId: id,
-            keys,
-            startMs: start,
-            endMs: end,
-            nowMs: now,
-            relativeSeconds: relative ? monitorRangeSeconds(range) : null,
-            refreshIntervalMs: node.refresh_interval_ms ?? null,
-            percentiles,
-            policy: this.retentionPolicy,
-        })
+        const [result, backfilled] = await Promise.all([
+            readSeries(this.database.pool, {
+                nodeId: id,
+                keys,
+                startMs: start,
+                endMs: end,
+                nowMs: now,
+                relativeSeconds: relative ? monitorRangeSeconds(range) : null,
+                refreshIntervalMs: node.refresh_interval_ms ?? null,
+                percentiles,
+                policy: this.retentionPolicy,
+            }),
+            this.backfillWindows(id, start, end),
+        ])
+        return backfilled.length > 0 ? { ...result, backfilled } : result
     }
 }

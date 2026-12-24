@@ -2,11 +2,17 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
     MONITOR_BACKFILL_MAX_SAMPLES,
+    mergeBackfillWindows,
     MonitorBackfillRequestSchema,
     MonitorBackfillResultSchema,
     MonitorBackfillSampleSchema,
+    MonitorBackfillWindowSchema,
     MonitorBacklogStatusSchema,
+    MonitorHistorySchema,
+    MonitorLiveSchema,
+    MonitorNodeSchema,
     MonitorSampleSchema,
+    MonitorSeriesSchema,
 } from '../dist/monitor.js'
 
 const metric = (key = 'cpu.usage', value = 42) => ({
@@ -117,5 +123,61 @@ test('MonitorBacklogStatusSchema is optional and validated on MonitorSampleSchem
             backlog: { pendingSegments: 1, pendingSamples: 5, oldestAt: 'not-a-date' },
         }).success,
         false,
+    )
+})
+
+test('MonitorBackfillWindowSchema and mergeBackfillWindows merge contiguous and nearby ranges', () => {
+    const t0 = Date.parse('2026-12-24T14:02:00Z')
+    const iso = (minOffset) => new Date(t0 + minOffset * 60_000).toISOString()
+    assert.deepEqual(mergeBackfillWindows([]), [])
+    const merged = mergeBackfillWindows([
+        { from: iso(60), to: iso(65), samples: 30 },
+        { from: iso(0), to: iso(5), samples: 30 },
+        { from: iso(6), to: iso(12), samples: 25 },
+        { from: iso(11), to: iso(20), samples: 15 },
+    ])
+    assert.deepEqual(merged, [
+        { from: iso(0), to: iso(20), samples: 70 },
+        { from: iso(60), to: iso(65), samples: 30 },
+    ])
+    assert.equal(MonitorBackfillWindowSchema.safeParse({ from: iso(0), to: iso(5), samples: 0 }).success, false)
+
+    const node = MonitorNodeSchema.parse({
+        id: '11111111-1111-4111-8111-111111111111',
+        name: 'web-1',
+        platform: 'linux',
+        folderId: null,
+        position: 0,
+        lastSeen: iso(0),
+        backlog: { pendingSegments: 2, pendingSamples: 45, oldestAt: iso(0), uploading: true },
+    })
+    assert.equal(node.backlog?.pendingSamples, 45)
+    assert.equal(
+        MonitorLiveSchema.parse({
+            at: iso(5),
+            metrics: [metric()],
+            backlog: { pendingSegments: 1, pendingSamples: 10 },
+        }).backlog?.pendingSegments,
+        1,
+    )
+    assert.equal(
+        MonitorHistorySchema.parse({
+            from: iso(0),
+            to: iso(30),
+            resolutionSeconds: 60,
+            backfilled: merged,
+            points: [],
+        }).backfilled?.length,
+        2,
+    )
+    assert.equal(
+        MonitorSeriesSchema.parse({
+            from: iso(0),
+            to: iso(30),
+            resolutionSeconds: 60,
+            backfilled: merged,
+            series: {},
+        }).backfilled?.length,
+        2,
     )
 })

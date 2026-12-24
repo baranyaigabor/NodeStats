@@ -4,6 +4,7 @@
  * Fullstack application API
  * OpenAPI spec version: 1.0.0
  */
+import type { GetLiveNode200Backlog } from './getLiveNode200Backlog'
 import type { GetLiveNode200MetricsItem } from './getLiveNode200MetricsItem'
 
 export type GetLiveNode200 = {
@@ -19,4 +20,5 @@ export type GetLiveNode200 = {
      * @nullable
      */
     refreshIntervalMs?: number | null
+    backlog?: GetLiveNode200Backlog
 }

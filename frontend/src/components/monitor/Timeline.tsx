@@ -21,6 +21,7 @@ import type { MetricEventGap } from './event-presentation'
 import { activeIntervals, mergeMarkerPoints, type MarkerSource } from './chart-markers'
 import { buildAxis, extentOf } from './chart-axis'
 import { PING_KEY } from './paired-ping'
+import { formatBackfillNotes } from './backlog-status'
 
 export type Batch = MonitorSeries
 
@@ -351,6 +352,7 @@ export default function Timeline({
     const isHostCpuOrMemory = metric.group === 'cpu' || metric.group === 'memory'
     const networkLabel = network?.find(({ reading }) => reading?.key === metric.key)?.name
     const resolutionLabel = batch ? describeHistoryResolution(batch.resolutionSeconds, batch.tier) : 'History'
+    const backfillNotes = useMemo(() => formatBackfillNotes(batch?.backfilled), [batch?.backfilled])
 
     return (
         <section className='plot-panel chart-card' aria-label='Metric history'>
@@ -571,6 +573,17 @@ export default function Timeline({
                         {error ||
                             (!batch ? 'Loading history…' : metric.reason || 'Waiting for readings in this time range.')}
                     </p>
+                </div>
+            )}
+            {backfillNotes.length > 0 && (
+                <div
+                    className='flex flex-wrap gap-x-3 gap-y-1 px-4 py-1.5 text-xs text-muted-foreground sm:px-5'
+                    role='status'
+                    data-backfill-note='true'
+                >
+                    {backfillNotes.map((note) => (
+                        <span key={note.key}>{note.text}</span>
+                    ))}
                 </div>
             )}
             {renderEvents?.(

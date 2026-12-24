@@ -128,6 +128,20 @@ export const SETTING_GROUPS: readonly SettingGroup[] = [
         fields: [{ key: 'enable_smart', label: 'SMART disk health' }],
     },
     {
+        id: 'backlog',
+        title: 'Outage backlog',
+        summary: 'Buffers readings on disk while the server or network is unreachable and uploads them afterwards.',
+        advanced: false,
+        fields: [
+            {
+                key: 'backlog.enabled',
+                label: 'Buffer readings during outages',
+                hint: 'Stores at most one sample every 10 seconds for up to 24 hours.',
+            },
+            { key: 'backlog.max_mb', label: 'Maximum backlog size' },
+        ],
+    },
+    {
         id: 'sampling',
         title: 'Sampling',
         summary: 'How often the agent reads the slower sections. The agent keeps each value inside its limits.',

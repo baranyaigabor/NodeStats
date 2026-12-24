@@ -78,6 +78,12 @@ export const MonitorBackfillResultSchema = z.object({
     duplicate: z.number().int().min(0),
     rejected: z.number().int().min(0),
 })
+export const MonitorBackfillWindowSchema = z.object({
+    from: z.iso.datetime({ offset: true }),
+    to: z.iso.datetime({ offset: true }),
+    samples: z.number().int().min(1),
+})
+export const MONITOR_BACKFILL_MERGE_GAP_MS = 10 * 60_000
 export type MonitorIdentity = z.infer<typeof MonitorIdentitySchema>
 export type MonitorMetric = z.infer<typeof MonitorMetricSchema>
 export type MonitorBacklogStatus = z.infer<typeof MonitorBacklogStatusSchema>
@@ -85,6 +91,47 @@ export type MonitorSample = z.infer<typeof MonitorSampleSchema>
 export type MonitorBackfillSample = z.infer<typeof MonitorBackfillSampleSchema>
 export type MonitorBackfillRequest = z.infer<typeof MonitorBackfillRequestSchema>
 export type MonitorBackfillResult = z.infer<typeof MonitorBackfillResultSchema>
+export type MonitorBackfillWindow = z.infer<typeof MonitorBackfillWindowSchema>
+
+/**
+ * Merges overlapping, contiguous, or nearby backfilled delivery windows into sorted non-overlapping ranges.
+ */
+export function mergeBackfillWindows(
+    windows: readonly MonitorBackfillWindow[],
+    maxGapMs = MONITOR_BACKFILL_MERGE_GAP_MS,
+): MonitorBackfillWindow[] {
+    const parsed = windows
+        .map((window) => ({
+            fromMs: Date.parse(window.from),
+            toMs: Date.parse(window.to),
+            samples: window.samples,
+        }))
+        .filter(
+            (window) =>
+                Number.isFinite(window.fromMs) &&
+                Number.isFinite(window.toMs) &&
+                window.toMs >= window.fromMs &&
+                window.samples > 0,
+        )
+        .sort((a, b) => a.fromMs - b.fromMs || a.toMs - b.toMs)
+    if (parsed.length === 0) return []
+    const merged: Array<{ fromMs: number; toMs: number; samples: number }> = [parsed[0]]
+    for (let i = 1; i < parsed.length; i++) {
+        const current = parsed[i]
+        const previous = merged[merged.length - 1]
+        if (current.fromMs <= previous.toMs + maxGapMs) {
+            previous.toMs = Math.max(previous.toMs, current.toMs)
+            previous.samples += current.samples
+        } else {
+            merged.push(current)
+        }
+    }
+    return merged.map(({ fromMs, toMs, samples }) => ({
+        from: new Date(fromMs).toISOString(),
+        to: new Date(toMs).toISOString(),
+        samples,
+    }))
+}
 export const MONITOR_REFRESH_MIN_MS = 10
 export const MONITOR_REFRESH_MAX_MS = 60_000
 export const MONITOR_REFRESH_DEFAULT_MS = 2_000
@@ -174,6 +221,7 @@ export const MonitorNodeSchema = MonitorIdentitySchema.extend({
     lastSeen: timestamp.nullable(),
     sampleAt: timestamp.nullable().optional(),
     desktopApp: z.boolean().optional(),
+    backlog: MonitorBacklogStatusSchema.optional(),
     capabilities: NodeCapabilityStatusSchema.optional(),
     workloads: z.array(MonitorWorkloadSchema).optional(),
     utilization: z
@@ -210,6 +258,7 @@ export const MonitorLiveSchema = z.object({
     at: timestamp.nullable(),
     metrics: z.array(MonitorMetricSchema),
     refreshIntervalMs: MonitorRefreshIntervalSchema.nullable().optional(),
+    backlog: MonitorBacklogStatusSchema.optional(),
 })
 export const MonitorTierSchema = z.enum(['raw', 'minute', 'hour'])
 export const MonitorGapSchema = z.object({ from: timestamp, to: timestamp })
@@ -227,6 +276,7 @@ export const MonitorHistorySchema = z.object({
     resolutionSeconds: z.number(),
     tier: MonitorTierSchema.optional(),
     gaps: z.array(MonitorGapSchema).optional(),
+    backfilled: z.array(MonitorBackfillWindowSchema).optional(),
     points: z.array(MonitorPointSchema),
 })
 export const MonitorSeriesSchema = z.object({
@@ -234,6 +284,7 @@ export const MonitorSeriesSchema = z.object({
     resolutionSeconds: z.number(),
     tier: MonitorTierSchema.optional(),
     gaps: z.record(z.string(), z.array(MonitorGapSchema)).optional(),
+    backfilled: z.array(MonitorBackfillWindowSchema).optional(),
     series: z.record(z.string(), z.array(MonitorPointSchema)),
 })
 export const monitorRangeLimit = 90 * 86_400

@@ -67,6 +67,7 @@ import { useWorkspaceVisibility } from './useWorkspaceVisibility'
 import { readingsWithPing, showsPing } from './paired-ping'
 import { nextLocalSnapshot, recallLocalSnapshot, rememberLocalSnapshot } from './local-snapshot-cache'
 import { usePairedPing } from './use-paired-ping'
+import { formatBacklogStatus } from './backlog-status'
 import { notifyNodeRefreshChange, openTaskManagerWindow } from '@/lib/task-manager-window'
 import {
     AlertDialog,
@@ -473,6 +474,8 @@ function NodeView({
     const sampleFresh = online(sample?.at ?? null, configuredRefreshMs)
     const isOnline = local ? local.status === 'collecting' && sampleFresh : online(node.lastSeen, configuredRefreshMs)
     const freshObservation = isOnline && sampleFresh && !error
+    const activeBacklog = !isLocal ? (sample !== null ? sample.backlog : node.backlog) : undefined
+    const backlogNotice = formatBacklogStatus(activeBacklog)
     const state = local
         ? isOnline
             ? 'Live'
@@ -672,6 +675,15 @@ function NodeView({
                         <i className={'status-dot ' + (isOnline ? 'online' : '')} />
                         {state}
                     </span>
+                    {backlogNotice && (
+                        <span
+                            role='status'
+                            data-backlog-status='true'
+                            className='inline-flex h-[34px] items-center rounded-full border border-border px-3 text-xs text-muted-foreground'
+                        >
+                            {backlogNotice}
+                        </span>
+                    )}
                 </div>
             </div>
             {navigation}

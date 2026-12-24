@@ -333,6 +333,9 @@ export const monitorBackfillReceipt = pgTable(
             .references(() => monitorNode.id, { onDelete: 'cascade' }),
         segmentId: text('segment_id').notNull(),
         receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
+        earliestAt: timestamp('earliest_at', { withTimezone: true }),
+        latestAt: timestamp('latest_at', { withTimezone: true }),
+        storedCount: integer('stored_count'),
     },
     (table) => [
         primaryKey({ columns: [table.nodeId, table.segmentId] }),
