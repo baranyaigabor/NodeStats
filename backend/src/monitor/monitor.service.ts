@@ -12,6 +12,10 @@ import type { PoolClient } from 'pg'
 import {
     MONITOR_BACKFILL_MAX_AGE_MS,
     MONITOR_BACKFILL_MAX_FUTURE_MS,
+    MONITOR_TASK_LIST_MAX_AGE_MS,
+    MONITOR_TASK_LIST_MAX_BYTES,
+    MONITOR_TASK_VIEWER_LEASE_SECONDS,
+    MonitorTaskListSchema,
     MonitorWorkloadLevelSchema,
     deduplicateMonitorNodes,
     supportsTaskManager,
@@ -31,6 +35,7 @@ import {
     type WorkloadActionInput,
     type WorkloadActions,
 } from '@fullstack-starter/shared'
+import { CacheService } from '../cache/cache.service.js'
 import { NodeQuota } from './node-quota.js'
 import { deviceCredentialFor, hashSecret, nodeCredentialHash } from './credential.js'
 import { eligibleWorkload } from './workload-actions.js'
@@ -80,9 +85,12 @@ export function filterSampleReadings(
     return readings
 }
 
+export const TASK_LIST_LEASE_KEY_PREFIX = 'monitor:tasks:lease:'
+
 @Injectable()
 export class MonitorService {
     private readonly lastHistoryWrite = new Map<string, number>()
+    private readonly fallbackTaskLeases = new Map<string, number>()
     private readonly retentionPolicy = retentionPolicyFromEnvironment(process.env)
     constructor(
         private readonly database: DatabaseService,
@@ -90,7 +98,47 @@ export class MonitorService {
         private readonly control: CommandService,
         private readonly sections: SampleSectionRegistry,
         @Optional() private readonly memoryHistory?: MemoryHistory,
+        @Optional() private readonly cache?: CacheService,
     ) {}
+
+    private taskListLeaseKey(nodeId: string): string {
+        return `${TASK_LIST_LEASE_KEY_PREFIX}${nodeId}`
+    }
+
+    async renewTaskListLease(nodeId: string): Promise<void> {
+        const key = this.taskListLeaseKey(nodeId)
+        if (this.cache) {
+            try {
+                await this.cache.set(key, '1', MONITOR_TASK_VIEWER_LEASE_SECONDS)
+                this.fallbackTaskLeases.delete(nodeId)
+                return
+            } catch {
+                // Fall back to in-memory lease when Redis is unavailable.
+            }
+        }
+        this.fallbackTaskLeases.set(nodeId, Date.now() + MONITOR_TASK_VIEWER_LEASE_SECONDS * 1000)
+    }
+
+    async isTaskListLeaseActive(nodeId: string, now = Date.now()): Promise<boolean> {
+        const key = this.taskListLeaseKey(nodeId)
+        if (this.cache) {
+            try {
+                const value = await this.cache.get(key)
+                if (value !== null) return true
+                this.fallbackTaskLeases.delete(nodeId)
+                return false
+            } catch {
+                // Fall back to in-memory lease when Redis is unavailable.
+            }
+        }
+        const expiresAt = this.fallbackTaskLeases.get(nodeId)
+        if (expiresAt === undefined) return false
+        if (expiresAt <= now) {
+            this.fallbackTaskLeases.delete(nodeId)
+            return false
+        }
+        return true
+    }
 
     private async transaction<T>(work: (client: PoolClient) => Promise<T>) {
         const client = await this.database.pool.connect()
@@ -254,9 +302,11 @@ export class MonitorService {
             }
             this.nodeQuota.remember(tokenHash, node.id, node.refresh_interval_ms ?? null)
             const refreshMeta = node.refresh_interval_ms != null ? { refreshIntervalMs: node.refresh_interval_ms } : {}
+            const leaseMeta =
+                tasksSupported(node) && (await this.isTaskListLeaseActive(node.id)) ? { taskList: 'full' as const } : {}
             const sampleTime = timestamp.getTime()
             if (node.sample_at && sampleTime === new Date(node.sample_at).getTime()) {
-                return { ok: true, ...refreshMeta }
+                return { ok: true, ...refreshMeta, ...leaseMeta }
             }
             const fastHistory = node.refresh_interval_ms != null && node.refresh_interval_ms < 1000
             const prevWrite = fastHistory ? (this.lastHistoryWrite.get(node.id) ?? 0) : 0
@@ -269,7 +319,7 @@ export class MonitorService {
                     'INSERT INTO monitor_sample(node_id,at,readings) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
                     [node.id, timestamp, readings],
                 )
-                if (!inserted.rowCount) return { ok: true, ...refreshMeta }
+                if (!inserted.rowCount) return { ok: true, ...refreshMeta, ...leaseMeta }
                 if (fastHistory) this.lastHistoryWrite.set(node.id, sampleTime)
             }
 
@@ -293,7 +343,20 @@ export class MonitorService {
                  WHERE id=$1 AND (sample_at IS NULL OR sample_at < $2)`,
                 [node.id, timestamp, JSON.stringify(sample.metrics), state],
             )
-            if (!saved.rowCount) return { ok: true, ...refreshMeta }
+            if (!saved.rowCount) return { ok: true, ...refreshMeta, ...leaseMeta }
+            if (fresh && sample.taskList) {
+                const taskListJson = JSON.stringify(sample.taskList)
+                if (Buffer.byteLength(taskListJson) <= MONITOR_TASK_LIST_MAX_BYTES) {
+                    await client.query(
+                        `INSERT INTO monitor_node_task_list(node_id, collected_at, payload)
+                         VALUES ($1, $2, $3::jsonb)
+                         ON CONFLICT (node_id) DO UPDATE
+                         SET collected_at = EXCLUDED.collected_at, payload = EXCLUDED.payload
+                         WHERE monitor_node_task_list.collected_at <= EXCLUDED.collected_at`,
+                        [node.id, new Date(now), taskListJson],
+                    )
+                }
+            }
             void this.memoryHistory?.track(node.id, sample)
             await this.sections.ingest({ client, node, sample, receivedAt: new Date(now) })
             const handoff = await this.control.handleSample(client, {
@@ -306,6 +369,7 @@ export class MonitorService {
             return {
                 ok: true,
                 ...refreshMeta,
+                ...leaseMeta,
                 ...(handoff.task ? { task: handoff.task } : {}),
                 ...(handoff.workloadCommand ? { workloadCommand: handoff.workloadCommand } : {}),
             }
@@ -459,10 +523,40 @@ export class MonitorService {
             [id, user],
         )
         if (!node || !tasksSupported(node)) throw new NotFoundException('Task Manager is unavailable for this node')
+        await this.renewTaskListLease(id)
         const now = Date.now()
+        const capabilities = this.control.capabilityView(node, now)
+        const {
+            rows: [taskListRow],
+        } = await this.database.pool.query<{ collected_at: Date | string; payload: unknown }>(
+            'SELECT collected_at, payload FROM monitor_node_task_list WHERE node_id=$1 AND collected_at >= $2',
+            [id, new Date(now - MONITOR_TASK_LIST_MAX_AGE_MS)],
+        )
+        if (taskListRow) {
+            const collectedAtMs = new Date(taskListRow.collected_at).getTime()
+            if (
+                Number.isFinite(collectedAtMs) &&
+                now - collectedAtMs <= MONITOR_TASK_LIST_MAX_AGE_MS &&
+                collectedAtMs <= now + 60_000
+            ) {
+                const parsed = MonitorTaskListSchema.safeParse(taskListRow.payload)
+                if (parsed.success) {
+                    return {
+                        available: true,
+                        processes: parsed.data.processes,
+                        totals: parsed.data.totals,
+                        truncated: parsed.data.truncated,
+                        complete: true,
+                        lean: true,
+                        job: await this.control.taskJob(id, now),
+                        ...(node.refresh_interval_ms != null ? { refreshIntervalMs: node.refresh_interval_ms } : {}),
+                        ...(capabilities ? { capabilities } : {}),
+                    }
+                }
+            }
+        }
         const state = node.task_state as TaskState | null
         const available = Boolean(state && now - state.at < reportFreshnessMs(node.refresh_interval_ms))
-        const capabilities = this.control.capabilityView(node, now)
         return {
             available,
             processes: available ? state!.processes : [],
@@ -623,7 +717,10 @@ export class MonitorService {
                 id,
                 user,
             ])
-            if (table === 'monitor_node') this.lastHistoryWrite.delete(id)
+            if (table === 'monitor_node') {
+                this.lastHistoryWrite.delete(id)
+                this.fallbackTaskLeases.delete(id)
+            }
             if (removed.rows[0]?.token_hash) this.nodeQuota.forget(removed.rows[0].token_hash, id)
             if (!removed.rowCount) throw new NotFoundException('Item not found')
             return { ok: true }

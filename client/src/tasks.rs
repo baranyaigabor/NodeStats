@@ -23,6 +23,8 @@ const MAX_JS_SAFE_INT: u64 = (1 << 53) - 1;
 pub const MAX_PROCESSES: usize = 4096;
 /// Maximum number of processes included in the legacy remote `sample.tasks.processes` field.
 pub const LEGACY_TASK_LIMIT: usize = 200;
+/// Maximum serialized byte size of the remote lean `sample.taskList` field before compression.
+pub const TASK_LIST_MAX_BYTES: usize = 1_048_576;
 
 #[cfg(target_os = "linux")]
 #[path = "tasks_linux.rs"]
@@ -81,6 +83,79 @@ pub struct TaskProcess {
     command: Option<String>,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeanTaskProcess<'a> {
+    pid: u32,
+    started: &'a str,
+    name: &'a str,
+    cpu: f32,
+    memory: u64,
+    can_quit: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    app_name: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    status: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    user: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parent_pid: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    memory_percent: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    gpu_percent: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    network_received_per_sec: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    network_sent_per_sec: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    disk_read: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    disk_written: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    total_disk_read: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    total_disk_written: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    run_time: Option<u64>,
+}
+
+impl TaskProcess {
+    /// Returns the lean projection used in remote `taskList` payloads, omitting `exe`, `command`,
+    /// and `virtualMemory` (fetched on demand via process details).
+    pub fn lean(&self) -> LeanTaskProcess<'_> {
+        LeanTaskProcess {
+            pid: self.pid,
+            started: &self.started,
+            name: &self.name,
+            cpu: self.cpu,
+            memory: self.memory,
+            can_quit: self.can_quit,
+            app_name: self.app_name.as_deref(),
+            status: self.status,
+            user: self.user.as_deref(),
+            parent_pid: self.parent_pid,
+            memory_percent: self.memory_percent,
+            gpu_percent: self.gpu_percent,
+            network_received_per_sec: self.network_received_per_sec,
+            network_sent_per_sec: self.network_sent_per_sec,
+            disk_read: self.disk_read,
+            disk_written: self.disk_written,
+            total_disk_read: self.total_disk_read,
+            total_disk_written: self.total_disk_written,
+            run_time: self.run_time,
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskListPayload<'a> {
+    pub processes: Vec<LeanTaskProcess<'a>>,
+    pub totals: &'a TaskTotals,
+    pub truncated: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskTotals {
@@ -105,6 +180,52 @@ impl TaskSnapshot {
             processes: Vec::new(),
             totals: TaskTotals::default(),
             truncated: false,
+        }
+    }
+
+    /// Projects this snapshot into a lean remote `taskList` payload capped at `max_bytes` before
+    /// compression, dropping the least busy rows from the end and setting `truncated: true`.
+    pub fn lean_task_list(&self, max_bytes: usize) -> TaskListPayload<'_> {
+        let mut processes: Vec<LeanTaskProcess<'_>> =
+            self.processes.iter().map(TaskProcess::lean).collect();
+        let full = TaskListPayload {
+            processes,
+            totals: &self.totals,
+            truncated: self.truncated,
+        };
+        if serde_json::to_vec(&full)
+            .map(|bytes| bytes.len())
+            .is_ok_and(|len| len <= max_bytes)
+        {
+            return full;
+        }
+        processes = full.processes;
+        let empty_truncated = TaskListPayload {
+            processes: Vec::new(),
+            totals: &self.totals,
+            truncated: true,
+        };
+        let mut used = serde_json::to_vec(&empty_truncated)
+            .map(|bytes| bytes.len())
+            .unwrap_or(max_bytes.saturating_add(1));
+        let mut keep = 0;
+        for item in &processes {
+            let Ok(encoded) = serde_json::to_vec(item) else {
+                break;
+            };
+            let sep = usize::from(keep > 0);
+            let next = used.saturating_add(sep).saturating_add(encoded.len());
+            if next > max_bytes {
+                break;
+            }
+            used = next;
+            keep += 1;
+        }
+        processes.truncate(keep);
+        TaskListPayload {
+            processes,
+            totals: &self.totals,
+            truncated: true,
         }
     }
 }
@@ -1045,6 +1166,59 @@ mod tests {
         assert_eq!(cap_totals.count, MAX_PROCESSES as u32 + 50);
         assert_eq!(cap_totals.sleeping, MAX_PROCESSES as u32 + 50);
         assert_eq!(cap_totals.memory, (MAX_PROCESSES as u64 + 50) * 10);
+    }
+
+    #[test]
+    fn lean_task_list_omits_detail_fields_and_caps_bytes_dropping_least_busy() {
+        let processes: Vec<TaskProcess> = (0..50u32)
+            .map(|i| {
+                let mut entry = synthetic_entry(i + 1, (50 - i) as f32, 1024, "Running");
+                entry.app_name = Some(String::from("ExampleApp"));
+                entry.user = Some(String::from("alice"));
+                entry.virtual_memory = Some(123_456);
+                entry.exe = Some(String::from(
+                    "/Applications/Example.app/Contents/MacOS/Example",
+                ));
+                entry.command = Some(String::from("/Applications/Example.app --secret=nope"));
+                entry
+            })
+            .collect();
+        let snapshot = TaskSnapshot {
+            processes,
+            totals: TaskTotals {
+                count: 50,
+                running: 50,
+                sleeping: 0,
+                cpu: 1275.0,
+                memory: 51_200,
+            },
+            truncated: false,
+        };
+
+        let full = snapshot.lean_task_list(TASK_LIST_MAX_BYTES);
+        assert!(!full.truncated);
+        assert_eq!(full.processes.len(), 50);
+        let full_value = serde_json::to_value(&full).unwrap();
+        let first = &full_value["processes"][0];
+        assert_eq!(first["pid"], 1);
+        assert!(first.get("exe").is_none());
+        assert!(first.get("command").is_none());
+        assert!(first.get("virtualMemory").is_none());
+        assert_eq!(full_value["totals"]["count"], 50);
+
+        let one_row_bytes = serde_json::to_vec(&snapshot.processes[0].lean())
+            .unwrap()
+            .len();
+        let cap = 220 + one_row_bytes * 5;
+        let capped = snapshot.lean_task_list(cap);
+        let capped_bytes = serde_json::to_vec(&capped).unwrap();
+        assert!(capped.truncated);
+        assert!(capped_bytes.len() <= cap);
+        assert!(capped.processes.len() < 50);
+        assert!(!capped.processes.is_empty());
+        // Busiest rows stay first; least busy rows at the end are dropped.
+        assert_eq!(capped.processes[0].pid, 1);
+        assert_eq!(capped.totals.count, 50);
     }
 
     #[test]

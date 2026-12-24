@@ -5,6 +5,7 @@
  * OpenAPI spec version: 1.0.0
  */
 import type { IngestNodeSample201Task } from './ingestNodeSample201Task'
+import type { IngestNodeSample201TaskList } from './ingestNodeSample201TaskList'
 import type { IngestNodeSample201WorkloadCommand } from './ingestNodeSample201WorkloadCommand'
 
 export type IngestNodeSample201 = {
@@ -16,4 +17,5 @@ export type IngestNodeSample201 = {
     refreshIntervalMs?: number
     task?: IngestNodeSample201Task
     workloadCommand?: IngestNodeSample201WorkloadCommand
+    taskList?: IngestNodeSample201TaskList
 }

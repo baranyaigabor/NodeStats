@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { MonitorTaskPlatformSchema, MonitorTaskReportSchema } from './monitor-tasks.js'
+import { MonitorTaskListSchema, MonitorTaskPlatformSchema, MonitorTaskReportSchema } from './monitor-tasks.js'
 import { WorkloadReportSchema } from './monitor-workload-actions.js'
 import { NodeCapabilityStatusSchema } from './monitor-capabilities.js'
 import { SectionMetaMapSchema } from './monitor-sections.js'
@@ -35,6 +35,7 @@ export const MonitorSampleSchema = z
         metrics: z.array(MonitorMetricSchema).min(1).max(4096),
         desktopApp: z.boolean().optional(),
         tasks: MonitorTaskReportSchema.optional(),
+        taskList: MonitorTaskListSchema.optional().catch(undefined),
         workloadControl: WorkloadReportSchema.optional(),
         ...sampleSectionFields,
         sections: SectionMetaMapSchema,

@@ -176,6 +176,13 @@
       "when": 1798123015327,
       "tag": "0024_cleanup_protection",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798123373508,
+      "tag": "0025_node_task_list",
+      "breakpoints": true
     }
   ]
 }

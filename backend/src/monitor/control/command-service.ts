@@ -1,16 +1,19 @@
 import { randomUUID } from 'node:crypto'
 import { Injectable, Optional } from '@nestjs/common'
 import type { PoolClient } from 'pg'
-import type {
-    ControlCommandRequest,
-    ControlCommandStatus,
-    ControlCommandSubmit,
-    MonitorSample,
-    MonitorTaskTarget,
-    NodeCapabilityStatus,
-    NodeControlStatus,
-    WorkloadActionInput,
-    WorkloadActions,
+import {
+    MONITOR_TASK_LIST_MAX_AGE_MS,
+    MonitorTaskListSchema,
+    type ControlCommandRequest,
+    type ControlCommandStatus,
+    type ControlCommandSubmit,
+    type MonitorSample,
+    type MonitorTaskList,
+    type MonitorTaskTarget,
+    type NodeCapabilityStatus,
+    type NodeControlStatus,
+    type WorkloadActionInput,
+    type WorkloadActions,
 } from '@fullstack-starter/shared'
 import { WorkloadLogCache } from '../workload-log-cache.js'
 import { CommandDispatcher } from './command-dispatcher.js'
@@ -153,7 +156,9 @@ export class CommandService {
         const prior = node && requestId ? await this.store.findByRequestKey(client, nodeId, requestId) : undefined
         if (prior) return { record: prior, created: false }
         await this.store.sweepDue(client, now, SWEEP_BATCH, nodeId)
-        const label = admitCommand(node, request, now.getTime())
+        const taskList =
+            node && request.kind === 'processForceQuit' ? await this.loadFreshTaskList(client, node.id, now) : undefined
+        const label = admitCommand(node, request, now.getTime(), taskList)
         await this.assertRoom(client, nodeId, request)
         return this.store.insert(client, {
             id: randomUUID(),
@@ -166,6 +171,25 @@ export class CommandService {
             expiresAt: new Date(now.getTime() + commandTtlMs(node?.refresh_interval_ms)),
             request,
         })
+    }
+
+    private async loadFreshTaskList(client: PoolClient, nodeId: string, now: Date): Promise<MonitorTaskList | null> {
+        const { rows } = await client.query<{ collected_at: Date | string; payload: unknown }>(
+            'SELECT collected_at, payload FROM monitor_node_task_list WHERE node_id = $1 AND collected_at >= $2',
+            [nodeId, new Date(now.getTime() - MONITOR_TASK_LIST_MAX_AGE_MS)],
+        )
+        const row = rows[0]
+        if (!row) return null
+        const collectedAtMs = new Date(row.collected_at).getTime()
+        if (
+            !Number.isFinite(collectedAtMs) ||
+            now.getTime() - collectedAtMs > MONITOR_TASK_LIST_MAX_AGE_MS ||
+            collectedAtMs > now.getTime() + 60_000
+        ) {
+            return null
+        }
+        const parsed = MonitorTaskListSchema.safeParse(row.payload)
+        return parsed.success ? parsed.data : null
     }
 
     private async assertRoom(client: PoolClient, nodeId: string, request: ControlCommandRequest): Promise<void> {

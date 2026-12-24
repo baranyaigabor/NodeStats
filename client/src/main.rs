@@ -829,6 +829,31 @@ struct IngestResponse {
     task: Option<tasks::TaskCommand>,
     workload_command: Option<workload_control::Command>,
     refresh_interval_ms: Option<u64>,
+    task_list: Option<String>,
+}
+
+fn wants_full_task_list(response: &IngestResponse) -> bool {
+    response.task_list.as_deref() == Some("full")
+}
+
+fn build_task_fields(
+    snapshot: &tasks::TaskSnapshot,
+    result: Option<&tasks::TaskResult>,
+    include_full_task_list: bool,
+) -> Result<(serde_json::Value, Option<serde_json::Value>)> {
+    let legacy_count = snapshot.processes.len().min(tasks::LEGACY_TASK_LIMIT);
+    let mut report = json!({"processes": &snapshot.processes[..legacy_count]});
+    if let Some(result) = result {
+        report["result"] = serde_json::to_value(result)?;
+    }
+    let task_list = if include_full_task_list {
+        Some(serde_json::to_value(
+            snapshot.lean_task_list(tasks::TASK_LIST_MAX_BYTES),
+        )?)
+    } else {
+        None
+    };
+    Ok((report, task_list))
 }
 
 fn run(options: RunOptions) -> Result<()> {
@@ -969,6 +994,7 @@ fn run(options: RunOptions) -> Result<()> {
         status_cache
     };
     let mut tasks: Option<tasks::Tasks> = None;
+    let mut send_full_task_list = false;
     let mut workload_result: Option<workload_control::Result> = None;
     let mut task_result: Option<tasks::TaskResult> = None;
     let ping = (!desktop_samples).then(|| network::Ping::start(&identity.server, interval));
@@ -1026,16 +1052,19 @@ fn run(options: RunOptions) -> Result<()> {
             &mut tasks,
             host && policy.allows(Capability::TaskManagement),
         );
+        if tasks.is_none() {
+            send_full_task_list = false;
+        }
         let task_snapshot = tasks.as_mut().map(tasks::Tasks::snapshot);
         let command_sample = if tasks.is_some() || manage_workloads {
             let mut value = serde_json::to_value(&sample)?;
             if let Some(snapshot) = &task_snapshot {
-                let legacy_count = snapshot.processes.len().min(tasks::LEGACY_TASK_LIMIT);
-                let mut report = json!({"processes": &snapshot.processes[..legacy_count]});
-                if let Some(result) = &task_result {
-                    report["result"] = serde_json::to_value(result)?;
-                }
+                let (report, task_list) =
+                    build_task_fields(snapshot, task_result.as_ref(), send_full_task_list)?;
                 value["tasks"] = report;
+                if let Some(task_list) = task_list {
+                    value["taskList"] = task_list;
+                }
             }
             if manage_workloads {
                 value["workloadControl"] = match &workload_result {
@@ -1087,6 +1116,7 @@ fn run(options: RunOptions) -> Result<()> {
                             let _ = io::stdout().flush();
                         }
                     }
+                    send_full_task_list = tasks.is_some() && wants_full_task_list(&body);
                     if tasks.is_some() || manage_workloads {
                         task_result = None;
                         workload_result = None;
@@ -1647,9 +1677,50 @@ mod tests {
         let with_refresh: super::IngestResponse =
             serde_json::from_str(r#"{"ok":true,"refreshIntervalMs":250}"#).unwrap();
         assert_eq!(with_refresh.refresh_interval_ms, Some(250));
+        assert!(!super::wants_full_task_list(&with_refresh));
+        let with_full_list: super::IngestResponse =
+            serde_json::from_str(r#"{"ok":true,"taskList":"full"}"#).unwrap();
+        assert!(super::wants_full_task_list(&with_full_list));
+        let with_other_list: super::IngestResponse =
+            serde_json::from_str(r#"{"ok":true,"taskList":"legacy"}"#).unwrap();
+        assert!(!super::wants_full_task_list(&with_other_list));
         let default_refresh: super::IngestResponse =
             serde_json::from_str(r#"{"ok":true}"#).unwrap();
         assert_eq!(default_refresh.refresh_interval_ms, None);
+        assert!(!super::wants_full_task_list(&default_refresh));
+    }
+
+    #[test]
+    fn task_fields_keep_legacy_200_cut_and_gate_task_list_on_server_negotiation() {
+        let mut manager = super::tasks::Tasks::new();
+        let snapshot = manager.snapshot();
+        let expected_legacy = snapshot
+            .processes
+            .len()
+            .min(super::tasks::LEGACY_TASK_LIMIT);
+
+        let (legacy_only, task_list_none) =
+            super::build_task_fields(&snapshot, None, false).unwrap();
+        assert_eq!(
+            legacy_only["processes"].as_array().unwrap().len(),
+            expected_legacy
+        );
+        assert!(task_list_none.is_none());
+
+        let (legacy_with_full, task_list_some) =
+            super::build_task_fields(&snapshot, None, true).unwrap();
+        assert_eq!(
+            legacy_with_full["processes"].as_array().unwrap().len(),
+            expected_legacy
+        );
+        let full = task_list_some.expect("taskList emitted when server negotiates full");
+        assert!(serde_json::to_vec(&full).unwrap().len() <= super::tasks::TASK_LIST_MAX_BYTES);
+        assert_eq!(full["totals"]["count"], snapshot.totals.count);
+        if let Some(first) = full["processes"].as_array().and_then(|rows| rows.first()) {
+            assert!(first.get("exe").is_none());
+            assert!(first.get("command").is_none());
+            assert!(first.get("virtualMemory").is_none());
+        }
     }
 
     #[test]

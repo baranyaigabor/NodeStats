@@ -58,10 +58,11 @@ transaction that holds the advisory lock `519250022`, so several backend replica
 
 1. delete expired pairing requests;
 2. delete `monitor_backfill_receipt` rows older than 48 hours (batches of 5,000);
-3. move raw samples older than the hot window into minute buckets (batches of 600 samples);
-4. move minute buckets older than the warm window into hour buckets (batches of 20,000 rows);
-5. move legacy `monitor_minute` documents older than the warm window into hour buckets (batches of 500);
-6. delete hour buckets older than the cold window.
+3. delete `monitor_node_task_list` rows older than 60 seconds (batches of 1,000);
+4. move raw samples older than the hot window into minute buckets (batches of 600 samples);
+5. move minute buckets older than the warm window into hour buckets (batches of 20,000 rows);
+6. move legacy `monitor_minute` documents older than the warm window into hour buckets (batches of 500);
+7. delete hour buckets older than the cold window.
 
 A transfer deletes its source rows and merges them into the destination bucket in the same transaction. That gives
 the guarantees the history relies on:
@@ -71,6 +72,16 @@ the guarantees the history relies on:
 - a late sample whose minute or hour was already transferred is merged into the existing bucket (sum, count,
   minimum, maximum and distribution), never rejected and never counted twice;
 - a window across a tier boundary returns each reading exactly once.
+
+### Remote task list snapshots
+
+Migration `0025_node_task_list` adds `monitor_node_task_list(node_id, collected_at, payload)` with primary key `node_id`,
+foreign key `node_id -> monitor_node(id) ON DELETE CASCADE`, and index `monitor_node_task_list_collected_idx` on
+`collected_at`. While a viewer holds the 15-second Redis lease `monitor:tasks:lease:<nodeId>` (renewed by
+`GET /api/monitor/nodes/:id/tasks`), sample ingest negotiates `taskList: "full"` and replaces the node's single row with the
+latest lean process list (capped at 1 MB serialized before compression, omitting `exe`, `command`, and `virtualMemory`). Keeping
+it in its own table avoids bloating `monitor_node`. Rows older than 60 seconds are treated as unavailable and pruned by
+`expireTaskLists`.
 
 ### Backfill receipts
 
