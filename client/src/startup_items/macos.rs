@@ -4,8 +4,8 @@
 //! instead of failing the whole section.
 
 #[cfg(target_os = "macos")]
-use super::StartupItem;
-use super::{Collected, StartupItemKind, StartupItemScope, build_item};
+use super::{Collected, StartupItem};
+use super::{StartupItemKind, StartupItemScope, build_item};
 #[cfg(target_os = "macos")]
 use crate::platform::probe_detailed;
 use std::collections::BTreeMap;
