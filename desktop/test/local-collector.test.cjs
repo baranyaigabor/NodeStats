@@ -275,3 +275,97 @@ test('a failed bounded history read rejects only that request and later reads st
         rmSync(dir, { recursive: true, force: true })
     }
 })
+
+test('local tasks transmit more than 1000 rows with totals and truncated across chunked stdout, and forceQuit resolves directly without re-listing', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'nodestats-local-tasks-'))
+    const { calls, spawnProcess } = fakeSpawn()
+    const collector = createLocalCollector({
+        executable: '/collector',
+        stateDirectory: () => dir,
+        forward: () => undefined,
+        spawnProcess,
+    })
+    try {
+        collector.setEnabled(true)
+        const { child } = calls[0]
+        const processes = Array.from({ length: 1200 }, (_, i) => ({
+            pid: 100 + i,
+            started: String(1_700_000_000_000_000 + i),
+            name: `worker-${i}`,
+            cpu: i === 0 ? 12.5 : 0.0,
+            memory: 1024 * 1024,
+            canQuit: true,
+            status: i < 5 ? 'Running' : 'Sleeping',
+            exe: `/usr/local/bin/worker-${i}`,
+            command: `/usr/local/bin/worker-${i} --index=${i} --label=long-value-to-stress-line-buffering`,
+        }))
+        const totals = { count: 1205, running: 5, sleeping: 1200, cpu: 12.5, memory: 1205 * 1024 * 1024 }
+
+        const tasksPromise = collector.tasks()
+        const request = child.writes.at(-1)
+        assert.deepEqual(request, { type: 'processes', id: request.id })
+        const payload = JSON.stringify({ id: request.id, processes, totals, truncated: true }) + '\n'
+        // Stream in 16 KB chunks to verify line buffering handles large multi-chunk JSON lines.
+        for (let offset = 0; offset < payload.length; offset += 16_384) {
+            child.stdout.write(payload.slice(offset, offset + 16_384))
+        }
+
+        const result = await tasksPromise
+        assert.equal(result.available, true)
+        assert.equal(result.processes.length, 1200)
+        assert.deepEqual(result.totals, totals)
+        assert.equal(result.truncated, true)
+        assert.equal(result.job, null)
+
+        // Force quit sends the command straight to the collector without issuing another `processes` request.
+        const writesBefore = child.writes.length
+        const quitPromise = collector.forceQuit(1299, String(1_700_000_000_000_000 + 1199))
+        assert.equal(child.writes.length, writesBefore + 1)
+        const quitCommand = child.writes.at(-1)
+        assert.deepEqual(quitCommand, {
+            type: 'forceQuit',
+            id: quitCommand.id,
+            pid: 1299,
+            started: String(1_700_000_000_000_000 + 1199),
+        })
+        child.stdout.write(JSON.stringify({ id: quitCommand.id, status: 'stopped' }) + '\n')
+        await quitPromise
+        const after = collector.tasks()
+        const afterReq = child.writes.at(-1)
+        child.stdout.write(
+            JSON.stringify({
+                id: afterReq.id,
+                processes: [],
+                totals: { count: 0, running: 0, sleeping: 0, cpu: 0, memory: 0 },
+                truncated: false,
+            }) + '\n',
+        )
+        const afterResult = await after
+        assert.equal(afterResult.job.status, 'stopped')
+        assert.equal(afterResult.job.name, 'worker-1199')
+
+        // Force quit for a pid not previously listed still goes straight to the collector (no snapshot lookup).
+        const writesBeforeUnknown = child.writes.length
+        const unknownQuit = collector.forceQuit(5555, '999999')
+        assert.equal(child.writes.length, writesBeforeUnknown + 1)
+        const unknownCommand = child.writes.at(-1)
+        assert.deepEqual(unknownCommand, {
+            type: 'forceQuit',
+            id: unknownCommand.id,
+            pid: 5555,
+            started: '999999',
+        })
+        child.stdout.write(JSON.stringify({ id: unknownCommand.id, status: 'unavailable' }) + '\n')
+        await unknownQuit
+        const afterUnknown = collector.tasks()
+        const afterUnknownReq = child.writes.at(-1)
+        child.stdout.write(JSON.stringify({ id: afterUnknownReq.id, processes: [] }) + '\n')
+        const afterUnknownResult = await afterUnknown
+        assert.equal(afterUnknownResult.job.status, 'unavailable')
+        assert.equal(afterUnknownResult.job.name, 'Process 5555')
+    } finally {
+        collector.close()
+        await new Promise((resolve) => setTimeout(resolve, 25))
+        rmSync(dir, { recursive: true, force: true })
+    }
+})

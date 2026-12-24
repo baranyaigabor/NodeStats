@@ -19,6 +19,10 @@ use sysinfo::{
 use time::OffsetDateTime;
 
 const MAX_JS_SAFE_INT: u64 = (1 << 53) - 1;
+/// Safety cap on the number of processes returned by [`Tasks::snapshot`].
+pub const MAX_PROCESSES: usize = 4096;
+/// Maximum number of processes included in the legacy remote `sample.tasks.processes` field.
+pub const LEGACY_TASK_LIMIT: usize = 200;
 
 #[cfg(target_os = "linux")]
 #[path = "tasks_linux.rs"]
@@ -75,6 +79,34 @@ pub struct TaskProcess {
     exe: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     command: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskTotals {
+    pub count: u32,
+    pub running: u32,
+    pub sleeping: u32,
+    pub cpu: f64,
+    pub memory: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskSnapshot {
+    pub processes: Vec<TaskProcess>,
+    pub totals: TaskTotals,
+    pub truncated: bool,
+}
+
+impl TaskSnapshot {
+    pub fn empty() -> Self {
+        Self {
+            processes: Vec::new(),
+            totals: TaskTotals::default(),
+            truncated: false,
+        }
+    }
 }
 
 /// A force quit requested for one process.
@@ -360,6 +392,47 @@ fn lookup_username(uid: u32) -> Option<String> {
     }
 }
 
+fn summarize<'a>(processes: impl IntoIterator<Item = &'a TaskProcess>) -> TaskTotals {
+    let mut count: u32 = 0;
+    let mut running: u32 = 0;
+    let mut sleeping: u32 = 0;
+    let mut cpu: f64 = 0.0;
+    let mut memory: u64 = 0;
+    for entry in processes {
+        count = count.saturating_add(1);
+        match entry.status {
+            Some("Running") => running = running.saturating_add(1),
+            Some("Sleeping" | "Idle") => sleeping = sleeping.saturating_add(1),
+            _ => {}
+        }
+        cpu += f64::from(entry.cpu);
+        memory = memory.saturating_add(entry.memory);
+    }
+    TaskTotals {
+        count,
+        running,
+        sleeping,
+        cpu,
+        memory: memory.min(MAX_JS_SAFE_INT),
+    }
+}
+
+fn cap_processes(
+    entries: &mut Vec<(TaskProcess, Option<Owner>, Option<u64>)>,
+    limit: usize,
+) -> (TaskTotals, bool) {
+    let totals = summarize(entries.iter().map(|(entry, _, _)| entry));
+    entries.sort_unstable_by(|(a, _, _), (b, _, _)| {
+        b.cpu
+            .total_cmp(&a.cpu)
+            .then(b.memory.cmp(&a.memory))
+            .then(a.pid.cmp(&b.pid))
+    });
+    let truncated = entries.len() > limit;
+    entries.truncate(limit);
+    (totals, truncated)
+}
+
 impl Tasks {
     pub fn for_remote() -> Self {
         let tasks = Self::new();
@@ -393,7 +466,7 @@ impl Tasks {
         }
     }
 
-    pub fn snapshot(&mut self) -> Vec<TaskProcess> {
+    pub fn snapshot(&mut self) -> TaskSnapshot {
         if self.total_memory == 0 {
             self.system.refresh_memory();
             self.total_memory = self.system.total_memory();
@@ -410,16 +483,16 @@ impl Tasks {
         let own_pid = self.own_pid;
         let total_memory = self.total_memory;
 
-        let mut sorted_entries: Vec<(TaskProcess, Option<Owner>)> = self
+        let mut sorted_entries: Vec<(TaskProcess, Option<Owner>, Option<u64>)> = self
             .system
             .processes()
             .values()
             .filter(|process| (1..=i32::MAX as u32).contains(&process.pid().as_u32()))
             .map(|process| {
                 let pid = process.pid().as_u32();
-                let identity = can_quit_in(&self.system, own_pid, can_signal, process)
-                    .then(|| platform::identity(pid))
-                    .flatten();
+                let identity = platform::identity(pid);
+                let can_quit =
+                    identity.is_some() && can_quit_in(&self.system, own_pid, can_signal, process);
                 let name = sanitize_text(&process.name().to_string_lossy(), 80)
                     .unwrap_or_else(|| format!("Process {pid}"));
                 let cpu = process.cpu_usage();
@@ -436,7 +509,7 @@ impl Tasks {
                 let owner = process.user_id().and_then(owner_of);
                 let entry = TaskProcess {
                     pid,
-                    can_quit: identity.is_some(),
+                    can_quit,
                     started: identity.unwrap_or_else(|| process.start_time()).to_string(),
                     name,
                     cpu: if cpu.is_finite() { cpu.max(0.) } else { 0. },
@@ -461,28 +534,15 @@ impl Tasks {
                     exe,
                     command,
                 };
-                (entry, owner)
+                (entry, owner, identity)
             })
             .collect();
 
-        sorted_entries.sort_unstable_by(|(a, _), (b, _)| {
-            b.cpu
-                .total_cmp(&a.cpu)
-                .then(b.memory.cmp(&a.memory))
-                .then(a.pid.cmp(&b.pid))
-        });
-        sorted_entries.truncate(200);
+        let (totals, truncated) = cap_processes(&mut sorted_entries, MAX_PROCESSES);
 
         let identities: Vec<_> = sorted_entries
             .iter()
-            .filter_map(|(entry, _)| {
-                let start = if entry.can_quit {
-                    entry.started.parse().ok()
-                } else {
-                    platform::identity(entry.pid)
-                }?;
-                Some((entry.pid, start))
-            })
+            .filter_map(|(entry, _, identity)| Some((entry.pid, (*identity)?)))
             .collect();
         self.io.sample(&identities);
         let identities_by_pid: HashMap<_, _> = identities.iter().copied().collect();
@@ -493,9 +553,9 @@ impl Tasks {
         #[cfg(target_os = "windows")]
         let gpu = self.gpu.read();
 
-        sorted_entries
+        let processes = sorted_entries
             .into_iter()
-            .map(|(mut entry, owner)| {
+            .map(|(mut entry, owner, _)| {
                 if let Some(io) = identities_by_pid
                     .get(&entry.pid)
                     .and_then(|&started| self.io.get(entry.pid, started))
@@ -526,7 +586,13 @@ impl Tasks {
                 entry.user = owner.and_then(|owner| self.owner_name(owner));
                 entry
             })
-            .collect()
+            .collect();
+
+        TaskSnapshot {
+            processes,
+            totals,
+            truncated,
+        }
     }
 
     /// The name of the account that owns a process, cached so a process list resolves every
@@ -559,21 +625,18 @@ impl Tasks {
         Some(name)
     }
 
-    /// Force quits the reported process after authorizing the command again.
+    /// Force quits the process identified by `(pid, started)` after authorizing the command again.
     ///
-    /// Refused commands report `unavailable`, the same outcome as a process that is gone.
-    pub fn force_quit(
-        &self,
-        task: TaskCommand,
-        reported: &[TaskProcess],
-        authority: &Authority,
-    ) -> TaskResult {
+    /// Resolves the target directly against the live operating system process instead of a
+    /// previously captured or truncated list. Refused commands report `unavailable`, the same
+    /// outcome as a process that is gone or whose identity changed.
+    pub fn force_quit(&self, task: TaskCommand, authority: &Authority) -> TaskResult {
         let status = match authority.authorize(
             Capability::ProcessKill,
             Some(EngineKind::Processes),
             task.expires_at,
         ) {
-            Ok(()) => self.execute(&task, reported),
+            Ok(()) => self.execute(&task),
             Err(denial) => {
                 eprintln!("Force quit {} refused: {denial}.", task.id);
                 "unavailable"
@@ -584,11 +647,9 @@ impl Tasks {
             status,
         }
     }
-    fn execute(&self, task: &TaskCommand, reported: &[TaskProcess]) -> &'static str {
-        if !reported
-            .iter()
-            .any(|entry| entry.pid == task.pid && entry.started == task.started && entry.can_quit)
-        {
+
+    fn execute(&self, task: &TaskCommand) -> &'static str {
+        if !(2..=i32::MAX as u32).contains(&task.pid) {
             return "unavailable";
         }
         let Ok(expected) = task.started.parse::<u64>() else {
@@ -597,17 +658,49 @@ impl Tasks {
         if platform::identity(task.pid) != Some(expected) {
             return "unavailable";
         }
-        let pid = Pid::from_u32(task.pid);
-        let mut fresh = System::new();
-        fresh.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, refresh_kind());
-        if fresh.process(pid).is_some_and(|process| {
-            can_quit_in(&self.system, self.own_pid, self.can_signal, process)
-        }) {
+        if resolve_for_quit(task.pid, self.own_pid, self.can_signal) {
             platform::force_quit(task.pid, expected)
         } else {
             "unavailable"
         }
     }
+}
+
+fn resolve_for_quit(pid: u32, own_pid: Pid, can_signal: bool) -> bool {
+    let target_pid = Pid::from_u32(pid);
+    if target_pid == own_pid {
+        return false;
+    }
+    let mut fresh = System::new();
+    fresh.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[target_pid, own_pid]),
+        false,
+        refresh_kind(),
+    );
+    let mut cursor = fresh.process(own_pid).and_then(Process::parent);
+    for _ in 0..128 {
+        let Some(parent_pid) = cursor else {
+            break;
+        };
+        if parent_pid.as_u32() == 0 {
+            break;
+        }
+        if parent_pid == target_pid {
+            return false;
+        }
+        if fresh.process(parent_pid).is_some() {
+            break;
+        }
+        fresh.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[parent_pid]),
+            false,
+            refresh_kind(),
+        );
+        cursor = fresh.process(parent_pid).and_then(Process::parent);
+    }
+    fresh
+        .process(target_pid)
+        .is_some_and(|process| can_quit_in(&fresh, own_pid, can_signal, process))
 }
 
 fn can_quit_in(system: &System, own_pid: Pid, can_signal: bool, target: &Process) -> bool {
@@ -885,8 +978,77 @@ mod tests {
     #[cfg(target_os = "linux")]
     use std::fs;
 
+    fn synthetic_entry(pid: u32, cpu: f32, memory: u64, status: &'static str) -> TaskProcess {
+        TaskProcess {
+            pid,
+            started: String::from("1"),
+            name: format!("proc-{pid}"),
+            cpu,
+            memory,
+            can_quit: false,
+            app_name: None,
+            status: Some(status),
+            user: None,
+            parent_pid: None,
+            memory_percent: None,
+            virtual_memory: None,
+            gpu_percent: None,
+            network_received_per_sec: None,
+            network_sent_per_sec: None,
+            disk_read: None,
+            disk_written: None,
+            total_disk_read: None,
+            total_disk_written: None,
+            run_time: None,
+            exe: None,
+            command: None,
+        }
+    }
+
     #[test]
-    fn rejects_unreported_and_changed_processes_and_can_stop_a_reported_child() {
+    fn totals_are_computed_before_capping_and_truncation_is_reported() {
+        let mut over_legacy: Vec<_> = (1..=250u32)
+            .map(|pid| {
+                let status = if pid % 5 == 0 {
+                    "Running"
+                } else if pid % 5 == 1 {
+                    "Idle"
+                } else if pid % 5 == 2 {
+                    "Waiting"
+                } else {
+                    "Sleeping"
+                };
+                (
+                    synthetic_entry(pid, pid as f32 * 0.1, 1000, status),
+                    None,
+                    None,
+                )
+            })
+            .collect();
+        let (totals, truncated) = cap_processes(&mut over_legacy, MAX_PROCESSES);
+        assert!(!truncated);
+        assert_eq!(over_legacy.len(), 250);
+        assert_eq!(totals.count, 250);
+        assert_eq!(totals.running, 50);
+        assert_eq!(totals.sleeping, 150); // Sleeping (100) + Idle (50)
+        assert_eq!(totals.memory, 250_000);
+        assert!((totals.cpu - (250.0 * 251.0 / 2.0) * 0.1).abs() < 1e-3);
+        assert_eq!(over_legacy[0].0.pid, 250);
+        assert_eq!(over_legacy[249].0.pid, 1);
+
+        let mut over_cap: Vec<_> = (1..=(MAX_PROCESSES as u32 + 50))
+            .map(|pid| (synthetic_entry(pid, 1.0, 10, "Sleeping"), None, None))
+            .collect();
+        let (cap_totals, cap_truncated) = cap_processes(&mut over_cap, MAX_PROCESSES);
+        assert!(cap_truncated);
+        assert_eq!(over_cap.len(), MAX_PROCESSES);
+        assert_eq!(cap_totals.count, MAX_PROCESSES as u32 + 50);
+        assert_eq!(cap_totals.sleeping, MAX_PROCESSES as u32 + 50);
+        assert_eq!(cap_totals.memory, (MAX_PROCESSES as u64 + 50) * 10);
+    }
+
+    #[test]
+    fn resolves_live_targets_by_identity_and_refuses_changed_or_protected_processes() {
         let executable = if cfg!(target_os = "macos") {
             "/bin/sleep"
         } else {
@@ -895,39 +1057,14 @@ mod tests {
         let Ok(mut child) = std::process::Command::new(executable).arg("30").spawn() else {
             return;
         };
-        let mut manager = Tasks::new();
+        let manager = Tasks::new();
         let check = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            manager.snapshot();
             let started = platform::identity(child.id()).unwrap().to_string();
-            let make_command = |started| TaskCommand {
+            let make_command = |pid, started| TaskCommand {
                 id: String::from("test"),
-                pid: child.id(),
+                pid,
                 started,
                 expires_at: None,
-            };
-            let entry = TaskProcess {
-                pid: child.id(),
-                started: started.clone(),
-                name: String::from("sleep"),
-                cpu: 0.0,
-                memory: 0,
-                can_quit: true,
-                app_name: None,
-                status: Some("Sleeping"),
-                user: None,
-                parent_pid: None,
-                memory_percent: None,
-                virtual_memory: None,
-                gpu_percent: None,
-                network_received_per_sec: None,
-                network_sent_per_sec: None,
-                disk_read: None,
-                disk_written: None,
-                total_disk_read: None,
-                total_disk_written: None,
-                run_time: None,
-                exe: None,
-                command: None,
             };
             let (_dir, policy) =
                 policy::testing::handle(EntryPoint::DesktopLocal, Flags::default());
@@ -942,24 +1079,38 @@ mod tests {
             };
             assert_eq!(
                 manager
-                    .force_quit(make_command(started.clone()), &[], &authority)
+                    .force_quit(make_command(child.id(), String::from("0")), &authority)
                     .status,
                 "unavailable"
             );
             assert_eq!(
                 manager
                     .force_quit(
-                        make_command(String::from("0")),
-                        std::slice::from_ref(&entry),
+                        make_command(child.id(), String::from("not-a-number")),
                         &authority
                     )
                     .status,
                 "unavailable"
             );
+            assert_eq!(
+                manager
+                    .force_quit(make_command(1, String::from("1")), &authority)
+                    .status,
+                "unavailable"
+            );
+            let own_pid = process::id();
+            let own_started = platform::identity(own_pid).unwrap().to_string();
+            assert_eq!(
+                manager
+                    .force_quit(make_command(own_pid, own_started), &authority)
+                    .status,
+                "unavailable"
+            );
             if manager.can_signal {
+                // Works even when Tasks::snapshot() was never called.
                 assert_eq!(
                     manager
-                        .force_quit(make_command(started), &[entry], &authority)
+                        .force_quit(make_command(child.id(), started), &authority)
                         .status,
                     "stopped"
                 );
@@ -989,33 +1140,8 @@ mod tests {
         if let Some(config) = config {
             std::fs::write(dir.path().join(crate::config::CONFIG_FILE), config).unwrap();
         }
-        let mut manager = Tasks::new();
-        manager.snapshot();
+        let manager = Tasks::new();
         let started = platform::identity(child.id()).unwrap().to_string();
-        let reported = TaskProcess {
-            pid: child.id(),
-            started: started.clone(),
-            name: String::from("sleep"),
-            cpu: 0.0,
-            memory: 0,
-            can_quit: true,
-            app_name: None,
-            status: Some("Sleeping"),
-            user: None,
-            parent_pid: None,
-            memory_percent: None,
-            virtual_memory: None,
-            gpu_percent: None,
-            network_received_per_sec: None,
-            network_sent_per_sec: None,
-            disk_read: None,
-            disk_written: None,
-            total_disk_read: None,
-            total_disk_written: None,
-            run_time: None,
-            exe: None,
-            command: None,
-        };
         let reachability = FixedReachability(EngineState::Available);
         let authority = Authority {
             policy: &policy,
@@ -1031,7 +1157,7 @@ mod tests {
             started,
             expires_at,
         };
-        let status = manager.force_quit(command, &[reported], &authority).status;
+        let status = manager.force_quit(command, &authority).status;
         let survived = child.try_wait().unwrap().is_none();
         let _ = child.kill();
         let _ = child.wait();
@@ -1091,12 +1217,29 @@ mod tests {
 
         let mut manager = Tasks::new();
         let snapshot = manager.snapshot();
-        assert!(!snapshot.is_empty());
+        assert!(!snapshot.processes.is_empty());
+        if !snapshot.truncated {
+            assert_eq!(snapshot.totals.count as usize, snapshot.processes.len());
+        } else {
+            assert_eq!(snapshot.processes.len(), MAX_PROCESSES);
+            assert!(snapshot.totals.count as usize > MAX_PROCESSES);
+        }
         assert!(
             snapshot
+                .processes
                 .iter()
                 .any(|item| item.status.is_some() && item.run_time.is_some())
         );
+        // Non-canQuit rows (such as our own process) still carry the kernel start identity.
+        let own_pid = process::id();
+        let own_identity = platform::identity(own_pid).unwrap().to_string();
+        let own_row = snapshot
+            .processes
+            .iter()
+            .find(|item| item.pid == own_pid)
+            .expect("own process is listed");
+        assert!(!own_row.can_quit);
+        assert_eq!(own_row.started, own_identity);
     }
 
     #[cfg(target_os = "linux")]
@@ -1126,8 +1269,13 @@ mod tests {
         drop(stop_sender);
         worker.join().unwrap();
         assert_ne!(thread_id, process::id());
-        assert!(snapshot.iter().any(|item| item.pid == process::id()));
-        assert!(snapshot.iter().all(|item| item.pid != thread_id));
+        assert!(
+            snapshot
+                .processes
+                .iter()
+                .any(|item| item.pid == process::id())
+        );
+        assert!(snapshot.processes.iter().all(|item| item.pid != thread_id));
     }
 }
 
@@ -1158,6 +1306,7 @@ mod windows_tests {
         let mut tasks = Tasks::new();
         let user = tasks
             .snapshot()
+            .processes
             .into_iter()
             .find(|item| item.pid == process::id())
             .and_then(|item| item.user)
