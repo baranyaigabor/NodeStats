@@ -419,16 +419,54 @@ function findProtectedItems(selection, resources, protections) {
     return found
 }
 
+const executionRank = {
+    stoppedContainer: 0,
+    image: 1,
+    danglingLayer: 1,
+    volume: 2,
+    buildCache: 3,
+    unusedClaim: 4,
+    finishedPod: 4,
+    systemLog: 4,
+}
+
+function sortByDependency(items) {
+    return items
+        .map((item, index) => ({ item, index, rank: executionRank[item.kind] ?? 4 }))
+        .sort((left, right) => left.rank - right.rank || left.index - right.index)
+        .map(({ item }) => item)
+}
+
+function bundleHoldersOf(resource, byId) {
+    if (resource?.inUse !== true || resource.executable !== true) return null
+    if (resource.kind !== 'image' && resource.kind !== 'volume') return null
+    const facts = resource.facts
+    if (!facts || facts.usedByRunning !== 0 || !Array.isArray(facts.usedBy) || facts.usedBy.length === 0) return null
+    const holders = []
+    const seen = new Set()
+    for (const holderId of facts.usedBy) {
+        const holder = byId.get(holderId)
+        if (!holder || holder.kind !== 'stoppedContainer' || holder.executable !== true) return null
+        if (!seen.has(holderId)) {
+            seen.add(holderId)
+            holders.push(holderId)
+        }
+    }
+    return holders
+}
+
 /**
  * Compares a selection with the inventory the collector reported, the way the server compares it.
  *
  * @param {{ id: string, instance: string }[]} selection The selected objects.
  * @param {object[]} resources The resources of the `cleanupInventory` section.
+ * @param {object[]} [protections] Local pins and pattern protections.
  * @returns {{ items: object[], changes: { id: string, change: string }[] }} The objects as the collector must
- * name them, and one change per object that moved.
+ * name them (ordered by dependency: containers, images, volumes, build cache), and one change per object that moved.
  */
 function resolveSelection(selection, resources, protections = []) {
     const byId = new Map(resources.map((resource) => [resource.id, resource]))
+    const selectedIds = new Set(selection.map(({ id }) => id))
     const items = []
     const changes = []
     for (const { id, instance } of selection) {
@@ -441,8 +479,24 @@ function resolveSelection(selection, resources, protections = []) {
             matchProtection(current, id, protections) !== null
         )
             changes.push({ id, change: 'notSelectable' })
-        else if (current.inUse === true) changes.push({ id, change: 'inUse' })
-        else
+        else if (current.inUse === true) {
+            const holders = bundleHoldersOf(current, byId)
+            if (!holders || holders.some((holderId) => !selectedIds.has(holderId))) {
+                changes.push({ id, change: 'inUse' })
+                continue
+            }
+            if (holders.some((holderId) => matchProtection(byId.get(holderId), holderId, protections) !== null)) {
+                changes.push({ id, change: 'notSelectable' })
+                continue
+            }
+            items.push({
+                id,
+                kind: current.kind,
+                name: current.name,
+                instance: current.instance,
+                ...(current.facts?.composeProject ? { composeProject: current.facts.composeProject } : {}),
+            })
+        } else
             items.push({
                 id,
                 kind: current.kind,
@@ -451,7 +505,7 @@ function resolveSelection(selection, resources, protections = []) {
                 ...(current.facts?.composeProject ? { composeProject: current.facts.composeProject } : {}),
             })
     }
-    return { items, changes }
+    return { items: sortByDependency(items), changes }
 }
 
 /**
@@ -614,7 +668,8 @@ function createLocalCleanup({ collector, confirm, now = Date.now, newId = random
         }
         let outcome
         try {
-            const commandItems = items.map(({ id: itemId, kind, name, instance }) => ({
+            const ordered = sortByDependency(items)
+            const commandItems = ordered.map(({ id: itemId, kind, name, instance }) => ({
                 id: itemId,
                 kind,
                 name,
@@ -876,7 +931,7 @@ function createLocalCleanup({ collector, confirm, now = Date.now, newId = random
                 }
             }
             approvable = undefined
-            const job = await run('execute', dryRun.items, dryRun.job.id)
+            const job = await run('execute', sortByDependency(dryRun.items), dryRun.job.id)
             const approved = { ...dryRun.job, approvedJobId: job.id, approvableUntil: null }
             collector.saveCleanupJob(approved)
             return { status: 'job', job: describe(job) }

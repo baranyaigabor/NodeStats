@@ -124,6 +124,7 @@ export default function CleanupWizard({ nodeId, nodeName, capabilities, active, 
                                     pinBusy={cleanup.pinBusy}
                                     disabled={!gate.enabled}
                                     onToggle={cleanup.toggle}
+                                    onToggleBundle={cleanup.toggleBundle}
                                     onSelect={cleanup.replaceSelection}
                                     onRecommendedSelected={cleanup.markRecommendedSelected}
                                     onAddProtection={(input) => void cleanup.addProtection(input)}

@@ -3,8 +3,9 @@ import {
     CleanupInventoryPayloadSchema,
     CleanupJobSchema,
     assessCleanupInventory,
+    cleanupBundleSelectionBlock,
     cleanupItemLabel,
-    cleanupSelectionBlock,
+    computeCleanupBundles,
     retryableCleanupItems,
     summarizeCleanupItems,
     type CleanupApprovalInput,
@@ -102,6 +103,8 @@ export function localInventoryView(
             systemLog: null,
             summary: [],
             resources: [],
+            bundlesSupported: true,
+            bundles: [],
         }
     }
     const collected = section.collectedAt === undefined ? NaN : Date.parse(section.collectedAt)
@@ -118,6 +121,8 @@ export function localInventoryView(
             regrets: history?.regrets,
         },
     )
+    const bundles = computeCleanupBundles(payload.resources, assessments)
+    const byId = new Map(payload.resources.map((resource) => [resource.id, resource]))
     return {
         state: stale ? 'stale' : 'available',
         revision: fingerprint(payload.resources),
@@ -128,7 +133,9 @@ export function localInventoryView(
         systemLog: payload.systemLog,
         summary: payload.summary,
         resources: payload.resources.map((resource) => {
-            const blockedReason = stale ? 'The inventory is stale' : cleanupSelectionBlock(resource, protections)
+            const blockedReason = stale
+                ? 'The inventory is stale'
+                : cleanupBundleSelectionBlock(resource, byId, protections, true)
             const selectable = blockedReason === null
             const assessment = assessments.get(resource.id) ?? null
             return {
@@ -139,6 +146,8 @@ export function localInventoryView(
                 assessment: assessment ? { ...assessment, recommended: assessment.recommended && selectable } : null,
             }
         }),
+        bundlesSupported: true,
+        bundles,
     }
 }
 

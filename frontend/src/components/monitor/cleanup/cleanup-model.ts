@@ -3,8 +3,10 @@ import {
     CLEANUP_RESOURCE_KINDS,
     cleanupChangeLabel,
     cleanupItemLabel,
+    cleanupMissingBundleHolders,
     retryableCleanupItems,
     type CleanupAccess,
+    type CleanupBundle,
     type CleanupInventoryChange,
     type CleanupInventoryView,
     type CleanupItemRef,
@@ -102,6 +104,94 @@ export function toggleSelection(selection: Selection, resource: CleanupResourceV
     }
     if (!resource.selectable || Object.keys(selection).length >= CLEANUP_MAX_ITEMS_PER_JOB) return selection
     return { ...selection, [resource.id]: { instance: resource.instance, name: resource.name } }
+}
+
+/**
+ * Adds or removes one object while keeping bundle holder dependencies valid.
+ * - Unticking a stopped container automatically unticks any selected image or volume that depends on it.
+ * - Ticking a bundle-held image or volume automatically ticks its non-protected stopped container holder(s)
+ *   when the agent supports bundles and the combined selection fits within `CLEANUP_MAX_ITEMS_PER_JOB`.
+ */
+export function toggleSelectionWithBundles(
+    selection: Selection,
+    resource: CleanupResourceView,
+    view: CleanupInventoryView | undefined,
+): Selection {
+    if (resource.id in selection) {
+        const next: Record<string, SelectedItem> = {}
+        const byId = new Map((view?.resources ?? []).map((entry) => [entry.id, entry]))
+        for (const [id, item] of Object.entries(selection)) {
+            if (id === resource.id) continue
+            const current = byId.get(id)
+            if (current?.inUse && current.facts?.usedBy?.includes(resource.id)) continue
+            next[id] = item
+        }
+        return next
+    }
+    if (!resource.selectable) return selection
+    if (!resource.inUse) return toggleSelection(selection, resource)
+    if (!view || view.state !== 'available' || !view.bundlesSupported) return selection
+    const byId = new Map(view.resources.map((entry) => [entry.id, entry]))
+    const selectedIds = new Set(Object.keys(selection))
+    const missing = cleanupMissingBundleHolders(resource, selectedIds, byId)
+    if (missing === null) return selection
+    const additions: CleanupResourceView[] = []
+    for (const holderId of missing) {
+        const holder = byId.get(holderId)
+        if (!holder || !holder.selectable) return selection
+        additions.push(holder)
+    }
+    additions.push(resource)
+    if (Object.keys(selection).length + additions.length > CLEANUP_MAX_ITEMS_PER_JOB) return selection
+    const next: Record<string, SelectedItem> = { ...selection }
+    for (const entry of additions) {
+        next[entry.id] = { instance: entry.instance, name: entry.name }
+    }
+    return next
+}
+
+/** Non-protected, selectable member resources of a bundle. */
+export function selectableBundleMembers(bundle: CleanupBundle, view: CleanupInventoryView): CleanupResourceView[] {
+    const byId = new Map(view.resources.map((entry) => [entry.id, entry]))
+    const container = byId.get(bundle.containerId)
+    if (!container || !container.selectable) return []
+    return bundle.memberIds
+        .map((id) => byId.get(id))
+        .filter((member): member is CleanupResourceView => member !== undefined && member.selectable)
+}
+
+/**
+ * Toggles a bundle as a group: ticks all non-protected selectable members when any is unticked,
+ * or unticks every selected member of the bundle when all selectable members are already ticked.
+ */
+export function toggleBundleSelection(
+    selection: Selection,
+    bundle: CleanupBundle,
+    view: CleanupInventoryView,
+): Selection {
+    if (!view.bundlesSupported || view.state !== 'available') return selection
+    const members = selectableBundleMembers(bundle, view)
+    if (members.length === 0) return selection
+    const allSelected = members.every((member) => member.id in selection)
+    if (allSelected) {
+        const dropIds = new Set(bundle.memberIds)
+        const byId = new Map(view.resources.map((entry) => [entry.id, entry]))
+        const next: Record<string, SelectedItem> = {}
+        for (const [id, item] of Object.entries(selection)) {
+            if (dropIds.has(id)) continue
+            const current = byId.get(id)
+            if (current?.inUse && current.facts?.usedBy?.some((holderId) => dropIds.has(holderId))) continue
+            next[id] = item
+        }
+        return next
+    }
+    const missing = members.filter((member) => !(member.id in selection))
+    if (Object.keys(selection).length + missing.length > CLEANUP_MAX_ITEMS_PER_JOB) return selection
+    const next: Record<string, SelectedItem> = { ...selection }
+    for (const member of missing) {
+        next[member.id] = { instance: member.instance, name: member.name }
+    }
+    return next
 }
 
 /** The selection as the request body names it: every object by id and the runtime object the user saw. */
@@ -405,12 +495,23 @@ export function inventoryDrift(
     view: CleanupInventoryView | undefined,
 ): CleanupInventoryChange[] {
     if (!view || view.state === 'unknown') return []
+    const byId = new Map(view.resources.map((resource) => [resource.id, resource]))
+    const selectedIds = new Set(entries.map((entry) => entry.id))
     return entries.flatMap(({ id, instance }): CleanupInventoryChange[] => {
-        const current = view.resources.find((resource) => resource.id === id)
+        const current = byId.get(id)
         if (!current) return [{ id, change: 'missing' }]
         if (current.instance !== instance) return [{ id, change: 'recreated' }]
         if (!current.executable || current.kind === 'systemLog') return [{ id, change: 'notSelectable' }]
-        if (current.inUse) return [{ id, change: 'inUse' }]
+        if (current.assessment?.level === 'protected') return [{ id, change: 'notSelectable' }]
+        if (current.inUse) {
+            if (!view.bundlesSupported) return [{ id, change: 'inUse' }]
+            const missingHolders = cleanupMissingBundleHolders(current, selectedIds, byId)
+            if (missingHolders === null || missingHolders.length > 0) return [{ id, change: 'inUse' }]
+            const holderProtected = (current.facts?.usedBy ?? []).some(
+                (holderId) => byId.get(holderId)?.assessment?.level === 'protected',
+            )
+            if (holderProtected) return [{ id, change: 'notSelectable' }]
+        }
         return []
     })
 }

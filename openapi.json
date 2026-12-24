@@ -23766,6 +23766,12 @@
                                                                 }
                                                             },
                                                             "recommended": { "type": "boolean" },
+                                                            "bundleId": {
+                                                                "nullable": true,
+                                                                "type": "string",
+                                                                "minLength": 1,
+                                                                "maxLength": 820
+                                                            },
                                                             "ruleset": {
                                                                 "type": "integer",
                                                                 "minimum": 1,
@@ -23798,6 +23804,60 @@
                                                 ],
                                                 "additionalProperties": false
                                             }
+                                        },
+                                        "bundlesSupported": { "default": false, "type": "boolean" },
+                                        "bundles": {
+                                            "default": [],
+                                            "maxItems": 300,
+                                            "type": "array",
+                                            "items": {
+                                                "type": "object",
+                                                "properties": {
+                                                    "bundleId": {
+                                                        "type": "string",
+                                                        "maxLength": 820,
+                                                        "pattern": "^(docker|kubernetes|system)\\/[^/\\u0000-\\u001f]{1,200}\\/[^/\\u0000-\\u001f]{1,200}\\/(image|danglingLayer|volume|buildCache|stoppedContainer|unusedClaim|finishedPod|systemLog)\\/[^/\\u0000-\\u001f]{1,200}$"
+                                                    },
+                                                    "containerId": {
+                                                        "type": "string",
+                                                        "maxLength": 820,
+                                                        "pattern": "^(docker|kubernetes|system)\\/[^/\\u0000-\\u001f]{1,200}\\/[^/\\u0000-\\u001f]{1,200}\\/(image|danglingLayer|volume|buildCache|stoppedContainer|unusedClaim|finishedPod|systemLog)\\/[^/\\u0000-\\u001f]{1,200}$"
+                                                    },
+                                                    "containerName": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 300
+                                                    },
+                                                    "memberIds": {
+                                                        "minItems": 2,
+                                                        "maxItems": 300,
+                                                        "type": "array",
+                                                        "items": {
+                                                            "type": "string",
+                                                            "maxLength": 820,
+                                                            "pattern": "^(docker|kubernetes|system)\\/[^/\\u0000-\\u001f]{1,200}\\/[^/\\u0000-\\u001f]{1,200}\\/(image|danglingLayer|volume|buildCache|stoppedContainer|unusedClaim|finishedPod|systemLog)\\/[^/\\u0000-\\u001f]{1,200}$"
+                                                        }
+                                                    },
+                                                    "reclaimableBytes": {
+                                                        "type": "integer",
+                                                        "minimum": 0,
+                                                        "maximum": 9007199254740991
+                                                    },
+                                                    "level": {
+                                                        "type": "string",
+                                                        "enum": ["safe", "low", "medium", "high", "protected"]
+                                                    }
+                                                },
+                                                "required": [
+                                                    "bundleId",
+                                                    "containerId",
+                                                    "containerName",
+                                                    "memberIds",
+                                                    "reclaimableBytes",
+                                                    "level"
+                                                ],
+                                                "additionalProperties": false
+                                            }
                                         }
                                     },
                                     "required": [
@@ -23809,7 +23869,9 @@
                                         "engines",
                                         "systemLog",
                                         "summary",
-                                        "resources"
+                                        "resources",
+                                        "bundlesSupported",
+                                        "bundles"
                                     ],
                                     "additionalProperties": false
                                 }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+    CLEANUP_BUNDLES_FEATURE,
     CLEANUP_CACHE_NEW_MS,
     CLEANUP_CACHE_STALE_MS,
     CLEANUP_CRASH_WINDOW_MS,
@@ -17,17 +18,24 @@ import {
     CLEANUP_RULE_CODES,
     CLEANUP_UNTICK_SUGGESTION_THRESHOLD,
     CleanupAssessmentSchema,
+    CleanupBundleSchema,
     CleanupChoiceInputSchema,
     CleanupInventoryResourceSchema,
     CleanupPinSuggestionListSchema,
     CleanupProtectedRefusalSchema,
     CleanupProtectionInputSchema,
     assessCleanupInventory,
+    cleanupBundleHolders,
+    cleanupBundleSelectionBlock,
+    cleanupExecutionOrder,
     cleanupImageRef,
     cleanupImageRepository,
     cleanupIsProtected,
+    cleanupMissingBundleHolders,
     cleanupObservationKeys,
     cleanupRegretKey,
+    computeCleanupBundles,
+    sortCleanupItemsByDependency,
     cleanupSelectionBlock,
     matchCleanupProtection,
     matchCleanupProtections,
@@ -811,4 +819,122 @@ test('choice and suggestion schemas validate strict inputs and bounds', () => {
         }).success,
         true,
     )
+})
+
+test('CLEANUP_BUNDLES_FEATURE and dependency ordering sort stopped containers, images, volumes, then build cache', () => {
+    assert.equal(CLEANUP_BUNDLES_FEATURE, 'cleanupBundles.v1')
+    assert.ok(cleanupExecutionOrder('stoppedContainer') < cleanupExecutionOrder('image'))
+    assert.equal(cleanupExecutionOrder('image'), cleanupExecutionOrder('danglingLayer'))
+    assert.ok(cleanupExecutionOrder('image') < cleanupExecutionOrder('volume'))
+    assert.ok(cleanupExecutionOrder('volume') < cleanupExecutionOrder('buildCache'))
+
+    const items = [
+        { id: 'cache-1', kind: 'buildCache' },
+        { id: 'vol-1', kind: 'volume' },
+        { id: 'img-1', kind: 'image' },
+        { id: 'cache-2', kind: 'buildCache' },
+        { id: 'ctr-1', kind: 'stoppedContainer' },
+        { id: 'vol-2', kind: 'volume' },
+        { id: 'dl-1', kind: 'danglingLayer' },
+        { id: 'ctr-2', kind: 'stoppedContainer' },
+    ]
+    assert.deepEqual(
+        sortCleanupItemsByDependency(items).map((entry) => entry.id),
+        ['ctr-1', 'ctr-2', 'img-1', 'dl-1', 'vol-1', 'vol-2', 'cache-1', 'cache-2'],
+    )
+})
+
+test('bundles group single-container exclusive images and volumes with max risk level and reclaimable bytes', () => {
+    const ctr = resource(
+        'stoppedContainer',
+        'old-web-1',
+        {
+            writableBytes: 0,
+            restartPolicy: 'no',
+            exitCode: 0,
+            finishedAt: ago(14 * DAY),
+            createdAt: ago(30 * DAY),
+        },
+        { estimatedBytes: 1000 },
+    )
+    const img = resource(
+        'image',
+        'old-web:dev',
+        {
+            repository: 'old-web',
+            tag: 'dev',
+            pullable: true,
+            usedBy: [ctr.id],
+            usedByRunning: 0,
+            createdAt: ago(30 * DAY),
+        },
+        { inUse: true, estimatedBytes: 500 },
+    )
+    const vol = resource(
+        'volume',
+        'old-web_pgdata',
+        {
+            image: 'postgres:16',
+            usedBy: [ctr.id],
+            usedByRunning: 0,
+            createdAt: ago(30 * DAY),
+        },
+        { inUse: true, estimatedBytes: 700 },
+    )
+    const runningHeld = resource(
+        'image',
+        'live:1',
+        {
+            repository: 'live',
+            tag: '1',
+            pullable: true,
+            usedBy: [ctr.id],
+            usedByRunning: 1,
+            createdAt: ago(30 * DAY),
+        },
+        { inUse: true, estimatedBytes: 999 },
+    )
+    const resources = [ctr, img, vol, runningHeld]
+    const assessments = assessCleanupInventory({ resources }, { now: NOW })
+    assert.equal(assessments.get(ctr.id).bundleId, ctr.id)
+    assert.equal(assessments.get(img.id).bundleId, ctr.id)
+    assert.equal(assessments.get(vol.id).bundleId, ctr.id)
+    assert.equal(assessments.get(runningHeld.id).bundleId, null)
+
+    const bundles = computeCleanupBundles(resources, assessments)
+    assert.equal(bundles.length, 1)
+    assert.equal(CleanupBundleSchema.safeParse(bundles[0]).success, true)
+    assert.deepEqual(bundles[0], {
+        bundleId: ctr.id,
+        containerId: ctr.id,
+        containerName: ctr.name,
+        memberIds: [ctr.id, img.id, vol.id],
+        reclaimableBytes: 1000 + 500 + 700,
+        level: 'high',
+    })
+})
+
+test('multi-holder objects are selectable only with all holders and do not attach to a single bundleId', () => {
+    const c1 = resource('stoppedContainer', 'c1', { createdAt: ago(30 * DAY), writableBytes: 0, restartPolicy: 'no' })
+    const c2 = resource('stoppedContainer', 'c2', { createdAt: ago(30 * DAY), writableBytes: 0, restartPolicy: 'no' })
+    const sharedImg = resource(
+        'image',
+        'shared:1',
+        { repository: 'shared', tag: '1', pullable: true, usedBy: [c1.id, c2.id], usedByRunning: 0 },
+        { inUse: true },
+    )
+    const resources = [c1, c2, sharedImg]
+    const byId = new Map(resources.map((entry) => [entry.id, entry]))
+    const assessments = assessCleanupInventory({ resources }, { now: NOW })
+    assert.equal(assessments.get(sharedImg.id).bundleId, null)
+    assert.equal(computeCleanupBundles(resources, assessments).length, 0)
+    assert.deepEqual(cleanupBundleHolders(sharedImg, byId), [c1.id, c2.id])
+    assert.deepEqual(cleanupMissingBundleHolders(sharedImg, new Set([c1.id]), byId), [c2.id])
+    assert.deepEqual(cleanupMissingBundleHolders(sharedImg, new Set([c1.id, c2.id]), byId), [])
+    assert.equal(cleanupBundleSelectionBlock(sharedImg, byId, [], false), 'The object is in use')
+    assert.equal(cleanupBundleSelectionBlock(sharedImg, byId, [], true), null)
+
+    // Protection on one holder blocks the dependent image even when bundles are supported
+    const pinned = [{ id: '11111111-1111-4111-8111-111111111111', kind: 'item', value: c2.id }]
+    assert.equal(cleanupBundleSelectionBlock(sharedImg, byId, pinned, true), 'Held by protected stopped container c2')
 })

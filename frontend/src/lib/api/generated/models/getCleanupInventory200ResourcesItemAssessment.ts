@@ -25,6 +25,12 @@ export type GetCleanupInventory200ResourcesItemAssessment = {
     reasons: GetCleanupInventory200ResourcesItemAssessmentReasonsItem[]
     recommended: boolean
     /**
+     * @minLength 1
+     * @maxLength 820
+     * @nullable
+     */
+    bundleId?: string | null
+    /**
      * @minimum 1
      * @maximum 9007199254740991
      */

@@ -31,6 +31,8 @@ pub(crate) const MAX_ERROR_CODE_CHARS: usize = 64;
 pub(crate) const MAX_ERROR_MESSAGE_CHARS: usize = 512;
 /// The optional extension of version 1 that streams the logs of a workload.
 pub(crate) const FEATURE_LOG_STREAM: &str = "logStream.v1";
+/// The optional extension of version 1 that executes cleanup jobs in dependency order for bundles.
+pub(crate) const FEATURE_CLEANUP_BUNDLES: &str = "cleanupBundles.v1";
 
 /// Application close codes of the control channel and the standard ones the agent reacts to.
 pub(crate) mod close_code {
@@ -441,10 +443,13 @@ mod tests {
             agent_version: "0.3.0",
             capabilities: None,
             resume: Resume::default(),
-            features: &[FEATURE_LOG_STREAM],
+            features: &[FEATURE_LOG_STREAM, FEATURE_CLEANUP_BUNDLES],
         })
         .unwrap();
-        assert_eq!(parse(&frame)["features"], json!(["logStream.v1"]));
+        assert_eq!(
+            parse(&frame)["features"],
+            json!(["logStream.v1", "cleanupBundles.v1"])
+        );
     }
 
     #[test]

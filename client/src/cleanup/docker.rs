@@ -214,6 +214,7 @@ fn collect(usage: &Value, observed: Option<&Observations>) -> Vec<Resource> {
 ///
 /// Records that hold no space (empty build cache entries) are left out. An unparsable in-use
 /// count or flag counts as in use, so an unclear entry is never offered as removable.
+#[cfg(test)]
 pub(crate) fn resources(usage: &Value) -> Vec<Resource> {
     collect(usage, None)
 }

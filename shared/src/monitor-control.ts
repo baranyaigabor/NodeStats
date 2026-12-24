@@ -16,6 +16,9 @@ import { WorkloadTargetSchema } from './monitor-workload-actions.js'
 /** Version of the control channel wire protocol documented in `docs/spec/control-protocol.md`. */
 export const CONTROL_PROTOCOL_VERSION = 1
 
+/** Feature name an agent lists in `hello.features` when it executes cleanup jobs in dependency order for bundles. */
+export const CLEANUP_BUNDLES_FEATURE = 'cleanupBundles.v1'
+
 /** Path of the agent initiated control channel endpoint, below the global API prefix. */
 export const MONITOR_CONTROL_PATH = '/api/monitor/control'
 

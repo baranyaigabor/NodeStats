@@ -4,6 +4,7 @@
  * Fullstack application API
  * OpenAPI spec version: 1.0.0
  */
+import type { GetCleanupInventory200BundlesItem } from './getCleanupInventory200BundlesItem'
 import type { GetCleanupInventory200Engines } from './getCleanupInventory200Engines'
 import type { GetCleanupInventory200ResourcesItem } from './getCleanupInventory200ResourcesItem'
 import type { GetCleanupInventory200State } from './getCleanupInventory200State'
@@ -35,4 +36,7 @@ export type GetCleanupInventory200 = {
     summary: GetCleanupInventory200SummaryItem[]
     /** @maxItems 300 */
     resources: GetCleanupInventory200ResourcesItem[]
+    bundlesSupported: boolean
+    /** @maxItems 300 */
+    bundles: GetCleanupInventory200BundlesItem[]
 }

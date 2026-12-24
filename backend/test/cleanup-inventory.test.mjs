@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+    CLEANUP_BUNDLES_FEATURE,
     CLEANUP_PROTECTED_REASON,
     CleanupInventoryResourceSchema,
     CleanupInventoryViewSchema,
@@ -11,7 +12,9 @@ import {
     protectedSelectionItems,
     selectionChanges,
 } from '../dist/monitor/cleanup/cleanup-inventory.js'
+import { CleanupService } from '../dist/monitor/cleanup/cleanup.service.js'
 import { CleanupStore } from '../dist/monitor/cleanup/cleanup-store.js'
+import { capabilityReport } from './support/control-client.mjs'
 
 const NOW = new Date('2026-12-21T12:00:00.000Z')
 const DAY = 86_400_000
@@ -309,4 +312,229 @@ test('CleanupStore scopes protection reads, writes, and deletes by account and n
     assert.equal(list.length, 1)
     assert.equal(await store.deleteProtection(db, 'user-a', 'node-1', added.id), true)
     assert.ok(calls.every((call) => call.params[0] === 'user-a' && call.params[1] === 'node-1'))
+})
+
+test('bundles are exposed on inventory view, gated by cleanupBundles.v1, and blocked by protections', () => {
+    const ctr = resource('stoppedContainer', 'old-app', {
+        createdAt: ago(30 * DAY),
+        finishedAt: ago(20 * DAY),
+        exitCode: 0,
+        writableBytes: 0,
+        restartPolicy: 'no',
+    })
+    const img = resource(
+        'image',
+        'old-app:dev',
+        {
+            repository: 'old-app',
+            tag: 'dev',
+            pullable: true,
+            usedBy: [ctr.id],
+            usedByRunning: 0,
+            createdAt: ago(30 * DAY),
+        },
+        { inUse: true, estimatedBytes: 4000 },
+    )
+    const vol = resource(
+        'volume',
+        'old-app_cache',
+        { usedBy: [ctr.id], usedByRunning: 0, createdAt: ago(30 * DAY) },
+        { inUse: true, estimatedBytes: 2000 },
+    )
+    const inv = stored([ctr, img, vol])
+
+    // Older agent without cleanupBundles.v1
+    const oldView = inventoryView(inv, NOW, [], {}, { bundlesSupported: false })
+    assert.equal(CleanupInventoryViewSchema.safeParse(oldView).success, true)
+    assert.equal(oldView.bundlesSupported, false)
+    assert.equal(oldView.bundles.length, 1)
+    const oldById = new Map(oldView.resources.map((item) => [item.id, item]))
+    assert.equal(oldById.get(img.id).selectable, false)
+    assert.equal(oldById.get(img.id).blockedReason, 'The object is in use')
+    assert.deepEqual(
+        selectionChanges(
+            [ctr, img].map(({ id }) => ({ id, instance: INSTANCE })),
+            inv,
+            [],
+            {
+                bundlesSupported: false,
+            },
+        ),
+        [{ id: img.id, change: 'inUse' }],
+    )
+
+    // Capable agent with cleanupBundles.v1
+    const newView = inventoryView(inv, NOW, [], {}, { bundlesSupported: true })
+    assert.equal(CleanupInventoryViewSchema.safeParse(newView).success, true)
+    assert.equal(newView.bundlesSupported, true)
+    const newById = new Map(newView.resources.map((item) => [item.id, item]))
+    assert.equal(newById.get(img.id).selectable, true)
+    assert.equal(newById.get(vol.id).selectable, true)
+    assert.equal(newById.get(img.id).assessment.bundleId, ctr.id)
+
+    // All holders present -> valid
+    assert.deepEqual(
+        selectionChanges(
+            [vol, img, ctr].map(({ id }) => ({ id, instance: INSTANCE })),
+            inv,
+            [],
+            {
+                bundlesSupported: true,
+            },
+        ),
+        [],
+    )
+    // Missing holding container -> refused as inUse
+    assert.deepEqual(
+        selectionChanges(
+            [img, vol].map(({ id }) => ({ id, instance: INSTANCE })),
+            inv,
+            [],
+            {
+                bundlesSupported: true,
+            },
+        ),
+        [
+            { id: img.id, change: 'inUse' },
+            { id: vol.id, change: 'inUse' },
+        ],
+    )
+    // Protected member -> refused as notSelectable; protected holder blocks dependent too
+    const pinVol = [{ id: '11111111-1111-4111-8111-111111111111', kind: 'item', value: vol.id }]
+    assert.deepEqual(
+        selectionChanges(
+            [ctr, img, vol].map(({ id }) => ({ id, instance: INSTANCE })),
+            inv,
+            pinVol,
+            {
+                bundlesSupported: true,
+            },
+        ),
+        [{ id: vol.id, change: 'notSelectable' }],
+    )
+    const pinCtr = [{ id: '22222222-2222-4222-8222-222222222222', kind: 'item', value: ctr.id }]
+    assert.deepEqual(
+        selectionChanges(
+            [ctr, img].map(({ id }) => ({ id, instance: INSTANCE })),
+            inv,
+            pinCtr,
+            {
+                bundlesSupported: true,
+            },
+        ),
+        [
+            { id: ctr.id, change: 'notSelectable' },
+            { id: img.id, change: 'notSelectable' },
+        ],
+    )
+})
+
+test('CleanupService gates bundles on cleanupBundles.v1, blocks protected members, and orders dry runs by dependency', async () => {
+    const NODE = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    const currentNow = new Date()
+    const currentAgo = (ms) => new Date(currentNow.getTime() - ms).toISOString()
+    const ctr = resource('stoppedContainer', 'old-app', {
+        createdAt: currentAgo(30 * DAY),
+        finishedAt: currentAgo(20 * DAY),
+        exitCode: 0,
+        writableBytes: 0,
+        restartPolicy: 'no',
+    })
+    const img = resource(
+        'image',
+        'old-app:dev',
+        { repository: 'old-app', tag: 'dev', pullable: true, usedBy: [ctr.id], usedByRunning: 0 },
+        { inUse: true, estimatedBytes: 4000 },
+    )
+    const vol = resource(
+        'volume',
+        'old-app_data',
+        { usedBy: [ctr.id], usedByRunning: 0 },
+        { inUse: true, estimatedBytes: 2000 },
+    )
+    const cache = resource('buildCache', 'cache-1', {
+        createdAt: currentAgo(40 * DAY),
+        lastUsedAt: currentAgo(20 * DAY),
+    })
+    const inv = stored([cache, vol, img, ctr], { collectedAt: currentNow, receivedAt: currentNow })
+
+    let activeProtections = []
+    let dispatched = []
+    const store = {
+        reader: {},
+        transaction: async (fn) => fn({}),
+        lockNode: async () => undefined,
+        inventory: async () => inv,
+        protections: async () => activeProtections,
+        observations: async () => ({ lastSeenRunning: new Map(), historySince: null }),
+        regrets: async () => [],
+        hasActiveJob: async () => false,
+        load: async () => undefined,
+        insertJob: async (_client, job, items) => {
+            dispatched.push({ job, items })
+        },
+        itemsOf: async (_db, _nodeId, ids) =>
+            new Map(ids.map((id) => [id, dispatched.find((entry) => entry.job.id === id)?.items ?? []])),
+        linksOf: async () => ({ retries: new Map(), approvals: new Map() }),
+    }
+    const nodes = {
+        loadForUser: async () => ({
+            id: NODE,
+            user_id: 'owner',
+            task_state: null,
+            refresh_interval_ms: 5000,
+            last_seen: currentNow,
+            capabilities: capabilityReport({ policy: { cleanup: true } }),
+            capabilities_seen_at: currentNow,
+            control_seen_at: currentNow,
+        }),
+    }
+    const commands = {
+        dispatch: async (_userId, _nodeId, request) => {
+            dispatched.push({ command: request })
+        },
+    }
+    let connection = { ready: true, features: new Set([CLEANUP_BUNDLES_FEATURE]) }
+    const registry = { get: () => connection }
+    const service = new CleanupService(store, nodes, commands, registry)
+
+    // Capable agent: inventory reports bundlesSupported: true and dry run orders container -> image -> volume -> buildCache
+    const view = await service.inventory('owner', NODE)
+    assert.equal(view.bundlesSupported, true)
+    assert.equal(view.bundles.length, 1)
+
+    const job = await service.dryRun('owner', NODE, {
+        items: [cache, vol, img, ctr].map(({ id }) => ({ id, instance: INSTANCE })),
+    })
+    assert.deepEqual(
+        job.items.map((item) => item.kind),
+        ['stoppedContainer', 'image', 'volume', 'buildCache'],
+    )
+    assert.deepEqual(
+        dispatched.at(-1).command.args.items.map((item) => item.kind),
+        ['stoppedContainer', 'image', 'volume', 'buildCache'],
+    )
+
+    // Protection still blocks a bundle member with 409 PROTECTED
+    activeProtections = [{ id: '33333333-3333-4333-8333-333333333333', kind: 'item', value: img.id }]
+    await assert.rejects(
+        () =>
+            service.dryRun('owner', NODE, {
+                items: [ctr, img].map(({ id }) => ({ id, instance: INSTANCE })),
+            }),
+        (error) => error.getResponse?.().code === 'PROTECTED',
+    )
+    activeProtections = []
+
+    // Older agent without cleanupBundles.v1: refused with INVENTORY_CHANGED (inUse)
+    connection = { ready: true, features: new Set(['logStream.v1']) }
+    const oldView = await service.inventory('owner', NODE)
+    assert.equal(oldView.bundlesSupported, false)
+    await assert.rejects(
+        () =>
+            service.dryRun('owner', NODE, {
+                items: [ctr, img].map(({ id }) => ({ id, instance: INSTANCE })),
+            }),
+        (error) => error.getResponse?.().code === 'INVENTORY_CHANGED',
+    )
 })

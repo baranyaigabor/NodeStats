@@ -423,9 +423,13 @@ mod real_docker {
         )
         .unwrap();
         assert_eq!(dry.totals.removed, 0);
-        assert_eq!(dry.results[0].status, Status::SkippedInUse);
-        assert_eq!(dry.results[1].status, Status::SkippedInUse);
+        // Dependency order: stopped container first, then images, then volumes, then build cache.
+        assert_eq!(dry.results[0].kind, ResourceKind::StoppedContainer);
+        assert_eq!(dry.results[0].status, Status::WouldRemove);
+        assert_eq!(dry.results[1].status, Status::WouldRemove);
         assert_eq!(dry.results[2].status, Status::WouldRemove);
+        assert_eq!(dry.results[3].status, Status::WouldRemove);
+        assert_eq!(dry.results[4].status, Status::WouldRemove);
         assert!(lab.exists(&["volume", "inspect", &unused]));
         assert!(lab.exists(&["image", "inspect", &spare]));
 
@@ -439,8 +443,8 @@ mod real_docker {
         )
         .unwrap();
         for (index, expected) in [
-            Status::SkippedInUse,
-            Status::SkippedInUse,
+            Status::Removed,
+            Status::Removed,
             Status::Removed,
             Status::Removed,
             Status::Removed,
@@ -462,9 +466,9 @@ mod real_docker {
         assert!(!lab.exists(&["volume", "inspect", &unused]));
         assert!(!lab.exists(&["image", "inspect", &spare]));
         assert!(!lab.exists(&["container", "inspect", &stopped]));
+        assert!(!lab.exists(&["volume", "inspect", &used]));
+        assert!(!lab.exists(&["image", "inspect", &image]));
         assert!(lab.exists(&["volume", "inspect", &keep]));
-        assert!(lab.exists(&["volume", "inspect", &used]));
-        assert!(lab.exists(&["image", "inspect", &image]));
 
         let again = run(
             &mut executor,
@@ -554,5 +558,87 @@ mod real_docker {
         assert!(last_result.reclaimed_bytes.is_some(), "{last_result:?}");
         assert!(!lab.exists(&["image", "inspect", &first]));
         assert!(!lab.exists(&["image", "inspect", &second]));
+    }
+
+    struct FailingContainerExecutor {
+        inner: DockerExecutor,
+        container_id: String,
+        attempted: Vec<String>,
+    }
+
+    impl CleanupExecutor for FailingContainerExecutor {
+        fn probe(&mut self, item: &Selection) -> Result<Probe, ExecError> {
+            self.inner.probe(item)
+        }
+
+        fn remove(&mut self, item: &Selection) -> Result<Option<u64>, ExecError> {
+            self.attempted.push(item.id.clone());
+            if item.id == self.container_id {
+                return Err(ExecError::Failed {
+                    message: "forced container removal failure for bundle lab test".to_owned(),
+                    retryable: true,
+                });
+            }
+            self.inner.remove(item)
+        }
+    }
+
+    #[test]
+    #[ignore = "creates labeled objects on the local Docker daemon and verifies bundle failure keeps dependents"]
+    fn a_bundle_with_a_failing_container_removal_keeps_image_and_volume_as_skipped_in_use() {
+        let lab = Lab::new();
+        let volume = lab.name("used");
+        let image = lab.name("img:1");
+        let stopped = lab.name("stopped");
+        assert!(lab.docker(&[
+            "volume",
+            "create",
+            "--label",
+            "nodestats.wp14=executor",
+            &volume,
+        ]));
+        lab.build(&image, &format!("{}-bundle", lab.marker));
+        assert!(lab.docker(&[
+            "create",
+            "--label",
+            "nodestats.wp14=executor",
+            "--name",
+            &stopped,
+            "-v",
+            &format!("{volume}:/data"),
+            &image,
+            "true",
+        ]));
+
+        let executor = DockerExecutor::connect().expect("a reachable Docker daemon");
+        let usage = docker::read_usage(&executor.engine).unwrap();
+        let resources = docker::resources(&usage);
+        let vol_sel = selected(&resources, &volume);
+        let img_sel = selected(&resources, &image);
+        let ctr_sel = selected(&resources, &stopped);
+        let cancel = AtomicBool::new(false);
+
+        let mut failing = FailingContainerExecutor {
+            inner: executor,
+            container_id: ctr_sel.id.clone(),
+            attempted: Vec::new(),
+        };
+        let bundle_request = Request {
+            items: vec![vol_sel.clone(), img_sel.clone(), ctr_sel.clone()],
+            dry_run: false,
+        };
+        let failed = run(&mut failing, &bundle_request, &cancel).unwrap();
+
+        assert_eq!(failing.attempted, vec![ctr_sel.id.clone()]);
+        assert_eq!(failed.results[0].id, ctr_sel.id);
+        assert_eq!(failed.results[0].status, Status::Failed);
+        assert_eq!(failed.results[1].id, img_sel.id);
+        assert_eq!(failed.results[1].status, Status::SkippedInUse);
+        assert_eq!(failed.results[2].id, vol_sel.id);
+        assert_eq!(failed.results[2].status, Status::SkippedInUse);
+
+        assert!(lab.exists(&["container", "inspect", &stopped]));
+        assert!(lab.exists(&["image", "inspect", &image]));
+        assert!(lab.exists(&["volume", "inspect", &volume]));
     }
 }

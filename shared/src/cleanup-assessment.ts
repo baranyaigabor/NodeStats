@@ -1,6 +1,8 @@
 import {
     cleanupBlockedReason,
+    cleanupExecutionOrder,
     type CleanupAssessment,
+    type CleanupBundle,
     type CleanupInventoryResource,
     type CleanupProtection,
     type CleanupProtectionSource,
@@ -295,6 +297,136 @@ export function cleanupIsProtected(
     protections: readonly CleanupProtectionRule[] = [],
 ): boolean {
     return matchCleanupProtection(resource, protections) !== null
+}
+
+function riskRankAll(level: CleanupRiskLevel): number {
+    return level === 'protected' ? LEVELS_BY_RISK.length : riskIndex(level)
+}
+
+function maxRiskLevelAll(a: CleanupRiskLevel, b: CleanupRiskLevel): CleanupRiskLevel {
+    return riskRankAll(a) >= riskRankAll(b) ? a : b
+}
+
+/**
+ * Returns the stopped container holder ids for an `inUse` image or volume held exclusively by stopped containers
+ * present in the inventory (`usedByRunning === 0`, non-empty `usedBy`, and every holder is an executable
+ * `stoppedContainer` in `byId`). Returns `null` when the resource is not eligible for bundled removal.
+ */
+export function cleanupBundleHolders(
+    resource: Pick<CleanupInventoryResource, 'kind' | 'inUse' | 'executable' | 'facts'>,
+    byId: ReadonlyMap<string, Pick<CleanupInventoryResource, 'id' | 'kind' | 'name' | 'executable'>>,
+): string[] | null {
+    if (!resource.inUse || !resource.executable) return null
+    if (resource.kind !== 'image' && resource.kind !== 'volume') return null
+    const facts = resource.facts
+    if (!facts || facts.usedByRunning !== 0 || !Array.isArray(facts.usedBy) || facts.usedBy.length === 0) return null
+    const holders: string[] = []
+    const seen = new Set<string>()
+    for (const holderId of facts.usedBy) {
+        const holder = byId.get(holderId)
+        if (!holder || holder.kind !== 'stoppedContainer' || !holder.executable) return null
+        if (!seen.has(holderId)) {
+            seen.add(holderId)
+            holders.push(holderId)
+        }
+    }
+    return holders
+}
+
+/**
+ * Returns the holder ids missing from `selectedIds` for a bundle-held `inUse` resource. Returns `[]` when the
+ * resource is not `inUse` or every holder is already included in `selectedIds`, and `null` when the resource
+ * cannot be unlocked by selecting stopped containers.
+ */
+export function cleanupMissingBundleHolders(
+    resource: Pick<CleanupInventoryResource, 'kind' | 'inUse' | 'executable' | 'facts'>,
+    selectedIds: ReadonlySet<string>,
+    byId: ReadonlyMap<string, Pick<CleanupInventoryResource, 'id' | 'kind' | 'name' | 'executable'>>,
+): string[] | null {
+    if (!resource.inUse) return []
+    const holders = cleanupBundleHolders(resource, byId)
+    if (!holders) return null
+    return holders.filter((holderId) => !selectedIds.has(holderId))
+}
+
+/**
+ * Why an object cannot be selected, or `null` when it can. When `bundlesSupported` is true, an `inUse` image or
+ * volume held exclusively by non-protected stopped containers in the inventory is selectable as part of a bundle.
+ * Protections (pins, patterns, keep label) always win.
+ */
+export function cleanupBundleSelectionBlock(
+    resource: Pick<CleanupInventoryResource, 'id' | 'kind' | 'name' | 'inUse' | 'executable' | 'facts'>,
+    byId: ReadonlyMap<string, Pick<CleanupInventoryResource, 'id' | 'kind' | 'name' | 'executable' | 'facts'>>,
+    protections: readonly CleanupProtectionRule[] = [],
+    bundlesSupported = false,
+): string | null {
+    const protection = matchCleanupProtection(resource, protections)
+    if (protection) return protection.reason
+    if (resource.kind === 'systemLog' || !resource.executable) return cleanupBlockedReason(resource)
+    if (!resource.inUse) return null
+    if (!bundlesSupported) return cleanupBlockedReason(resource)
+    const holders = cleanupBundleHolders(resource, byId)
+    if (!holders) return cleanupBlockedReason(resource)
+    for (const holderId of holders) {
+        const holder = byId.get(holderId)
+        if (holder && cleanupIsProtected(holder, protections)) {
+            return clip(`Held by protected stopped container ${holder.name}`)
+        }
+    }
+    return null
+}
+
+/**
+ * Computes single-container bundle summaries from inventory resources and their assessments. Only images and
+ * volumes held exclusively by exactly one stopped container (`usedByRunning === 0`, `usedBy.length === 1`) are
+ * attached to that container's bundle.
+ */
+export function computeCleanupBundles(
+    resources: readonly CleanupInventoryResource[],
+    assessments: ReadonlyMap<string, Pick<CleanupAssessment, 'level'>>,
+): CleanupBundle[] {
+    const byId = new Map(resources.map((resource) => [resource.id, resource]))
+    const membersByContainer = new Map<string, CleanupInventoryResource[]>()
+    for (const resource of resources) {
+        const holders = cleanupBundleHolders(resource, byId)
+        if (!holders || holders.length !== 1) continue
+        const containerId = holders[0]!
+        const list = membersByContainer.get(containerId) ?? []
+        list.push(resource)
+        membersByContainer.set(containerId, list)
+    }
+    const bundles: CleanupBundle[] = []
+    for (const [containerId, dependents] of membersByContainer.entries()) {
+        const container = byId.get(containerId)
+        if (!container) continue
+        const sortedDependents = [...dependents].sort(
+            (left, right) =>
+                cleanupExecutionOrder(left.kind) - cleanupExecutionOrder(right.kind) ||
+                left.name.localeCompare(right.name) ||
+                left.id.localeCompare(right.id),
+        )
+        const allMembers = [container, ...sortedDependents]
+        const level = allMembers.reduce<CleanupRiskLevel>(
+            (highest, member) => maxRiskLevelAll(highest, assessments.get(member.id)?.level ?? 'medium'),
+            'safe',
+        )
+        const reclaimableBytes = allMembers.reduce((sum, member) => sum + (member.estimatedBytes ?? 0), 0)
+        bundles.push({
+            bundleId: container.id,
+            containerId: container.id,
+            containerName: container.name,
+            memberIds: allMembers.map((member) => member.id),
+            reclaimableBytes,
+            level,
+        })
+    }
+    return bundles.sort(
+        (left, right) =>
+            riskRankAll(left.level) - riskRankAll(right.level) ||
+            right.reclaimableBytes - left.reclaimableBytes ||
+            left.containerName.localeCompare(right.containerName) ||
+            left.containerId.localeCompare(right.containerId),
+    )
 }
 
 /**
@@ -1144,6 +1276,7 @@ function assessOne(subject: Subject, scope: Scope): CleanupAssessment {
         disruption,
         reasons: ranked.slice(0, 12).map(({ reason }) => reason),
         recommended,
+        bundleId: null,
         ruleset: CLEANUP_RULESET,
     }
 }
@@ -1163,5 +1296,12 @@ export function assessCleanupInventory(
     const scope = buildScope(inventory, context.now, context.protections ?? [], context)
     const assessments = new Map<string, CleanupAssessment>()
     for (const subject of scope.subjects) assessments.set(subject.resource.id, assessOne(subject, scope))
+    const bundles = computeCleanupBundles(inventory.resources, assessments)
+    for (const bundle of bundles) {
+        for (const memberId of bundle.memberIds) {
+            const current = assessments.get(memberId)
+            if (current) assessments.set(memberId, { ...current, bundleId: bundle.bundleId })
+        }
+    }
     return assessments
 }
