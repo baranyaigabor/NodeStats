@@ -1,6 +1,7 @@
 import { Injectable, Optional } from '@nestjs/common'
 import {
     MonitorProcessActionResultSchema,
+    ProcessDetailsSchema,
     StartupItemActionResultSchema,
     type AgentCapabilities,
     type ControlResultStatus,
@@ -71,6 +72,10 @@ export class AgentReports {
             result.output?.startupItemAction !== undefined
                 ? StartupItemActionResultSchema.safeParse(result.output.startupItemAction)
                 : undefined
+        const parsedDetails =
+            result.output?.processDetails !== undefined
+                ? ProcessDetailsSchema.safeParse(result.output.processDetails)
+                : undefined
         const event = {
             type: 'result',
             at: new Date(),
@@ -79,6 +84,7 @@ export class AgentReports {
             ...(result.logs === undefined ? {} : { logChars: result.logs.length }),
             ...(parsedAction?.success ? { processAction: parsedAction.data } : {}),
             ...(parsedStartup?.success ? { startupItemAction: parsedStartup.data } : {}),
+            ...(parsedDetails?.success ? { processDetails: parsedDetails.data } : {}),
         } as const
         const outcome = await this.store.transaction(async (client) => {
             const applied = await this.store.apply(client, nodeId, result.commandId, event)

@@ -545,6 +545,13 @@ function createLocalCollector({
                 startupActionPending = false
             }
         },
+        async processDetails(pid, started) {
+            const outcome = await request('processDetails', { pid, started }, 5_000)
+            if (outcome?.status === 'ok' && outcome.details && typeof outcome.details === 'object') {
+                return outcome.details
+            }
+            return null
+        },
     }
 }
 

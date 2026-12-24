@@ -74,6 +74,7 @@ contextBridge.exposeInMainWorld('nodeStatsDesktop', {
         ipcRenderer.invoke('desktop:local-process-history', from, to, name, limit),
     forceQuitLocalTask: (pid, started) => ipcRenderer.invoke('desktop:local-force-quit', pid, started),
     localProcessAction: (args) => ipcRenderer.invoke('desktop:local-process-action', args),
+    localProcessDetails: (pid, started) => ipcRenderer.invoke('desktop:local-process-details', pid, started),
     showLocalProcessFile: (pid, started) => ipcRenderer.invoke('desktop:local-show-process-file', pid, started),
     localStartupAction: (input) => ipcRenderer.invoke('desktop:local-startup-action', input),
     localCleanupJobs: () => ipcRenderer.invoke('desktop:local-cleanup-jobs'),

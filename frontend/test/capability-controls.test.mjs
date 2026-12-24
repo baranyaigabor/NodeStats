@@ -235,8 +235,10 @@ function renderForceQuit(capabilities) {
         './task-tree': taskTree,
     }).default
     const TaskDetailsPanel = compileModule('../src/components/monitor/tasks/TaskDetailsPanel.tsx', {
+        react: reactMock,
         'react-icons/lu': icons,
         '@/components/ui/button': button,
+        '@/lib/native/desktop': { desktopPlatform: () => undefined },
         '../data': data,
         './ProcessTransfer': ProcessTransfer,
         './TaskLiveChart': TaskLiveChart,

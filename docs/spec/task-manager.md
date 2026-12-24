@@ -121,6 +121,42 @@ local-only reveal-file support while keeping `processForceQuit` for older agents
   descendants, Suspend dialogs note processes stay suspended when NodeStats closes, Unix priority changes warn before lowering,
   `stillRunning` offers an explicit Force quit button, and elevated agents (`engineDenied`) explain why actions are disabled.
 
+## On-demand process details (`processDetails`, TM7)
+
+`processDetails` inspects one process on demand without continuous collection:
+
+- **Capability & feature gate:** read-only capability `processRead` (NOT in `WRITE_CAPABILITIES`, so `read_only = true` still
+  allows it; agent maps it to `allow_task_management` and does not require `EngineKind::Processes`). Runs in its own command
+  family `processRead`, so reading details never blocks or queues behind `processForceQuit` or `processAction`. Agents
+  advertise `"processDetails.v1"` in `hello.features`.
+- **Target check:** verifies `(pid, started)` before and after reading (returning `reason: "gone"` for every field on mismatch
+  or exit). Server `labelOf` allows inspecting `canQuit: false` processes in both `task_state` and fresh `taskList`.
+- **Value-or-reason contract (`ProcessDetailsSchema`):** every field (`threads`, `openFiles`, `ports`, `container`, `service`,
+  `exe`, `command`, `priority`) returns `{ ok: true, value }` or `{ ok: false, reason: "permission" | "unsupported" | "gone" }`.
+  `container` and `service` use `value: null` when the source was read cleanly and no container/service owns the process.
+- **Privacy gates (Decision D7):**
+    - Command lines always pass through `redact_command`. Environment variables are never read.
+    - Open file paths (first 50) are returned **only** for `LocalCommand::ProcessDetails` (`desktop:local-process-details` /
+      `localProcessDetails`). Remote `processDetails` sends the open file `count` only (never paths).
+    - Remote `ports` additionally require `networkInventory` (`allow_network_inventory`); without it, `ports` returns
+      `{ ok: false, reason: "permission" }`.
+- **Per-platform readers (`client/src/tasks/details/`):**
+    - **macOS:** `proc_pidinfo(PROC_PIDTASKINFO)` threads, `PROC_PIDLISTFDS` (+ `PROC_PIDFDVNODEPATHINFO` locally),
+      `PROC_PIDFDSOCKETINFO` IPv4/IPv6 TCP/UDP sockets, `container` `unsupported`, `launchctl list` service label by PID,
+      `proc_pidpath` exe, redacted cmdline, `getpriority`.
+    - **Linux:** `/proc/<pid>/status` `Threads`, `/proc/<pid>/fd` count (+ first 50 local symlink targets), socket inodes +
+      `/proc/net/{tcp,tcp6,udp,udp6}`, `/proc/<pid>/cgroup` container (reusing `drilldown::container_group`, linking Docker
+      containers to `workload.docker.<shortId>`) and systemd `.service` unit, `/proc/<pid>/exe`, redacted `/proc/<pid>/cmdline`,
+      `/proc/<pid>/stat` nice value.
+    - **Windows:** `Toolhelp32` thread snapshot, `GetProcessHandleCount` (paths `unsupported`), `GetExtendedTcpTable` /
+      `GetExtendedUdpTable` IPv4/IPv6, `container` `unsupported`, Service Control Manager (`EnumServicesStatusExW`) by PID,
+      `QueryFullProcessImageNameW` exe, redacted cmdline, `GetPriorityClass`.
+- **API & UI:** `POST /api/monitor/nodes/:id/tasks/details` submits a request,
+  `GET /api/monitor/nodes/:id/tasks/details/:commandId` returns status and validated `details`, and `GET .../tasks` reports
+  `processDetailsSupported`. `TaskDetailsPanel.tsx` fetches once on selection and refreshes every 5 seconds while open
+  (aborting immediately on close/deselect), displays clear reason labels, links Docker containers to their workload page, and
+  stays hidden on older remote agents without `processDetails.v1`.
+
 ## Compatibility and transport
 
 - **Legacy remote sample (`sample.tasks.processes`):** explicitly truncated to `LEGACY_TASK_LIMIT` (`200`) rows in

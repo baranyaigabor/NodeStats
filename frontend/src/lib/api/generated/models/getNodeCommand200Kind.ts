@@ -10,6 +10,7 @@ export type GetNodeCommand200Kind = (typeof GetNodeCommand200Kind)[keyof typeof 
 export const GetNodeCommand200Kind = {
     processForceQuit: 'processForceQuit',
     processAction: 'processAction',
+    processDetails: 'processDetails',
     workloadAction: 'workloadAction',
     workloadLogs: 'workloadLogs',
     selfUpdate: 'selfUpdate',

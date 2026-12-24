@@ -25,6 +25,7 @@ import {
     type MonitorTasks,
     type MonitorTaskTarget,
     type ProcessActionArgs,
+    type ProcessDetails,
     type ProcessHistoryResponse,
     type StartupItemAction,
     type StartupItemActionResult,
@@ -390,6 +391,10 @@ interface DesktopPlatform {
     localProcessHistory?(from: number, to: number, name?: string, limit?: number): Promise<ProcessHistoryResponse>
     forceQuitLocalTask(pid: MonitorTaskTarget['pid'], started: MonitorTaskTarget['started']): Promise<void>
     localProcessAction?(args: ProcessActionArgs): Promise<NonNullable<MonitorTasks['job']>>
+    localProcessDetails?(
+        pid: MonitorTaskTarget['pid'],
+        started: MonitorTaskTarget['started'],
+    ): Promise<ProcessDetails | null>
     showLocalProcessFile?(
         pid: MonitorTaskTarget['pid'],
         started: MonitorTaskTarget['started'],

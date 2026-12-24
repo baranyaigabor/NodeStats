@@ -100,6 +100,7 @@ function report(command: CommandRecord, event: Extract<CommandEvent, { type: 're
         ...(event.logChars === undefined ? {} : { logChars: event.logChars }),
         ...(event.processAction ? { processAction: event.processAction } : {}),
         ...(event.startupItemAction ? { startupItemAction: event.startupItemAction } : {}),
+        ...(event.processDetails ? { processDetails: event.processDetails } : {}),
     }
     return finish(event.at, state, failureCode, result)
 }

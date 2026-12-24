@@ -462,8 +462,10 @@ test('NodeTasks displays process details and keeps host readings visible when pr
         './task-tree': taskTreeMod,
     }).default
     const TaskDetailsPanel = compileModule('../src/components/monitor/tasks/TaskDetailsPanel.tsx', {
+        react: { useEffect: () => {}, useState: (initial) => [initial, () => {}] },
         'react-icons/lu': icons,
         '@/components/ui/button': button,
+        '@/lib/native/desktop': { desktopPlatform: () => undefined },
         '../data': data,
         './ProcessTransfer': ProcessTransfer,
         './TaskLiveChart': TaskLiveChart,

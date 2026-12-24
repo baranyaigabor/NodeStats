@@ -23,6 +23,7 @@ const UPDATE_OFFLINE = 'Updates need an agent that is connected over the control
 const OFFLINE_MESSAGES: Record<SupportedCommandKind, string> = {
     processForceQuit: TASK_OFFLINE,
     processAction: CHANNEL_OFFLINE,
+    processDetails: CHANNEL_OFFLINE,
     workloadAction: WORKLOAD_OFFLINE,
     workloadLogs: WORKLOAD_OFFLINE,
     selfUpdate: UPDATE_OFFLINE,
@@ -37,6 +38,7 @@ export function unsupportedNodeMessage(request: Pick<ControlCommandRequest, 'kin
     switch (request.kind) {
         case 'processForceQuit':
         case 'processAction':
+        case 'processDetails':
             return 'Task Manager is unavailable for this node'
         case 'workloadAction':
         case 'workloadLogs':
@@ -81,6 +83,20 @@ function labelOf(
                         ? 'This process is no longer available for this action'
                         : 'This process is no longer available to force quit',
                 )
+            }
+            return found.name
+        }
+        case 'processDetails': {
+            if (!state.taskSnapshotFresh && !taskList) throw offlineRefusal(TASK_OFFLINE)
+            const found =
+                row.task_state?.processes.find(
+                    ({ pid, started }) => pid === request.args.pid && started === request.args.started,
+                ) ??
+                taskList?.processes.find(
+                    ({ pid, started }) => pid === request.args.pid && started === request.args.started,
+                )
+            if (!found) {
+                throw targetRefusal('This process is no longer available to inspect')
             }
             return found.name
         }

@@ -25,6 +25,7 @@ pub(crate) const REPORT_INTERVAL: Duration = Duration::from_secs(3600);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Effective {
+    pub process_read: bool,
     pub process_kill: bool,
     pub docker_control: bool,
     pub kubernetes_control: bool,
@@ -41,6 +42,7 @@ impl Effective {
     pub(crate) fn compute(policy: &Policy, engines: &Engines) -> Self {
         let reachable = |kind: EngineKind| engines.get(kind) == EngineState::Available;
         Self {
+            process_read: policy.allows(Capability::ProcessRead),
             process_kill: policy.allows(Capability::ProcessKill)
                 && reachable(EngineKind::Processes),
             docker_control: policy.allows(Capability::DockerControl)

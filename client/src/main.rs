@@ -1229,6 +1229,7 @@ enum LocalCommand {
     },
     ForceQuit(tasks::TaskCommand),
     ProcessAction(tasks::ProcessActionCommand),
+    ProcessDetails(tasks::ProcessDetailsCommand),
     ProcessPath(tasks::TaskCommand),
     #[serde(rename_all = "camelCase")]
     StartupItemAction {
@@ -1392,6 +1393,22 @@ fn desktop_local(
                 thread::spawn(move || {
                     let authority = Authority::system(&policy, Duration::ZERO, max_state_age);
                     let result = tasks::Tasks::new().process_action(command, &authority);
+                    let _ = write_json_line(&mut Vec::new(), &result);
+                });
+            }
+            Ok(LocalCommand::ProcessDetails(command)) => {
+                let policy = Arc::clone(&policy);
+                thread::spawn(move || {
+                    let result = if policy.allows(Capability::ProcessRead) {
+                        tasks::Tasks::new()
+                            .process_details(command, tasks::details::DetailMode::Local)
+                    } else {
+                        tasks::ProcessDetailsResult {
+                            id: command.id,
+                            status: "denied",
+                            details: None,
+                        }
+                    };
                     let _ = write_json_line(&mut Vec::new(), &result);
                 });
             }
@@ -1761,6 +1778,13 @@ mod tests {
                     && cmd.action == crate::tasks::ProcessActionKind::SetPriority
                     && cmd.scope == crate::tasks::ProcessActionScope::Tree
                     && cmd.priority == Some(crate::tasks::ProcessPriority::BelowNormal)
+        ));
+        let process_details: super::LocalCommand =
+            serde_json::from_str(r#"{"type":"processDetails","id":"d1","pid":42,"started":"100"}"#)
+                .unwrap();
+        assert!(matches!(
+            process_details,
+            super::LocalCommand::ProcessDetails(ref cmd) if cmd.id == "d1" && cmd.pid == 42
         ));
         let process_path: super::LocalCommand =
             serde_json::from_str(r#"{"type":"processPath","id":"p1","pid":42,"started":"100"}"#)

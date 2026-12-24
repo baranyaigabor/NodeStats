@@ -2,6 +2,7 @@ import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@ne
 import {
     CONTROL_MAX_INFLIGHT_COMMANDS,
     PROCESS_ACTION_FEATURE,
+    PROCESS_DETAILS_FEATURE,
     STARTUP_ITEM_ACTION_FEATURE,
 } from '@fullstack-starter/shared'
 import type { AgentConnection } from './agent-connection.js'
@@ -111,6 +112,12 @@ export class CommandDispatcher implements OnModuleInit, OnModuleDestroy {
                     command.kind === 'startupItemAction' &&
                     !connection.features.has(STARTUP_ITEM_ACTION_FEATURE)
                 ) {
+                    await this.store.apply(client, nodeId, command.id, {
+                        type: 'cancel',
+                        at: now,
+                        code: 'notSupported',
+                    })
+                } else if (command.kind === 'processDetails' && !connection.features.has(PROCESS_DETAILS_FEATURE)) {
                     await this.store.apply(client, nodeId, command.id, {
                         type: 'cancel',
                         at: now,

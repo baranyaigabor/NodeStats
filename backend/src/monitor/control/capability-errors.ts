@@ -50,6 +50,7 @@ const REFUSALS: Record<CapabilityDenialReason, Refusal> = {
 }
 
 const UNKNOWN_MESSAGES: Record<ControlCapability, string> = {
+    processRead: 'Task Manager is offline or disabled',
     processKill: 'Task Manager is offline or disabled',
     dockerControl: 'Workload controls are disabled or the host is offline',
     kubernetesControl: 'Workload controls are disabled or the host is offline',

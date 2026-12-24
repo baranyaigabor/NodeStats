@@ -72,6 +72,20 @@ fn legacy_task_flag_maps_to_task_management_and_process_kill() {
     };
     let policy = host(&ConfigState::Missing, &no_env(), flags);
     assert_eq!(granted(&policy), ["taskManagement", "processKill"]);
+    assert!(policy.allows(Capability::ProcessRead));
+    assert!(!Capability::ProcessRead.is_write());
+
+    let read_only = host(&file("read_only = true\n"), &no_env(), flags);
+    assert!(read_only.allows(Capability::ProcessRead));
+    assert!(!read_only.allows(Capability::ProcessKill));
+
+    let desktop = Policy::resolve(
+        EntryPoint::DesktopLocal,
+        &ConfigState::Missing,
+        &no_env(),
+        Flags::default(),
+    );
+    assert!(desktop.allows(Capability::ProcessRead));
 }
 
 #[test]

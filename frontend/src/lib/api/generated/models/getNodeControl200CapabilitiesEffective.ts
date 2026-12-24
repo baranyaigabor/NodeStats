@@ -6,6 +6,7 @@
  */
 
 export type GetNodeControl200CapabilitiesEffective = {
+    processRead: boolean
     processKill: boolean
     dockerControl: boolean
     kubernetesControl: boolean

@@ -22,6 +22,9 @@ export const CONTROL_PROTOCOL_VERSION = 1
 /** Feature name an agent lists in `hello.features` when it executes cleanup jobs in dependency order for bundles. */
 export const CLEANUP_BUNDLES_FEATURE = 'cleanupBundles.v1'
 
+/** Optional control channel feature advertised in `hello.features` when the agent handles `processDetails`. */
+export const PROCESS_DETAILS_FEATURE = 'processDetails.v1'
+
 /** Path of the agent initiated control channel endpoint, below the global API prefix. */
 export const MONITOR_CONTROL_PATH = '/api/monitor/control'
 
@@ -80,6 +83,7 @@ const envelope = <Type extends string>(type: Type) => ({
 export const SUPPORTED_COMMAND_KINDS = [
     'processForceQuit',
     'processAction',
+    'processDetails',
     'workloadAction',
     'workloadLogs',
     'selfUpdate',
@@ -103,6 +107,7 @@ export type ControlCommandKind = z.infer<typeof ControlCommandKindSchema>
 export type SupportedCommandKind = (typeof SUPPORTED_COMMAND_KINDS)[number]
 
 export const ProcessForceQuitArgsSchema = MonitorTaskTargetSchema
+export const ProcessDetailsArgsSchema = MonitorTaskTargetSchema
 export const WorkloadActionArgsSchema = z
     .object({ target: WorkloadTargetSchema, operation: z.enum(['start', 'stop', 'restart']) })
     .strict()
@@ -117,6 +122,7 @@ const commandRequest = <Kind extends SupportedCommandKind, Args extends z.ZodTyp
 export const ControlCommandRequestSchema = z.discriminatedUnion('kind', [
     commandRequest('processForceQuit', ProcessForceQuitArgsSchema),
     commandRequest('processAction', ProcessActionArgsSchema),
+    commandRequest('processDetails', ProcessDetailsArgsSchema),
     commandRequest('workloadAction', WorkloadActionArgsSchema),
     commandRequest('workloadLogs', WorkloadLogsArgsSchema),
     commandRequest('selfUpdate', SelfUpdateArgsSchema),
@@ -138,6 +144,7 @@ const idempotencyKey = { requestId: commandId.optional() }
 export const ControlCommandSubmitSchema = z.discriminatedUnion('kind', [
     commandRequest('processForceQuit', ProcessForceQuitArgsSchema).extend(idempotencyKey),
     commandRequest('processAction', ProcessActionArgsSchema).extend(idempotencyKey),
+    commandRequest('processDetails', ProcessDetailsArgsSchema).extend(idempotencyKey),
     commandRequest('workloadAction', WorkloadActionArgsSchema).extend(idempotencyKey),
     commandRequest('workloadLogs', WorkloadLogsArgsSchema).extend(idempotencyKey),
     commandRequest('selfUpdate', SelfUpdateArgsSchema).extend(idempotencyKey),
@@ -173,6 +180,7 @@ const resultOutput = z.object({
     cleanup: z.unknown().optional(),
     processAction: z.unknown().optional(),
     startupItemAction: z.unknown().optional(),
+    processDetails: z.unknown().optional(),
 })
 
 const resume = z.object({
@@ -318,6 +326,7 @@ const commandBase = {
 export const CommandMessageSchema = z.discriminatedUnion('kind', [
     z.object({ ...commandBase, kind: z.literal('processForceQuit'), args: ProcessForceQuitArgsSchema }),
     z.object({ ...commandBase, kind: z.literal('processAction'), args: ProcessActionArgsSchema }),
+    z.object({ ...commandBase, kind: z.literal('processDetails'), args: ProcessDetailsArgsSchema }),
     z.object({ ...commandBase, kind: z.literal('workloadAction'), args: WorkloadActionArgsSchema }),
     z.object({ ...commandBase, kind: z.literal('workloadLogs'), args: WorkloadLogsArgsSchema }),
     z.object({ ...commandBase, kind: z.literal('selfUpdate'), args: SelfUpdateArgsSchema }),
@@ -381,6 +390,8 @@ export function capabilityForCommand(command: ControlCommandRequest): ControlCap
         case 'processForceQuit':
         case 'processAction':
             return 'processKill'
+        case 'processDetails':
+            return 'processRead'
         case 'workloadAction':
             return command.args.target.startsWith('workload.kubernetes.') ? 'kubernetesControl' : 'dockerControl'
         case 'workloadLogs':

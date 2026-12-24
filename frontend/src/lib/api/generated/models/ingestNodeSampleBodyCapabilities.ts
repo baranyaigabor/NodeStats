@@ -21,6 +21,7 @@ export type IngestNodeSampleBodyCapabilities =
               workloadManagement?: boolean
               dockerControl?: boolean
               kubernetesControl?: boolean
+              processRead?: boolean
               processKill?: boolean
               logRead?: boolean
               benchmark?: boolean
@@ -41,6 +42,7 @@ export type IngestNodeSampleBodyCapabilities =
               processes?: 'available' | 'unavailable' | 'denied' | 'unknown'
           }
           effective?: {
+              processRead?: boolean
               processKill?: boolean
               dockerControl?: boolean
               kubernetesControl?: boolean

@@ -21,7 +21,8 @@ use super::{
     tuning::Tuning,
     wire::{
         AckStatus, AgentMessage, DecodeError, EncodeError, FEATURE_CLEANUP_BUNDLES,
-        FEATURE_LOG_STREAM, FEATURE_PROCESS_ACTION, FEATURE_STARTUP_ITEM_ACTION, MAX_LOG_CHARS,
+        FEATURE_LOG_STREAM, FEATURE_PROCESS_ACTION, FEATURE_PROCESS_DETAILS,
+        FEATURE_STARTUP_ITEM_ACTION, MAX_LOG_CHARS,
         ServerError, ServerMessage, Welcome, close_code, decode, encode,
     },
 };
@@ -211,6 +212,13 @@ impl Session<'_> {
             .contains(&super::executors::startup::KIND)
         {
             features.push(FEATURE_STARTUP_ITEM_ACTION);
+        }
+        if environment
+            .dispatcher
+            .kinds()
+            .contains(&super::executors::process_details::KIND)
+        {
+            features.push(FEATURE_PROCESS_DETAILS);
         }
         let hello = AgentMessage::Hello {
             agent_version: env!("CARGO_PKG_VERSION"),

@@ -55,6 +55,7 @@ use self::{
         cancel_benchmark::{ActiveRuns, CancelBenchmark},
         cleanup::{Cleanup, DockerCleaner},
         process::{ProcessAction, ProcessForceQuit},
+        process_details::ProcessDetails,
         startup::StartupItemActionExecutor,
         update::{BuildJob, SelfUpdate, UpdateJob},
         workload::{WorkloadAction, WorkloadLogs},
@@ -265,6 +266,7 @@ fn standard_registry(
     let executors: [Arc<dyn executor::CommandExecutor>; 9] = [
         Arc::new(ProcessForceQuit::new(gate.clone())),
         Arc::new(ProcessAction::new(gate.clone())),
+        Arc::new(ProcessDetails::new(gate.clone())),
         Arc::new(WorkloadAction::new(gate.clone(), Arc::clone(inventory))),
         Arc::new(WorkloadLogs::new(gate.clone(), Arc::clone(inventory))),
         Arc::new(SelfUpdate::new(gate.clone(), update)),

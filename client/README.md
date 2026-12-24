@@ -256,11 +256,11 @@ Without `--state-dir` (or `NODESTATS_STATE_DIR`) both use the default directory 
 
 ### Legacy switches
 
-| Switch                                                       | Capabilities it grants                                                                                 |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
-| `--allow-task-management` or `allow_task_management`         | `taskManagement`, `processKill`                                                                        |
-| `--allow-workload-management` or `allow_workload_management` | `workloadManagement`, `dockerControl`, `kubernetesControl`, `logRead`                                  |
-| No switch, desktop app (`desktop-local`)                     | `taskManagement`, `workloadManagement`, `dockerControl`, `kubernetesControl`, `processKill`, `logRead` |
+| Switch                                                       | Capabilities it grants                                                                                                |
+| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| `--allow-task-management` or `allow_task_management`         | `taskManagement`, `processRead`, `processKill`                                                                        |
+| `--allow-workload-management` or `allow_workload_management` | `workloadManagement`, `dockerControl`, `kubernetesControl`, `logRead`                                                 |
+| No switch, desktop app (`desktop-local`)                     | `taskManagement`, `workloadManagement`, `dockerControl`, `kubernetesControl`, `processRead`, `processKill`, `logRead` |
 
 Within one source a specific key refines a legacy switch of the same source. `allow_workload_management = true` with `allow_docker_control = false` leaves Docker control off. A switch of a stronger source wins over a key of a weaker one, so a flag grant is revoked at runtime with `read_only = true` in `config.toml` or by restarting without the flag. `benchmark` gates the standard `runBenchmark`, `stress` gates `runBenchmark` in the stress and stability modes, `updater` gates `selfUpdate` and `cleanup` gates `cleanup` (together with `dockerControl`).
 

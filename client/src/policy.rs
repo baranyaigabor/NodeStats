@@ -33,6 +33,7 @@ pub(crate) enum Capability {
     WorkloadManagement,
     DockerControl,
     KubernetesControl,
+    ProcessRead,
     ProcessKill,
     LogRead,
     Benchmark,
@@ -68,6 +69,7 @@ impl Capability {
             | Self::RemoteExec => true,
             Self::TaskManagement
             | Self::WorkloadManagement
+            | Self::ProcessRead
             | Self::LogRead
             | Self::NetworkInventory
             | Self::VpnInventory
@@ -83,7 +85,7 @@ impl Capability {
     /// workload management.
     pub(crate) const fn prerequisite(self) -> Option<Self> {
         match self {
-            Self::ProcessKill => Some(Self::TaskManagement),
+            Self::ProcessRead | Self::ProcessKill => Some(Self::TaskManagement),
             Self::DockerControl | Self::KubernetesControl | Self::LogRead => {
                 Some(Self::WorkloadManagement)
             }
@@ -110,6 +112,7 @@ impl Capability {
             Self::WorkloadManagement => "workloadManagement",
             Self::DockerControl => "dockerControl",
             Self::KubernetesControl => "kubernetesControl",
+            Self::ProcessRead => "processRead",
             Self::ProcessKill => "processKill",
             Self::LogRead => "logRead",
             Self::Benchmark => "benchmark",
@@ -165,6 +168,7 @@ pub(crate) struct Grants {
     pub workload_management: bool,
     pub docker_control: bool,
     pub kubernetes_control: bool,
+    pub process_read: bool,
     pub process_kill: bool,
     pub log_read: bool,
     pub benchmark: bool,
@@ -189,6 +193,7 @@ impl Grants {
                 workload_management: true,
                 docker_control: true,
                 kubernetes_control: true,
+                process_read: true,
                 process_kill: true,
                 log_read: true,
                 startup_inventory: true,
@@ -204,6 +209,7 @@ impl Grants {
             Capability::WorkloadManagement => self.workload_management,
             Capability::DockerControl => self.docker_control,
             Capability::KubernetesControl => self.kubernetes_control,
+            Capability::ProcessRead => self.process_read,
             Capability::ProcessKill => self.process_kill,
             Capability::LogRead => self.log_read,
             Capability::Benchmark => self.benchmark,
@@ -226,6 +232,7 @@ impl Grants {
             Capability::WorkloadManagement => self.workload_management = value,
             Capability::DockerControl => self.docker_control = value,
             Capability::KubernetesControl => self.kubernetes_control = value,
+            Capability::ProcessRead => self.process_read = value,
             Capability::ProcessKill => self.process_kill = value,
             Capability::LogRead => self.log_read = value,
             Capability::Benchmark => self.benchmark = value,
@@ -250,6 +257,7 @@ impl Grants {
     fn apply(&mut self, layer: &FileConfig) {
         if let Some(value) = layer.allow_task_management {
             self.set(Capability::TaskManagement, value);
+            self.set(Capability::ProcessRead, value);
             self.set(Capability::ProcessKill, value);
         }
         if let Some(value) = layer.allow_workload_management {

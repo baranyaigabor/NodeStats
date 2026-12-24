@@ -14,6 +14,7 @@ export const CAPABILITY_STALE_AFTER_MS = CAPABILITY_REPORT_INTERVAL_MS * CAPABIL
 
 /** Capabilities the server can gate. Each one maps to the command kinds documented in the control protocol. */
 export const CONTROL_CAPABILITIES = [
+    'processRead',
     'processKill',
     'dockerControl',
     'kubernetesControl',
@@ -100,6 +101,7 @@ export const AgentPolicySchema = z.object({
     workloadManagement: flag,
     dockerControl: flag,
     kubernetesControl: flag,
+    processRead: flag,
     processKill: flag,
     logRead: flag,
     benchmark: flag,
@@ -124,6 +126,7 @@ export const AgentEnginesSchema = z.object({
 
 /** Per capability booleans, as intersected by the agent or recomputed by the server. */
 export const EffectiveCapabilitiesSchema = z.object({
+    processRead: flag,
     processKill: flag,
     dockerControl: flag,
     kubernetesControl: flag,
@@ -172,6 +175,7 @@ export const CapabilityStateSchema = z.enum(['current', 'stale', 'legacy', 'unkn
 export type CapabilityState = z.infer<typeof CapabilityStateSchema>
 
 const denialReasons = z.object({
+    processRead: CapabilityDenialReasonSchema.optional(),
     processKill: CapabilityDenialReasonSchema.optional(),
     dockerControl: CapabilityDenialReasonSchema.optional(),
     kubernetesControl: CapabilityDenialReasonSchema.optional(),
@@ -210,6 +214,7 @@ const engineForCapability = (report: AgentCapabilities, capability: GatedCapabil
             return report.engines.kubernetes
         case 'logRead':
             return report.engines.docker === 'available' ? 'available' : report.engines.kubernetes
+        case 'processRead':
         case 'benchmark':
         case 'stress':
         case 'updater':

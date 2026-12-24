@@ -117,6 +117,9 @@ export default function NodeTasks({
     const processActionSupported = local
         ? Boolean(platform?.localProcessAction)
         : Boolean(snapshot?.processActionSupported)
+    const processDetailsSupported = local
+        ? Boolean(platform?.localProcessDetails)
+        : Boolean(snapshot?.processDetailsSupported)
     const showFileSupported = Boolean(local && platform?.showLocalProcessFile)
     const elevatedHint = getElevatedAgentHint(snapshot?.capabilities)
     const actionDisabled = Boolean(busy || error || !quitGate.enabled)
@@ -769,11 +772,14 @@ export default function NodeTasks({
                     {selectedItem && (
                         <TaskDetailsPanel
                             item={selectedItem}
+                            nodeId={node.id}
+                            endpoint={endpoint}
                             platform={node.platform}
                             local={local}
                             platformMeta={platformMeta}
                             quitGate={quitGate}
                             processActionSupported={processActionSupported}
+                            processDetailsSupported={processDetailsSupported}
                             showFileSupported={showFileSupported}
                             actionDisabled={actionDisabled}
                             copiedField={copiedField}

@@ -25,6 +25,7 @@ pub(crate) mod benchmark;
 pub(crate) mod cancel_benchmark;
 pub(crate) mod cleanup;
 pub(crate) mod process;
+pub(crate) mod process_details;
 pub(crate) mod startup;
 pub(crate) mod update;
 pub(crate) mod workload;

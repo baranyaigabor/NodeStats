@@ -6,6 +6,7 @@
  */
 
 export type GetNodeTree200NodesItemCapabilitiesEffective = {
+    processRead: boolean
     processKill: boolean
     dockerControl: boolean
     kubernetesControl: boolean

@@ -27,6 +27,7 @@ const HOURS_PER_DAY = 24
 const JUST_NOW_SECONDS = 5
 
 const CAPABILITY_LABELS: Record<ControlCapability, string> = {
+    processRead: 'process details',
     processKill: 'process control',
     dockerControl: 'Docker control',
     kubernetesControl: 'Kubernetes control',

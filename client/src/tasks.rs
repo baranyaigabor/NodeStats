@@ -26,6 +26,7 @@ pub const LEGACY_TASK_LIMIT: usize = 200;
 /// Maximum serialized byte size of the remote lean `sample.taskList` field before compression.
 pub const TASK_LIST_MAX_BYTES: usize = 1_048_576;
 
+pub(crate) mod details;
 #[cfg(target_os = "linux")]
 #[path = "tasks_linux.rs"]
 mod linux_resources;
@@ -234,6 +235,24 @@ impl TaskSnapshot {
     }
 }
 
+/// A process details inspection requested for one process.
+#[derive(Deserialize)]
+pub struct ProcessDetailsCommand {
+    pub id: String,
+    pub pid: u32,
+    pub started: String,
+}
+
+/// Outcome of a local `processDetails` command.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessDetailsResult {
+    pub id: String,
+    pub status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details: Option<details::ProcessDetails>,
+}
+
 /// A force quit requested for one process.
 ///
 /// `expiresAt` is optional so commands from older servers keep working. A command past its
@@ -440,7 +459,7 @@ fn refresh_kind() -> ProcessRefreshKind {
         .with_exe(UpdateKind::Always)
 }
 
-fn sanitize_text(input: &str, max_chars: usize) -> Option<String> {
+pub(super) fn sanitize_text(input: &str, max_chars: usize) -> Option<String> {
     if max_chars == 0 {
         return None;
     }
@@ -543,7 +562,7 @@ fn redact_url_userinfo(arg: &str) -> String {
     }
 }
 
-fn redact_command(args: &[OsString]) -> Option<String> {
+pub(crate) fn redact_command(args: &[OsString]) -> Option<String> {
     if args.is_empty() {
         return None;
     }
@@ -899,6 +918,26 @@ impl Tasks {
             platform::force_quit(task.pid, expected)
         } else {
             "unavailable"
+        }
+    }
+
+    /// Inspects a live process by `(pid, started)` using `redact_command` and never reading env vars.
+    pub fn process_details(
+        &self,
+        command: ProcessDetailsCommand,
+        mode: details::DetailMode,
+    ) -> ProcessDetailsResult {
+        match inspect_process_details(command.pid, &command.started, mode) {
+            Some(details) => ProcessDetailsResult {
+                id: command.id,
+                status: "ok",
+                details: Some(details),
+            },
+            None => ProcessDetailsResult {
+                id: command.id,
+                status: "unavailable",
+                details: None,
+            },
         }
     }
 
@@ -1478,6 +1517,16 @@ fn can_quit_in(system: &System, own_pid: Pid, can_signal: bool, target: &Process
 }
 
 /// The start identity of a process, the value the Task Manager reports as `started`.
+/// Inspects a live process by `(pid, started)` using `redact_command` and never reading env vars.
+pub(crate) fn inspect_process_details(
+    pid: u32,
+    started: &str,
+    mode: details::DetailMode,
+) -> Option<details::ProcessDetails> {
+    let expected = parse_target_identity(pid, started, 1)?;
+    Some(details::inspect(pid, expected, mode))
+}
+
 pub(crate) fn process_identity(pid: u32) -> Option<u64> {
     platform::identity(pid)
 }

@@ -129,6 +129,74 @@ export const MonitorTaskJobSchema = z.object({
     counts: MonitorProcessActionCountsSchema.optional(),
     reason: z.string().max(300).optional(),
 })
+export const ProcessDetailReasonSchema = z.enum(['permission', 'unsupported', 'gone'])
+export type ProcessDetailReason = z.infer<typeof ProcessDetailReasonSchema>
+
+export const processDetailField = <T extends z.ZodType>(value: T) =>
+    z.discriminatedUnion('ok', [
+        z.object({ ok: z.literal(true), value }),
+        z.object({ ok: z.literal(false), reason: ProcessDetailReasonSchema }),
+    ])
+
+export type ProcessDetailField<T> = { ok: true; value: T } | { ok: false; reason: ProcessDetailReason }
+
+export const ProcessOpenFilesSchema = z.object({
+    count: z.number().int().min(0),
+    /** Present only for local desktop inspection (capped at 50). Always omitted on remote nodes (Decision D7). */
+    paths: z.array(z.string().max(512)).max(50).optional(),
+    pathsTruncated: z.boolean().optional(),
+    pathsSupported: z.boolean().optional(),
+})
+
+export const ProcessPortEntrySchema = z.object({
+    protocol: z.enum(['tcp', 'udp']),
+    family: z.enum(['ipv4', 'ipv6']),
+    localAddress: z.string().max(64),
+    localPort: z.number().int().min(0).max(65535),
+    remoteAddress: z.string().max(64).optional(),
+    remotePort: z.number().int().min(0).max(65535).optional(),
+    state: z.string().max(32).optional(),
+})
+
+export const ProcessPortsSchema = z.object({
+    connectionCount: z.number().int().min(0),
+    ports: z.array(ProcessPortEntrySchema).max(200),
+    truncated: z.boolean().optional(),
+})
+
+export const ProcessContainerSchema = z.object({
+    id: z.string().min(1).max(128),
+    runtime: z.enum(['docker', 'containerd', 'crio', 'podman', 'unknown']),
+    target: z.string().max(180).optional(),
+})
+
+export const ProcessServiceSchema = z.object({
+    manager: z.enum(['launchd', 'systemd', 'windowsServices']),
+    name: z.string().min(1).max(256),
+})
+
+export const ProcessDetailsSchema = z.object({
+    pid: target.pid,
+    started: target.started,
+    collectedAt: z.iso.datetime({ offset: true }),
+    threads: processDetailField(z.number().int().min(0)),
+    openFiles: processDetailField(ProcessOpenFilesSchema),
+    ports: processDetailField(ProcessPortsSchema),
+    container: processDetailField(ProcessContainerSchema.nullable()),
+    service: processDetailField(ProcessServiceSchema.nullable()),
+    exe: processDetailField(z.string().min(1).max(1024)),
+    command: processDetailField(z.string().min(1).max(1024)),
+    priority: processDetailField(z.number().int()),
+})
+
+export const ProcessDetailsJobSchema = z.object({
+    id: z.uuid(),
+    nodeId: z.uuid(),
+    state: z.enum(['queued', 'sent', 'acked', 'running', 'succeeded', 'failed', 'expired', 'cancelled']),
+    details: ProcessDetailsSchema.optional(),
+    failureCode: z.string().max(64).optional(),
+})
+
 export const MonitorTasksSchema = z.object({
     available: z.boolean(),
     processes: z.array(MonitorTaskProcessSchema),
@@ -140,6 +208,7 @@ export const MonitorTasksSchema = z.object({
     refreshIntervalMs: z.number().int().min(10).max(60_000).nullable().optional(),
     capabilities: NodeCapabilityStatusSchema.optional(),
     processActionSupported: z.boolean().optional(),
+    processDetailsSupported: z.boolean().optional(),
 })
 export const MonitorIngestResultSchema = z.object({
     ok: z.literal(true),
@@ -165,3 +234,10 @@ export type MonitorProcessActionCounts = z.infer<typeof MonitorProcessActionCoun
 export type MonitorProcessActionResult = z.infer<typeof MonitorProcessActionResultSchema>
 export type MonitorTaskJob = z.infer<typeof MonitorTaskJobSchema>
 export type MonitorIngestResult = z.infer<typeof MonitorIngestResultSchema>
+export type ProcessOpenFiles = z.infer<typeof ProcessOpenFilesSchema>
+export type ProcessPortEntry = z.infer<typeof ProcessPortEntrySchema>
+export type ProcessPorts = z.infer<typeof ProcessPortsSchema>
+export type ProcessContainer = z.infer<typeof ProcessContainerSchema>
+export type ProcessService = z.infer<typeof ProcessServiceSchema>
+export type ProcessDetails = z.infer<typeof ProcessDetailsSchema>
+export type ProcessDetailsJob = z.infer<typeof ProcessDetailsJobSchema>

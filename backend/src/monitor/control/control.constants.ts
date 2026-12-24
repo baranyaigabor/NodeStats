@@ -26,6 +26,7 @@ export const REPORT_FRESHNESS_MIN_MS = 12_000
 export const COMMAND_EXECUTION_TIMEOUT_MS: Record<SupportedCommandKind, number> = {
     processForceQuit: 30_000,
     processAction: 30_000,
+    processDetails: 15_000,
     workloadAction: 60_000,
     workloadLogs: 30_000,
     selfUpdate: 900_000,

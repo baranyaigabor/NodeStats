@@ -82,6 +82,7 @@ import {
     MonitorTaskTargetSchema,
     NodeCapabilityStatusSchema,
     ProcessActionArgsSchema,
+    ProcessDetailsJobSchema,
     StartupItemActionArgsSchema,
     StartupItemActionResultSchema,
     ControlJobStateSchema,
@@ -737,6 +738,22 @@ const operations: Record<
             }),
         ),
         parameters: [nodeParam, { name: 'commandId', in: 'path', required: true, schema: schema(z.uuid(), 'input') }],
+    },
+    'post /api/monitor/nodes/{id}/tasks/details': commandOperation(
+        'requestNodeTaskDetails',
+        'Request on-demand process details for one process',
+        ProcessDetailsJobSchema,
+        MonitorTaskTargetSchema,
+        undefined,
+        201,
+    ),
+    'get /api/monitor/nodes/{id}/tasks/details/{commandId}': {
+        ...monitorOperation(
+            'getNodeTaskDetails',
+            'Read the status and details payload of a process details request',
+            ProcessDetailsJobSchema,
+        ),
+        parameters: [nodeParam, commandParam],
     },
     'get /api/monitor/nodes/{id}/workload-actions': {
         ...monitorOperation('getWorkloadActions', 'Read workload control status', WorkloadActionsSchema),

@@ -61,7 +61,7 @@ pub(super) enum Status {
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) enum Runtime {
+pub(crate) enum Runtime {
     Docker,
     Containerd,
     Crio,
@@ -89,10 +89,10 @@ pub(super) struct Containers {
 /// The control group of a container found in `/proc/{pid}/cgroup`.
 #[cfg(any(target_os = "linux", test))]
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct ContainerGroup {
-    pub(super) id: String,
-    pub(super) runtime: Runtime,
-    pub(super) path: String,
+pub(crate) struct ContainerGroup {
+    pub(crate) id: String,
+    pub(crate) runtime: Runtime,
+    pub(crate) path: String,
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -130,7 +130,7 @@ fn component_id(component: &str, parent: Option<&str>) -> Option<(Runtime, Strin
 /// Finds the container a process belongs to in the text of its `cgroup` file. Only the memory
 /// controller line of version 1 and the unified line of version 2 are read.
 #[cfg(any(target_os = "linux", test))]
-pub(super) fn container_group(text: &str) -> Option<ContainerGroup> {
+pub(crate) fn container_group(text: &str) -> Option<ContainerGroup> {
     text.lines().find_map(|line| {
         let mut fields = line.splitn(3, ':');
         let (_hierarchy, controllers, path) = (fields.next()?, fields.next()?, fields.next()?);

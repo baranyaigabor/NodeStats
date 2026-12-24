@@ -91,7 +91,8 @@ stayed established for one heartbeat window. Honor `Retry-After` on 429 and 503.
   message they do not know, and an old server ignores the field. Defined: `logStream.v1` (see "Log streams"),
   `cleanupBundles.v1` (dependency-ordered cleanup execution for stopped-container bundles; see `docs/spec/cleanup.md`),
   `processAction.v1` (extended process actions: `quit`, `forceQuit`, `suspend`, `resume`, `setPriority` on a process or tree), and
-  `startupItemAction.v1` (user-scope startup item and service controls: `enable`, `disable`, `start`, `stop`, `restart`).
+  `startupItemAction.v1` (user-scope startup item and service controls: `enable`, `disable`, `start`, `stop`, `restart`), and
+  `processDetails.v1` (on-demand per-process detail inspection in its own `processRead` command family).
 - `resume.inflight` (at most 16 ids): commands the agent still holds and works on or has queued locally.
 - `resume.unconfirmed` (at most 64 ids): commands the agent has a result for but never saw `stored` for.
 - Reconciliation of the server side, for commands delivered over the socket of this node that the agent did not list:
@@ -136,11 +137,12 @@ The newest `reportedAt` wins; older reports are ignored. Queued commands are re-
 which replaces the timeout.
 
 `output` may also carry `benchmark` (the report of a `runBenchmark` command), `cleanup` (the outcome of a `cleanup`
-command), or `processAction` (the typed outcome of a `processAction` command: `{ status, counts?, reason? }`); the agent of
-this repository sends all three: the report of every `runBenchmark` that measured (also a cancelled or failed
-run), the per item outcome of every `cleanup` that ran (the text report stays in `output.logs` as a fallback), and the
+command), `processAction` (the typed outcome of a `processAction` command: `{ status, counts?, reason? }`), or
+`processDetails` (the typed value-or-reason report of a `processDetails` command); the agent of
+this repository sends all four: the report of every `runBenchmark` that measured (also a cancelled or failed
+run), the per item outcome of every `cleanup` that ran (the text report stays in `output.logs` as a fallback), the
 outcome (`exited`, `stillRunning`, `done`, `notSupported`, `unavailable`, `denied`, `failed`) plus optional tree `counts`
-and `reason` of every `processAction`. A result that does not fit the frame shrinks its log excerpt, then the item messages
+and `reason` of every `processAction`, and the on-demand `processDetails` payload (never carrying open file paths remotely). A result that does not fit the frame shrinks its log excerpt, then the item messages
 of the cleanup outcome and last the typed parts. The server does not interpret them here: the domain of the command kind
 validates and stores its part inside the transaction that stores the result, and a malformed part never loses the command
 result. The whole frame still has to fit 65 536 bytes.
@@ -216,16 +218,17 @@ stream it, or reading failed. The server does not answer.
 }
 ```
 
-| `kind`             | `args`                                                                                                                                                                  | Capability                                             | `timeoutMs` |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ | ----------- |
-| `processForceQuit` | `{ pid, started }` as in the Task Manager snapshot                                                                                                                      | `processKill`                                          | 30 000      |
-| `processAction`    | `{ pid, started, action: "quit" \| "forceQuit" \| "suspend" \| "resume" \| "setPriority", scope?: "process" \| "tree", priority?: "low" \| "belowNormal" \| "normal" }` | `processKill`                                          | 30 000      |
-| `workloadAction`   | `{ target, operation: "start" \| "stop" \| "restart" }`                                                                                                                 | `dockerControl` or `kubernetesControl` (by the target) | 60 000      |
-| `workloadLogs`     | `{ target, maxChars? }` (at most 12 000 characters)                                                                                                                     | `logRead`                                              | 30 000      |
-| `selfUpdate`       | `{ channel?, version? }`, never a URL                                                                                                                                   | `updater`                                              | 900 000     |
-| `runBenchmark`     | `{ runId, cases?, threads?, … }`, flat                                                                                                                                  | `benchmark`                                            | 180 000     |
-| `cancelBenchmark`  | `{ runId }`                                                                                                                                                             | none (a live control channel is enough)                | 15 000      |
-| `cleanup`          | `{ dryRun, items[] }`                                                                                                                                                   | `cleanup`                                              | 300 000     |
+| `kind`             | `args`                                                                                                                                                                  | Capability                                              | `timeoutMs` |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | ----------- |
+| `processForceQuit` | `{ pid, started }` as in the Task Manager snapshot                                                                                                                      | `processKill`                                           | 30 000      |
+| `processAction`    | `{ pid, started, action: "quit" \| "forceQuit" \| "suspend" \| "resume" \| "setPriority", scope?: "process" \| "tree", priority?: "low" \| "belowNormal" \| "normal" }` | `processKill`                                           | 30 000      |
+| `processDetails`   | `{ pid, started }` as in the Task Manager snapshot (no `canQuit` required)                                                                                              | `processRead` (read-only allowed; family `processRead`) | 15 000      |
+| `workloadAction`   | `{ target, operation: "start" \| "stop" \| "restart" }`                                                                                                                 | `dockerControl` or `kubernetesControl` (by the target)  | 60 000      |
+| `workloadLogs`     | `{ target, maxChars? }` (at most 12 000 characters)                                                                                                                     | `logRead`                                               | 30 000      |
+| `selfUpdate`       | `{ channel?, version? }`, never a URL                                                                                                                                   | `updater`                                               | 900 000     |
+| `runBenchmark`     | `{ runId, cases?, threads?, … }`, flat                                                                                                                                  | `benchmark`                                             | 180 000     |
+| `cancelBenchmark`  | `{ runId }`                                                                                                                                                             | none (a live control channel is enough)                 | 15 000      |
+| `cleanup`          | `{ dryRun, items[] }`                                                                                                                                                   | `cleanup`                                               | 300 000     |
 
 The **Capability** column is the capability the server requires to be effective on the node before it admits the command and again
 before it delivers a queued one (`capabilityForCommand`). `cancelBenchmark` has none: it only stops work the local policy allowed
@@ -474,8 +477,13 @@ All endpoints require a session and only see the nodes of that account; a foreig
 
 The original endpoints (`POST /tasks/force-quit`, `GET /tasks`, `GET /workload-actions`, `POST /workload-actions`) keep their
 contract and now use the same command table. `POST /api/monitor/nodes/:id/tasks/action` submits a `processAction` command
-for an agent connected with `processAction.v1` (returning `409` `PROCESS_ACTION_UNSUPPORTED` otherwise). `GET /api/monitor/nodes/:id/tasks`
-includes optional `processActionSupported: boolean` reflecting whether the connected agent advertised `processAction.v1`.
+for an agent connected with `processAction.v1` (returning `409` `PROCESS_ACTION_UNSUPPORTED` otherwise).
+`POST /api/monitor/nodes/:id/tasks/details` submits an on-demand `processDetails` command in its own `processRead` command
+family for an agent connected with `processDetails.v1` (returning `409` `PROCESS_DETAILS_UNSUPPORTED` otherwise), and
+`GET /api/monitor/nodes/:id/tasks/details/:commandId` reads its status and validated `details` payload.
+`GET /api/monitor/nodes/:id/tasks` includes optional `processActionSupported: boolean` and
+`processDetailsSupported: boolean` reflecting whether the connected agent advertised `processAction.v1` and
+`processDetails.v1`.
 `GET /api/monitor/nodes/:id/startup-items/control` reports whether the connected agent advertised `startupItemAction.v1`,
 `POST /api/monitor/nodes/:id/startup-items/action` submits a `startupItemAction` command gated by `serviceControl`
 (returning `409` `STARTUP_ITEM_ACTION_UNSUPPORTED` when unsupported), and

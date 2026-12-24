@@ -609,6 +609,7 @@ export class MonitorService {
         const now = Date.now()
         const capabilities = this.control.capabilityView(node, now)
         const processActionSupported = this.control.supportsProcessAction(id)
+        const processDetailsSupported = this.control.supportsProcessDetails(id)
         const {
             rows: [taskListRow],
         } = await this.database.pool.query<{ collected_at: Date | string; payload: unknown }>(
@@ -633,6 +634,7 @@ export class MonitorService {
                         lean: true,
                         job: await this.control.taskJob(id, now),
                         processActionSupported,
+                        processDetailsSupported,
                         ...(node.refresh_interval_ms != null ? { refreshIntervalMs: node.refresh_interval_ms } : {}),
                         ...(capabilities ? { capabilities } : {}),
                     }
@@ -646,6 +648,7 @@ export class MonitorService {
             processes: available ? state!.processes : [],
             job: await this.control.taskJob(id, now),
             processActionSupported,
+            processDetailsSupported,
             ...(node.refresh_interval_ms != null ? { refreshIntervalMs: node.refresh_interval_ms } : {}),
             ...(capabilities ? { capabilities } : {}),
         }
@@ -672,6 +675,14 @@ export class MonitorService {
 
     startupItemActionStatus(user: string, id: string, commandId: string) {
         return this.control.startupItemActionStatus(user, id, commandId)
+    }
+
+    processDetails(user: string, id: string, target: MonitorTaskTarget) {
+        return this.control.processDetails(user, id, target)
+    }
+
+    processDetailsStatus(user: string, id: string, commandId: string) {
+        return this.control.processDetailsStatus(user, id, commandId)
     }
 
     async workloadActions(user: string, id: string, target: string): Promise<WorkloadActions> {

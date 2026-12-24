@@ -5,6 +5,7 @@ import {
     MONITOR_TASK_LIST_MAX_AGE_MS,
     MonitorTaskListSchema,
     PROCESS_ACTION_FEATURE,
+    PROCESS_DETAILS_FEATURE,
     STARTUP_ITEM_ACTION_FEATURE,
     type ControlCommandRequest,
     type ControlCommandStatus,
@@ -15,6 +16,7 @@ import {
     type NodeCapabilityStatus,
     type NodeControlStatus,
     type ProcessActionArgs,
+    type ProcessDetailsJob,
     type StartupItemActionArgs,
     type StartupItemActionResult,
     type WorkloadActionInput,
@@ -36,6 +38,7 @@ import { NodeControlStore } from './node-control-store.js'
 
 const IN_PROGRESS_MESSAGES = {
     process: 'Another process action is already in progress',
+    processRead: 'Another process details request is already in progress',
     workload: 'Another workload action is in progress on this host',
     benchmark: 'A benchmark is already queued or running on this host',
     cleanup: 'A cleanup job is already queued or running on this host',
@@ -70,6 +73,8 @@ function supportedRequest(input: ControlCommandSubmit): ControlCommandRequest {
         case 'processForceQuit':
             return { kind: input.kind, args: input.args }
         case 'processAction':
+            return { kind: input.kind, args: input.args }
+        case 'processDetails':
             return { kind: input.kind, args: input.args }
         case 'workloadAction':
             return { kind: input.kind, args: input.args }
@@ -169,7 +174,10 @@ export class CommandService {
         if (prior) return { record: prior, created: false }
         await this.store.sweepDue(client, now, SWEEP_BATCH, nodeId)
         const taskList =
-            node && (request.kind === 'processForceQuit' || request.kind === 'processAction')
+            node &&
+            (request.kind === 'processForceQuit' ||
+                request.kind === 'processAction' ||
+                request.kind === 'processDetails')
                 ? await this.loadFreshTaskList(client, node.id, now)
                 : undefined
         const label = admitCommand(node, request, now.getTime(), taskList)
@@ -189,6 +197,15 @@ export class CommandService {
                 throw new ConflictException({
                     message: 'The agent does not support changing startup items yet. Update the agent to enable it.',
                     code: 'STARTUP_ITEM_ACTION_UNSUPPORTED',
+                })
+            }
+        }
+        if (request.kind === 'processDetails' && node) {
+            const connection = this.registry?.get(node.id)
+            if (connection?.ready && !connection.features.has(PROCESS_DETAILS_FEATURE)) {
+                throw new ConflictException({
+                    message: 'The agent does not support on-demand process details yet. Update the agent.',
+                    code: 'PROCESS_DETAILS_UNSUPPORTED',
                 })
             }
         }
@@ -313,6 +330,31 @@ export class CommandService {
         }
     }
 
+    /** Queues an on-demand `processDetails` command in its own `processRead` command family. */
+    async processDetails(userId: string, nodeId: string, target: MonitorTaskTarget): Promise<ProcessDetailsJob> {
+        const status = await this.submit(userId, nodeId, { kind: 'processDetails', args: target })
+        return { id: status.id, nodeId: status.nodeId, state: status.state }
+    }
+
+    /** Reads the status and optional parsed details payload of a `processDetails` command. */
+    async processDetailsStatus(userId: string, nodeId: string, commandId: string): Promise<ProcessDetailsJob> {
+        const record = await this.store.findForUser(this.store.reader, userId, nodeId, commandId)
+        if (!record || record.kind !== 'processDetails') throw missingRefusal('Process details request not found')
+        const command = settleAt(record, new Date())
+        return {
+            id: command.id,
+            nodeId: command.nodeId,
+            state: command.state,
+            ...(command.result?.processDetails ? { details: command.result.processDetails } : {}),
+            ...(command.failureCode ? { failureCode: command.failureCode } : {}),
+        }
+    }
+
+    /** Whether a connected agent for `nodeId` advertised `processDetails.v1`. */
+    supportsProcessDetails(nodeId: string): boolean {
+        const connection = this.registry?.get(nodeId)
+        return Boolean(connection?.ready && connection.features.has(PROCESS_DETAILS_FEATURE))
+    }
     /** Queues a workload action or log read through the workload endpoint. */
     requestWorkload(userId: string, nodeId: string, input: WorkloadActionInput): Promise<ControlCommandStatus> {
         const { target, operation } = input

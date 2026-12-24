@@ -24,7 +24,7 @@ use sysinfo::{MemoryRefreshKind, System};
 #[cfg(target_os = "windows")]
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 
-mod drilldown;
+pub(crate) mod drilldown;
 #[cfg(any(target_os = "linux", test))]
 mod meminfo;
 #[cfg(test)]

@@ -37,6 +37,8 @@ pub(crate) const FEATURE_CLEANUP_BUNDLES: &str = "cleanupBundles.v1";
 pub(crate) const FEATURE_PROCESS_ACTION: &str = "processAction.v1";
 /// The optional extension of version 1 that supports `startupItemAction`.
 pub(crate) const FEATURE_STARTUP_ITEM_ACTION: &str = "startupItemAction.v1";
+/// The optional extension of version 1 that supports `processDetails`.
+pub(crate) const FEATURE_PROCESS_DETAILS: &str = "processDetails.v1";
 
 /// Application close codes of the control channel and the standard ones the agent reacts to.
 pub(crate) mod close_code {
@@ -452,6 +454,7 @@ mod tests {
                 FEATURE_CLEANUP_BUNDLES,
                 FEATURE_PROCESS_ACTION,
                 FEATURE_STARTUP_ITEM_ACTION,
+                FEATURE_PROCESS_DETAILS,
             ],
         })
         .unwrap();
@@ -461,7 +464,8 @@ mod tests {
                 "logStream.v1",
                 "cleanupBundles.v1",
                 "processAction.v1",
-                "startupItemAction.v1"
+                "startupItemAction.v1",
+                "processDetails.v1"
             ])
         );
     }

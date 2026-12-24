@@ -910,6 +910,18 @@ ipcMain.handle('desktop:local-process-action', (event, input) => {
     }
     return localCollector.processAction({ pid, started, action, scope, ...(priority ? { priority } : {}) })
 })
+ipcMain.handle('desktop:local-process-details', (event, pid, started) => {
+    authorize(event, { allowTaskWindow: true })
+    if (
+        !Number.isInteger(pid) ||
+        pid < 1 ||
+        pid > 2147483647 ||
+        typeof started !== 'string' ||
+        !/^\d{1,24}$/.test(started)
+    )
+        throw new Error('Invalid process')
+    return localCollector.processDetails(pid, started)
+})
 ipcMain.handle('desktop:local-show-process-file', async (event, pid, started) => {
     authorize(event, { allowTaskWindow: true })
     if (

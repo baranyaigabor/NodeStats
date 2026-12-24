@@ -114,6 +114,7 @@ function createHarness({ cache, now = Date.now(), initialTaskList = null, initia
         capabilityView: () => undefined,
         taskJob: async () => null,
         supportsProcessAction: () => false,
+        supportsProcessDetails: () => false,
     }
     const sections = { ingest: async () => {} }
     const service = new MonitorService({ pool }, quota, control, sections, undefined, cache)

@@ -9,6 +9,7 @@ export type CommandOutput = {
     cleanup?: unknown
     processAction?: unknown
     startupItemAction?: unknown
+    processDetails?: unknown
 }
 
 /** A command whose final result was just stored, together with the output and the log text the agent attached to it. */

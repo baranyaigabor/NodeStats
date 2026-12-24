@@ -158,6 +158,21 @@ export class MonitorController {
         return this.monitor.startupItemActionStatus(session.user.id, id, commandId)
     }
 
+    @Post('nodes/:id/tasks/details')
+    processDetails(@Session() session: UserSession, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+        return this.monitor.processDetails(session.user.id, id, parse(MonitorTaskTargetSchema, body))
+    }
+
+    @Get('nodes/:id/tasks/details/:commandId')
+    @Header('Cache-Control', 'no-store')
+    processDetailsStatus(
+        @Session() session: UserSession,
+        @Param('id', ParseUUIDPipe) id: string,
+        @Param('commandId', ParseUUIDPipe) commandId: string,
+    ) {
+        return this.monitor.processDetailsStatus(session.user.id, id, commandId)
+    }
+
     @Get('nodes/:id/workload-actions')
     @Header('Cache-Control', 'no-store')
     workloadActions(

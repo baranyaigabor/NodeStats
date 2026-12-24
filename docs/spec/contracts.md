@@ -26,6 +26,7 @@ Reported by the agent in `MonitorSample.capabilities` on startup, on every polic
         "workloadManagement": false,
         "dockerControl": false,
         "kubernetesControl": false,
+        "processRead": false,
         "processKill": false,
         "logRead": false,
         "benchmark": false,
@@ -40,6 +41,7 @@ Reported by the agent in `MonitorSample.capabilities` on startup, on every polic
         "processes": "available"
     },
     "effective": {
+        "processRead": false,
         "processKill": false,
         "dockerControl": false,
         "kubernetesControl": false,
@@ -55,7 +57,7 @@ Reported by the agent in `MonitorSample.capabilities` on startup, on every polic
 
 - `policy` is what the local policy allows. `engines` is what the host can actually reach: `available`, `unavailable`, `denied` or `unknown`.
 - `effective` is the intersection of `policy`, `engines` and `readOnly`. The UI enables a control only from `effective`.
-- `readOnly: true` forces every write capability (`processKill`, `dockerControl`, `kubernetesControl`, `benchmark`, `stress`, `updater`, `cleanup`, `remoteExec`) to `false` in `effective`. `logRead` stays allowed because it is read only.
+- `readOnly: true` forces every write capability (`processKill`, `dockerControl`, `kubernetesControl`, `benchmark`, `stress`, `updater`, `cleanup`, `remoteExec`) to `false` in `effective`. `processRead` and `logRead` stay allowed because they are read only.
 - `remoteExec` is reserved and must stay `false`; this specification adds no general remote shell.
 - `networkInventory`, `vpnInventory`, `auditEvents` and `startupInventory` are optional read capabilities of `policy` that switch the `listeners`, `meshVpn`, `authEvents` and `startupItems` sections on (`docs/spec/sections/network.md`, `docs/spec/task-manager.md`), and `trafficSummary` is the one that lets the `serviceMap` section carry observed edges, `trafficAccess`, `trafficWindow` and `traffic` (`docs/spec/sections/workloads.md`, `docs/spec/service-map.md`). `startupInventory` is off by default on remote host agents and enabled locally on the desktop collector; the others are off by default in the agent. They are not command kinds (`CONTROL_CAPABILITIES` is unchanged, `SECTION_CAPABILITIES` and `GATED_CAPABILITIES` are the new lists), read-only mode never clears them, and an absent key (an older agent) is `notSupported`, a `false` key is `capabilityMissing`. The server recomputes them into `effective` and `reasons` like the others, the agent's own `effective` only counts when it names them, and `capabilityGate()` accepts them. When a current report switches one of them off, the server withholds the section and deletes what it stored (`docs/spec/sections.md`, "Switching an opt-in capability off").
 
@@ -66,7 +68,7 @@ New capabilities default to `false`.
 
 | Legacy flag                   | Maps to                                                               |
 | ----------------------------- | --------------------------------------------------------------------- |
-| `--allow-task-management`     | `taskManagement`, `processKill`                                       |
+| `--allow-task-management`     | `taskManagement`, `processRead`, `processKill`                        |
 | `--allow-workload-management` | `workloadManagement`, `dockerControl`, `kubernetesControl`, `logRead` |
 
 `config.toml` keys: `read_only`, `allow_task_management`, `allow_workload_management`, `allow_docker_control`, `allow_k8s_control`, `allow_process_kill`, `allow_log_read`, `allow_benchmark`, `allow_stress`, `allow_updater`, `allow_cleanup`, `allow_startup_inventory`.
@@ -209,7 +211,7 @@ Owned by the backend control-plane work package. The server side (agent initiate
 
 Log streams (spec 4.3) use the same channel as an optional extension. An agent lists `logStream.v1` in `hello.features`, the server then sends `logSubscribe` and the agent answers with `logChunk` and `logEnd`; the browser follows a read-only stream of one workload over server-sent events (`GET /api/monitor/nodes/:id/logs/stream`). The permission is the existing `logRead` capability, every stream is bounded by window, rate, bytes, subscribers and open streams per account, a flood becomes a `dropped` marker the client sees, and revoked permission, a closed window or an offline node end the stream. The schemas are in `shared/src/monitor-log-stream.ts`, the details in the "Log streams" section of `docs/spec/control-protocol.md`.
 
-Extended process actions (TM5) use the same channel feature mechanism: agents advertise `processAction.v1` in `hello.features`, gated by the existing `processKill` capability in family `process`. The server submits `processAction` via `POST /api/monitor/nodes/:id/tasks/action` (or the generic `POST /api/monitor/nodes/:id/commands`), exposes `processActionSupported` on `GET /api/monitor/nodes/:id/tasks`, and projects typed `output.processAction` results (`{ status, counts?, reason? }`) onto `job`. Older agents lacking `processAction.v1` keep working through `processForceQuit`. See `docs/spec/task-manager.md` and `docs/spec/control-protocol.md`.
+Extended process actions (TM5) use the same channel feature mechanism: agents advertise `processAction.v1` in `hello.features`, gated by the existing `processKill` capability in family `process`. The server submits `processAction` via `POST /api/monitor/nodes/:id/tasks/action` (or the generic `POST /api/monitor/nodes/:id/commands`), exposes `processActionSupported` on `GET /api/monitor/nodes/:id/tasks`, and projects typed `output.processAction` results (`{ status, counts?, reason? }`) onto `job`. Older agents lacking `processAction.v1` keep working through `processForceQuit`. On-demand process details (TM7) advertise `processDetails.v1`, are gated by read-only `processRead` (mapped to `allow_task_management`, allowed in read-only mode) in their own `processRead` family so they never block kills, never send open file paths remotely, and gate remote ports on `networkInventory`. See `docs/spec/task-manager.md` and `docs/spec/control-protocol.md`.
 
 Startup item and service controls (TM9) use the write capability `serviceControl` (`allow_service_control`, default `false`, blocked by `read_only = true`) and command kind `startupItemAction` (`{ id, action: "enable" | "disable" | "start" | "stop" | "restart" }`) in family `startup`. Agents advertise `startupItemAction.v1` in `hello.features` and return typed `output.startupItemAction` results containing the post-action re-read `observed: { enabled, running, pid }` state. See `docs/spec/task-manager.md` and `docs/spec/control-protocol.md`.
 

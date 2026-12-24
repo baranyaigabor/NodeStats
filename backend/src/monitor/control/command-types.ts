@@ -3,6 +3,7 @@ import type {
     ControlJobState,
     ControlResultStatus,
     MonitorProcessActionResult,
+    ProcessDetails,
     StartupItemActionResult,
     SupportedCommandKind,
 } from '@fullstack-starter/shared'
@@ -17,6 +18,7 @@ export type CommandResult = {
     logChars?: number
     processAction?: MonitorProcessActionResult
     startupItemAction?: StartupItemActionResult
+    processDetails?: ProcessDetails
 }
 
 /** Failure codes the server assigns itself. Agents may report further codes of their own. */
@@ -30,10 +32,11 @@ export const FailureCode = {
 } as const
 
 /** Command families that may not run twice at once on the same host, as in the original HTTP flow. */
-export type CommandFamily = 'process' | 'workload' | 'update' | 'benchmark' | 'cleanup' | 'startup'
+export type CommandFamily = 'process' | 'processRead' | 'workload' | 'update' | 'benchmark' | 'cleanup' | 'startup'
 
 export const COMMAND_FAMILY_KINDS: Record<CommandFamily, readonly SupportedCommandKind[]> = {
     process: ['processForceQuit', 'processAction'],
+    processRead: ['processDetails'],
     workload: ['workloadAction', 'workloadLogs'],
     update: ['selfUpdate'],
     benchmark: ['runBenchmark'],
@@ -108,6 +111,7 @@ export type CommandEvent =
           logChars?: number
           processAction?: MonitorProcessActionResult
           startupItemAction?: StartupItemActionResult
+          processDetails?: ProcessDetails
       }
     | { type: 'expire'; at: Date }
     | { type: 'timeout'; at: Date }

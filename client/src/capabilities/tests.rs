@@ -70,6 +70,7 @@ fn report_has_exactly_the_shape_of_the_contract() {
                 "workloadManagement": false,
                 "dockerControl": false,
                 "kubernetesControl": false,
+                "processRead": false,
                 "processKill": false,
                 "logRead": false,
                 "benchmark": false,
@@ -90,6 +91,7 @@ fn report_has_exactly_the_shape_of_the_contract() {
                 "processes": "available"
             },
             "effective": {
+                "processRead": false,
                 "processKill": false,
                 "dockerControl": false,
                 "kubernetesControl": false,
@@ -119,6 +121,7 @@ fn effective_is_the_intersection_of_policy_engines_and_read_only() {
     assert!(effective.docker_control);
     assert!(!effective.kubernetes_control);
     assert!(!effective.process_kill);
+    assert!(effective.process_read);
     assert!(effective.log_read);
 
     let read_only = policy("read_only = true\n", legacy_flags());
@@ -126,6 +129,7 @@ fn effective_is_the_intersection_of_policy_engines_and_read_only() {
     assert!(!effective.docker_control);
     assert!(!effective.kubernetes_control);
     assert!(!effective.process_kill);
+    assert!(effective.process_read);
     assert!(effective.log_read);
 }
 
