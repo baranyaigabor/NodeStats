@@ -30,6 +30,12 @@ export const BACKFILL_RECEIPT_RETENTION_HOURS = 48
 /** Most backfill segment receipts that one cleanup pass deletes. */
 export const BACKFILL_RECEIPT_PRUNE_BATCH = 5_000
 
+/** Seconds a remote task list snapshot is kept before pruning. */
+export const TASK_LIST_RETENTION_SECONDS = 60
+
+/** Most stale remote task list snapshots that one cleanup pass deletes. */
+export const TASK_LIST_PRUNE_BATCH = 1_000
+
 /**
  * One bounded unit of retention work. It runs inside a transaction that holds the retention lock and
  * returns how many source rows it consumed, so zero means there was nothing to do.
@@ -96,10 +102,27 @@ export const expireBackfillReceipts: RollupStep = async (client) => {
     return rowCount ?? 0
 }
 
+/**
+ * Deletes remote task list snapshots older than 60 seconds in bounded batches. Reports the deleted rows so a
+ * backlog is drained by quick follow-up passes.
+ */
+export const expireTaskLists: RollupStep = async (client) => {
+    const { rowCount } = await client.query(
+        `DELETE FROM monitor_node_task_list WHERE ctid IN (
+             SELECT ctid FROM monitor_node_task_list
+             WHERE collected_at < now() - make_interval(secs => $1)
+             LIMIT $2
+         )`,
+        [TASK_LIST_RETENTION_SECONDS, TASK_LIST_PRUNE_BATCH],
+    )
+    return rowCount ?? 0
+}
+
 /** Retention steps in the order they run. */
 export const rollupSteps: readonly RollupStep[] = [
     expirePairings,
     expireBackfillReceipts,
+    expireTaskLists,
     expireAlertRecords,
     expireMemoryHistory,
     rollRawIntoMinutes,

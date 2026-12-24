@@ -1399,7 +1399,8 @@
                                             },
                                             "required": ["target", "operation", "id"],
                                             "additionalProperties": false
-                                        }
+                                        },
+                                        "taskList": { "type": "string", "enum": ["full"] }
                                     },
                                     "required": ["ok"],
                                     "additionalProperties": false
@@ -1698,6 +1699,122 @@
                                             }
                                         },
                                         "required": ["processes"]
+                                    },
+                                    "taskList": {
+                                        "type": "object",
+                                        "properties": {
+                                            "processes": {
+                                                "maxItems": 4096,
+                                                "type": "array",
+                                                "items": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                        "pid": {
+                                                            "type": "integer",
+                                                            "minimum": 0,
+                                                            "exclusiveMinimum": true,
+                                                            "maximum": 2147483647
+                                                        },
+                                                        "started": { "type": "string", "pattern": "^\\d{1,24}$" },
+                                                        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+                                                        "cpu": { "type": "number", "minimum": 0 },
+                                                        "memory": {
+                                                            "type": "integer",
+                                                            "minimum": 0,
+                                                            "maximum": 9007199254740991
+                                                        },
+                                                        "canQuit": { "type": "boolean" },
+                                                        "appName": {
+                                                            "type": "string",
+                                                            "minLength": 1,
+                                                            "maxLength": 120
+                                                        },
+                                                        "status": { "type": "string", "minLength": 1, "maxLength": 32 },
+                                                        "user": { "type": "string", "minLength": 1, "maxLength": 64 },
+                                                        "parentPid": {
+                                                            "type": "integer",
+                                                            "minimum": 0,
+                                                            "maximum": 2147483647
+                                                        },
+                                                        "memoryPercent": {
+                                                            "type": "number",
+                                                            "minimum": 0,
+                                                            "maximum": 100
+                                                        },
+                                                        "gpuPercent": {
+                                                            "type": "number",
+                                                            "minimum": 0,
+                                                            "maximum": 100
+                                                        },
+                                                        "networkReceivedPerSec": {
+                                                            "type": "integer",
+                                                            "minimum": 0,
+                                                            "maximum": 9007199254740991
+                                                        },
+                                                        "networkSentPerSec": {
+                                                            "type": "integer",
+                                                            "minimum": 0,
+                                                            "maximum": 9007199254740991
+                                                        },
+                                                        "diskRead": {
+                                                            "type": "integer",
+                                                            "minimum": 0,
+                                                            "maximum": 9007199254740991
+                                                        },
+                                                        "diskWritten": {
+                                                            "type": "integer",
+                                                            "minimum": 0,
+                                                            "maximum": 9007199254740991
+                                                        },
+                                                        "totalDiskRead": {
+                                                            "type": "integer",
+                                                            "minimum": 0,
+                                                            "maximum": 9007199254740991
+                                                        },
+                                                        "totalDiskWritten": {
+                                                            "type": "integer",
+                                                            "minimum": 0,
+                                                            "maximum": 9007199254740991
+                                                        },
+                                                        "runTime": {
+                                                            "type": "integer",
+                                                            "minimum": 0,
+                                                            "maximum": 9007199254740991
+                                                        }
+                                                    },
+                                                    "required": ["pid", "started", "name", "cpu", "memory", "canQuit"]
+                                                }
+                                            },
+                                            "totals": {
+                                                "type": "object",
+                                                "properties": {
+                                                    "count": {
+                                                        "type": "integer",
+                                                        "minimum": 0,
+                                                        "maximum": 9007199254740991
+                                                    },
+                                                    "running": {
+                                                        "type": "integer",
+                                                        "minimum": 0,
+                                                        "maximum": 9007199254740991
+                                                    },
+                                                    "sleeping": {
+                                                        "type": "integer",
+                                                        "minimum": 0,
+                                                        "maximum": 9007199254740991
+                                                    },
+                                                    "cpu": { "type": "number", "minimum": 0 },
+                                                    "memory": {
+                                                        "type": "integer",
+                                                        "minimum": 0,
+                                                        "maximum": 9007199254740991
+                                                    }
+                                                },
+                                                "required": ["count", "running", "sleeping", "cpu", "memory"]
+                                            },
+                                            "truncated": { "type": "boolean" }
+                                        },
+                                        "required": ["processes", "totals", "truncated"]
                                     },
                                     "workloadControl": {
                                         "type": "object",
@@ -8076,6 +8193,37 @@
                                                 "additionalProperties": false
                                             }
                                         },
+                                        "totals": {
+                                            "type": "object",
+                                            "properties": {
+                                                "count": {
+                                                    "type": "integer",
+                                                    "minimum": 0,
+                                                    "maximum": 9007199254740991
+                                                },
+                                                "running": {
+                                                    "type": "integer",
+                                                    "minimum": 0,
+                                                    "maximum": 9007199254740991
+                                                },
+                                                "sleeping": {
+                                                    "type": "integer",
+                                                    "minimum": 0,
+                                                    "maximum": 9007199254740991
+                                                },
+                                                "cpu": { "type": "number", "minimum": 0 },
+                                                "memory": {
+                                                    "type": "integer",
+                                                    "minimum": 0,
+                                                    "maximum": 9007199254740991
+                                                }
+                                            },
+                                            "required": ["count", "running", "sleeping", "cpu", "memory"],
+                                            "additionalProperties": false
+                                        },
+                                        "truncated": { "type": "boolean" },
+                                        "complete": { "type": "boolean" },
+                                        "lean": { "type": "boolean" },
                                         "job": {
                                             "nullable": true,
                                             "type": "object",

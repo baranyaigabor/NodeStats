@@ -163,6 +163,18 @@ export const monitorNode = pgTable(
     (table) => [index('monitor_node_owner_idx').on(table.userId)],
 )
 
+export const monitorNodeTaskList = pgTable(
+    'monitor_node_task_list',
+    {
+        nodeId: uuid('node_id')
+            .primaryKey()
+            .references(() => monitorNode.id, { onDelete: 'cascade' }),
+        collectedAt: timestamp('collected_at', { withTimezone: true }).notNull(),
+        payload: jsonb('payload').notNull(),
+    },
+    (table) => [index('monitor_node_task_list_collected_idx').on(table.collectedAt)],
+)
+
 export const monitorCommand = pgTable(
     'monitor_command',
     {

@@ -17,6 +17,7 @@ export const RESERVED_SECTION_NAMES = [
     'metrics',
     'sections',
     'tasks',
+    'taskList',
     'workloadControl',
     'sample',
     'metalFps',

@@ -139,7 +139,7 @@ A section is a named, optional, top-level JSON object of a sample. Payload field
 
 ### Rules every section follows
 
-- The name is a camelCase ASCII identifier that matches `^[a-z][A-Za-z0-9]{0,31}$`, is unique and is not one of `at`, `metrics`, `sections`, `tasks`, `workloadControl`, `sample`, `metalFps`.
+- The name is a camelCase ASCII identifier that matches `^[a-z][A-Za-z0-9]{0,31}$`, is unique and is not one of `at`, `metrics`, `sections`, `tasks`, `taskList`, `workloadControl`, `sample`, `metalFps`.
 - The section is a JSON object of at most 262 144 bytes serialized (`SECTION_MAX_BYTES`).
 - `status` is one of `ok`, `stale`, `unknown`, `denied`, `unsupported`. An unknown value reads as `unknown`. A section without `status` comes from an old agent and counts as `ok`.
 - **Absent means no change, never a deletion.** A sample without the section, an old agent that never sends it and a section whose `status` is not `ok` all leave the stored state exactly as it is. Stored state is only ever replaced by a fresh value (`status` `ok` or missing), see `sectionIsCurrent`. Removal needs an explicit payload, never an absence.

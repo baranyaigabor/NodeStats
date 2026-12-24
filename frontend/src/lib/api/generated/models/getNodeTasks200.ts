@@ -7,10 +7,15 @@
 import type { GetNodeTasks200Capabilities } from './getNodeTasks200Capabilities'
 import type { GetNodeTasks200Job } from './getNodeTasks200Job'
 import type { GetNodeTasks200ProcessesItem } from './getNodeTasks200ProcessesItem'
+import type { GetNodeTasks200Totals } from './getNodeTasks200Totals'
 
 export type GetNodeTasks200 = {
     available: boolean
     processes: GetNodeTasks200ProcessesItem[]
+    totals?: GetNodeTasks200Totals
+    truncated?: boolean
+    complete?: boolean
+    lean?: boolean
     /** @nullable */
     job: GetNodeTasks200Job
     /**

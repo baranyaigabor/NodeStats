@@ -1,4 +1,9 @@
-import { capabilityForCommand, type ControlCommandRequest, type SupportedCommandKind } from '@fullstack-starter/shared'
+import {
+    capabilityForCommand,
+    type ControlCommandRequest,
+    type MonitorTaskList,
+    type SupportedCommandKind,
+} from '@fullstack-starter/shared'
 import { eligibleWorkload } from '../workload-actions.js'
 import { capabilityRefusal, missingRefusal, offlineRefusal, targetRefusal } from './capability-errors.js'
 import { needsControlChannel } from './command-types.js'
@@ -46,13 +51,24 @@ export function unsupportedNodeMessage(request: Pick<ControlCommandRequest, 'kin
     }
 }
 
-function labelOf(row: NodeControlRow, state: NodeControlState, request: ControlCommandRequest): string {
+function labelOf(
+    row: NodeControlRow,
+    state: NodeControlState,
+    request: ControlCommandRequest,
+    taskList?: MonitorTaskList | null,
+): string {
     switch (request.kind) {
         case 'processForceQuit': {
-            if (!state.taskSnapshotFresh) throw offlineRefusal(TASK_OFFLINE)
-            const found = row.task_state?.processes.find(
-                ({ pid, started, canQuit }) => pid === request.args.pid && started === request.args.started && canQuit,
-            )
+            if (!state.taskSnapshotFresh && !taskList) throw offlineRefusal(TASK_OFFLINE)
+            const found =
+                row.task_state?.processes.find(
+                    ({ pid, started, canQuit }) =>
+                        pid === request.args.pid && started === request.args.started && canQuit,
+                ) ??
+                taskList?.processes.find(
+                    ({ pid, started, canQuit }) =>
+                        pid === request.args.pid && started === request.args.started && canQuit,
+                )
             if (!found) throw targetRefusal('This process is no longer available to force quit')
             return found.name
         }
@@ -84,7 +100,12 @@ function labelOf(row: NodeControlRow, state: NodeControlState, request: ControlC
  * Decides whether a node takes a new command right now. Throws the refusal with the most precise reason:
  * unsupported node, capability gate, unreachable node, then the target itself. Returns the display label.
  */
-export function admitCommand(row: NodeControlRow | undefined, request: ControlCommandRequest, now: number): string {
+export function admitCommand(
+    row: NodeControlRow | undefined,
+    request: ControlCommandRequest,
+    now: number,
+    taskList?: MonitorTaskList | null,
+): string {
     if (!row || (request.kind !== 'selfUpdate' && !tasksSupported(row))) {
         throw missingRefusal(unsupportedNodeMessage(request))
     }
@@ -98,5 +119,5 @@ export function admitCommand(row: NodeControlRow | undefined, request: ControlCo
     if (!state.connected && !state.lastSeenFresh) {
         throw offlineRefusal(OFFLINE_MESSAGES[request.kind])
     }
-    return labelOf(row, state, request)
+    return labelOf(row, state, request, taskList)
 }

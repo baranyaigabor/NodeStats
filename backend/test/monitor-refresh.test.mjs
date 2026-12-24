@@ -143,18 +143,22 @@ test('MonitorService persists per-node refresh intervals, returns them on ingest
     assert.deepEqual(await service.ingest(authHeader, makeSample(100)), {
         ok: true,
         refreshIntervalMs: 100,
+        taskList: 'full',
     })
     assert.deepEqual(await service.ingest(authHeader, makeSample(200)), {
         ok: true,
         refreshIntervalMs: 100,
+        taskList: 'full',
     })
     assert.deepEqual(await service.ingest(authHeader, makeSample(200)), {
         ok: true,
         refreshIntervalMs: 100,
+        taskList: 'full',
     })
     assert.deepEqual(await service.ingest(authHeader, makeSample(1150)), {
         ok: true,
         refreshIntervalMs: 100,
+        taskList: 'full',
     })
 
     // Initial 100ms sample + >=1000ms sample written; intermediate 200ms and duplicate retry skipped history insert.
@@ -164,7 +168,7 @@ test('MonitorService persists per-node refresh intervals, returns them on ingest
     assert.equal(storedRefresh, null)
     assert.equal(quotaIntervals.get('node-1'), null)
     assert.equal((await service.series('user-1', 'node-1', '15m', ['cpu.usage'])).resolutionSeconds, 2)
-    assert.deepEqual(await service.ingest(authHeader, makeSample(2200)), { ok: true })
+    assert.deepEqual(await service.ingest(authHeader, makeSample(2200)), { ok: true, taskList: 'full' })
 })
 
 test('RateLimitGuard scales ingest, live, tasks, workload-actions, and history limits for fast-refresh nodes and leaves the monitor tree to its own guard', async () => {
