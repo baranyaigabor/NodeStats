@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import { Injectable, Optional } from '@nestjs/common'
+import { ConflictException, Injectable, Optional } from '@nestjs/common'
 import type { PoolClient } from 'pg'
 import {
     MONITOR_TASK_LIST_MAX_AGE_MS,
     MonitorTaskListSchema,
+    PROCESS_ACTION_FEATURE,
     type ControlCommandRequest,
     type ControlCommandStatus,
     type ControlCommandSubmit,
@@ -12,6 +13,7 @@ import {
     type MonitorTaskTarget,
     type NodeCapabilityStatus,
     type NodeControlStatus,
+    type ProcessActionArgs,
     type WorkloadActionInput,
     type WorkloadActions,
 } from '@fullstack-starter/shared'
@@ -21,6 +23,7 @@ import { admitCommand } from './command-gate.js'
 import { settleAt } from './command-lifecycle.js'
 import { CommandStore } from './command-store.js'
 import { COMMAND_FAMILY_KINDS, commandFamily, type CommandRecord } from './command-types.js'
+import { ConnectionRegistry } from './connection-registry.js'
 import { MAX_ACTIVE_COMMANDS_PER_NODE, SWEEP_BATCH, commandTtlMs } from './control.constants.js'
 import { dedicatedKindRefusal, inProgressRefusal, missingRefusal, queueFullRefusal } from './capability-errors.js'
 import { HttpExchange, type ExchangeOutput } from './http-exchange.js'
@@ -29,7 +32,7 @@ import { buildNodeControlState, nodeCapabilityStatus, type NodeControlRow } from
 import { NodeControlStore } from './node-control-store.js'
 
 const IN_PROGRESS_MESSAGES = {
-    process: 'A force quit is already in progress',
+    process: 'Another process action is already in progress',
     workload: 'Another workload action is in progress on this host',
     benchmark: 'A benchmark is already queued or running on this host',
     cleanup: 'A cleanup job is already queued or running on this host',
@@ -61,6 +64,8 @@ export type SampleHandoff = {
 function supportedRequest(input: ControlCommandSubmit): ControlCommandRequest {
     switch (input.kind) {
         case 'processForceQuit':
+            return { kind: input.kind, args: input.args }
+        case 'processAction':
             return { kind: input.kind, args: input.args }
         case 'workloadAction':
             return { kind: input.kind, args: input.args }
@@ -102,6 +107,7 @@ export class CommandService {
         private readonly dispatcher: CommandDispatcher,
         private readonly exchange: HttpExchange,
         @Optional() private readonly workloadLogs?: WorkloadLogCache,
+        @Optional() private readonly registry?: ConnectionRegistry,
     ) {}
 
     /**
@@ -157,8 +163,20 @@ export class CommandService {
         if (prior) return { record: prior, created: false }
         await this.store.sweepDue(client, now, SWEEP_BATCH, nodeId)
         const taskList =
-            node && request.kind === 'processForceQuit' ? await this.loadFreshTaskList(client, node.id, now) : undefined
+            node && (request.kind === 'processForceQuit' || request.kind === 'processAction')
+                ? await this.loadFreshTaskList(client, node.id, now)
+                : undefined
         const label = admitCommand(node, request, now.getTime(), taskList)
+        if (request.kind === 'processAction' && node) {
+            const connection = this.registry?.get(node.id)
+            if (connection?.ready && !connection.features.has(PROCESS_ACTION_FEATURE)) {
+                throw new ConflictException({
+                    message:
+                        'The agent does not support extended process actions yet. Use Force quit or update the agent.',
+                    code: 'PROCESS_ACTION_UNSUPPORTED',
+                })
+            }
+        }
         await this.assertRoom(client, nodeId, request)
         return this.store.insert(client, {
             id: randomUUID(),
@@ -203,6 +221,17 @@ export class CommandService {
     /** Queues a force quit through the Task Manager endpoint. */
     forceQuit(userId: string, nodeId: string, target: MonitorTaskTarget): Promise<ControlCommandStatus> {
         return this.submit(userId, nodeId, { kind: 'processForceQuit', args: target })
+    }
+
+    /** Queues a `processAction` command (`quit`, `forceQuit`, `suspend`, `resume`, `setPriority`). */
+    processAction(userId: string, nodeId: string, args: ProcessActionArgs): Promise<ControlCommandStatus> {
+        return this.submit(userId, nodeId, { kind: 'processAction', args })
+    }
+
+    /** Whether a connected agent for `nodeId` advertised `processAction.v1`. */
+    supportsProcessAction(nodeId: string): boolean {
+        const connection = this.registry?.get(nodeId)
+        return Boolean(connection?.ready && connection.features.has(PROCESS_ACTION_FEATURE))
     }
 
     /** Queues a workload action or log read through the workload endpoint. */

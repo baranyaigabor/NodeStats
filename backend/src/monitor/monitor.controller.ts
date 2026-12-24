@@ -24,6 +24,7 @@ import {
     MonitorFolderPatchSchema,
     MonitorHistoryQuerySchema,
     MonitorTaskTargetSchema,
+    ProcessActionArgsSchema,
     WorkloadActionInputSchema,
     WorkloadTargetSchema,
 } from '@fullstack-starter/shared'
@@ -128,6 +129,11 @@ export class MonitorController {
     @Post('nodes/:id/tasks/force-quit')
     forceQuit(@Session() session: UserSession, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
         return this.monitor.forceQuit(session.user.id, id, parse(MonitorTaskTargetSchema, body))
+    }
+
+    @Post('nodes/:id/tasks/action')
+    processAction(@Session() session: UserSession, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+        return this.monitor.processAction(session.user.id, id, parse(ProcessActionArgsSchema, body))
     }
 
     @Get('nodes/:id/workload-actions')

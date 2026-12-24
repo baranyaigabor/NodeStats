@@ -43,11 +43,31 @@ function failedOutcome(failureCode: string | null): LegacyOutcome {
     }
 }
 
-/** The force quit job shown by the Task Manager endpoint, derived from the latest process command. */
+/** The process job shown by the Task Manager endpoint, derived from the latest process command. */
 export function legacyTaskJob(record: CommandRecord | undefined, now: number): MonitorTasks['job'] {
-    if (!record || record.kind !== 'processForceQuit') return null
+    if (!record || (record.kind !== 'processForceQuit' && record.kind !== 'processAction')) return null
     const command = settleAt(record, new Date(now))
     const outcome = legacyOutcome(command)
+    if (record.kind === 'processAction') {
+        const typed = command.result?.processAction
+        const status = typed?.status ?? (outcome === 'done' ? 'done' : outcome)
+        return {
+            id: command.id,
+            name: command.label,
+            pid: record.args.pid,
+            started: record.args.started,
+            action: record.args.action,
+            scope: record.args.scope,
+            ...(record.args.priority ? { priority: record.args.priority } : {}),
+            status,
+            ...(typed?.counts ? { counts: typed.counts } : {}),
+            ...(typed?.reason
+                ? { reason: typed.reason }
+                : command.result?.error?.message
+                  ? { reason: command.result.error.message }
+                  : {}),
+        }
+    }
     return {
         id: command.id,
         name: command.label,

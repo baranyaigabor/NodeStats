@@ -869,6 +869,47 @@ ipcMain.handle('desktop:local-force-quit', (event, pid, started) => {
         throw new Error('Invalid process')
     return localCollector.forceQuit(pid, started)
 })
+const validProcessActions = new Set(['quit', 'forceQuit', 'suspend', 'resume', 'setPriority'])
+const validProcessScopes = new Set(['process', 'tree'])
+const validProcessPriorities = new Set(['low', 'belowNormal', 'normal'])
+ipcMain.handle('desktop:local-process-action', (event, input) => {
+    authorize(event, { allowTaskWindow: true })
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Invalid process action')
+    const { pid, started, action, scope = 'process', priority } = input
+    if (
+        !Number.isInteger(pid) ||
+        pid < 2 ||
+        pid > 2147483647 ||
+        typeof started !== 'string' ||
+        !/^\d{1,24}$/.test(started)
+    )
+        throw new Error('Invalid process')
+    if (typeof action !== 'string' || !validProcessActions.has(action)) throw new Error('Invalid process action')
+    if (typeof scope !== 'string' || !validProcessScopes.has(scope)) throw new Error('Invalid process action scope')
+    if (action === 'setPriority') {
+        if (typeof priority !== 'string' || !validProcessPriorities.has(priority)) {
+            throw new Error('Invalid priority level')
+        }
+    } else if (priority !== undefined) {
+        throw new Error('Priority is only allowed for setPriority')
+    }
+    return localCollector.processAction({ pid, started, action, scope, ...(priority ? { priority } : {}) })
+})
+ipcMain.handle('desktop:local-show-process-file', async (event, pid, started) => {
+    authorize(event, { allowTaskWindow: true })
+    if (
+        !Number.isInteger(pid) ||
+        pid < 1 ||
+        pid > 2147483647 ||
+        typeof started !== 'string' ||
+        !/^\d{1,24}$/.test(started)
+    )
+        throw new Error('Invalid process')
+    const filePath = await localCollector.processPath(pid, started)
+    if (!filePath || !isAbsolute(filePath)) return { ok: false, reason: 'Executable path is unavailable.' }
+    shell.showItemInFolder(filePath)
+    return { ok: true }
+})
 const localCleanup = createLocalCleanup({
     collector: localCollector,
     confirm: async ({ title, message, detail }) => {

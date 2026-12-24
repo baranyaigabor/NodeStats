@@ -7,12 +7,59 @@ export const MONITOR_TASK_LIST_MAX_PROCESSES = 4096
 export const MONITOR_TASK_LIST_MAX_AGE_MS = 60_000
 export const MONITOR_TASK_VIEWER_LEASE_SECONDS = 15
 
+/** Optional control channel feature advertised in `hello.features` when the agent handles `processAction`. */
+export const PROCESS_ACTION_FEATURE = 'processAction.v1'
+
+export const MonitorProcessActionKindSchema = z.enum(['quit', 'forceQuit', 'suspend', 'resume', 'setPriority'])
+export const MonitorProcessActionScopeSchema = z.enum(['process', 'tree'])
+export const MonitorProcessPrioritySchema = z.enum(['low', 'belowNormal', 'normal'])
+export const MonitorProcessActionOutcomeSchema = z.enum([
+    'exited',
+    'stillRunning',
+    'done',
+    'notSupported',
+    'unavailable',
+    'denied',
+    'failed',
+])
+export const MonitorProcessActionCountsSchema = z.object({
+    done: z.number().int().min(0),
+    skipped: z.number().int().min(0),
+    failed: z.number().int().min(0),
+})
+export const MonitorProcessActionResultSchema = z.object({
+    status: MonitorProcessActionOutcomeSchema,
+    counts: MonitorProcessActionCountsSchema.optional(),
+    reason: z.string().max(300).optional(),
+})
+
 export const MonitorTaskPlatformSchema = z.enum(['linux', 'macos', 'windows'])
 const target = {
     pid: z.number().int().positive().max(2147483647),
     started: z.string().regex(/^\d{1,24}$/),
 }
 export const MonitorTaskTargetSchema = z.object(target).strict()
+export const ProcessActionArgsSchema = MonitorTaskTargetSchema.extend({
+    action: MonitorProcessActionKindSchema,
+    scope: MonitorProcessActionScopeSchema.default('process'),
+    priority: MonitorProcessPrioritySchema.optional(),
+})
+    .strict()
+    .superRefine((value, ctx) => {
+        if (value.action === 'setPriority' && value.priority === undefined) {
+            ctx.addIssue({
+                code: 'custom',
+                path: ['priority'],
+                message: 'priority is required for setPriority',
+            })
+        } else if (value.action !== 'setPriority' && value.priority !== undefined) {
+            ctx.addIssue({
+                code: 'custom',
+                path: ['priority'],
+                message: 'priority is only allowed for setPriority',
+            })
+        }
+    })
 export const MonitorTaskTotalsSchema = z.object({
     count: z.number().int().min(0),
     running: z.number().int().min(0),
@@ -63,7 +110,24 @@ export const MonitorTaskJobSchema = z.object({
     id: z.uuid(),
     name: z.string(),
     pid: target.pid,
-    status: z.enum(['queued', 'sent', 'expired', 'unknown', ...outcome.options]),
+    started: target.started.optional(),
+    action: MonitorProcessActionKindSchema.optional(),
+    scope: MonitorProcessActionScopeSchema.optional(),
+    priority: MonitorProcessPrioritySchema.optional(),
+    status: z.enum([
+        'queued',
+        'sent',
+        'expired',
+        'unknown',
+        ...outcome.options,
+        'exited',
+        'stillRunning',
+        'done',
+        'notSupported',
+        'denied',
+    ]),
+    counts: MonitorProcessActionCountsSchema.optional(),
+    reason: z.string().max(300).optional(),
 })
 export const MonitorTasksSchema = z.object({
     available: z.boolean(),
@@ -75,6 +139,7 @@ export const MonitorTasksSchema = z.object({
     job: MonitorTaskJobSchema.nullable(),
     refreshIntervalMs: z.number().int().min(10).max(60_000).nullable().optional(),
     capabilities: NodeCapabilityStatusSchema.optional(),
+    processActionSupported: z.boolean().optional(),
 })
 export const MonitorIngestResultSchema = z.object({
     ok: z.literal(true),
@@ -91,4 +156,12 @@ export type MonitorTaskList = z.infer<typeof MonitorTaskListSchema>
 export type MonitorTaskProcess = z.infer<typeof MonitorTaskProcessSchema>
 export type MonitorTasks = z.infer<typeof MonitorTasksSchema>
 export type MonitorTaskTarget = z.infer<typeof MonitorTaskTargetSchema>
+export type MonitorProcessActionKind = z.infer<typeof MonitorProcessActionKindSchema>
+export type MonitorProcessActionScope = z.infer<typeof MonitorProcessActionScopeSchema>
+export type MonitorProcessPriority = z.infer<typeof MonitorProcessPrioritySchema>
+export type ProcessActionArgs = z.infer<typeof ProcessActionArgsSchema>
+export type MonitorProcessActionOutcome = z.infer<typeof MonitorProcessActionOutcomeSchema>
+export type MonitorProcessActionCounts = z.infer<typeof MonitorProcessActionCountsSchema>
+export type MonitorProcessActionResult = z.infer<typeof MonitorProcessActionResultSchema>
+export type MonitorTaskJob = z.infer<typeof MonitorTaskJobSchema>
 export type MonitorIngestResult = z.infer<typeof MonitorIngestResultSchema>

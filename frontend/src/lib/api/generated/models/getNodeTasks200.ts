@@ -25,4 +25,5 @@ export type GetNodeTasks200 = {
      */
     refreshIntervalMs?: number | null
     capabilities?: GetNodeTasks200Capabilities
+    processActionSupported?: boolean
 }

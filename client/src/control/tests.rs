@@ -1093,6 +1093,18 @@ fn the_hello_offers_log_streams_only_to_an_agent_that_can_serve_them() {
 }
 
 #[test]
+fn the_hello_advertises_process_action_when_its_executor_is_registered() {
+    let server = FakeServer::start();
+    let _channel = start_channel(
+        &server,
+        vec![Recording::new("processAction", Outcome::succeeded())],
+    );
+    server.connected();
+    let hello = server.frame("hello");
+    assert_eq!(hello["features"], json!(["processAction.v1"]));
+}
+
+#[test]
 fn a_subscription_streams_the_lines_until_the_server_ends_it() {
     let server = FakeServer::start();
     let logs = FakeLogs::new();

@@ -369,3 +369,78 @@ test('local tasks transmit more than 1000 rows with totals and truncated across 
         rmSync(dir, { recursive: true, force: true })
     }
 })
+
+test('local processAction and processPath send exact commands and preserve typed outcomes', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'nodestats-local-action-'))
+    const { calls, spawnProcess } = fakeSpawn()
+    const collector = createLocalCollector({
+        executable: '/collector',
+        stateDirectory: () => dir,
+        forward: () => undefined,
+        spawnProcess,
+    })
+    try {
+        collector.setEnabled(true)
+        const { child } = calls[0]
+
+        const tasksPromise = collector.tasks()
+        const tasksReq = child.writes.at(-1)
+        child.stdout.write(
+            JSON.stringify({
+                id: tasksReq.id,
+                processes: [{ pid: 42, started: '100', name: 'Editor', cpu: 1, memory: 1024, canQuit: true }],
+                totals: { count: 1, running: 1, sleeping: 0, cpu: 1, memory: 1024 },
+                truncated: false,
+            }) + '\n',
+        )
+        const list = await tasksPromise
+        assert.equal(list.processActionSupported, true)
+
+        const actionPromise = collector.processAction({
+            pid: 42,
+            started: '100',
+            action: 'quit',
+            scope: 'tree',
+        })
+        const actionReq = child.writes.at(-1)
+        assert.deepEqual(actionReq, {
+            type: 'processAction',
+            id: actionReq.id,
+            pid: 42,
+            started: '100',
+            action: 'quit',
+            scope: 'tree',
+        })
+        child.stdout.write(
+            JSON.stringify({
+                id: actionReq.id,
+                status: 'stillRunning',
+                counts: { done: 2, skipped: 1, failed: 0 },
+                reason: 'The process is still running and may be asking to save unsaved work.',
+            }) + '\n',
+        )
+        const job = await actionPromise
+        assert.equal(job.name, 'Editor')
+        assert.equal(job.status, 'stillRunning')
+        assert.deepEqual(job.counts, { done: 2, skipped: 1, failed: 0 })
+        assert.match(job.reason, /save/i)
+
+        const pathPromise = collector.processPath(42, '100')
+        const pathReq = child.writes.at(-1)
+        assert.deepEqual(pathReq, { type: 'processPath', id: pathReq.id, pid: 42, started: '100' })
+        child.stdout.write(
+            JSON.stringify({ id: pathReq.id, status: 'ok', path: '/Applications/Editor.app/Contents/MacOS/Editor' }) +
+                '\n',
+        )
+        assert.equal(await pathPromise, '/Applications/Editor.app/Contents/MacOS/Editor')
+
+        const badPathPromise = collector.processPath(42, '999')
+        const badPathReq = child.writes.at(-1)
+        child.stdout.write(JSON.stringify({ id: badPathReq.id, status: 'unavailable' }) + '\n')
+        assert.equal(await badPathPromise, null)
+    } finally {
+        collector.close()
+        await new Promise((resolve) => setTimeout(resolve, 25))
+        rmSync(dir, { recursive: true, force: true })
+    }
+})

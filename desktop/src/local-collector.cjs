@@ -444,7 +444,7 @@ function createLocalCollector({
                     taskNames.set(`${item.pid}:${item.started}`, item.name)
                 }
             }
-            const response = { available: true, processes: result.processes, job }
+            const response = { available: true, processes: result.processes, job, processActionSupported: true }
             if (result.totals && typeof result.totals === 'object') response.totals = result.totals
             if (typeof result.truncated === 'boolean') response.truncated = result.truncated
             return response
@@ -460,6 +460,39 @@ function createLocalCollector({
             job = current
             const outcome = await request('forceQuit', { pid, started })
             if (job === current) job = { ...current, status: outcome?.status ?? 'unknown' }
+        },
+        async processAction(args) {
+            if (job?.status === 'sent') throw new Error('Another process action is already in progress.')
+            const { pid, started, action, scope = 'process', priority } = args
+            const current = {
+                id: randomUUID(),
+                name: taskNames.get(`${pid}:${started}`) ?? `Process ${pid}`,
+                pid,
+                started,
+                action,
+                scope,
+                ...(priority ? { priority } : {}),
+                status: 'sent',
+            }
+            job = current
+            const payload = { pid, started, action, scope, ...(priority ? { priority } : {}) }
+            const outcome = await request('processAction', payload, 15_000, current.id)
+            if (job === current) {
+                job = {
+                    ...current,
+                    status: outcome?.status ?? 'unknown',
+                    ...(outcome?.counts ? { counts: outcome.counts } : {}),
+                    ...(outcome?.reason ? { reason: outcome.reason } : {}),
+                }
+            }
+            return job
+        },
+        async processPath(pid, started) {
+            const outcome = await request('processPath', { pid, started }, 5_000)
+            if (outcome?.status === 'ok' && typeof outcome.path === 'string' && outcome.path.length > 0) {
+                return outcome.path
+            }
+            return null
         },
     }
 }

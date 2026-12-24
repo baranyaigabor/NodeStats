@@ -2,6 +2,7 @@ import type {
     ControlCommandRequest,
     ControlJobState,
     ControlResultStatus,
+    MonitorProcessActionResult,
     SupportedCommandKind,
 } from '@fullstack-starter/shared'
 
@@ -13,6 +14,7 @@ export type CommandResult = {
     status: ControlResultStatus
     error?: { code: string; message: string }
     logChars?: number
+    processAction?: MonitorProcessActionResult
 }
 
 /** Failure codes the server assigns itself. Agents may report further codes of their own. */
@@ -29,7 +31,7 @@ export const FailureCode = {
 export type CommandFamily = 'process' | 'workload' | 'update' | 'benchmark' | 'cleanup'
 
 export const COMMAND_FAMILY_KINDS: Record<CommandFamily, readonly SupportedCommandKind[]> = {
-    process: ['processForceQuit'],
+    process: ['processForceQuit', 'processAction'],
     workload: ['workloadAction', 'workloadLogs'],
     update: ['selfUpdate'],
     benchmark: ['runBenchmark'],
@@ -45,7 +47,7 @@ export function commandFamily(kind: SupportedCommandKind): CommandFamily | undef
 
 /** Kinds the original HTTP exchange can carry. Every other kind needs the control channel. */
 export const HTTP_COMMAND_KINDS: readonly SupportedCommandKind[] = [
-    ...COMMAND_FAMILY_KINDS.process,
+    'processForceQuit',
     ...COMMAND_FAMILY_KINDS.workload,
 ]
 
@@ -101,6 +103,7 @@ export type CommandEvent =
           status: ControlResultStatus
           error?: { code: string; message: string }
           logChars?: number
+          processAction?: MonitorProcessActionResult
       }
     | { type: 'expire'; at: Date }
     | { type: 'timeout'; at: Date }

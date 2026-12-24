@@ -4,6 +4,10 @@
  * Fullstack application API
  * OpenAPI spec version: 1.0.0
  */
+import type { GetNodeTasks200JobAction } from './getNodeTasks200JobAction'
+import type { GetNodeTasks200JobCounts } from './getNodeTasks200JobCounts'
+import type { GetNodeTasks200JobPriority } from './getNodeTasks200JobPriority'
+import type { GetNodeTasks200JobScope } from './getNodeTasks200JobScope'
 import type { GetNodeTasks200JobStatus } from './getNodeTasks200JobStatus'
 
 /**
@@ -18,5 +22,13 @@ export type GetNodeTasks200Job = {
      * @exclusiveMinimum 0
      */
     pid: number
+    /** @pattern ^\d{1,24}$ */
+    started?: string
+    action?: GetNodeTasks200JobAction
+    scope?: GetNodeTasks200JobScope
+    priority?: GetNodeTasks200JobPriority
     status: GetNodeTasks200JobStatus
+    counts?: GetNodeTasks200JobCounts
+    /** @maxLength 300 */
+    reason?: string
 } | null

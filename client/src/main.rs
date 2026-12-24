@@ -1228,6 +1228,8 @@ enum LocalCommand {
         id: String,
     },
     ForceQuit(tasks::TaskCommand),
+    ProcessAction(tasks::ProcessActionCommand),
+    ProcessPath(tasks::TaskCommand),
     WorkloadAction(workload_control::Command),
     #[serde(rename_all = "camelCase")]
     Cleanup {
@@ -1377,6 +1379,27 @@ fn desktop_local(
                 let authority =
                     Authority::system(&policy, Duration::ZERO, local_state_max_age(interval));
                 write_json_line(&mut output, &tasks.force_quit(command, &authority))?;
+            }
+            Ok(LocalCommand::ProcessAction(command)) => {
+                let policy = Arc::clone(&policy);
+                let max_state_age = local_state_max_age(interval);
+                thread::spawn(move || {
+                    let authority = Authority::system(&policy, Duration::ZERO, max_state_age);
+                    let result = tasks::Tasks::new().process_action(command, &authority);
+                    let _ = write_json_line(&mut Vec::new(), &result);
+                });
+            }
+            Ok(LocalCommand::ProcessPath(command)) => {
+                let result = if policy.allows(Capability::TaskManagement) {
+                    tasks.process_path(command)
+                } else {
+                    tasks::ProcessPathResult {
+                        id: command.id,
+                        status: "unavailable",
+                        path: None,
+                    }
+                };
+                write_json_line(&mut output, &result)?;
             }
             Ok(LocalCommand::WorkloadAction(command)) => {
                 if workload_action
@@ -1707,6 +1730,27 @@ mod tests {
         assert!(matches!(
             defaulted,
             super::LocalCommand::Cleanup { dry_run: false, .. }
+        ));
+        let process_action: super::LocalCommand = serde_json::from_str(
+            r#"{"type":"processAction","id":"a1","pid":42,"started":"100","action":"setPriority","scope":"tree","priority":"belowNormal"}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            process_action,
+            super::LocalCommand::ProcessAction(ref cmd)
+                if cmd.id == "a1"
+                    && cmd.pid == 42
+                    && cmd.started == "100"
+                    && cmd.action == crate::tasks::ProcessActionKind::SetPriority
+                    && cmd.scope == crate::tasks::ProcessActionScope::Tree
+                    && cmd.priority == Some(crate::tasks::ProcessPriority::BelowNormal)
+        ));
+        let process_path: super::LocalCommand =
+            serde_json::from_str(r#"{"type":"processPath","id":"p1","pid":42,"started":"100"}"#)
+                .unwrap();
+        assert!(matches!(
+            process_path,
+            super::LocalCommand::ProcessPath(ref cmd) if cmd.id == "p1"
         ));
 
         let with_refresh: super::IngestResponse =

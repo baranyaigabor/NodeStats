@@ -15,4 +15,9 @@ export const GetNodeTasks200JobStatus = {
     stopped: 'stopped',
     unavailable: 'unavailable',
     failed: 'failed',
+    exited: 'exited',
+    stillRunning: 'stillRunning',
+    done: 'done',
+    notSupported: 'notSupported',
+    denied: 'denied',
 } as const

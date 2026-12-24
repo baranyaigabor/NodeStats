@@ -21,8 +21,8 @@ use super::{
     tuning::Tuning,
     wire::{
         AckStatus, AgentMessage, DecodeError, EncodeError, FEATURE_CLEANUP_BUNDLES,
-        FEATURE_LOG_STREAM, MAX_LOG_CHARS, ServerError, ServerMessage, Welcome, close_code, decode,
-        encode,
+        FEATURE_LOG_STREAM, FEATURE_PROCESS_ACTION, MAX_LOG_CHARS, ServerError, ServerMessage,
+        Welcome, close_code, decode, encode,
     },
 };
 use crate::benchmark::ChannelLink;
@@ -189,22 +189,27 @@ enum Incoming {
     Violation(String),
 }
 
-const FEATURES_BASE: &[&str] = &[FEATURE_CLEANUP_BUNDLES];
-const FEATURES_WITH_LOGS: &[&str] = &[FEATURE_LOG_STREAM, FEATURE_CLEANUP_BUNDLES];
 
 impl Session<'_> {
     fn establish(&mut self) -> Result<Link, EndReason> {
         let environment = self.environment;
         let report = environment.capabilities.report();
+        let mut features = vec![FEATURE_CLEANUP_BUNDLES];
+        if environment.logs.is_some() {
+            features.push(FEATURE_LOG_STREAM);
+        }
+        if environment
+            .dispatcher
+            .kinds()
+            .contains(&super::executors::process::ACTION_KIND)
+        {
+            features.push(FEATURE_PROCESS_ACTION);
+        }
         let hello = AgentMessage::Hello {
             agent_version: env!("CARGO_PKG_VERSION"),
             capabilities: Some(report.clone()),
             resume: environment.ledger.resume(),
-            features: if environment.logs.is_some() {
-                FEATURES_WITH_LOGS
-            } else {
-                FEATURES_BASE
-            },
+            features,
         };
         self.send(&hello).map_err(EndReason::Lost)?;
         let deadline = Instant::now() + environment.tuning.welcome_timeout;

@@ -15,7 +15,10 @@ use super::{
 use crate::{
     engines::EngineKind,
     policy::Capability,
-    tasks::{TaskCommand, Tasks},
+    tasks::{
+        ProcessActionCommand, ProcessActionKind, ProcessActionScope, ProcessPriority, TaskCommand,
+        Tasks,
+    },
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -23,6 +26,8 @@ use std::time::Duration;
 
 /// The command kind of a process force quit.
 pub(crate) const KIND: &str = "processForceQuit";
+/// The command kind of the extended process action command (`processAction.v1`).
+pub(crate) const ACTION_KIND: &str = "processAction";
 /// The oldest process snapshot a force quit may act on.
 pub(crate) const MAX_SNAPSHOT_AGE: Duration = Duration::from_secs(5);
 
@@ -85,6 +90,95 @@ impl CommandExecutor for ProcessForceQuit {
                 "killFailed",
                 "The operating system refused to stop the process",
             ),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ActionArguments {
+    pid: u32,
+    started: String,
+    action: ProcessActionKind,
+    #[serde(default)]
+    scope: ProcessActionScope,
+    #[serde(default)]
+    priority: Option<ProcessPriority>,
+}
+
+/// Runs `processAction` (`quit`, `forceQuit`, `suspend`, `resume`, `setPriority`) for a process
+/// or its descendant tree after authorizing against the live policy.
+pub(crate) struct ProcessAction {
+    gate: Gate,
+}
+
+impl ProcessAction {
+    /// An executor behind `gate`. Agents of containers refuse every process command.
+    pub(crate) fn new(gate: Gate) -> Self {
+        Self { gate }
+    }
+}
+
+impl CommandExecutor for ProcessAction {
+    fn kind(&self) -> &'static str {
+        ACTION_KIND
+    }
+
+    fn execute(&self, request: &ExecutionRequest<'_>) -> Outcome {
+        if !self.gate.is_host() {
+            return not_a_host();
+        }
+        let args: ActionArguments = match arguments(request.args) {
+            Ok(args) => args,
+            Err(outcome) => return outcome,
+        };
+        if args.action == ProcessActionKind::SetPriority && args.priority.is_none() {
+            return Outcome::failed("invalidArguments", "priority is required for setPriority");
+        }
+        if args.action != ProcessActionKind::SetPriority && args.priority.is_some() {
+            return Outcome::failed(
+                "invalidArguments",
+                "priority is only allowed for setPriority",
+            );
+        }
+        let preflight = self.gate.authority(Duration::ZERO, MAX_SNAPSHOT_AGE);
+        if let Err(refusal) =
+            preflight.authorize(Capability::ProcessKill, Some(EngineKind::Processes), None)
+        {
+            return denial::outcome_for(refusal);
+        }
+        let command = ProcessActionCommand {
+            id: request.id.to_owned(),
+            pid: args.pid,
+            started: args.started,
+            action: args.action,
+            scope: args.scope,
+            priority: args.priority,
+            expires_at: None,
+        };
+        let authority = self.gate.authority(Duration::ZERO, MAX_SNAPSHOT_AGE);
+        let result = Tasks::new().process_action(command, &authority);
+        let mut payload = json!({ "status": result.status });
+        if let Some(counts) = result.counts {
+            payload["counts"] = json!(counts);
+        }
+        if let Some(ref reason) = result.reason {
+            payload["reason"] = json!(reason);
+        }
+        let message = result
+            .reason
+            .as_deref()
+            .unwrap_or("The process action could not be completed");
+        match result.status {
+            "exited" | "stillRunning" | "done" => Outcome::succeeded().with_process_action(payload),
+            "unavailable" => {
+                Outcome::unavailable(TARGET_UNAVAILABLE, message).with_process_action(payload)
+            }
+            "notSupported" => {
+                Outcome::unavailable(super::NOT_SUPPORTED, message).with_process_action(payload)
+            }
+            "denied" => Outcome::denied("policyDenied", message).with_process_action(payload),
+            _ => Outcome::failed("actionFailed", message).with_process_action(payload),
         }
     }
 }
@@ -246,5 +340,53 @@ mod tests {
             summary(&run(&container, &json!({"pid": 1, "started": "1"}))),
             (ResultStatus::Unavailable, "notSupported".to_owned())
         );
+    }
+
+    #[test]
+    fn process_action_executor_validates_args_and_returns_typed_payload() {
+        let (_dir, gate) = testing::gate(grant(), true, EngineState::Available);
+        let executor = ProcessAction::new(gate);
+        assert_eq!(executor.kind(), ACTION_KIND);
+
+        let run_action = |args: &Value| {
+            executor.execute(&ExecutionRequest {
+                id: REQUEST_ID,
+                args,
+            })
+        };
+
+        assert_eq!(
+            summary(&run_action(
+                &json!({"pid": 42, "started": "1", "action": "setPriority"})
+            )),
+            (ResultStatus::Failed, "invalidArguments".to_owned())
+        );
+        assert_eq!(
+            summary(&run_action(
+                &json!({"pid": 42, "started": "1", "action": "quit", "priority": "low"})
+            )),
+            (ResultStatus::Failed, "invalidArguments".to_owned())
+        );
+
+        let Some((mut child, started)) = spawn_idle_process() else {
+            return;
+        };
+        let outcome = run_action(&json!({
+            "pid": child.id(),
+            "started": started,
+            "action": "quit",
+            "scope": "process"
+        }));
+        assert_eq!(outcome.status, ResultStatus::Succeeded, "{outcome:?}");
+        assert_eq!(
+            outcome
+                .output
+                .as_ref()
+                .and_then(|out| out.process_action.as_ref())
+                .and_then(|pa| pa.get("status"))
+                .and_then(Value::as_str),
+            Some("exited")
+        );
+        let _ = child.wait();
     }
 }

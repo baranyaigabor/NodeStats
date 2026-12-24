@@ -139,6 +139,8 @@ import type {
     RetryCleanupBody,
     RevokeMetricsToken200,
     RevokeNodeEnrollment200,
+    RunNodeTaskAction201,
+    RunNodeTaskActionBody,
     SaveNotificationChannel200,
     SaveNotificationChannelBody,
     SetAlertMute200,
@@ -914,6 +916,40 @@ export const forceQuitNodeTask = async (
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
         body: JSON.stringify(forceQuitNodeTaskBody),
+    })
+}
+
+export const getRunNodeTaskActionUrl = (id: string) => {
+    return `/api/monitor/nodes/${id}/tasks/action`
+}
+
+/**
+ * @summary Request a process action (quit, force quit, suspend, resume, priority) for a process or tree
+ */
+export const runNodeTaskAction = async (
+    id: string,
+    runNodeTaskActionBody: RunNodeTaskActionBody,
+    options?: Parameters<typeof generatedApiRequest>[1],
+): Promise<RunNodeTaskAction201> => {
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+        if (!h) return {}
+        if (h instanceof Headers) return Object.fromEntries(h.entries())
+        if (Symbol.iterator in h) {
+            return Object.fromEntries(
+                Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+            )
+        }
+        const headers: Record<string, string | readonly string[]> = {}
+        for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+            if (value !== undefined) headers[name] = value
+        }
+        return headers
+    }
+    return generatedApiRequest<RunNodeTaskAction201>(getRunNodeTaskActionUrl(id), {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+        body: JSON.stringify(runNodeTaskActionBody),
     })
 }
 

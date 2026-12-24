@@ -3,6 +3,7 @@ use crate::platform::probe_runtime;
 use serde::Deserialize;
 use std::{
     collections::HashMap,
+    ffi::c_void,
     sync::{Arc, Mutex, Weak},
     thread,
     time::{Duration, Instant},
@@ -264,6 +265,96 @@ fn gpu_percent(
     Some((time as f64 / (elapsed.as_secs_f64() * 1_000_000_000.0) * 100.0).clamp(0.0, 100.0))
 }
 
+/// Result of attempting a graceful quit on macOS via `NSRunningApplication.terminate`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AppTerminateOutcome {
+    /// LaunchServices accepted the polite quit request for this GUI application.
+    Requested,
+    /// The PID does not correspond to a running GUI application (use `SIGTERM`).
+    NotGuiApp,
+    /// The process identity changed before the request was sent.
+    Unavailable,
+}
+
+/// Attempts to gracefully quit a macOS GUI application via `NSRunningApplication.terminate`
+/// without invoking Apple Events / Automation prompts.
+///
+/// Falls back to [`AppTerminateOutcome::NotGuiApp`] when AppKit or the runtime lookup cannot find
+/// a registered GUI application for `pid`, so the caller can send `SIGTERM` instead.
+pub(super) fn request_app_terminate(pid: u32, expected: u64) -> AppTerminateOutcome {
+    type ObjcGetClassFn = unsafe extern "C" fn(*const std::ffi::c_char) -> *mut c_void;
+    type SelRegisterNameFn = unsafe extern "C" fn(*const std::ffi::c_char) -> *mut c_void;
+    type MsgSendPidFn = unsafe extern "C" fn(*mut c_void, *mut c_void, i32) -> *mut c_void;
+    type MsgSendBoolFn = unsafe extern "C" fn(*mut c_void, *mut c_void) -> i8;
+    type MsgSendIntFn = unsafe extern "C" fn(*mut c_void, *mut c_void) -> isize;
+
+    if platform::identity(pid) != Some(expected) {
+        return AppTerminateOutcome::Unavailable;
+    }
+
+    // SAFETY: Loading system frameworks and invoking standard Objective-C selectors on
+    // `NSRunningApplication` with validated signatures. AppKit is kept loaded for the call.
+    unsafe {
+        let Ok(_appkit) =
+            libloading::Library::new("/System/Library/Frameworks/AppKit.framework/AppKit")
+        else {
+            return AppTerminateOutcome::NotGuiApp;
+        };
+        let Ok(objc) = libloading::Library::new("/usr/lib/libobjc.A.dylib") else {
+            return AppTerminateOutcome::NotGuiApp;
+        };
+        let Ok(objc_get_class) = objc.get::<ObjcGetClassFn>(b"objc_getClass\0") else {
+            return AppTerminateOutcome::NotGuiApp;
+        };
+        let Ok(sel_register_name) = objc.get::<SelRegisterNameFn>(b"sel_registerName\0") else {
+            return AppTerminateOutcome::NotGuiApp;
+        };
+        let Ok(objc_msg_send) = objc.get::<*const c_void>(b"objc_msgSend\0") else {
+            return AppTerminateOutcome::NotGuiApp;
+        };
+        let msg_send_addr = *objc_msg_send;
+        if msg_send_addr.is_null() {
+            return AppTerminateOutcome::NotGuiApp;
+        }
+
+        let cls = objc_get_class(c"NSRunningApplication".as_ptr());
+        if cls.is_null() {
+            return AppTerminateOutcome::NotGuiApp;
+        }
+        let sel_lookup = sel_register_name(c"runningApplicationWithProcessIdentifier:".as_ptr());
+        let sel_policy = sel_register_name(c"activationPolicy".as_ptr());
+        let sel_terminate = sel_register_name(c"terminate".as_ptr());
+        if sel_lookup.is_null() || sel_policy.is_null() || sel_terminate.is_null() {
+            return AppTerminateOutcome::NotGuiApp;
+        }
+
+        let msg_send_pid: MsgSendPidFn = std::mem::transmute(msg_send_addr);
+        let app = msg_send_pid(cls, sel_lookup, pid as i32);
+        if app.is_null() {
+            return AppTerminateOutcome::NotGuiApp;
+        }
+
+        // Only use the AppKit quit path for regular/accessory GUI apps. Prohibited helper
+        // processes (activationPolicy == 2) are better signaled with SIGTERM.
+        let msg_send_int: MsgSendIntFn = std::mem::transmute(msg_send_addr);
+        let policy = msg_send_int(app, sel_policy);
+        if policy == 2 {
+            return AppTerminateOutcome::NotGuiApp;
+        }
+
+        if platform::identity(pid) != Some(expected) {
+            return AppTerminateOutcome::Unavailable;
+        }
+
+        let msg_send_bool: MsgSendBoolFn = std::mem::transmute(msg_send_addr);
+        if msg_send_bool(app, sel_terminate) != 0 {
+            AppTerminateOutcome::Requested
+        } else {
+            AppTerminateOutcome::NotGuiApp
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -309,5 +400,21 @@ mod tests {
             gpu(&HashMap::from([(1, (2, 700_000_000)), (3, (0, 0))])),
             None
         );
+    }
+
+    #[test]
+    fn non_gui_process_returns_not_gui_app_without_prompting() {
+        let Ok(mut child) = std::process::Command::new("/bin/sleep").arg("30").spawn() else {
+            return;
+        };
+        let started = platform::identity(child.id()).unwrap();
+        let outcome = request_app_terminate(child.id(), started);
+        assert_eq!(outcome, AppTerminateOutcome::NotGuiApp);
+        assert_eq!(
+            request_app_terminate(child.id(), started.saturating_add(1)),
+            AppTerminateOutcome::Unavailable
+        );
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }
