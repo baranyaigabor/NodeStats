@@ -6,6 +6,7 @@
 use crate::{
     metrics::{Metric, id},
     scheduler::{Context, Provider},
+    volume_drives::{Link, Mapping},
 };
 use std::time::{Duration, Instant};
 use sysinfo::{Components, Disks};
@@ -15,13 +16,34 @@ const MAX_PLAUSIBLE_TEMPERATURE: f32 = 250.;
 const WORKLOAD_VOLUME: &str = "/";
 const MIN_REFRESH_SPACING: Duration = Duration::from_millis(250);
 
-/// Collects volume usage, volume throughput and temperatures.
+/// How a volume row describes itself. A read-only mount, such as a disk image, is full by design and the disk
+/// alert skips it. macOS seals its system volume read-only, but that volume shows how full the disk is.
+fn volume_scope(workload: bool, read_only: bool, mount: &str, macos: bool) -> &'static str {
+    if workload {
+        "backing filesystem"
+    } else if read_only && !(macos && mount == WORKLOAD_VOLUME) {
+        "read-only volume"
+    } else {
+        "volume"
+    }
+}
+
+/// Collects volume usage, volume throughput, temperatures and the physical drive of each volume.
 pub struct Devices {
     disks: Disks,
     temps: Components,
     previous: Option<Instant>,
-    latest: Vec<Metric>,
+    latest: Readings,
     workload: bool,
+    mapping: Mapping,
+}
+
+/// What one collection reports: the volume and temperature rows, and the physical drive each host volume
+/// sits on. A workload agent reports no drive, because its drive readings are not collected.
+#[derive(Clone, Default)]
+pub struct Readings {
+    pub(crate) rows: Vec<Metric>,
+    pub(crate) links: Vec<Link>,
 }
 
 impl Devices {
@@ -31,8 +53,9 @@ impl Devices {
             disks: Disks::new_with_refreshed_list(),
             temps: Components::new_with_refreshed_list(),
             previous: None,
-            latest: Vec::new(),
+            latest: Readings::default(),
             workload,
+            mapping: Mapping::default(),
         }
     }
 
@@ -58,11 +81,12 @@ impl Devices {
             };
             let total = disk.total_space();
             let used = total.saturating_sub(disk.available_space());
-            let scope = if self.workload {
-                "backing filesystem"
-            } else {
-                "volume"
-            };
+            let scope = volume_scope(
+                self.workload,
+                disk.is_read_only(),
+                &mount,
+                cfg!(target_os = "macos"),
+            );
             for (field, unit, value) in [
                 ("usage", "%", 100.0 * used as f64 / total as f64),
                 ("used", "B", used as f64),
@@ -96,6 +120,20 @@ impl Devices {
         rows
     }
 
+    /// The mount points of the volumes with a capacity, as the volume rows name them. Sorted, so the same
+    /// volumes always compare equal, whatever order the operating system lists them in.
+    fn mounts(&self) -> Vec<String> {
+        let mut mounts: Vec<String> = self
+            .disks
+            .list()
+            .iter()
+            .filter(|d| d.total_space() > 0)
+            .map(|d| d.mount_point().to_string_lossy().into_owned())
+            .collect();
+        mounts.sort_unstable();
+        mounts
+    }
+
     fn temperatures(&self) -> Vec<Metric> {
         self.temps
             .list()
@@ -120,13 +158,14 @@ impl Devices {
 }
 
 impl Provider for Devices {
-    type Output = Vec<Metric>;
+    type Output = Readings;
 
     /// The first collection only primes the byte counters, so it reports usage but no throughput.
     /// Collections closer than the refresh spacing, measured from the end of the previous refresh,
     /// repeat the previous rows, because refreshing the volume list more often is costly and would
-    /// make the throughput inconsistent.
-    fn collect(&mut self, _context: &Context) -> Vec<Metric> {
+    /// make the throughput inconsistent. The drive of each volume is resolved only when the mount points
+    /// change or its last answer is old, so it costs nothing on the other collections.
+    fn collect(&mut self, _context: &Context) -> Readings {
         if self
             .previous
             .is_some_and(|previous| previous.elapsed() < MIN_REFRESH_SPACING)
@@ -142,8 +181,14 @@ impl Provider for Devices {
         self.previous = Some(refreshed);
         let mut rows = self.volumes(seconds);
         rows.extend(self.temperatures());
-        self.latest.clone_from(&rows);
-        rows
+        let links = if self.workload {
+            Vec::new()
+        } else {
+            let mounts = self.mounts();
+            self.mapping.links(&mounts, refreshed).to_vec()
+        };
+        self.latest = Readings { rows, links };
+        self.latest.clone()
     }
 }
 
@@ -166,10 +211,30 @@ mod tests {
         rows.iter().map(|row| row.key.as_str()).collect()
     }
 
+    fn rows(devices: &mut Devices) -> Vec<Metric> {
+        devices.collect(&context()).rows
+    }
+
+    #[test]
+    fn a_read_only_volume_says_so_except_the_sealed_macos_system_volume() {
+        assert_eq!(volume_scope(false, false, "/data", false), "volume");
+        assert_eq!(
+            volume_scope(false, true, "/media/disc", false),
+            "read-only volume"
+        );
+        assert_eq!(volume_scope(false, true, "/", false), "read-only volume");
+        assert_eq!(volume_scope(false, true, "/", true), "volume");
+        assert_eq!(
+            volume_scope(false, true, "/Volumes/Example Installer", true),
+            "read-only volume"
+        );
+        assert_eq!(volume_scope(true, true, "/", false), "backing filesystem");
+    }
+
     #[test]
     fn the_first_collection_reports_usage_without_throughput() {
         let mut devices = Devices::new(false);
-        let first = devices.collect(&context());
+        let first = rows(&mut devices);
         assert!(first.iter().all(|row| row.unit != "B/s"));
         assert!(first.iter().any(|row| row.key.ends_with(".capacity")));
     }
@@ -177,9 +242,9 @@ mod tests {
     #[test]
     fn later_collections_report_throughput_for_every_volume() {
         let mut devices = Devices::new(false);
-        devices.collect(&context());
+        rows(&mut devices);
         settle();
-        let second = devices.collect(&context());
+        let second = rows(&mut devices);
         let volumes = second
             .iter()
             .filter(|row| row.key.ends_with(".capacity"))
@@ -195,10 +260,10 @@ mod tests {
     #[test]
     fn collections_closer_than_the_refresh_spacing_repeat_the_previous_rows() {
         let mut devices = Devices::new(false);
-        devices.collect(&context());
+        rows(&mut devices);
         settle();
-        let refreshed = devices.collect(&context());
-        let repeated = devices.collect(&context());
+        let refreshed = rows(&mut devices);
+        let repeated = rows(&mut devices);
         assert_eq!(keys(&repeated), keys(&refreshed));
         assert_eq!(
             repeated.iter().map(|row| row.value).collect::<Vec<_>>(),
@@ -209,12 +274,15 @@ mod tests {
     #[test]
     fn a_workload_agent_never_reports_throughput_or_foreign_volumes() {
         let mut devices = Devices::new(true);
-        devices.collect(&context());
+        rows(&mut devices);
         settle();
-        let rows = devices.collect(&context());
-        assert!(rows.iter().all(|row| row.unit != "B/s"));
+        let collected = devices.collect(&context());
+        assert!(collected.links.is_empty());
+        assert!(collected.rows.iter().all(|row| row.unit != "B/s"));
         assert!(
-            rows.iter()
+            collected
+                .rows
+                .iter()
                 .filter(|row| row.group == "storage")
                 .all(|row| row.scope == "backing filesystem")
         );

@@ -61,16 +61,26 @@ impl Manager {
         Ok(())
     }
 
-    pub fn install(&self, state: &Path, audit_log_access: bool) -> Result<()> {
+    /// Registers the background agent. `allow` is applied by the Windows setup only, because the service there
+    /// keeps its own state directory. Elsewhere the service reads the directory the caller already wrote.
+    pub fn install(
+        &self,
+        state: &Path,
+        audit_log_access: bool,
+        allow: &[crate::access::Access],
+    ) -> Result<()> {
         let executable = std::env::current_exe().context("Locating the NodeStats executable")?;
         #[cfg(unix)]
         if audit_log_access {
             bail!("The audit log access switch applies to Windows only.");
         }
         #[cfg(unix)]
-        return unix::install(self, &executable, state);
+        {
+            let _ = allow;
+            unix::install(self, &executable, state)
+        }
         #[cfg(target_os = "windows")]
-        return windows::install(&executable, state, audit_log_access);
+        return windows::install(&executable, state, audit_log_access, allow);
     }
 
     pub fn control(&self, action: Action) -> Result<()> {
@@ -79,6 +89,22 @@ impl Manager {
         #[cfg(target_os = "windows")]
         return windows::control(action);
     }
+}
+
+/// Installs the service of an ESXi collector. Only systemd can run one, so everywhere else this returns `false` and
+/// installs nothing.
+#[cfg(target_os = "linux")]
+pub fn install_esxi(unit: &str, state: &Path) -> Result<bool> {
+    if !matches!(Manager::detect(), Ok(Manager::Systemd)) {
+        return Ok(false);
+    }
+    unix::install_esxi_systemd(unit, state)?;
+    Ok(true)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn install_esxi(_unit: &str, _state: &Path) -> Result<bool> {
+    Ok(false)
 }
 
 fn checked(command: &mut Command, operation: &str) -> Result<()> {

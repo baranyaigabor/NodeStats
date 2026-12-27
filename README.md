@@ -65,14 +65,14 @@ cargo install --locked --git https://github.com/baranyaigabor/NodeStats
 Run setup as your regular user (never as root—the installer prompts for `sudo` only when registering the system service):
 
 ```sh
-nodestats setup --server https://nodestats.hu
+nodestats setup
 ```
 
 1. Copy the printed one-time pairing code.
 2. Open your NodeStats dashboard and click **Connect node**.
 3. Approve startup when prompted. You can close the terminal afterward.
 
-Prefer not to copy a code? The dashboard can generate an install command with a one-time enrollment token. `nodestats enroll --token <TOKEN> --server https://nodestats.hu` redeems it and stores the credential, and a container started with `NODESTATS_ENROLL_TOKEN` redeems it on its first start.
+Prefer not to copy a code? The dashboard can generate an install command with a one-time enrollment token. `nodestats enroll --token <TOKEN> --server https://api.nodestats.hu` redeems it and stores the credential, and a container started with `NODESTATS_ENROLL_TOKEN` redeems it on its first start.
 
 When `nodestats` was installed via Homebrew (`/opt/homebrew/bin/nodestats`) or `apt`/`dnf` (`/usr/bin/nodestats`), `setup` wires the startup service directly to the package-managed binary so `brew upgrade`, `apt upgrade`, and `dnf upgrade` keep the background agent up to date automatically.
 
@@ -99,11 +99,33 @@ On OpenRC use `sudo rc-service nodestats stop`, `sudo rc-update del nodestats de
 
 ---
 
+## Watch a VMware ESXi host
+
+The agent does not run on ESXi. A second instance on another machine reads the host over its vSphere API and reports it as its own node, with its virtual machines below it. It only reads, and it needs a local ESXi user with the **Read-only** role.
+
+```sh
+nodestats esxi setup --host esxi.example
+```
+
+Setup shows the SHA-256 fingerprint of the host's certificate. Compare it with the certificate in the ESXi web interface (Host > Manage > Security & users > Certificates), answer `y` to trust it, and type the password of the user. It then pairs the host and starts `nodestats-esxi-<id>.service`, which runs as you and starts at boot. Every later connection has to present the same certificate.
+
+- Scripts and containers pass `--fingerprint <SHA-256>` and `--password-file <file>` (or `-`) instead. Without a terminal, setup asks for both.
+- `--no-service` pairs the host and prints the `nodestats esxi run --state-dir …` command instead. Without systemd (OpenRC, macOS, Windows) no service is installed, so start `run` yourself. On Windows, pass `--password-file`.
+- Run setup again for the same host to change the settings. The pairing is kept and the service restarts.
+- `systemctl status <unit>` and `journalctl -u <unit>` show it. Setup prints how to remove it: `sudo systemctl disable --now <unit>`, delete `/etc/systemd/system/<unit>`, then delete the state directory.
+- `setup` stores the address, the user and the password in `esxi.json` in its state directory, readable only by you. An agent that watches the machine itself is not affected.
+- ESXi measures every 20 seconds. The memory a machine uses is an estimate by ESXi, and its share of the host is the memory ESXi really gave it.
+- After a refused login the collector waits for new settings, because repeated attempts lock the ESXi account.
+- vCenter is not supported.
+
+---
+
 ## CLI Commands
 
 | Command | Purpose |
 | --- | --- |
 | `nodestats setup` | Pair this host and register the background boot service (`launchd`, `systemd`, `OpenRC`, or Windows Task Scheduler). `--audit-log-access` (Windows) also lets the service read the Security event log |
+| `nodestats esxi setup` / `check` / `run` | Watch a VMware ESXi host from this machine, see [Watch a VMware ESXi host](#watch-a-vmware-esxi-host) |
 | `nodestats enroll` | Redeem a one-time enrollment token from the dashboard (`--token`, `--server`, `--name`, `--force`) |
 | `nodestats status` | Check the background agent's status. `--json` prints the latest readings for status bars, see [Status for status bars](#status-for-status-bars) |
 | `nodestats start` | Start the configured background service |
@@ -355,7 +377,7 @@ services:
     image: nodestats-client:local
     restart: unless-stopped
     environment:
-      NODESTATS_SERVER: https://nodestats.hu
+      NODESTATS_SERVER: https://api.nodestats.hu
       NODESTATS_NAME: Docker client
       NODESTATS_WORKLOAD: ${COMPOSE_PROJECT_NAME}/nodestats-client
     volumes:

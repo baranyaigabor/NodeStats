@@ -12,9 +12,8 @@ use std::{
 
 mod activity;
 
-use activity::{Activity, KubernetesCounters};
+use activity::{Activity, KubernetesCounters, Signal};
 
-#[derive(Default)]
 struct Usage {
     cpu: Option<f64>,
     cpu_limit: Option<f64>,
@@ -22,7 +21,23 @@ struct Usage {
     memory_limit: Option<f64>,
     storage: storage::Reading,
     activity: Activity,
+    network: Activity,
     control: bool,
+}
+
+impl Default for Usage {
+    fn default() -> Self {
+        Self {
+            cpu: None,
+            cpu_limit: None,
+            memory: None,
+            memory_limit: None,
+            storage: storage::Reading::default(),
+            activity: Activity::default(),
+            network: Activity::empty(Signal::Network),
+            control: false,
+        }
+    }
 }
 
 struct Workload {
@@ -131,6 +146,15 @@ impl Workload {
                 }
             }
         }
+        if kind == "docker" {
+            metrics.extend(network_readings(
+                &prefix,
+                scope,
+                self.running,
+                &u.network,
+                aggregate,
+            ));
+        }
         if aggregate {
             for (resource, label, unit, value) in [
                 ("cpu", "CPU in use", "cores", u.cpu),
@@ -206,12 +230,62 @@ impl Workload {
     }
 }
 
+/// The received and sent byte rates of a Docker workload, with the coverage of an aggregate.
+fn network_readings(
+    prefix: &str,
+    scope: &'static str,
+    running: bool,
+    network: &Activity,
+    aggregate: bool,
+) -> Vec<Metric> {
+    let mut metrics = Vec::with_capacity(4);
+    for (index, (direction, label)) in [("rx", "Network received"), ("tx", "Network sent")]
+        .into_iter()
+        .enumerate()
+    {
+        let key = format!("{prefix}.network.{direction}");
+        metrics.push(match network.rates.filter(|_| running) {
+            Some(rates) => Metric::new(key, label, "network", "B/s", rates[index], scope),
+            None => Metric::missing(
+                &key,
+                label,
+                "network",
+                "B/s",
+                scope,
+                if running {
+                    network.reason.unwrap_or(network.signal.unavailable())
+                } else {
+                    "Workload is stopped."
+                },
+            ),
+        });
+    }
+    if aggregate && network.expected > 0 {
+        for (field, label, count) in [
+            ("represented", "Measured containers", network.represented),
+            ("expected", "Running containers", network.expected),
+        ] {
+            metrics.push(Metric::new(
+                format!("{prefix}.network.coverage.{field}"),
+                label,
+                "network",
+                "count",
+                f64::from(count),
+                scope,
+            ));
+        }
+    }
+    metrics
+}
+
 fn summed_usage<'a>(usages: impl IntoIterator<Item = &'a Usage>) -> Usage {
     let mut cpu = Some(0.);
     let mut memory = Some(0.);
     let mut storage = Activity::default();
+    let mut network = Activity::empty(Signal::Network);
     for usage in usages {
         storage.add(&usage.activity);
+        network.add(&usage.network);
         cpu = cpu.zip(usage.cpu).map(|(sum, value)| sum + value);
         memory = memory.zip(usage.memory).map(|(sum, value)| sum + value);
     }
@@ -219,6 +293,7 @@ fn summed_usage<'a>(usages: impl IntoIterator<Item = &'a Usage>) -> Usage {
         cpu,
         memory,
         activity: storage,
+        network,
         ..Usage::default()
     }
 }
@@ -339,6 +414,7 @@ fn docker_aggregates(
         for item in matching {
             if item.running {
                 summary.usage.activity.expected += 1;
+                summary.usage.network.expected += 1;
             }
             if summary.kind != "docker-runtime" {
                 summary.usage.storage.used = summary
@@ -369,6 +445,7 @@ pub struct Discovery {
     docker_storage: storage::Cache<storage::Docker>,
     kube_storage: storage::Cache<storage::Kubernetes>,
     disk: Baselines,
+    network: Baselines,
     kube_disk_io: bool,
     kube_disk: Baselines,
 }
@@ -387,6 +464,7 @@ impl Discovery {
             docker_storage: storage::Cache::default(),
             kube_storage: storage::Cache::default(),
             disk: Baselines::default(),
+            network: Baselines::default(),
             kube_disk_io: std::env::var("NODESTATS_KUBE_DISK_IO").is_ok_and(|value| value == "1"),
             kube_disk: Baselines::default(),
         }
@@ -410,7 +488,15 @@ impl Discovery {
             .docker_cli
             .as_deref()
             .filter(|_| docker_state != Some(false))
-            .map(|cli| docker(cli, &mut self.disk, max_gap, &mut self.docker_storage))
+            .map(|cli| {
+                docker(
+                    cli,
+                    &mut self.disk,
+                    &mut self.network,
+                    max_gap,
+                    &mut self.docker_storage,
+                )
+            })
             .unwrap_or_default();
         let mut kube_rows = self
             .kube_cli
@@ -450,6 +536,7 @@ impl Provider for Discovery {
     fn collect(&mut self, context: &Context) -> Vec<Metric> {
         let max_gap = context.interval * 3 + Duration::from_secs(10);
         self.disk.retain(Instant::now(), max_gap);
+        self.network.retain(Instant::now(), max_gap);
         self.kube_disk.retain(Instant::now(), max_gap);
         let engines = self.engine_rows(max_gap);
         let machines = self
@@ -563,6 +650,7 @@ fn compose_label(encoded: &str) -> Option<String> {
 fn docker(
     cli: &str,
     disk: &mut Baselines,
+    network: &mut Baselines,
     max_gap: Duration,
     cache: &mut storage::Cache<storage::Docker>,
 ) -> Vec<Workload> {
@@ -689,7 +777,16 @@ fn docker(
             let set = fields.next().and_then(cpu_set_count).map(f64::from);
             if let Some(generation) = fields.next().filter(|generation| !generation.is_empty()) {
                 let identity = format!("{endpoint}/{container_id}/{generation}");
-                let counters = raw.remove(container_id).or_else(|| {
+                match raw.network.remove(container_id) {
+                    Some(counters) => {
+                        row.usage.network = Activity::from_signal_rates(
+                            Signal::Network,
+                            network.update(&identity, counters, now, max_gap),
+                        );
+                    }
+                    None => network.forget(&identity),
+                }
+                let counters = raw.disk.remove(container_id).or_else(|| {
                     // Named-pipe endpoints (Docker Desktop or native Windows) expose CLI byte counts.
                     socket.is_none().then_some(())?;
                     Some([("Docker CLI".into(), formatted_disk?)].into())
@@ -1116,7 +1213,7 @@ fn kubernetes_workloads(
     rows
 }
 
-fn vm_id(provider: &str, name: &str) -> String {
+pub(crate) fn vm_id(provider: &str, name: &str) -> String {
     let hash = provider
         .bytes()
         .chain([0])
@@ -1508,6 +1605,174 @@ mod tests {
         assert_eq!(get(".storage.write"), Some(20.));
         assert_eq!(get(".storage.coverage.represented"), Some(1.));
         assert_eq!(get(".storage.coverage.expected"), Some(3.));
+    }
+
+    fn network_container(id: &str, network: Activity, running: bool) -> Workload {
+        Workload {
+            kind: "docker",
+            id: id.into(),
+            name: id.into(),
+            running,
+            compose_project: Some("example".into()),
+            compose_service: Some("app".into()),
+            usage: Usage {
+                network,
+                ..Usage::default()
+            },
+        }
+    }
+
+    fn reading<'a>(metrics: &'a [Metric], suffix: &str) -> &'a Metric {
+        metrics
+            .iter()
+            .find(|metric| metric.key.ends_with(suffix))
+            .unwrap_or_else(|| panic!("no metric ends with {suffix}"))
+    }
+
+    #[test]
+    fn a_container_reports_received_and_sent_rates_and_a_stopped_one_says_why_it_has_none() {
+        let running = network_container(
+            "aa",
+            Activity::from_signal_rates(Signal::Network, Some([1500., 250.])),
+            true,
+        )
+        .readings(8., 512.);
+        let rx = reading(&running, ".network.rx");
+        assert_eq!(rx.key, "workload.docker.aa.network.rx");
+        assert_eq!(
+            (rx.value, rx.unit, rx.group),
+            (Some(1500.), "B/s", "network")
+        );
+        assert_eq!(reading(&running, ".network.tx").value, Some(250.));
+        assert!(
+            running
+                .iter()
+                .all(|metric| !metric.key.contains("network.coverage"))
+        );
+        let stopped = network_container(
+            "bb",
+            Activity::from_signal_rates(Signal::Network, Some([1., 1.])),
+            false,
+        )
+        .readings(8., 512.);
+        assert_eq!(reading(&stopped, ".network.rx").value, None);
+        assert_eq!(
+            reading(&stopped, ".network.rx").reason,
+            Some("Workload is stopped.")
+        );
+    }
+
+    #[test]
+    fn a_container_without_counters_is_missing_and_never_zero() {
+        let metrics =
+            network_container("cc", Activity::empty(Signal::Network), true).readings(8., 512.);
+        let rx = reading(&metrics, ".network.rx");
+        assert_eq!(rx.value, None);
+        assert_eq!(
+            rx.reason,
+            Some("Network counters are unavailable from this runtime.")
+        );
+        let waiting = network_container(
+            "dd",
+            Activity::from_signal_rates(Signal::Network, None),
+            true,
+        )
+        .readings(8., 512.);
+        assert_eq!(
+            reading(&waiting, ".network.tx").reason,
+            Some("Waiting for consecutive network samples.")
+        );
+    }
+
+    #[test]
+    fn project_service_and_runtime_sum_the_rates_of_their_running_containers() {
+        for kind in ["docker-runtime", "docker-project", "docker-service"] {
+            let mut rows = docker_aggregates(
+                vec![
+                    network_container(
+                        "aa",
+                        Activity::from_signal_rates(Signal::Network, Some([100., 10.])),
+                        true,
+                    ),
+                    network_container(
+                        "bb",
+                        Activity::from_signal_rates(Signal::Network, Some([50., 5.])),
+                        true,
+                    ),
+                    network_container("cc", Activity::empty(Signal::Network), true),
+                    network_container(
+                        "dd",
+                        Activity::from_signal_rates(Signal::Network, Some([9_999., 9_999.])),
+                        false,
+                    ),
+                ],
+                &[network_container(
+                    "ee",
+                    Activity::empty(Signal::Network),
+                    true,
+                )],
+                storage::Reading::default(),
+            );
+            let position = rows.iter().position(|row| row.kind == kind).unwrap();
+            let metrics = rows.swap_remove(position).readings(8., 512.);
+            assert_eq!(reading(&metrics, ".network.rx").value, Some(150.), "{kind}");
+            assert_eq!(reading(&metrics, ".network.tx").value, Some(15.), "{kind}");
+            assert_eq!(
+                reading(&metrics, ".network.coverage.represented").value,
+                Some(2.),
+                "{kind}"
+            );
+            assert_eq!(
+                reading(&metrics, ".network.coverage.expected").value,
+                Some(4.),
+                "{kind}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_counter_reset_of_an_interface_gives_no_rate_for_that_window() {
+        let start = Instant::now();
+        let limit = Duration::from_secs(60);
+        let mut baselines = Baselines::default();
+        let counters = |rx, tx| [("eth0".to_owned(), [rx, tx])].into();
+        assert_eq!(
+            baselines.update("c", counters(1_000, 500), start, limit),
+            None
+        );
+        assert_eq!(
+            baselines.update(
+                "c",
+                counters(3_000, 900),
+                start + Duration::from_secs(2),
+                limit
+            ),
+            Some([1_000., 200.])
+        );
+        assert_eq!(
+            baselines.update("c", counters(10, 5), start + Duration::from_secs(4), limit),
+            None
+        );
+        assert_eq!(
+            baselines.update(
+                "c",
+                counters(210, 105),
+                start + Duration::from_secs(6),
+                limit
+            ),
+            Some([100., 50.])
+        );
+    }
+
+    #[test]
+    fn only_docker_workloads_report_network_rates() {
+        let mut kube = network_container("ff", Activity::empty(Signal::Network), true);
+        kube.kind = "kube-container";
+        assert!(
+            kube.readings(8., 512.)
+                .iter()
+                .all(|metric| !metric.key.contains(".network."))
+        );
     }
 
     #[test]

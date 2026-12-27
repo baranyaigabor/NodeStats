@@ -25,10 +25,12 @@ use super::{
 };
 use crate::{
     benchmark::{
-        Cancel, Store, VolumeSpace,
+        Cancel, ChannelLink, Store, VolumeSpace,
         job::{self, Refusal},
-        model::{CaseKind, CaseStatus, Limits, Report, RunStatus, Settings},
+        model::{CaseKind, CaseStatus, Limits, Report, RunMode, RunStatus, Settings, Workload},
         runner::{Run, RunError, Runner, host_limits},
+        safety::StopReason,
+        storage::wire::Preset,
     },
     policy::Authority,
 };
@@ -45,13 +47,27 @@ pub(crate) const BENCHMARK_CANCELLED: &str = "benchmarkCancelled";
 pub(crate) const BENCHMARK_BUSY: &str = "benchmarkBusy";
 /// The error code of a run that could not read or write its storage.
 pub(crate) const BENCHMARK_STORAGE: &str = "benchmarkStorage";
+/// The error code of a load run that found wrong results.
+pub(crate) const BENCHMARK_VERIFICATION_FAILED: &str = "benchmarkVerificationFailed";
+/// The error code of a load run that did not start because the previous one ended too recently.
+pub(crate) const BENCHMARK_RESTING: &str = "benchmarkResting";
+/// The error code of a volume test that may not run on the chosen volume. The message names the reason.
+pub(crate) const BENCHMARK_VOLUME: &str = "benchmarkVolume";
+/// The error code of a network speed test that produced no complete result. The message names the reason.
+pub(crate) const BENCHMARK_NETWORK: &str = "benchmarkNetwork";
 
 /// What a command may change of the standard test. Every field is optional and every value is
-/// checked against the limits of the machine, never clamped.
+/// checked against the limits of the machine, never clamped. `volume` names a mounted volume by its key and
+/// turns the run into the storage test on that volume, which takes `preset` and `sustainedBytes`. The network speed
+/// test takes only `maxPhaseBytes`.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Arguments {
     run_id: Option<String>,
+    max_phase_bytes: Option<u64>,
+    volume: Option<String>,
+    preset: Option<Preset>,
+    sustained_bytes: Option<u64>,
     cases: Option<Vec<CaseKind>>,
     threads: Option<u32>,
     cpu_iterations: Option<u64>,
@@ -59,12 +75,59 @@ struct Arguments {
     disk_bytes: Option<u64>,
     block_bytes: Option<u64>,
     random_reads: Option<u32>,
+    mode: Option<RunMode>,
+    duration_seconds: Option<u32>,
+    workloads: Option<Vec<Workload>>,
+    verify_results: Option<bool>,
+    allow_on_battery: Option<bool>,
 }
 
 impl Arguments {
+    /// The reason these arguments do not fit their mode, for the settings the network mode does not take.
+    fn network_mismatch(&self) -> Option<String> {
+        let network = self.mode == Some(RunMode::Network);
+        if !network {
+            return self
+                .max_phase_bytes
+                .is_some()
+                .then(|| String::from("The network settings need the network mode"));
+        }
+        let other = [
+            ("volume", self.volume.is_some()),
+            ("preset", self.preset.is_some()),
+            ("sustainedBytes", self.sustained_bytes.is_some()),
+            ("cases", self.cases.is_some()),
+            ("threads", self.threads.is_some()),
+            ("cpuIterations", self.cpu_iterations.is_some()),
+            ("memoryBytes", self.memory_bytes.is_some()),
+            ("diskBytes", self.disk_bytes.is_some()),
+            ("blockBytes", self.block_bytes.is_some()),
+            ("randomReads", self.random_reads.is_some()),
+            ("durationSeconds", self.duration_seconds.is_some()),
+            ("workloads", self.workloads.is_some()),
+            ("verifyResults", self.verify_results.is_some()),
+            ("allowOnBattery", self.allow_on_battery.is_some()),
+        ];
+        other
+            .iter()
+            .find(|(_, set)| *set)
+            .map(|(name, _)| format!("The network speed test has no setting {name}"))
+    }
+
     fn settings(&self, limits: &Limits) -> Settings {
-        let mut settings = Settings::standard(limits);
-        if let Some(cases) = &self.cases {
+        let mode = self.mode.unwrap_or_default();
+        let mut settings = match (mode, &self.volume) {
+            (RunMode::Standard, Some(key)) => Settings::volume(limits, key),
+            (RunMode::Standard, None) => Settings::standard(limits),
+            (RunMode::Stress, _) => Settings::stress(limits),
+            (RunMode::Stability, _) => Settings::stability(limits),
+            (RunMode::Network, _) => Settings::network(limits, self.max_phase_bytes),
+        };
+        // A mode other than the standard one keeps the volume in its settings, so validation refuses it there.
+        settings.volume.clone_from(&self.volume);
+        settings.preset = self.preset.or(settings.preset);
+        settings.sustained_bytes = self.sustained_bytes;
+        if let Some(cases) = self.cases.as_ref().filter(|_| mode.is_standard()) {
             settings.cases.clone_from(cases);
         }
         settings.threads = self.threads.unwrap_or(settings.threads);
@@ -73,7 +136,13 @@ impl Arguments {
         settings.disk_bytes = self.disk_bytes.unwrap_or(settings.disk_bytes);
         settings.block_bytes = self.block_bytes.unwrap_or(settings.block_bytes);
         settings.random_reads = self.random_reads.unwrap_or(settings.random_reads);
-        settings
+        settings.duration_seconds = self.duration_seconds.unwrap_or(settings.duration_seconds);
+        if let Some(workloads) = &self.workloads {
+            settings.workloads.clone_from(workloads);
+        }
+        settings.verify_results = self.verify_results.unwrap_or(settings.verify_results);
+        settings.allow_on_battery = self.allow_on_battery.unwrap_or(settings.allow_on_battery);
+        settings.normalized()
     }
 }
 
@@ -95,12 +164,22 @@ pub(crate) trait Measure: Send + Sync + 'static {
 /// The benchmark of this machine, storing its results in the state directory of the agent.
 pub(crate) struct LocalMeasure {
     state_dir: PathBuf,
+    channel: Option<ChannelLink>,
 }
 
 impl LocalMeasure {
     /// A benchmark that keeps its results and scratch files in `state_dir`.
     pub(crate) fn new(state_dir: PathBuf) -> Self {
-        Self { state_dir }
+        Self {
+            state_dir,
+            channel: None,
+        }
+    }
+
+    /// The same benchmark stopping a load run when the control channel behind `channel` is lost.
+    pub(crate) fn with_channel(mut self, channel: ChannelLink) -> Self {
+        self.channel = Some(channel);
+        self
     }
 }
 
@@ -117,7 +196,10 @@ impl Measure for LocalMeasure {
         cancel: &Cancel,
     ) -> Result<Run, Refusal> {
         let store = Store::new(&self.state_dir);
-        let runner = Runner::new(&store, &VolumeSpace, self.limits());
+        let mut runner = Runner::new(&store, &VolumeSpace, self.limits());
+        if let Some(channel) = &self.channel {
+            runner = runner.with_channel(channel.clone());
+        }
         job::execute(authority, &runner, run_id, settings, None, cancel)
     }
 }
@@ -154,6 +236,9 @@ impl CommandExecutor for RunBenchmark {
             Ok(args) => args,
             Err(outcome) => return outcome,
         };
+        if let Some(reason) = args.network_mismatch() {
+            return Outcome::failed(INVALID_ARGUMENTS, &reason);
+        }
         let settings = args.settings(&self.measure.limits());
         let run_id = args.run_id.as_deref().unwrap_or(request.id);
         let authority = self.gate.authority(Duration::ZERO, Duration::MAX);
@@ -173,6 +258,12 @@ fn refused(refusal: Refusal) -> Outcome {
                 Outcome::failed(INVALID_ARGUMENTS, &error.to_string())
             }
             RunError::Busy => Outcome::unavailable(BENCHMARK_BUSY, &error.to_string()),
+            RunError::Resting { .. } => Outcome::unavailable(BENCHMARK_RESTING, &error.to_string()),
+            RunError::Volume(_) => Outcome::failed(BENCHMARK_VOLUME, &error.to_string()),
+            RunError::Network(_) => Outcome::failed(BENCHMARK_NETWORK, &error.to_string()),
+            RunError::Refused(reason) => {
+                Outcome::unavailable(reason.failure_code(), &error.to_string())
+            }
             RunError::Storage(_) => Outcome::failed(BENCHMARK_STORAGE, &error.to_string()),
         },
     }
@@ -180,7 +271,7 @@ fn refused(refusal: Refusal) -> Outcome {
 
 fn outcome_of(report: &Report) -> Outcome {
     let outcome = ending(report);
-    match serde_json::to_value(report) {
+    match serde_json::to_value(report.for_frame()) {
         Ok(value) => outcome.with_benchmark(value),
         Err(_) => outcome,
     }
@@ -189,12 +280,41 @@ fn outcome_of(report: &Report) -> Outcome {
 fn ending(report: &Report) -> Outcome {
     match report.status {
         RunStatus::Completed => Outcome::succeeded(),
-        RunStatus::Cancelled => Outcome::failed(
-            BENCHMARK_CANCELLED,
+        RunStatus::Cancelled => {
+            let code = report
+                .stop_reason()
+                .map_or(BENCHMARK_CANCELLED, StopReason::failure_code);
+            let message = report.stop_reason().map_or_else(
+                || {
+                    format!(
+                        "The benchmark {} was stopped before it finished",
+                        report.run_id
+                    )
+                },
+                |reason| {
+                    format!(
+                        "The benchmark {} was stopped: {}",
+                        report.run_id,
+                        reason.message()
+                    )
+                },
+            );
+            Outcome::failed(code, &message)
+        }
+        RunStatus::Failed if report.failed_verification() => Outcome::failed(
+            BENCHMARK_VERIFICATION_FAILED,
             &format!(
-                "The benchmark {} was stopped before it finished",
+                "The benchmark {} found wrong results, see the report for their locations",
                 report.run_id
             ),
+        ),
+        RunStatus::Failed if report.network.is_some() => Outcome::failed(
+            BENCHMARK_NETWORK,
+            &report
+                .network
+                .as_ref()
+                .and_then(|network| network.error.clone())
+                .unwrap_or_else(|| format!("The network speed test {} failed", report.run_id)),
         ),
         RunStatus::Failed => Outcome::failed(BENCHMARK_FAILED, &failure_message(report)),
     }
@@ -284,6 +404,8 @@ mod tests {
 
     fn report(status: RunStatus, cases: Vec<CaseResult>) -> Report {
         Report {
+            volume: None,
+            network: None,
             version: 1,
             run_id: COMMAND_ID.to_owned(),
             test_version: String::from("1"),
@@ -297,6 +419,9 @@ mod tests {
             },
             settings: Settings::standard(&Limits::for_host(4, 8 * GIB)),
             cases,
+            stress: None,
+            stability: None,
+            storage: None,
         }
     }
 
@@ -692,6 +817,60 @@ mod tests {
         );
         drop(lock);
         assert_eq!(summary(&run(&executor, &tiny())).0, ResultStatus::Succeeded);
+    }
+
+    #[test]
+    fn a_volume_argument_turns_the_run_into_the_disk_test_on_that_volume() {
+        let fake = Fake::answering(finished(RunStatus::Completed, Vec::new()));
+        let (_dir, executor) = executor(fake.clone(), true);
+        let args = json!({"runId": "volume-1", "volume": "0a1b2c3d", "cases": ["disk"]});
+        assert_eq!(summary(&run(&executor, &args)).0, ResultStatus::Succeeded);
+        let mut expected = Settings::volume(&Limits::for_host(4, 8 * GIB), "0a1b2c3d");
+        expected.cases = vec![CaseKind::Disk];
+        assert_eq!(fake.seen(), [(String::from("volume-1"), expected)]);
+    }
+
+    #[test]
+    fn a_volume_argument_needs_the_disk_test_in_the_standard_mode() {
+        let state = tempfile::tempdir().unwrap();
+        let (_dir, executor) = executor(LocalMeasure::new(state.path().to_path_buf()), true);
+        for args in [
+            json!({"volume": "0a1b2c3d", "cases": ["cpu", "disk"]}),
+            json!({"volume": "/Volumes/Archive", "cases": ["disk"]}),
+        ] {
+            assert_eq!(
+                summary(&run(&executor, &args)),
+                (ResultStatus::Failed, String::from("invalidArguments")),
+                "{args}"
+            );
+        }
+        assert!(Store::new(state.path()).reports().is_empty());
+        let limits = Limits::for_host(4, 8 * GIB);
+        let mut load = Settings::stress(&limits);
+        load.volume = Some(String::from("0a1b2c3d"));
+        assert_eq!(
+            load.validate(&limits),
+            Err(crate::benchmark::model::SettingsError::VolumeMode)
+        );
+    }
+
+    #[test]
+    fn a_volume_that_is_not_mounted_is_refused_with_its_own_code() {
+        let state = tempfile::tempdir().unwrap();
+        let (_dir, executor) = executor(LocalMeasure::new(state.path().to_path_buf()), true);
+        let outcome = run(&executor, &json!({"volume": "00000000", "cases": ["disk"]}));
+        assert_eq!(
+            summary(&outcome),
+            (ResultStatus::Failed, String::from("benchmarkVolume"))
+        );
+        assert!(
+            outcome
+                .failure
+                .unwrap()
+                .message()
+                .contains("no mounted volume")
+        );
+        assert_eq!(Store::new(state.path()).load(COMMAND_ID), None);
     }
 
     #[test]

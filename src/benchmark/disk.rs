@@ -2,22 +2,25 @@
 //!
 //! One file of the configured size is written and read back sequentially in fixed blocks, then
 //! read at a fixed sequence of random block offsets. The file lives in the program-owned scratch
-//! directory and is only written when the volume keeps its reserve of free space.
+//! directory and is only written when the volume keeps its reserve of free space. The test of a chosen
+//! volume is a test of its own, see [`super::storage`].
 
 use super::{
     control::Control,
     direct_io::{self, Access, AlignedBuffer},
     model::{CaseKind, CaseResult, IoMode, Limits, Metric, RANDOM_READ_BYTES, Settings},
     outcome::{Abort, Measured, conclude, mib_per_second},
-    scratch::{Scratch, SpaceProbe},
+    run_live::{PhaseId, PhaseState},
+    scratch::{Scratch, SpaceProbe, TEST_FILE},
+    volume::went_away,
 };
 use std::{
     hint::black_box,
     io::{self, Read, Seek, SeekFrom, Write},
+    path::Path,
     time::Instant,
 };
 
-const TEST_FILE: &str = "disk-test.bin";
 const MIB_PER_SECOND: &str = "MiB/s";
 const IOPS: &str = "IOPS";
 const FILL_SEED: u64 = 0xD1B5_4A32_D192_ED03;
@@ -31,9 +34,12 @@ pub(super) struct Environment<'a> {
     pub scratch: &'a Scratch,
     pub space: &'a dyn SpaceProbe,
     pub limits: &'a Limits,
+    /// The mount point of a chosen volume, `None` for the volume of the state directory.
+    pub volume: Option<&'a Path>,
 }
 
-/// Measures sequential write and read throughput and random read operations per second.
+/// Measures sequential write and read throughput and random read operations per second. The test of a chosen
+/// volume is the storage test, see [`super::storage`].
 pub(super) fn run(settings: &Settings, environment: &Environment, control: &Control) -> CaseResult {
     let started = Instant::now();
     conclude(
@@ -41,6 +47,17 @@ pub(super) fn run(settings: &Settings, environment: &Environment, control: &Cont
         started,
         measure(settings, environment, control),
     )
+}
+
+/// Names a volume that vanished during the test. The drive's own error says little once the volume is gone.
+pub(super) fn disconnection(environment: &Environment, abort: Abort) -> Abort {
+    match (environment.volume, abort) {
+        (Some(mount_point), Abort::Failed(_)) if went_away(mount_point) => Abort::Failed(format!(
+            "the volume {} was unmounted or disconnected during the test",
+            mount_point.display()
+        )),
+        (_, abort) => abort,
+    }
 }
 
 fn measure(
@@ -54,6 +71,7 @@ fn measure(
     let mut buffer = AlignedBuffer::new(to_usize(settings.block_bytes)?);
     fill_deterministically(buffer.as_mut_slice());
 
+    control.begin(PhaseId::DiskWrite);
     let writer = direct_io::open(&path, Access::Write).map_err(open_failure)?;
     let mut file = writer.file;
     let write_seconds = timed(|| {
@@ -64,9 +82,12 @@ fn measure(
 
     let reader = direct_io::open(&path, Access::Read).map_err(open_failure)?;
     let mut file = reader.file;
+    control.begin(PhaseId::DiskRead);
     let read_seconds = timed(|| read_blocks(&mut file, buffer.as_mut_slice(), blocks, control))?;
+    control.begin(PhaseId::DiskRandomRead);
     let random_seconds =
         timed(|| random_reads(&mut file, buffer.as_mut_slice(), settings, control))?;
+    control.end(PhaseState::Done);
 
     Ok(Measured {
         metrics: metrics(settings, write_seconds, read_seconds, random_seconds),
@@ -136,6 +157,8 @@ pub(super) fn write_blocks<W: Write>(
     for _ in 0..blocks {
         control.check()?;
         writer.write_all(block).map_err(write_failure)?;
+        control.count(CaseKind::Disk, block.len() as u64);
+        control.wrote(block.len() as u64);
     }
     Ok(())
 }
@@ -150,6 +173,8 @@ fn read_blocks<R: Read>(
         control.check()?;
         reader.read_exact(block).map_err(read_failure)?;
         black_box(&block);
+        control.count(CaseKind::Disk, block.len() as u64);
+        control.read(block.len() as u64);
     }
     Ok(())
 }
@@ -171,11 +196,13 @@ fn random_reads<R: Read + Seek>(
             .map_err(read_failure)?;
         reader.read_exact(target).map_err(read_failure)?;
         black_box(&target);
+        control.count(CaseKind::Disk, 1);
+        control.read(RANDOM_READ_BYTES);
     }
     Ok(())
 }
 
-fn fill_deterministically(block: &mut [u8]) {
+pub(super) fn fill_deterministically(block: &mut [u8]) {
     let mut state = FILL_SEED;
     for word in block.chunks_mut(size_of::<u64>()) {
         state = next_random(state);
@@ -184,14 +211,14 @@ fn fill_deterministically(block: &mut [u8]) {
     }
 }
 
-fn next_random(mut state: u64) -> u64 {
+pub(super) fn next_random(mut state: u64) -> u64 {
     state ^= state << FIRST_SHIFT;
     state ^= state >> SECOND_SHIFT;
     state ^= state << THIRD_SHIFT;
     state
 }
 
-fn to_usize(bytes: u64) -> Result<usize, Abort> {
+pub(super) fn to_usize(bytes: u64) -> Result<usize, Abort> {
     usize::try_from(bytes)
         .map_err(|_| Abort::Skipped("the block size does not fit the address space".to_owned()))
 }

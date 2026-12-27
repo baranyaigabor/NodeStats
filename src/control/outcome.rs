@@ -76,6 +76,24 @@ pub(crate) struct Output {
     pub(crate) benchmark: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) cleanup: Option<CleanupReport>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "processAction"
+    )]
+    pub(crate) process_action: Option<Value>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "startupItemAction"
+    )]
+    pub(crate) startup_item_action: Option<Value>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "processDetails"
+    )]
+    pub(crate) process_details: Option<Value>,
 }
 
 /// How far a result is shortened so that its frame fits the size limit of the protocol.
@@ -127,6 +145,26 @@ impl Outcome {
     /// The same outcome carrying the per item outcome of a cleanup.
     pub(crate) fn with_cleanup(mut self, report: CleanupReport) -> Self {
         self.output.get_or_insert_with(Box::default).cleanup = Some(report);
+        self
+    }
+
+    /// The same outcome carrying the typed result of a `processAction` command.
+    pub(crate) fn with_process_action(mut self, report: Value) -> Self {
+        self.output.get_or_insert_with(Box::default).process_action = Some(report);
+        self
+    }
+
+    /// The same outcome carrying the typed result of a `startupItemAction` command.
+    pub(crate) fn with_startup_item_action(mut self, report: Value) -> Self {
+        self.output
+            .get_or_insert_with(Box::default)
+            .startup_item_action = Some(report);
+        self
+    }
+
+    /// The same outcome carrying the typed result of a `processDetails` command.
+    pub(crate) fn with_process_details(mut self, report: Value) -> Self {
+        self.output.get_or_insert_with(Box::default).process_details = Some(report);
         self
     }
 
@@ -204,6 +242,9 @@ impl Outcome {
             } else {
                 output.benchmark = None;
                 output.cleanup = None;
+                output.process_action = None;
+                output.startup_item_action = None;
+                output.process_details = None;
             }
         }
         self

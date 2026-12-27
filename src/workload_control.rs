@@ -348,29 +348,7 @@ fn kubernetes(id: &str, operation: Operation, deployment: bool) -> Option<Vec<u8
     let cli = tool("kubectl")?;
     let server = local_kube_server(&cli)?;
     let base = ["--server", &server, "--request-timeout=5s"];
-    let locate = |plural, selector| {
-        let mut args = base.to_vec();
-        args.extend(["get", plural, "-A", "-o", selector]);
-        let lines = output(&cli, &args)?;
-        lines.lines().find_map(|line| {
-            let mut parts = line.split('\t');
-            let uuid = parts.next()?;
-            if uuid.replace('-', "") != id {
-                return None;
-            }
-            let namespace = parts.next()?;
-            let name = parts.next()?;
-            let valid = |value: &str| {
-                !value.is_empty()
-                    && value.as_bytes()[0].is_ascii_alphanumeric()
-                    && value.bytes().all(|b| {
-                        b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.'
-                    })
-            };
-            (valid(namespace) && valid(name))
-                .then(|| (uuid.to_string(), namespace.to_string(), name.to_string()))
-        })
-    };
+    let locate = |plural, selector| locate_kube_object(&cli, &server, plural, selector, id);
     let (kind, (uid, namespace, name)) = if deployment {
         (
             "deployment",
@@ -433,6 +411,49 @@ fn kubernetes(id: &str, operation: Operation, deployment: bool) -> Option<Vec<u8
         "name",
     ]);
     probe_runtime(&cli, &args, Duration::from_secs(10), false)
+}
+
+/// Whether a namespace or object name is safe to hand to the Kubernetes command line.
+pub(crate) fn valid_kube_name(value: &str) -> bool {
+    !value.is_empty()
+        && value.as_bytes()[0].is_ascii_alphanumeric()
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.')
+}
+
+/// The UID, namespace and name of the object whose UID without dashes is `id`.
+pub(crate) fn locate_kube_object(
+    cli: &str,
+    server: &str,
+    plural: &str,
+    selector: &str,
+    id: &str,
+) -> Option<(String, String, String)> {
+    let lines = output(
+        cli,
+        &[
+            "--server",
+            server,
+            "--request-timeout=5s",
+            "get",
+            plural,
+            "-A",
+            "-o",
+            selector,
+        ],
+    )?;
+    lines.lines().find_map(|line| {
+        let mut parts = line.split('\t');
+        let uuid = parts.next()?;
+        if uuid.replace('-', "") != id {
+            return None;
+        }
+        let namespace = parts.next()?;
+        let name = parts.next()?;
+        (valid_kube_name(namespace) && valid_kube_name(name))
+            .then(|| (uuid.to_string(), namespace.to_string(), name.to_string()))
+    })
 }
 
 fn deployment_patch(current: &Value, operation: Operation) -> Option<Option<String>> {

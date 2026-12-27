@@ -1,0 +1,55 @@
+{
+    "chip": {
+        "appleSilicon": true,
+        "family": "M5",
+        "name": "Apple M5 Pro",
+        "variant": "pro"
+    },
+    "energy": {
+        "ane": {
+            "source": "powermetrics",
+            "status": "ok",
+            "watts": 0.0
+        },
+        "combinedWatts": 31.817,
+        "cpu": {
+            "source": "powermetrics",
+            "status": "ok",
+            "watts": 31.764
+        },
+        "dram": {
+            "reason": "macOS does not report DRAM power on this Mac",
+            "status": "unsupported"
+        },
+        "gpu": {
+            "source": "ioreport",
+            "status": "ok",
+            "watts": 0.053
+        },
+        "windowMs": 1000
+    },
+    "memoryPressure": {
+        "freePercent": 50,
+        "level": "normal",
+        "swapEncrypted": true,
+        "swapTotalBytes": 2147483648,
+        "swapUsedBytes": 1073741824
+    },
+    "sources": {
+        "ioreport": {
+            "reason": "no reading for: dram",
+            "status": "ok"
+        },
+        "ioreportStates": {
+            "reason": "the GPU and Neural Engine state channels are not published",
+            "status": "unsupported"
+        },
+        "memoryPressure": {
+            "status": "ok"
+        },
+        "powermetrics": {
+            "status": "ok"
+        }
+    },
+    "thermalPressure": "nominal"
+}

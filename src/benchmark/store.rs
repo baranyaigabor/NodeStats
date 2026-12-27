@@ -1,7 +1,9 @@
 //! The results and the run lock of the benchmark, kept in the agent state directory.
 
 use super::{
+    live::{self, LiveFile, LiveReport},
     model::Report,
+    run_live::{self, RunLive},
     scratch::{create_private_dir, sweep},
 };
 use fs2::FileExt;
@@ -56,22 +58,67 @@ pub(crate) struct RunLock {
     _file: File,
 }
 
+use super::volume::Pending;
+
 /// The benchmark directory below the agent state directory.
 #[derive(Clone, Debug)]
 pub(crate) struct Store {
+    state_dir: PathBuf,
     root: PathBuf,
 }
 
 impl Store {
     pub(crate) fn new(state_dir: &Path) -> Self {
         Self {
+            state_dir: state_dir.to_path_buf(),
             root: state_dir.join("benchmark"),
         }
+    }
+
+    /// The state directory of the agent, where the paired identity and the Access credentials are kept.
+    pub(super) fn state_dir(&self) -> &Path {
+        &self.state_dir
+    }
+
+    /// The place the live record of a network speed test is written to. Dropping it removes the record.
+    pub(super) fn network_live_file(&self) -> super::network::live::LiveFile {
+        super::network::live::LiveFile::new(&self.root)
+    }
+
+    /// The live record of the network speed test that is measuring right now, when there is one.
+    pub(crate) fn network_live(&self) -> Option<super::network::wire::NetworkLive> {
+        super::network::live::read(&self.root.join(super::network::live::LIVE_FILE))
     }
 
     /// The directory the disk test writes into.
     pub(super) fn scratch_root(&self) -> PathBuf {
         self.root.join("scratch")
+    }
+
+    /// The volumes a volume test may have left a scratch directory on.
+    pub(super) fn volume_pending(&self) -> Pending {
+        Pending::new(&self.root)
+    }
+
+    /// The place the live record of a run is written to. Dropping it removes the record.
+    pub(super) fn live_file(&self) -> LiveFile {
+        LiveFile::new(&self.root)
+    }
+
+    /// The live record of the run that is measuring right now, when there is one.
+    pub(crate) fn live(&self) -> Option<LiveReport> {
+        live::read(&live::path_in(&self.root))
+    }
+
+    /// The place the live record of every run but the network speed test is written to. Dropping it removes the
+    /// record.
+    pub(super) fn run_live_file(&self) -> run_live::LiveFile {
+        run_live::LiveFile::new(&self.root)
+    }
+
+    /// The live record of the run that is measuring right now, in the shape every kind of run shares.
+    pub(crate) fn run_live(&self) -> Option<RunLive> {
+        run_live::read(&self.root.join(run_live::LIVE_FILE))
     }
 
     fn results_dir(&self) -> PathBuf {
@@ -125,9 +172,24 @@ impl Store {
         }
     }
 
+    /// Sweeps the volumes a dead run left a test file on, unless a run is in progress. A drive that was unplugged
+    /// is cleaned once it is back, without waiting for the next benchmark.
+    pub(crate) fn sweep_volumes_when_idle(&self) {
+        if self.volume_pending().is_empty() {
+            return;
+        }
+        if let Ok(Some(_lock)) = self.lock() {
+            self.volume_pending().sweep();
+        }
+    }
+
     /// Removes the leftovers of earlier runs. The lock proves no run is in progress.
     pub(super) fn sweep(&self, _lock: &RunLock) -> usize {
         self.remove_temporary_results();
+        let _ = fs::remove_file(live::path_in(&self.root));
+        let _ = fs::remove_file(self.root.join(run_live::LIVE_FILE));
+        // A volume that is back since the run that died on it loses its test file now.
+        self.volume_pending().sweep();
         sweep(&self.scratch_root())
     }
 

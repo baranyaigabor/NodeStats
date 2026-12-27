@@ -1,12 +1,15 @@
 //! One capability policy shared by every entry point.
 //!
 //! Sources, highest priority first: global read-only, command-line switches, environment,
-//! `config.toml` in the state directory and the defaults of the entry point. New capabilities are
-//! off by default. Read-only is sticky: once any source sets it, no other source clears it.
+//! `config.toml` in the state directory, `background-access.toml` next to it (the background agent
+//! only), `desktop-settings.toml` and the defaults of the entry point. New capabilities are off by default. Read-only is sticky: once any source sets it,
+//! no other source clears it.
 //! A configuration that cannot be read or parsed fails closed, which forces read-only.
 
+#[cfg(test)]
+use crate::config;
 use crate::{
-    config::{self, ConfigState, FileConfig, Sampling},
+    config::{ConfigState, FileConfig, Layers, Sampling},
     engines::{EngineKind, EngineState, Reachability, SystemReachability},
     hardware::power_devices::nut::NutSettings,
     network_config::NetworkSettings,
@@ -30,9 +33,13 @@ pub(crate) enum Capability {
     WorkloadManagement,
     DockerControl,
     KubernetesControl,
+    ProcessRead,
     ProcessKill,
     LogRead,
     Benchmark,
+    /// Runs the sustained load test and the stability check, which load the machine far longer than
+    /// the standard benchmark.
+    Stress,
     Updater,
     Cleanup,
     RemoteExec,
@@ -41,6 +48,13 @@ pub(crate) enum Capability {
     AuditEvents,
     /// Reads the established TCP connections of the workloads to draw observed service map edges.
     TrafficSummary,
+    /// Reads startup items and services (launchd, systemd, XDG autostart, Windows startup).
+    StartupInventory,
+    /// Lists what takes up the space of one volume, on request, in the desktop app only. It never writes to the
+    /// volume and is not part of the control protocol, so the server does not learn of it.
+    StorageScan,
+    /// Changes user startup items and services (enable, disable, start, stop, restart).
+    ServiceControl,
 }
 
 impl Capability {
@@ -51,16 +65,21 @@ impl Capability {
             | Self::DockerControl
             | Self::KubernetesControl
             | Self::Benchmark
+            | Self::Stress
             | Self::Updater
             | Self::Cleanup
+            | Self::ServiceControl
             | Self::RemoteExec => true,
             Self::TaskManagement
             | Self::WorkloadManagement
+            | Self::ProcessRead
             | Self::LogRead
             | Self::NetworkInventory
             | Self::VpnInventory
             | Self::AuditEvents
-            | Self::TrafficSummary => false,
+            | Self::TrafficSummary
+            | Self::StartupInventory
+            | Self::StorageScan => false,
         }
     }
 
@@ -70,20 +89,24 @@ impl Capability {
     /// workload management.
     pub(crate) const fn prerequisite(self) -> Option<Self> {
         match self {
-            Self::ProcessKill => Some(Self::TaskManagement),
+            Self::ProcessRead | Self::ProcessKill => Some(Self::TaskManagement),
             Self::DockerControl | Self::KubernetesControl | Self::LogRead => {
                 Some(Self::WorkloadManagement)
             }
             Self::TaskManagement
             | Self::WorkloadManagement
             | Self::Benchmark
+            | Self::Stress
             | Self::Updater
             | Self::Cleanup
+            | Self::ServiceControl
             | Self::RemoteExec
             | Self::NetworkInventory
             | Self::VpnInventory
             | Self::AuditEvents
-            | Self::TrafficSummary => None,
+            | Self::TrafficSummary
+            | Self::StartupInventory
+            | Self::StorageScan => None,
         }
     }
 
@@ -94,16 +117,21 @@ impl Capability {
             Self::WorkloadManagement => "workloadManagement",
             Self::DockerControl => "dockerControl",
             Self::KubernetesControl => "kubernetesControl",
+            Self::ProcessRead => "processRead",
             Self::ProcessKill => "processKill",
             Self::LogRead => "logRead",
             Self::Benchmark => "benchmark",
+            Self::Stress => "stress",
             Self::Updater => "updater",
             Self::Cleanup => "cleanup",
+            Self::ServiceControl => "serviceControl",
             Self::RemoteExec => "remoteExec",
             Self::NetworkInventory => "networkInventory",
             Self::VpnInventory => "vpnInventory",
             Self::AuditEvents => "auditEvents",
             Self::TrafficSummary => "trafficSummary",
+            Self::StartupInventory => "startupInventory",
+            Self::StorageScan => "storageScan",
         }
     }
 }
@@ -127,7 +155,8 @@ pub(crate) struct Flags {
 }
 
 impl Flags {
-    fn layer(self) -> FileConfig {
+    /// The switches as a configuration layer.
+    pub(crate) fn layer(self) -> FileConfig {
         FileConfig {
             read_only: self.read_only.then_some(true),
             allow_task_management: self.allow_task_management.then_some(true),
@@ -145,9 +174,11 @@ pub(crate) struct Grants {
     pub workload_management: bool,
     pub docker_control: bool,
     pub kubernetes_control: bool,
+    pub process_read: bool,
     pub process_kill: bool,
     pub log_read: bool,
     pub benchmark: bool,
+    pub stress: bool,
     pub updater: bool,
     pub cleanup: bool,
     pub remote_exec: bool,
@@ -155,6 +186,12 @@ pub(crate) struct Grants {
     pub vpn_inventory: bool,
     pub audit_events: bool,
     pub traffic_summary: bool,
+    pub startup_inventory: bool,
+    /// Not sent to the server: the storage scan is a desktop-only feature, so it stays out of the capability
+    /// report and out of the policy revision.
+    #[serde(skip)]
+    pub storage_scan: bool,
+    pub service_control: bool,
 }
 
 impl Grants {
@@ -166,8 +203,11 @@ impl Grants {
                 workload_management: true,
                 docker_control: true,
                 kubernetes_control: true,
+                process_read: true,
                 process_kill: true,
                 log_read: true,
+                startup_inventory: true,
+                storage_scan: true,
                 ..Self::default()
             },
         }
@@ -180,9 +220,11 @@ impl Grants {
             Capability::WorkloadManagement => self.workload_management,
             Capability::DockerControl => self.docker_control,
             Capability::KubernetesControl => self.kubernetes_control,
+            Capability::ProcessRead => self.process_read,
             Capability::ProcessKill => self.process_kill,
             Capability::LogRead => self.log_read,
             Capability::Benchmark => self.benchmark,
+            Capability::Stress => self.stress,
             Capability::Updater => self.updater,
             Capability::Cleanup => self.cleanup,
             Capability::RemoteExec => self.remote_exec,
@@ -190,6 +232,9 @@ impl Grants {
             Capability::VpnInventory => self.vpn_inventory,
             Capability::AuditEvents => self.audit_events,
             Capability::TrafficSummary => self.traffic_summary,
+            Capability::StartupInventory => self.startup_inventory,
+            Capability::StorageScan => self.storage_scan,
+            Capability::ServiceControl => self.service_control,
         }
     }
 
@@ -199,9 +244,11 @@ impl Grants {
             Capability::WorkloadManagement => self.workload_management = value,
             Capability::DockerControl => self.docker_control = value,
             Capability::KubernetesControl => self.kubernetes_control = value,
+            Capability::ProcessRead => self.process_read = value,
             Capability::ProcessKill => self.process_kill = value,
             Capability::LogRead => self.log_read = value,
             Capability::Benchmark => self.benchmark = value,
+            Capability::Stress => self.stress = value,
             Capability::Updater => self.updater = value,
             Capability::Cleanup => self.cleanup = value,
             Capability::RemoteExec => self.remote_exec = value,
@@ -209,6 +256,9 @@ impl Grants {
             Capability::VpnInventory => self.vpn_inventory = value,
             Capability::AuditEvents => self.audit_events = value,
             Capability::TrafficSummary => self.traffic_summary = value,
+            Capability::StartupInventory => self.startup_inventory = value,
+            Capability::StorageScan => self.storage_scan = value,
+            Capability::ServiceControl => self.service_control = value,
         }
     }
 
@@ -220,6 +270,7 @@ impl Grants {
     fn apply(&mut self, layer: &FileConfig) {
         if let Some(value) = layer.allow_task_management {
             self.set(Capability::TaskManagement, value);
+            self.set(Capability::ProcessRead, value);
             self.set(Capability::ProcessKill, value);
         }
         if let Some(value) = layer.allow_workload_management {
@@ -238,12 +289,16 @@ impl Grants {
             (Capability::ProcessKill, layer.allow_process_kill),
             (Capability::LogRead, layer.allow_log_read),
             (Capability::Benchmark, layer.allow_benchmark),
+            (Capability::Stress, layer.allow_stress),
             (Capability::Updater, layer.allow_updater),
             (Capability::Cleanup, layer.allow_cleanup),
             (Capability::NetworkInventory, layer.allow_network_inventory),
             (Capability::VpnInventory, layer.allow_vpn_inventory),
             (Capability::AuditEvents, layer.allow_audit_events),
             (Capability::TrafficSummary, layer.allow_traffic_summary),
+            (Capability::StartupInventory, layer.allow_startup_inventory),
+            (Capability::StorageScan, layer.allow_storage_scan),
+            (Capability::ServiceControl, layer.allow_service_control),
         ] {
             if let Some(value) = value {
                 self.set(capability, value);
@@ -265,23 +320,48 @@ impl Policy {
     ///
     /// `env` carries the parsed environment or the reason it was malformed. A malformed layer or
     /// configuration file forces read-only so no write capability can come from a broken source.
+    #[cfg(test)]
     pub(crate) fn resolve(
         entry: EntryPoint,
         file: &ConfigState,
         env: &Result<FileConfig, String>,
         flags: Flags,
     ) -> Self {
+        let layers = Layers {
+            overlay: ConfigState::Missing,
+            background: ConfigState::Missing,
+            file: file.clone(),
+        };
+        Self::resolve_layered(entry, &layers, env, flags)
+    }
+
+    /// Resolves the layers for one entry point, including the other files of the state directory.
+    ///
+    /// They rank below `config.toml`. A broken settings file of the app contributes nothing and the
+    /// other layers stay valid.
+    pub(crate) fn resolve_layered(
+        entry: EntryPoint,
+        layers: &Layers,
+        env: &Result<FileConfig, String>,
+        flags: Flags,
+    ) -> Self {
         let mut grants = Grants::for_entry(entry);
         let mut read_only = false;
         let mut invalid = None;
-        match file {
-            ConfigState::Missing => {}
-            ConfigState::Loaded(layer) => {
-                grants.apply(layer);
-                read_only |= layer.read_only == Some(true);
-                reject_reserved(layer, &mut invalid);
+        if let ConfigState::Loaded(layer) = &layers.overlay {
+            grants.apply(layer);
+            read_only |= layer.read_only == Some(true);
+        }
+        for state in [&layers.background, &layers.file] {
+            match state {
+                ConfigState::Missing => {}
+                ConfigState::Loaded(layer) => {
+                    grants.apply(layer);
+                    read_only |= layer.read_only == Some(true);
+                    reject_reserved(layer, &mut invalid);
+                }
+                ConfigState::Invalid(reason) => invalid = Some(reason.clone()),
             }
-            ConfigState::Invalid(reason) => invalid = Some(reason.clone()),
         }
         match env {
             Ok(layer) => {
@@ -295,6 +375,10 @@ impl Policy {
         grants.apply(&flags);
         read_only |= flags.read_only == Some(true);
         grants.set(Capability::RemoteExec, false);
+        // Reading logs is not a write, so read-only leaves it alone. A broken file may be the one that forbids it.
+        if invalid.is_some() {
+            grants.set(Capability::LogRead, false);
+        }
         Self {
             read_only: read_only || invalid.is_some(),
             grants,
@@ -406,6 +490,7 @@ struct Cached {
     nut: Option<NutSettings>,
     loaded_at: Instant,
     logged: Option<String>,
+    logged_overlay: Option<String>,
 }
 
 /// A live view of the policy that follows `config.toml` changes.
@@ -428,13 +513,16 @@ impl PolicyHandle {
         lookup: &dyn Fn(&str) -> Option<String>,
     ) -> Arc<Self> {
         let env = FileConfig::from_env(lookup);
-        let file = read_config(state_dir.as_deref());
+        let layers = read_layers(state_dir.as_deref(), entry);
+        let file = layers.merged();
         let sampling = Sampling::resolve(&file, &env);
         let network = Arc::new(NetworkSettings::resolve(&file));
         let nut = NutSettings::resolve(&file, &env);
-        let policy = Arc::new(Policy::resolve(entry, &file, &env, flags));
+        let policy = Arc::new(Policy::resolve_layered(entry, &layers, &env, flags));
         let mut logged = None;
+        let mut logged_overlay = None;
         log_invalid(&policy, &mut logged);
+        log_invalid_overlay(&layers.overlay, &mut logged_overlay);
         Arc::new(Self {
             entry,
             state_dir,
@@ -447,8 +535,14 @@ impl PolicyHandle {
                 nut,
                 loaded_at: Instant::now(),
                 logged,
+                logged_overlay,
             }),
         })
+    }
+
+    /// The entry point whose defaults this policy handle resolves.
+    pub(crate) fn entry_point(&self) -> EntryPoint {
+        self.entry
     }
 
     /// The state directory the policy and the agent's own files live in, when there is one.
@@ -505,9 +599,11 @@ impl PolicyHandle {
     }
 
     fn reload(&self, cached: &mut Cached) {
-        let file = read_config(self.state_dir.as_deref());
-        let policy = Policy::resolve(self.entry, &file, &self.env, self.flags);
+        let layers = read_layers(self.state_dir.as_deref(), self.entry);
+        let file = layers.merged();
+        let policy = Policy::resolve_layered(self.entry, &layers, &self.env, self.flags);
         log_invalid(&policy, &mut cached.logged);
+        log_invalid_overlay(&layers.overlay, &mut cached.logged_overlay);
         cached.sampling = Sampling::resolve(&file, &self.env);
         cached.network = Arc::new(NetworkSettings::resolve(&file));
         cached.nut = NutSettings::resolve(&file, &self.env);
@@ -516,8 +612,30 @@ impl PolicyHandle {
     }
 }
 
-fn read_config(state_dir: Option<&Path>) -> ConfigState {
-    state_dir.map_or(ConfigState::Missing, config::load)
+fn read_layers(state_dir: Option<&Path>, entry: EntryPoint) -> Layers {
+    state_dir.map_or(
+        Layers {
+            overlay: ConfigState::Missing,
+            background: ConfigState::Missing,
+            file: ConfigState::Missing,
+        },
+        |dir| Layers::load_for(dir, entry),
+    )
+}
+
+fn log_invalid_overlay(overlay: &ConfigState, logged: &mut Option<String>) {
+    let reason = match overlay {
+        ConfigState::Invalid(reason) => Some(reason.clone()),
+        ConfigState::Missing | ConfigState::Loaded(_) => None,
+    };
+    if reason != *logged {
+        if let Some(reason) = &reason {
+            eprintln!("The desktop settings are ignored: {reason}.");
+        } else if logged.is_some() {
+            eprintln!("The desktop settings are valid again.");
+        }
+        *logged = reason;
+    }
 }
 
 fn log_invalid(policy: &Policy, logged: &mut Option<String>) {
@@ -614,5 +732,7 @@ pub(crate) mod testing {
     }
 }
 
+#[cfg(test)]
+mod overlay_tests;
 #[cfg(test)]
 mod tests;

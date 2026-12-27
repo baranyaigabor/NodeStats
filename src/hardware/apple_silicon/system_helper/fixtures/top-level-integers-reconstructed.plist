@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>elapsed_ns</key>
+	<integer>1000512000</integer>
+	<key>cpu_power</key>
+	<integer>1820</integer>
+	<key>gpu_power</key>
+	<integer>35</integer>
+	<key>ane_power</key>
+	<real>12.5</real>
+</dict>
+</plist>

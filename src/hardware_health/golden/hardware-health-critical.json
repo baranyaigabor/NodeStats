@@ -1,0 +1,99 @@
+{
+    "checks": [
+        {
+            "id": "smart",
+            "items": [
+                {
+                    "name": "APPLE SSD AP0512",
+                    "reason": "The drive failed its SMART self-assessment.",
+                    "verdict": "critical"
+                }
+            ],
+            "reason": "A drive failed its SMART self-assessment.",
+            "verdict": "critical"
+        },
+        {
+            "id": "ssdWear",
+            "items": [
+                {
+                    "name": "APPLE SSD AP0512",
+                    "reason": "96% of the rated endurance is used.",
+                    "unit": "%",
+                    "value": 96.0,
+                    "verdict": "critical"
+                }
+            ],
+            "reason": "The most worn drive used 96% of its rated endurance.",
+            "unit": "%",
+            "value": 96.0,
+            "verdict": "critical"
+        },
+        {
+            "id": "battery",
+            "items": [
+                {
+                    "name": "Internal battery",
+                    "reason": "55% of the design capacity after 1210 cycles.",
+                    "unit": "%",
+                    "value": 55.0,
+                    "verdict": "critical"
+                }
+            ],
+            "reason": "The battery holds only 55% of its design capacity.",
+            "unit": "%",
+            "value": 55.0,
+            "verdict": "critical"
+        },
+        {
+            "id": "memoryEcc",
+            "reason": "2 uncorrected memory error(s) since boot. Data may have been corrupted.",
+            "unit": "errors",
+            "value": 2.0,
+            "verdict": "critical"
+        },
+        {
+            "id": "machineChecks",
+            "reason": "1 fatal machine check event(s) in the last 24 h of the log.",
+            "unit": "events",
+            "value": 1.0,
+            "verdict": "critical"
+        },
+        {
+            "id": "diskIoErrors",
+            "reason": "30 disk I/O error event(s) in the last 24 h of the log.",
+            "unit": "events",
+            "value": 30.0,
+            "verdict": "critical"
+        },
+        {
+            "id": "thermalState",
+            "reason": "The thermal state is critical. The system is heavily throttled.",
+            "unit": "level",
+            "value": 3.0,
+            "verdict": "critical"
+        },
+        {
+            "id": "fans",
+            "reason": "This machine has no fan.",
+            "unit": "fans",
+            "value": 0.0,
+            "verdict": "ok"
+        },
+        {
+            "id": "stabilityFailure",
+            "reason": "The last stability check found 2 error(s). worker 3 of the CPU test.",
+            "unit": "errors",
+            "value": 2.0,
+            "verdict": "critical"
+        }
+    ],
+    "observedAt": "2026-12-21T10:00:00Z",
+    "overall": "critical",
+    "summary": {
+        "critical": 8,
+        "ok": 1,
+        "unavailable": 0,
+        "unsupported": 0,
+        "warning": 0
+    }
+}

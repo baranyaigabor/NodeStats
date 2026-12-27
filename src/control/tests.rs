@@ -11,7 +11,7 @@ use super::{
     *,
 };
 use crate::{
-    benchmark::Store as BenchmarkStore,
+    benchmark::{ChannelLink, Store as BenchmarkStore},
     cleanup::{
         engine::{
             self, CleanupExecutor, ExecError, Outcome as Cleaned, Probe, Request as CleanupRequest,
@@ -451,6 +451,7 @@ fn start_channel_full(
         enabled: Arc::new(move || switch.load(Ordering::SeqCst)),
         logs,
         inventory: Arc::new(WorkloadInventory::new()),
+        link: ChannelLink::default(),
     };
     Running {
         channel: spawn(parts).unwrap(),
@@ -1076,13 +1077,49 @@ fn the_hello_offers_log_streams_only_to_an_agent_that_can_serve_them() {
     let streaming = start_streaming(&server, &logs);
     server.connected();
     let hello = server.frame("hello");
-    assert_eq!(hello["features"], json!(["logStream.v1"]));
+    assert_eq!(
+        hello["features"],
+        json!(["logStream.v1", "cleanupBundles.v1"])
+    );
     drop(streaming);
     settle_events(&server);
 
     let _plain = start_channel(&server, vec![]);
     server.connected();
-    assert!(server.frame("hello").get("features").is_none());
+    assert_eq!(
+        server.frame("hello")["features"],
+        json!(["cleanupBundles.v1"])
+    );
+}
+
+#[test]
+fn the_hello_advertises_process_action_when_its_executor_is_registered() {
+    let server = FakeServer::start();
+    let _channel = start_channel(
+        &server,
+        vec![Recording::new("processAction", Outcome::succeeded())],
+    );
+    server.connected();
+    let hello = server.frame("hello");
+    assert_eq!(
+        hello["features"],
+        json!(["cleanupBundles.v1", "processAction.v1"])
+    );
+}
+
+#[test]
+fn the_hello_advertises_startup_item_action_when_its_executor_is_registered() {
+    let server = FakeServer::start();
+    let _channel = start_channel(
+        &server,
+        vec![Recording::new("startupItemAction", Outcome::succeeded())],
+    );
+    server.connected();
+    let hello = server.frame("hello");
+    assert_eq!(
+        hello["features"],
+        json!(["cleanupBundles.v1", "startupItemAction.v1"])
+    );
 }
 
 #[test]

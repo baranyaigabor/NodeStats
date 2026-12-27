@@ -3,8 +3,9 @@
 //! Inode usage is reported per mounted filesystem. A filesystem without inode accounting is
 //! `unsupported` and never zero, and a volume that vanishes between the listing and the read is
 //! `unknown`. File descriptor usage covers the whole system and the busiest processes, each against
-//! its own limit, and is read from `/proc` on Linux only. A limit the kernel does not state stays
-//! absent, so unknown is never mistaken for unlimited or empty.
+//! its own limit, and is read from `/proc` on Linux and from `libproc` and `sysctl` on macOS, where
+//! the kernel states no limit of a process. A limit the kernel does not state stays absent, so
+//! unknown is never mistaken for unlimited or empty.
 
 use crate::{
     scheduler::{Availability, Context, Tier},
@@ -16,7 +17,7 @@ use inodes::Inodes;
 use inodes::Mount;
 use serde::Serialize;
 use serde_json::Value;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::time::{Duration, Instant};
 #[cfg(unix)]
 use sysinfo::Disks;
@@ -28,7 +29,7 @@ mod tests;
 
 /// The name of the section in a sample.
 pub(crate) const SECTION: &str = "osLimits";
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 const SCAN_BUDGET: Duration = Duration::from_secs(3);
 
 /// The state of one part of the report.
@@ -94,7 +95,12 @@ fn read_descriptors() -> Descriptors {
     descriptors::read(std::path::Path::new("/proc"), Instant::now() + SCAN_BUDGET)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+fn read_descriptors() -> Descriptors {
+    descriptors::darwin::read(Instant::now() + SCAN_BUDGET)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn read_descriptors() -> Descriptors {
     Descriptors::unsupported()
 }

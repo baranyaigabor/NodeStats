@@ -1,0 +1,61 @@
+{
+    "json_format_version": [1, 0],
+    "smartctl": {
+        "version": [7, 5],
+        "exit_status": 0
+    },
+    "device": {
+        "name": "/dev/sdb",
+        "type": "sat",
+        "protocol": "ATA"
+    },
+    "model_name": "EXAMPLE HDD 4TB",
+    "serial_number": "NS-FIXTURE-HDD-0004",
+    "smart_status": { "passed": true },
+    "temperature": { "current": 36 },
+    "power_cycle_count": 210,
+    "power_on_time": { "hours": 31000 },
+    "ata_smart_attributes": {
+        "table": [
+            {
+                "id": 5,
+                "name": "Reallocated_Sector_Ct",
+                "value": 97,
+                "worst": 97,
+                "thresh": 36,
+                "raw": { "value": 1099511627780, "string": "4" }
+            },
+            {
+                "id": 197,
+                "name": "Current_Pending_Sector",
+                "value": 100,
+                "worst": 100,
+                "thresh": 0,
+                "raw": { "value": 2, "string": "2" }
+            },
+            {
+                "id": 199,
+                "name": "UDMA_CRC_Error_Count",
+                "value": 200,
+                "worst": 200,
+                "thresh": 0,
+                "raw": { "value": 3, "string": "3" }
+            }
+        ]
+    },
+    "ata_smart_self_test_log": {
+        "standard": {
+            "revision": 1,
+            "table": [
+                {
+                    "type": { "value": 2, "string": "Extended offline" },
+                    "status": { "value": 121, "string": "Completed: read failure", "passed": false },
+                    "lifetime_hours": 30990,
+                    "num": 1
+                }
+            ],
+            "count": 1,
+            "error_count_total": 1
+        }
+    }
+}

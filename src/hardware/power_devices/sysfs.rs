@@ -6,7 +6,7 @@
 
 use super::model::{
     BatteryReading, CapacityBasis, ChargeState, DeviceKind, DeviceSource, PowerDevice,
-    estimate_minutes,
+    estimate_minutes, manufacture_date, plausible_temperature_c, serial_number,
 };
 use crate::hardware::{SourceState, SourceStatus, attributes::Attributes, round};
 use std::{fs, io, path::Path};
@@ -100,6 +100,21 @@ fn device(name: &str, kind: &str, supply: &mut Attributes) -> Option<PowerDevice
     device.manufacturer = bounded_text(supply, "manufacturer");
     device.model = bounded_text(supply, "model_name");
     device.technology = bounded_text(supply, "technology");
+    // The power_supply ABI documents `temp` in tenths of a degree Celsius.
+    device.temperature_c = supply
+        .number("temp")
+        .and_then(|tenths| plausible_temperature_c(tenths / 10.0));
+    device.serial_number = supply
+        .text("serial_number")
+        .and_then(|raw| serial_number(&raw));
+    device.manufacture_date = match (
+        supply.number("manufacture_year"),
+        supply.number("manufacture_month"),
+        supply.number("manufacture_day"),
+    ) {
+        (Some(year), Some(month), Some(day)) => manufacture_date(year, month, day),
+        _ => None,
+    };
     device.state = supply.text("status").map(|text| charge_state(&text));
     device.percent = supply
         .number("capacity")

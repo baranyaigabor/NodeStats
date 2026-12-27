@@ -2,22 +2,25 @@
 //!
 //! Every process gets two reader threads, one per pipe, that parse lines and push them into a
 //! bounded queue. A full queue drops the newest line and counts it, so a flood can neither grow
-//! the memory of the agent nor block the child. Dropping the source kills the processes.
+//! the memory of the agent nor block the child. Dropping the source kills the processes, and a
+//! [`Guard`] per process does it when the agent dies without dropping anything.
 
 use super::{
     super::wire::LogChannel,
+    guard::{self, Guard},
     record::split_timestamp,
     source::{LogSource, Pulled, RawLine, Skipped, SourceState},
 };
 use std::{
     io::{self, BufRead, BufReader, Read},
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicU64, Ordering},
         mpsc::{Receiver, SyncSender, TryRecvError, sync_channel},
     },
     thread,
+    time::{Duration, Instant},
 };
 use time::OffsetDateTime;
 
@@ -26,29 +29,38 @@ pub(super) const QUEUE_LINES: usize = 2_000;
 /// The longest line in bytes, the rest of a longer line is discarded.
 pub(super) const MAX_LINE_BYTES: usize = 32_768;
 
+/// A process that ran this long was following a running container. One that ends sooner only had
+/// the history of a stopped one to give.
+const FOLLOWING: Duration = Duration::from_secs(3);
+
+/// Held while a process starts, so no follow process inherits the pipe the guard of another one
+/// waits on.
+static SPAWNING: Mutex<()> = Mutex::new(());
+
 /// One process and the queue its lines arrive in.
 struct Member {
     name: String,
     child: Child,
+    /// Stops the process when the agent cannot.
+    _guard: Guard,
     received: Receiver<RawLine>,
     skipped: Arc<AtomicU64>,
     closed: bool,
+    started: Instant,
+    /// How the process ended: whether it succeeded, and whether it had been following until then.
+    outcome: Option<(bool, bool)>,
 }
 
 impl Member {
     fn spawn(program: &str, arguments: &[String], name: &str) -> io::Result<Self> {
-        let mut command = Command::new(program);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x0800_0000);
-        }
-        let mut child = command
-            .args(arguments)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
+        let mut command = guard::command(program, arguments)?;
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let (mut child, guard) = {
+            let _spawning = SPAWNING.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut child = command.spawn()?;
+            let guard = guard::arm(&mut child)?;
+            (child, guard)
+        };
         let (sender, received) = sync_channel(QUEUE_LINES);
         let skipped = Arc::new(AtomicU64::new(0));
         if let Some(pipe) = child.stdout.take() {
@@ -60,9 +72,12 @@ impl Member {
         Ok(Self {
             name: name.to_owned(),
             child,
+            _guard: guard,
             received,
             skipped,
             closed: false,
+            started: Instant::now(),
+            outcome: None,
         })
     }
 
@@ -83,21 +98,23 @@ impl Member {
         }
     }
 
-    fn ended(&mut self) -> Option<bool> {
-        if !self.closed {
-            return None;
+    /// The outcome once the process has ended and all its lines were handed out.
+    fn ended(&mut self) -> Option<(bool, bool)> {
+        if self.closed && self.outcome.is_none() {
+            let success = match self.child.try_wait() {
+                Ok(Some(status)) => status.success(),
+                Ok(None) => return None,
+                Err(_) => false,
+            };
+            self.outcome = Some((success, self.started.elapsed() >= FOLLOWING));
         }
-        match self.child.try_wait() {
-            Ok(Some(status)) => Some(status.success()),
-            Ok(None) => None,
-            Err(_) => Some(false),
-        }
+        self.outcome
     }
 }
 
 impl Drop for Member {
     fn drop(&mut self) {
-        let _ = self.child.kill();
+        guard::kill(&mut self.child);
         let _ = self.child.wait();
     }
 }
@@ -219,10 +236,13 @@ impl LogSource for ProcessSource {
             }
         }
         lines.sort_by_key(|line| line.timestamp);
-        let outcomes: Vec<Option<bool>> = self.members.iter_mut().map(Member::ended).collect();
-        let state = if outcomes.iter().any(Option::is_none) {
+        let outcomes: Vec<_> = self.members.iter_mut().map(Member::ended).collect();
+        // A replica that restarts ends its process while the others go on. Its new lines would be
+        // missing without a word, so the whole stream ends and is opened again.
+        let interrupted = outcomes.iter().flatten().any(|(_, following)| *following);
+        let state = if !interrupted && outcomes.iter().any(Option::is_none) {
             SourceState::Running
-        } else if outcomes.iter().all(|success| *success == Some(true)) {
+        } else if outcomes.iter().flatten().all(|(success, _)| *success) {
             SourceState::Finished
         } else {
             SourceState::Failed(String::from("The log command ended with an error"))
@@ -238,7 +258,7 @@ impl LogSource for ProcessSource {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::time::{Duration, Instant};
+    use std::process::Command;
 
     fn shell(script: &str, name: &str) -> Follow {
         Follow {
@@ -354,6 +374,23 @@ mod tests {
     }
 
     #[test]
+    fn a_member_that_stops_following_ends_the_stream_and_a_stopped_one_does_not() {
+        let mut source = ProcessSource::spawn(&[
+            shell("echo history", "stopped"),
+            shell("exec sleep 60", "quiet"),
+            shell("sleep 4; echo last", "restarted"),
+        ])
+        .unwrap();
+        thread::sleep(Duration::from_secs(1));
+        let early = source.pull(100);
+        assert_eq!((early.lines.len(), early.state), (1, SourceState::Running));
+        let (lines, _, state) = read_to_end(&mut source);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].text, "last");
+        assert_eq!(state, SourceState::Finished);
+    }
+
+    #[test]
     fn dropping_the_source_stops_the_process() {
         let mut source = ProcessSource::spawn(&[shell("echo $$; exec sleep 60", "web")]).unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -368,16 +405,101 @@ mod tests {
             );
             thread::sleep(Duration::from_millis(10));
         };
-        let alive = || {
-            std::process::Command::new("kill")
-                .args(["-0", &pid])
-                .stderr(Stdio::null())
-                .status()
-                .is_ok_and(|status| status.success())
-        };
-        assert!(alive());
+        assert!(alive(&pid));
         drop(source);
-        assert!(!alive());
+        assert!(!alive(&pid));
+    }
+
+    const HELPER: &str = "NODESTATS_TEST_FOLLOW_HELPER";
+
+    /// Asks the kernel, so it also works where there is no `kill` program.
+    pub(crate) fn alive(pid: &str) -> bool {
+        pid.parse()
+            .is_ok_and(|pid| unsafe { libc::kill(pid, 0) } == 0)
+    }
+
+    fn gone_within(pid: &str, patience: Duration) -> bool {
+        let deadline = Instant::now() + patience;
+        while alive(pid) {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        true
+    }
+
+    /// Stands in for the agent in the test below: follows a silent process and waits to be killed.
+    #[test]
+    fn helper_that_follows_until_it_is_killed() {
+        if std::env::var_os(HELPER).is_none() {
+            return;
+        }
+        let mut source = ProcessSource::spawn(&[shell("echo $$; exec sleep 60", "web")]).unwrap();
+        loop {
+            for line in source.pull(10).lines {
+                println!("followed {}", line.text);
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn a_killed_agent_leaves_no_follow_process_behind() {
+        let mut agent = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "control::log_stream::follow::tests::helper_that_follows_until_it_is_killed",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(HELPER, "1")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let output = BufReader::new(agent.stdout.take().unwrap());
+        let pid = output
+            .lines()
+            .map_while(Result::ok)
+            .find_map(|line| Some(line.split_once("followed ")?.1.to_owned()))
+            .expect("the helper reports the process it follows");
+        assert!(alive(&pid));
+        // SIGKILL: no destructor of the helper runs, as when the agent is terminated or crashes.
+        agent.kill().unwrap();
+        agent.wait().unwrap();
+        assert!(
+            gone_within(&pid, Duration::from_secs(10)),
+            "the follow process {pid} outlived its agent"
+        );
+    }
+
+    #[test]
+    fn a_process_that_ended_by_itself_leaves_no_watchdog_behind() {
+        let mut source = ProcessSource::spawn(&[shell("echo done", "web")]).unwrap();
+        let group = source.members[0].child.id().to_string();
+        let (lines, _, state) = read_to_end(&mut source);
+        assert_eq!((lines.len(), state), (1, SourceState::Finished));
+        // The watchdog still waits, and keeps the group from being anyone else's.
+        assert!(alive(&format!("-{group}")));
+        drop(source);
+        assert!(gone_within(&format!("-{group}"), Duration::from_secs(5)));
+    }
+
+    #[test]
+    fn dropping_the_source_also_stops_what_the_process_started() {
+        let mut source = ProcessSource::spawn(&[shell("sleep 60 & echo $!; wait", "web")]).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let pid = loop {
+            if let Some(line) = source.pull(10).lines.first() {
+                break line.text.clone();
+            }
+            assert!(Instant::now() < deadline, "the process never started");
+            thread::sleep(Duration::from_millis(10));
+        };
+        assert!(alive(&pid));
+        drop(source);
+        assert!(gone_within(&pid, Duration::from_secs(5)));
     }
 
     #[test]

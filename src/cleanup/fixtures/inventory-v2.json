@@ -1,0 +1,440 @@
+{
+  "version": 2,
+  "engines": {
+    "docker": "available",
+    "kubernetes": "available"
+  },
+  "systemLog": "available",
+  "complete": true,
+  "summary": [
+    {
+      "kind": "image",
+      "count": 5,
+      "inUseCount": 4,
+      "reclaimableBytes": 192000000
+    },
+    {
+      "kind": "danglingLayer",
+      "count": 1,
+      "inUseCount": 0,
+      "reclaimableBytes": 25
+    },
+    {
+      "kind": "volume",
+      "count": 4,
+      "inUseCount": 2,
+      "reclaimableBytes": 12300000
+    },
+    {
+      "kind": "buildCache",
+      "count": 3,
+      "inUseCount": 0,
+      "reclaimableBytes": 119
+    },
+    {
+      "kind": "stoppedContainer",
+      "count": 3,
+      "inUseCount": 0,
+      "reclaimableBytes": 1200000
+    },
+    {
+      "kind": "unusedClaim",
+      "count": 2,
+      "inUseCount": 0,
+      "reclaimableBytes": 21974836480
+    },
+    {
+      "kind": "finishedPod",
+      "count": 3,
+      "inUseCount": 0,
+      "reclaimableBytes": 0
+    },
+    {
+      "kind": "systemLog",
+      "count": 1,
+      "inUseCount": 1,
+      "reclaimableBytes": 0
+    }
+  ],
+  "resources": [
+    {
+      "id": "kubernetes/local/shop/unusedClaim/data-old",
+      "kind": "unusedClaim",
+      "engine": "kubernetes",
+      "name": "data-old",
+      "instance": "c3",
+      "estimatedBytes": 21474836480,
+      "inUse": false,
+      "executable": false
+    },
+    {
+      "id": "kubernetes/local/shop/unusedClaim/scratch",
+      "kind": "unusedClaim",
+      "engine": "kubernetes",
+      "name": "scratch",
+      "instance": "c4",
+      "estimatedBytes": 500000000,
+      "inUse": false,
+      "executable": false
+    },
+    {
+      "id": "docker/local/_/image/nginx:1.27",
+      "kind": "image",
+      "engine": "docker",
+      "name": "nginx:1.27",
+      "instance": "sha256:fed7e452f8e58ec579d2bd62e946a345e892bf0e634b7bd381a7331bcdd82190",
+      "estimatedBytes": 192000000,
+      "inUse": false,
+      "executable": true,
+      "facts": {
+        "createdAt": "2026-12-01T10:00:00+01:00",
+        "repository": "nginx",
+        "tag": "1.27",
+        "pullable": true,
+        "usedBy": [],
+        "usedByRunning": 0
+      }
+    },
+    {
+      "id": "docker/local/_/volume/ba8d60a5642bbc591953ecd44e54e371a38f5780579d01c17c1e531ccb0ef406",
+      "kind": "volume",
+      "engine": "docker",
+      "name": "ba8d60a5642bbc591953ecd44e54e371a38f5780579d01c17c1e531ccb0ef406",
+      "instance": "ba8d60a5642bbc591953ecd44e54e371a38f5780579d01c17c1e531ccb0ef406",
+      "estimatedBytes": 12300000,
+      "inUse": false,
+      "executable": true,
+      "facts": {
+        "usedBy": [],
+        "usedByRunning": 0,
+        "driver": "local",
+        "anonymous": true
+      }
+    },
+    {
+      "id": "docker/local/shop/stoppedContainer/shop-worker-1",
+      "kind": "stoppedContainer",
+      "engine": "docker",
+      "name": "shop-worker-1",
+      "instance": "bc8f29ec55876dab5e84c3b494bd871fa57d32bc0cf63e316916bac1cc695d6e",
+      "estimatedBytes": 1200000,
+      "inUse": false,
+      "executable": true,
+      "facts": {
+        "createdAt": "2026-12-01T10:00:00+01:00",
+        "repository": "cardy-backend",
+        "tag": "prior-20261130",
+        "composeProject": "shop",
+        "composeService": "worker",
+        "image": "cardy-backend:prior-20261130",
+        "restartPolicy": "unless-stopped",
+        "exitCode": 1,
+        "finishedAt": "2026-12-19T10:00:00Z",
+        "writableBytes": 1200000
+      }
+    },
+    {
+      "id": "docker/local/_/buildCache/r8l4hsyiobo4b5dfcv2o8hede",
+      "kind": "buildCache",
+      "engine": "docker",
+      "name": "local source for dockerfile",
+      "instance": "r8l4hsyiobo4b5dfcv2o8hede",
+      "estimatedBytes": 69,
+      "inUse": false,
+      "executable": true,
+      "facts": {
+        "createdAt": "2026-12-14T01:11:49Z",
+        "lastUsedAt": "2026-12-14T01:11:50Z",
+        "usageCount": 2
+      }
+    },
+    {
+      "id": "docker/local/_/buildCache/7xtm1heja0nphoykor5e4u1vl",
+      "kind": "buildCache",
+      "engine": "docker",
+      "name": "mount / from exec /bin/sh -c echo wp14-cleanup-fixture-new > /marker",
+      "instance": "7xtm1heja0nphoykor5e4u1vl",
+      "estimatedBytes": 25,
+      "inUse": false,
+      "executable": true,
+      "facts": {
+        "createdAt": "2026-12-14T01:11:50Z",
+        "lastUsedAt": "2026-12-14T01:11:50Z",
+        "usageCount": 1
+      }
+    },
+    {
+      "id": "docker/local/_/buildCache/r7it7752hrv3q5iewu6cw7sx9",
+      "kind": "buildCache",
+      "engine": "docker",
+      "name": "mount / from exec /bin/sh -c echo wp14-cleanup-fixture-old > /marker",
+      "instance": "r7it7752hrv3q5iewu6cw7sx9",
+      "estimatedBytes": 25,
+      "inUse": false,
+      "executable": true,
+      "facts": {
+        "createdAt": "2026-12-14T01:11:49Z",
+        "lastUsedAt": "2026-12-14T01:11:50Z",
+        "usageCount": 1
+      }
+    },
+    {
+      "id": "docker/local/_/danglingLayer/5b90bc14609fb540187707408544d5b162b6ae8476058d69ee767968803e45c0",
+      "kind": "danglingLayer",
+      "engine": "docker",
+      "name": "5b90bc14609fb540187707408544d5b162b6ae8476058d69ee767968803e45c0",
+      "instance": "sha256:5b90bc14609fb540187707408544d5b162b6ae8476058d69ee767968803e45c0",
+      "estimatedBytes": 25,
+      "inUse": false,
+      "executable": true,
+      "facts": {
+        "createdAt": "2026-12-14T02:11:49+01:00",
+        "usedBy": [],
+        "usedByRunning": 0
+      }
+    },
+    {
+      "id": "docker/local/_/stoppedContainer/scratch-job",
+      "kind": "stoppedContainer",
+      "engine": "docker",
+      "name": "scratch-job",
+      "instance": "f2e11837e58ae7620d78878080430f78f7abd18de9d79d623100579cf135d412",
+      "estimatedBytes": 0,
+      "inUse": false,
+      "executable": true,
+      "facts": {
+        "createdAt": "2026-11-20T10:00:00+01:00",
+        "image": "d3c284129a0d",
+        "restartPolicy": "no",
+        "exitCode": 0,
+        "finishedAt": "2026-11-27T10:00:00Z",
+        "writableBytes": 0,
+        "keep": true
+      }
+    },
+    {
+      "id": "docker/local/_/volume/ns-wp14-clean-vol-unused",
+      "kind": "volume",
+      "engine": "docker",
+      "name": "ns-wp14-clean-vol-unused",
+      "instance": "ns-wp14-clean-vol-unused",
+      "estimatedBytes": 0,
+      "inUse": false,
+      "executable": true,
+      "facts": {
+        "usedBy": [],
+        "usedByRunning": 0,
+        "driver": "local",
+        "anonymous": false
+      }
+    },
+    {
+      "id": "docker/local/ns-wp14-shop/stoppedContainer/ns-wp14-clean-stopped",
+      "kind": "stoppedContainer",
+      "engine": "docker",
+      "name": "ns-wp14-clean-stopped",
+      "instance": "f83e48fc4350cb554e0461f7514e2758e49f27e2effa419889ea0f50c63ac09a",
+      "estimatedBytes": 0,
+      "inUse": false,
+      "executable": true,
+      "facts": {
+        "createdAt": "2026-12-14T02:11:50+01:00",
+        "repository": "ns-wp14-clean",
+        "tag": "1",
+        "composeProject": "ns-wp14-shop",
+        "image": "ns-wp14-clean:1",
+        "restartPolicy": "no",
+        "exitCode": 0,
+        "writableBytes": 0
+      }
+    },
+    {
+      "id": "kubernetes/local/shop/finishedPod/job-failed-x",
+      "kind": "finishedPod",
+      "engine": "kubernetes",
+      "name": "job-failed-x",
+      "instance": "u4",
+      "inUse": false,
+      "executable": false
+    },
+    {
+      "id": "kubernetes/local/shop/finishedPod/migrate-abc",
+      "kind": "finishedPod",
+      "engine": "kubernetes",
+      "name": "migrate-abc",
+      "instance": "u3",
+      "inUse": false,
+      "executable": false
+    },
+    {
+      "id": "kubernetes/local/shop/finishedPod/web-evicted",
+      "kind": "finishedPod",
+      "engine": "kubernetes",
+      "name": "web-evicted",
+      "instance": "u5",
+      "inUse": false,
+      "executable": false
+    },
+    {
+      "id": "system/local/_/systemLog/journald",
+      "kind": "systemLog",
+      "engine": "system",
+      "name": "journald",
+      "instance": "journald",
+      "estimatedBytes": 4187593114,
+      "inUse": true,
+      "executable": false
+    },
+    {
+      "id": "docker/local/_/image/cardy-backend:local",
+      "kind": "image",
+      "engine": "docker",
+      "name": "cardy-backend:local",
+      "instance": "sha256:1f2c6f1093f135af5a9d507fbf818a221cd50677c7427bb5c35e285cff61b4c0",
+      "estimatedBytes": 310000000,
+      "inUse": true,
+      "executable": true,
+      "facts": {
+        "createdAt": "2026-12-20T09:00:00+01:00",
+        "repository": "cardy-backend",
+        "tag": "local",
+        "pullable": false,
+        "usedBy": [
+          "docker/local/shop/stoppedContainer/shop-web-1"
+        ],
+        "usedByRunning": 1
+      }
+    },
+    {
+      "id": "docker/local/_/image/cardy-backend:prior-20261130",
+      "kind": "image",
+      "engine": "docker",
+      "name": "cardy-backend:prior-20261130",
+      "instance": "sha256:7900208c88fcb13806a34b632b8c5bf999a0262fd6285ce5706d6820a19cb929",
+      "estimatedBytes": 305000000,
+      "inUse": true,
+      "executable": true,
+      "facts": {
+        "createdAt": "2026-11-30T09:12:00+01:00",
+        "repository": "cardy-backend",
+        "tag": "prior-20261130",
+        "pullable": false,
+        "usedBy": [
+          "docker/local/shop/stoppedContainer/shop-worker-1"
+        ],
+        "usedByRunning": 0
+      }
+    },
+    {
+      "id": "docker/local/_/image/cardy-backend:keep-me",
+      "kind": "image",
+      "engine": "docker",
+      "name": "cardy-backend:keep-me",
+      "instance": "sha256:d3c284129a0da330248234c535753a99f6e44084dbde438fee0f13d4e8b43dac",
+      "estimatedBytes": 300000000,
+      "inUse": true,
+      "executable": true,
+      "facts": {
+        "createdAt": "2026-11-01T08:00:00+01:00",
+        "repository": "cardy-backend",
+        "tag": "keep-me",
+        "pullable": false,
+        "usedBy": [
+          "docker/local/_/stoppedContainer/scratch-job"
+        ],
+        "usedByRunning": 0,
+        "keep": true
+      }
+    },
+    {
+      "id": "docker/local/_/volume/shop_pgdata",
+      "kind": "volume",
+      "engine": "docker",
+      "name": "shop_pgdata",
+      "instance": "shop_pgdata",
+      "estimatedBytes": 300000000,
+      "inUse": true,
+      "executable": true,
+      "facts": {
+        "composeProject": "shop",
+        "usedBy": [
+          "docker/local/shop/stoppedContainer/shop-db-1"
+        ],
+        "usedByRunning": 1,
+        "driver": "local",
+        "anonymous": false
+      }
+    },
+    {
+      "id": "docker/local/_/volume/ns-wp14-clean-vol-used",
+      "kind": "volume",
+      "engine": "docker",
+      "name": "ns-wp14-clean-vol-used",
+      "instance": "ns-wp14-clean-vol-used",
+      "estimatedBytes": 1049000,
+      "inUse": true,
+      "executable": true,
+      "facts": {
+        "usedBy": [
+          "docker/local/ns-wp14-shop/stoppedContainer/ns-wp14-clean-stopped"
+        ],
+        "usedByRunning": 0,
+        "driver": "local",
+        "anonymous": false
+      }
+    },
+    {
+      "id": "docker/local/_/image/ns-wp14-clean:1",
+      "kind": "image",
+      "engine": "docker",
+      "name": "ns-wp14-clean:1",
+      "instance": "sha256:a0890221e97398d5c5938350e314e0f08177272ab73c598a72684877a63249ae",
+      "estimatedBytes": 25,
+      "inUse": true,
+      "executable": true,
+      "facts": {
+        "createdAt": "2026-12-14T02:11:50+01:00",
+        "repository": "ns-wp14-clean",
+        "tag": "1",
+        "usedBy": [
+          "docker/local/_/stoppedContainer/ns-wp14-clean-running",
+          "docker/local/ns-wp14-shop/stoppedContainer/ns-wp14-clean-stopped"
+        ],
+        "usedByRunning": 1
+      }
+    }
+  ],
+  "projects": [
+    {
+      "name": "shop",
+      "running": 2,
+      "stopped": 1
+    },
+    {
+      "name": "ns-wp14-shop",
+      "running": 0,
+      "stopped": 1
+    }
+  ],
+  "repositories": [
+    {
+      "name": "cardy-backend",
+      "runningTags": [
+        "local"
+      ],
+      "newestTag": "local"
+    },
+    {
+      "name": "ns-wp14-clean",
+      "runningTags": [
+        "1"
+      ],
+      "newestTag": "1"
+    },
+    {
+      "name": "nginx",
+      "runningTags": [],
+      "newestTag": "1.27"
+    }
+  ]
+}

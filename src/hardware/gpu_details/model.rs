@@ -315,6 +315,9 @@ pub(crate) struct GpuProcess {
     pub(crate) dedicated_bytes: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) shared_bytes: Option<u64>,
+    /// Share of the time since the previous reading in which the adapter worked for this process. macOS only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) gpu_percent: Option<f64>,
 }
 
 impl GpuProcess {
@@ -329,6 +332,7 @@ impl GpuProcess {
             name: None,
             dedicated_bytes: None,
             shared_bytes: None,
+            gpu_percent: None,
         }
     }
 
@@ -343,6 +347,7 @@ impl GpuProcess {
         self.name = self.name.take().or(other.name);
         self.dedicated_bytes = self.dedicated_bytes.or(other.dedicated_bytes);
         self.shared_bytes = self.shared_bytes.or(other.shared_bytes);
+        self.gpu_percent = self.gpu_percent.or(other.gpu_percent);
         self.sources.extend(other.sources);
         self.sources.sort_unstable();
         self.sources.dedup();

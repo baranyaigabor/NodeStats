@@ -8,6 +8,7 @@ use std::fmt;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Incomparable {
     TestVersion { base: String, candidate: String },
+    Volume,
     Settings,
     NoCommonMetrics,
 }
@@ -19,6 +20,7 @@ impl fmt::Display for Incomparable {
                 formatter,
                 "the results come from different test versions ({base} and {candidate})"
             ),
+            Self::Volume => formatter.write_str("the results were measured on different volumes"),
             Self::Settings => {
                 formatter.write_str("the results were measured with different settings")
             }
@@ -67,6 +69,11 @@ pub(crate) fn compare(base: &Report, candidate: &Report) -> Result<Comparison, I
             base: base.test_version.clone(),
             candidate: candidate.test_version.clone(),
         });
+    }
+    if base.volume.as_ref().map(|volume| &volume.key)
+        != candidate.volume.as_ref().map(|volume| &volume.key)
+    {
+        return Err(Incomparable::Volume);
     }
     if base.settings != candidate.settings {
         return Err(Incomparable::Settings);

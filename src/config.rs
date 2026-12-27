@@ -6,6 +6,7 @@
 use crate::hardware::power_devices::nut::NutSettings;
 use crate::image_freshness::RegistryCheck;
 use crate::network_config::{AuditFileConfig, UptimeFileConfig, VpnFileConfig};
+use crate::policy::EntryPoint;
 use serde::Deserialize;
 use std::{
     fs,
@@ -16,7 +17,14 @@ use std::{
 
 /// File name of the agent configuration inside the state directory.
 pub(crate) const CONFIG_FILE: &str = "config.toml";
-const MAX_CONFIG_BYTES: u64 = 64 * 1024;
+/// File name of the settings the desktop app writes. It has the schema of [`CONFIG_FILE`] but ranks
+/// below it, so whatever an administrator wrote by hand always wins.
+pub(crate) const OVERLAY_FILE: &str = "desktop-settings.toml";
+/// File name of the access choice `nodestats setup --allow` made for the background agent. The desktop app shares
+/// the state directory, so only [`EntryPoint::Host`] reads this file. It ranks between the two files above.
+pub(crate) const BACKGROUND_ACCESS_FILE: &str = "background-access.toml";
+/// The largest configuration file that is read, in bytes.
+pub(crate) const MAX_CONFIG_BYTES: u64 = 64 * 1024;
 const ENV_PREFIX: &str = "NODESTATS_";
 
 /// Bounds and defaults of the medium sampling tier.
@@ -28,6 +36,67 @@ pub(crate) const MEDIUM_INTERVAL_MAX: Duration = Duration::from_secs(120);
 pub(crate) const SLOW_INTERVAL_DEFAULT: Duration = Duration::from_secs(300);
 pub(crate) const SLOW_INTERVAL_MIN: Duration = Duration::from_secs(60);
 pub(crate) const SLOW_INTERVAL_MAX: Duration = Duration::from_secs(3600);
+
+/// Bounds and defaults of the outage backlog buffer.
+pub(crate) const BACKLOG_MAX_MB_DEFAULT: u64 = 64;
+pub(crate) const BACKLOG_MAX_MB_MIN: u64 = 1;
+pub(crate) const BACKLOG_MAX_MB_MAX: u64 = 4096;
+
+/// The `[backlog]` table: local disk buffering of samples during server or network outages.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BacklogFileConfig {
+    pub enabled: Option<bool>,
+    pub max_mb: Option<u64>,
+}
+
+/// The `[network_speed_test]` table: the most bytes one phase may move. Its value is validated when a run starts, never
+/// clamped. No other key exists, so no endpoint of this machine's choosing can be measured.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct NetworkSpeedTestFileConfig {
+    /// The most bytes one phase moves, from 1 MiB to 16 GiB. Default 16 GiB.
+    pub max_phase_bytes: Option<u64>,
+}
+
+/// Validated `[backlog]` settings resolved from configuration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BacklogSettings {
+    pub enabled: bool,
+    pub max_bytes: u64,
+}
+
+impl Default for BacklogSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_bytes: BACKLOG_MAX_MB_DEFAULT * 1024 * 1024,
+        }
+    }
+}
+
+impl BacklogSettings {
+    /// Applies one configuration layer. Out-of-range sizes are clamped, never rejected.
+    pub(crate) fn apply(&mut self, layer: &FileConfig) {
+        if let Some(table) = &layer.backlog {
+            if let Some(enabled) = table.enabled {
+                self.enabled = enabled;
+            }
+            if let Some(max_mb) = table.max_mb {
+                self.max_bytes = max_mb.clamp(BACKLOG_MAX_MB_MIN, BACKLOG_MAX_MB_MAX) * 1024 * 1024;
+            }
+        }
+    }
+
+    /// Resolves the merged configuration layer. A missing or invalid file keeps defaults.
+    pub(crate) fn resolve(file: &ConfigState) -> Self {
+        let mut settings = Self::default();
+        if let ConfigState::Loaded(layer) = file {
+            settings.apply(layer);
+        }
+        settings
+    }
+}
 
 /// Every key accepted in `config.toml`, in the snake case spelling used by the file.
 ///
@@ -43,6 +112,7 @@ pub(crate) struct FileConfig {
     pub allow_process_kill: Option<bool>,
     pub allow_log_read: Option<bool>,
     pub allow_benchmark: Option<bool>,
+    pub allow_stress: Option<bool>,
     pub allow_updater: Option<bool>,
     pub allow_cleanup: Option<bool>,
     pub allow_remote_exec: Option<bool>,
@@ -54,14 +124,21 @@ pub(crate) struct FileConfig {
     pub allow_vpn_inventory: Option<bool>,
     pub allow_audit_events: Option<bool>,
     pub allow_traffic_summary: Option<bool>,
+    pub allow_startup_inventory: Option<bool>,
+    pub allow_storage_scan: Option<bool>,
+    pub allow_service_control: Option<bool>,
     pub vpn: Option<VpnFileConfig>,
     pub audit: Option<AuditFileConfig>,
     pub uptime: Option<UptimeFileConfig>,
     pub nut: Option<NutSettings>,
     pub registry_check: Option<RegistryCheck>,
+    pub backlog: Option<BacklogFileConfig>,
+    pub network_speed_test: Option<NetworkSpeedTestFileConfig>,
 }
 
 /// The outcome of looking for `config.toml`.
+// The variant holding the file layer is larger than the others, which is fine: one state is read per start.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ConfigState {
     /// No file exists, so defaults apply.
@@ -73,6 +150,84 @@ pub(crate) enum ConfigState {
 }
 
 impl FileConfig {
+    /// This layer with every key that decides access cleared, so what is left is about something else.
+    fn without_access(&self) -> Self {
+        Self {
+            read_only: None,
+            allow_task_management: None,
+            allow_workload_management: None,
+            allow_docker_control: None,
+            allow_k8s_control: None,
+            allow_process_kill: None,
+            allow_log_read: None,
+            allow_benchmark: None,
+            allow_stress: None,
+            allow_updater: None,
+            allow_cleanup: None,
+            allow_remote_exec: None,
+            allow_network_inventory: None,
+            allow_vpn_inventory: None,
+            allow_audit_events: None,
+            allow_traffic_summary: None,
+            allow_startup_inventory: None,
+            allow_storage_scan: None,
+            allow_service_control: None,
+            enable_smart: None,
+            ..self.clone()
+        }
+    }
+
+    /// Whether the layer decides anything about access.
+    pub(crate) fn decides_access(&self) -> bool {
+        *self != self.without_access()
+    }
+
+    /// This layer with `higher` laid on top: every key set in `higher` wins, the others stay.
+    ///
+    /// The `vpn` and `audit` tables merge key by key. The `uptime`, `nut` and `registry_check`
+    /// tables are one setting each and are taken whole from the higher layer.
+    pub(crate) fn overridden_by(&self, higher: &Self) -> Self {
+        macro_rules! pick {
+            ($($field:ident),* $(,)?) => {
+                Self {
+                    $($field: higher.$field.clone().or_else(|| self.$field.clone()),)*
+                    vpn: merge_vpn(self.vpn.as_ref(), higher.vpn.as_ref()),
+                    audit: merge_audit(self.audit.as_ref(), higher.audit.as_ref()),
+                    backlog: merge_backlog(self.backlog.as_ref(), higher.backlog.as_ref()),
+                }
+            };
+        }
+        pick!(
+            read_only,
+            allow_task_management,
+            allow_workload_management,
+            allow_docker_control,
+            allow_k8s_control,
+            allow_process_kill,
+            allow_log_read,
+            allow_benchmark,
+            allow_stress,
+            allow_updater,
+            allow_cleanup,
+            allow_remote_exec,
+            medium_interval_secs,
+            slow_interval_secs,
+            enable_smart,
+            control_enabled,
+            allow_network_inventory,
+            allow_vpn_inventory,
+            allow_audit_events,
+            allow_traffic_summary,
+            allow_startup_inventory,
+            allow_storage_scan,
+            allow_service_control,
+            uptime,
+            nut,
+            registry_check,
+            network_speed_test,
+        )
+    }
+
     /// Reads the environment twin of the file schema.
     ///
     /// `lookup` returns the raw value of a variable. The first malformed value aborts the read so
@@ -89,6 +244,7 @@ impl FileConfig {
             allow_process_kill: flag("allow_process_kill")?,
             allow_log_read: flag("allow_log_read")?,
             allow_benchmark: flag("allow_benchmark")?,
+            allow_stress: flag("allow_stress")?,
             allow_updater: flag("allow_updater")?,
             allow_cleanup: flag("allow_cleanup")?,
             allow_remote_exec: flag("allow_remote_exec")?,
@@ -100,6 +256,9 @@ impl FileConfig {
             allow_vpn_inventory: flag("allow_vpn_inventory")?,
             allow_audit_events: flag("allow_audit_events")?,
             allow_traffic_summary: flag("allow_traffic_summary")?,
+            allow_startup_inventory: flag("allow_startup_inventory")?,
+            allow_storage_scan: flag("allow_storage_scan")?,
+            allow_service_control: flag("allow_service_control")?,
             nut: NutSettings::from_env(lookup)?,
             ..Self::default()
         })
@@ -111,20 +270,67 @@ impl FileConfig {
 /// A missing file is normal. Anything else that prevents a clean parse is reported as
 /// [`ConfigState::Invalid`] so the policy can fail closed.
 pub(crate) fn load(state_dir: &Path) -> ConfigState {
-    let path = state_dir.join(CONFIG_FILE);
-    let file = match fs::File::open(&path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return ConfigState::Missing,
-        Err(error) => return ConfigState::Invalid(format!("{CONFIG_FILE} is unreadable: {error}")),
-    };
-    match read_regular_file(file) {
-        Ok(text) => parse(&text),
-        Err(reason) => ConfigState::Invalid(format!("{CONFIG_FILE} is unreadable: {reason}")),
-    }
+    load_named(state_dir, CONFIG_FILE)
 }
 
 /// Parses the text of a configuration file.
+#[cfg(test)]
 pub(crate) fn parse(text: &str) -> ConfigState {
+    parse_named(text, CONFIG_FILE)
+}
+
+/// Reads and validates the settings file the desktop app owns.
+///
+/// Besides the schema, the file must not carry a reserved key, because the app can never grant
+/// those. A file that fails is invalid on its own and never affects `config.toml`.
+pub(crate) fn load_overlay(state_dir: &Path) -> ConfigState {
+    match load_named(state_dir, OVERLAY_FILE) {
+        ConfigState::Loaded(layer) => match validate_overlay(&layer) {
+            Ok(()) => ConfigState::Loaded(layer),
+            Err(reason) => ConfigState::Invalid(format!("{OVERLAY_FILE}: {reason}")),
+        },
+        other => other,
+    }
+}
+
+/// Why `layer` may not be stored in the settings file of the desktop app, if it may not.
+pub(crate) fn validate_overlay(layer: &FileConfig) -> Result<(), String> {
+    if layer.allow_remote_exec == Some(true) {
+        return Err("allow_remote_exec is reserved and cannot be enabled".into());
+    }
+    if layer.allow_updater.is_some() {
+        return Err("allow_updater cannot be set from the desktop app".into());
+    }
+    Ok(())
+}
+
+/// Reads the access choice of the background agent. It may hold nothing but access keys, so a setting that the
+/// other readers of the state directory would miss cannot hide in it.
+fn load_background(state_dir: &Path) -> ConfigState {
+    match load_named(state_dir, BACKGROUND_ACCESS_FILE) {
+        ConfigState::Loaded(layer) if layer.without_access() != FileConfig::default() => {
+            ConfigState::Invalid(format!(
+                "{BACKGROUND_ACCESS_FILE}: only access keys belong here, move the other settings to {CONFIG_FILE}"
+            ))
+        }
+        other => other,
+    }
+}
+
+fn load_named(state_dir: &Path, name: &str) -> ConfigState {
+    let path = state_dir.join(name);
+    let file = match fs::File::open(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return ConfigState::Missing,
+        Err(error) => return ConfigState::Invalid(format!("{name} is unreadable: {error}")),
+    };
+    match read_regular_file(file) {
+        Ok(text) => parse_named(&text, name),
+        Err(reason) => ConfigState::Invalid(format!("{name} is unreadable: {reason}")),
+    }
+}
+
+fn parse_named(text: &str, name: &str) -> ConfigState {
     match toml::from_str::<FileConfig>(text) {
         Ok(config) => ConfigState::Loaded(config),
         Err(error) => {
@@ -132,11 +338,118 @@ pub(crate) fn parse(text: &str) -> ConfigState {
                 .span()
                 .map(|span| text[..span.start.min(text.len())].matches('\n').count() + 1);
             ConfigState::Invalid(match line {
-                Some(line) => format!("{CONFIG_FILE} line {line}: {}", error.message()),
-                None => format!("{CONFIG_FILE}: {}", error.message()),
+                Some(line) => format!("{name} line {line}: {}", error.message()),
+                None => format!("{name}: {}", error.message()),
             })
         }
     }
+}
+
+/// The files of a state directory, read together.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Layers {
+    pub overlay: ConfigState,
+    /// Missing for every reader but the background agent.
+    pub background: ConfigState,
+    pub file: ConfigState,
+}
+
+impl Layers {
+    /// Reads the files that every entry point shares.
+    pub(crate) fn load(state_dir: &Path) -> Self {
+        Self {
+            overlay: load_overlay(state_dir),
+            background: ConfigState::Missing,
+            file: load(state_dir),
+        }
+    }
+
+    /// Reads the files of `state_dir` that `entry` follows.
+    pub(crate) fn load_for(state_dir: &Path, entry: EntryPoint) -> Self {
+        let mut layers = Self::load(state_dir);
+        if entry == EntryPoint::Host {
+            layers.background = load_background(state_dir);
+        }
+        layers
+    }
+
+    /// The files as one layer, each one ahead of those before it key by key.
+    ///
+    /// A broken `config.toml` or access choice stays broken so the policy fails closed. A broken
+    /// settings file of the app only drops out.
+    pub(crate) fn merged(&self) -> ConfigState {
+        if let (_, ConfigState::Invalid(reason)) | (ConfigState::Invalid(reason), _) =
+            (&self.background, &self.file)
+        {
+            return ConfigState::Invalid(reason.clone());
+        }
+        [&self.overlay, &self.background, &self.file]
+            .into_iter()
+            .filter_map(|state| match state {
+                ConfigState::Loaded(layer) => Some(layer),
+                ConfigState::Missing | ConfigState::Invalid(_) => None,
+            })
+            .fold(None::<FileConfig>, |merged, layer| {
+                Some(merged.map_or_else(|| layer.clone(), |lower| lower.overridden_by(layer)))
+            })
+            .map_or(ConfigState::Missing, ConfigState::Loaded)
+    }
+}
+
+/// Reads both files of `state_dir` and merges them. See [`Layers::merged`].
+pub(crate) fn load_merged(state_dir: &Path) -> ConfigState {
+    Layers::load(state_dir).merged()
+}
+
+fn merge_vpn(
+    lower: Option<&VpnFileConfig>,
+    higher: Option<&VpnFileConfig>,
+) -> Option<VpnFileConfig> {
+    if lower.is_none() && higher.is_none() {
+        return None;
+    }
+    let (lower, higher) = (
+        lower.cloned().unwrap_or_default(),
+        higher.cloned().unwrap_or_default(),
+    );
+    Some(VpnFileConfig {
+        wireguard: higher.wireguard.or(lower.wireguard),
+        tailscale: higher.tailscale.or(lower.tailscale),
+        tailscale_ping: higher.tailscale_ping.or(lower.tailscale_ping),
+        tailscale_ping_interval_secs: higher
+            .tailscale_ping_interval_secs
+            .or(lower.tailscale_ping_interval_secs),
+    })
+}
+
+fn merge_audit(
+    lower: Option<&AuditFileConfig>,
+    higher: Option<&AuditFileConfig>,
+) -> Option<AuditFileConfig> {
+    if lower.is_none() && higher.is_none() {
+        return None;
+    }
+    let include_sources = higher
+        .and_then(|table| table.include_sources)
+        .or_else(|| lower.and_then(|table| table.include_sources));
+    Some(AuditFileConfig { include_sources })
+}
+
+fn merge_backlog(
+    lower: Option<&BacklogFileConfig>,
+    higher: Option<&BacklogFileConfig>,
+) -> Option<BacklogFileConfig> {
+    if lower.is_none() && higher.is_none() {
+        return None;
+    }
+    let (lower, higher) = (
+        lower.cloned().unwrap_or_default(),
+        higher.cloned().unwrap_or_default(),
+    );
+    Some(BacklogFileConfig {
+        enabled: higher.enabled.or(lower.enabled),
+        max_mb: higher.max_mb.or(lower.max_mb),
+    })
 }
 
 fn read_regular_file(file: fs::File) -> Result<String, String> {
@@ -232,6 +545,9 @@ impl Sampling {
         sampling
     }
 }
+
+#[cfg(test)]
+mod overlay_tests;
 
 #[cfg(test)]
 mod tests {
@@ -345,5 +661,38 @@ mod tests {
 
         let invalid = Sampling::resolve(&ConfigState::Invalid("broken".into()), &Err("bad".into()));
         assert_eq!(invalid, Sampling::default());
+    }
+
+    #[test]
+    fn backlog_table_parses_merges_and_clamps_max_mb() {
+        let defaults = BacklogSettings::resolve(&ConfigState::Missing);
+        assert!(defaults.enabled);
+        assert_eq!(defaults.max_bytes, 64 * 1024 * 1024);
+
+        let ConfigState::Loaded(low) = parse("[backlog]\nenabled = true\nmax_mb = 128\n") else {
+            panic!("valid backlog config must parse");
+        };
+        let ConfigState::Loaded(high) = parse("[backlog]\nenabled = false\n") else {
+            panic!("valid backlog override must parse");
+        };
+        let merged = low.overridden_by(&high);
+        let settings = BacklogSettings::resolve(&ConfigState::Loaded(merged));
+        assert!(!settings.enabled);
+        assert_eq!(settings.max_bytes, 128 * 1024 * 1024);
+
+        let clamped_low = BacklogSettings::resolve(&parse("[backlog]\nmax_mb = 0\n"));
+        assert_eq!(clamped_low.max_bytes, BACKLOG_MAX_MB_MIN * 1024 * 1024);
+
+        let clamped_high = BacklogSettings::resolve(&parse("[backlog]\nmax_mb = 99999\n"));
+        assert_eq!(clamped_high.max_bytes, BACKLOG_MAX_MB_MAX * 1024 * 1024);
+
+        assert!(matches!(
+            parse("[backlog]\nunknown = true\n"),
+            ConfigState::Invalid(_)
+        ));
+        assert_eq!(
+            BacklogSettings::resolve(&ConfigState::Invalid("broken".into())),
+            defaults
+        );
     }
 }

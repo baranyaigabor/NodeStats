@@ -18,6 +18,9 @@ use time::OffsetDateTime;
 
 /// Version of the report schema.
 pub(crate) const REPORT_VERSION: u8 = 1;
+/// What this agent does that older ones did not, whatever its policy says. The server judges volumes beyond the root
+/// volume only for an agent that names `readOnlyVolumes`, because an older one reports a full disk image as a volume.
+const FEATURES: &[&str] = &["readOnlyVolumes"];
 /// The longest gap between two reports of unchanged capabilities.
 pub(crate) const REPORT_INTERVAL: Duration = Duration::from_secs(3600);
 
@@ -25,13 +28,16 @@ pub(crate) const REPORT_INTERVAL: Duration = Duration::from_secs(3600);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Effective {
+    pub process_read: bool,
     pub process_kill: bool,
     pub docker_control: bool,
     pub kubernetes_control: bool,
     pub log_read: bool,
     pub benchmark: bool,
+    pub stress: bool,
     pub updater: bool,
     pub cleanup: bool,
+    pub service_control: bool,
 }
 
 impl Effective {
@@ -39,6 +45,7 @@ impl Effective {
     pub(crate) fn compute(policy: &Policy, engines: &Engines) -> Self {
         let reachable = |kind: EngineKind| engines.get(kind) == EngineState::Available;
         Self {
+            process_read: policy.allows(Capability::ProcessRead),
             process_kill: policy.allows(Capability::ProcessKill)
                 && reachable(EngineKind::Processes),
             docker_control: policy.allows(Capability::DockerControl)
@@ -48,8 +55,10 @@ impl Effective {
             log_read: policy.allows(Capability::LogRead)
                 && (reachable(EngineKind::Docker) || reachable(EngineKind::Kubernetes)),
             benchmark: policy.allows(Capability::Benchmark),
+            stress: policy.allows(Capability::Stress),
             updater: policy.allows(Capability::Updater),
             cleanup: policy.allows(Capability::Cleanup),
+            service_control: policy.allows(Capability::ServiceControl),
         }
     }
 }
@@ -65,6 +74,7 @@ pub(crate) struct Capabilities {
     policy: Grants,
     engines: Engines,
     effective: Effective,
+    features: &'static [&'static str],
     #[serde(with = "time::serde::rfc3339")]
     reported_at: OffsetDateTime,
 }
@@ -80,6 +90,7 @@ impl Capabilities {
             policy: *policy.grants(),
             engines: *engines,
             effective: Effective::compute(policy, engines),
+            features: FEATURES,
             reported_at,
         }
     }

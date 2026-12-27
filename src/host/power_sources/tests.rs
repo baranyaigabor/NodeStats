@@ -502,3 +502,24 @@ fn the_provider_is_a_medium_section() {
     assert_eq!(provider.name(), SECTION);
     assert_eq!(provider.tier(), Tier::Medium);
 }
+
+#[test]
+fn battery_health_cycle_and_charge_metrics_never_become_power_readings() {
+    use crate::hardware::power_devices::{
+        battery_metrics,
+        model::{DeviceKind, DeviceSource, PowerDevice},
+    };
+    let mut device = PowerDevice::new("test:battery", DeviceKind::Battery, DeviceSource::Wmi);
+    device.name = Some("BAT-TEST-G".into());
+    device.health_percent = Some(90.0);
+    device.cycle_count = Some(40);
+    device.percent = Some(55.0);
+    let metrics = battery_metrics(&[device]);
+    assert_eq!(metrics.len(), 3, "health, cycles and charge");
+    let (readings, truncated) = ledger::readings(&metrics, |_| Some(9.9));
+    assert!(!truncated);
+    assert!(
+        readings.is_empty(),
+        "the health, cycle and charge units are not watts, so the classifier never sees them"
+    );
+}

@@ -8,12 +8,13 @@ use super::{
     control::Control,
     model::{CaseKind, CaseResult, Metric, Settings},
     outcome::{Abort, Measured, conclude, mib_per_second},
+    run_live::{PhaseId, PhaseState},
 };
 use std::{hint::black_box, time::Instant};
 
-const CHUNK_BYTES: usize = 8 << 20;
+pub(super) const CHUNK_BYTES: usize = 8 << 20;
 const PASSES: u64 = 4;
-const WORD_BYTES: usize = size_of::<u64>();
+pub(super) const WORD_BYTES: usize = size_of::<u64>();
 const UNIT: &str = "MiB/s";
 
 /// Measures write, read and copy bandwidth.
@@ -25,10 +26,14 @@ pub(super) fn run(settings: &Settings, control: &Control) -> CaseResult {
 fn measure(settings: &Settings, control: &Control) -> Result<Measured, Abort> {
     let mut buffer = allocate(settings.memory_bytes)?;
     let length = buffer.len() as u64;
+    control.begin(PhaseId::MemoryWrite);
     let ((), write) = timed(|| write_passes(&mut buffer, control))?;
+    control.begin(PhaseId::MemoryRead);
     let (sum, read) = timed(|| read_passes(&buffer, control))?;
     let half = buffer.len() / 2;
+    control.begin(PhaseId::MemoryCopy);
     let ((), copy) = timed(|| copy_passes(&mut buffer, half, control))?;
+    control.end(PhaseState::Done);
     Ok(Measured {
         metrics: vec![
             Metric::new("write", mib_per_second(length * PASSES, write), UNIT),
@@ -40,7 +45,7 @@ fn measure(settings: &Settings, control: &Control) -> Result<Measured, Abort> {
     })
 }
 
-fn allocate(bytes: u64) -> Result<Vec<u8>, Abort> {
+pub(super) fn allocate(bytes: u64) -> Result<Vec<u8>, Abort> {
     let length = usize::try_from(bytes)
         .map_err(|_| Abort::Skipped("the memory size does not fit the address space".to_owned()))?;
     let mut buffer = Vec::new();
@@ -64,6 +69,7 @@ fn write_passes(buffer: &mut [u8], control: &Control) -> Result<(), Abort> {
             control.check()?;
             chunk.fill(pattern);
             black_box(&chunk);
+            control.count(CaseKind::Memory, chunk.len() as u64);
         }
     }
     Ok(())
@@ -75,12 +81,13 @@ fn read_passes(buffer: &[u8], control: &Control) -> Result<u64, Abort> {
         for chunk in buffer.chunks(CHUNK_BYTES) {
             control.check()?;
             sum = sum.wrapping_add(black_box(sum_words(chunk)));
+            control.count(CaseKind::Memory, chunk.len() as u64);
         }
     }
     Ok(sum)
 }
 
-fn sum_words(chunk: &[u8]) -> u64 {
+pub(super) fn sum_words(chunk: &[u8]) -> u64 {
     chunk
         .as_chunks::<WORD_BYTES>()
         .0
@@ -100,6 +107,7 @@ fn copy_passes(buffer: &mut [u8], half: usize, control: &Control) -> Result<(), 
             control.check()?;
             to.copy_from_slice(from);
             black_box(&to);
+            control.count(CaseKind::Memory, from.len() as u64);
         }
     }
     Ok(())

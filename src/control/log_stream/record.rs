@@ -23,14 +23,16 @@ impl Sequences {
     }
 }
 
-/// Builds the record of `line`: control characters removed, the text cut to `max_chars`
-/// characters, the timestamp in UTC with milliseconds and the next sequence of its source.
+/// Builds the record of `line`: terminal sequences and control characters removed, the text cut to
+/// `max_chars` characters and marked when it was, the timestamp in UTC with milliseconds and the next sequence of its source.
 pub(super) fn shape(line: RawLine, max_chars: usize, sequences: &mut Sequences) -> LogRecord {
     let source = source_name(&line.source);
     let seq = sequences.take(&source);
+    let (text, truncated) = clean(&line.text, max_chars);
     LogRecord {
         timestamp: format_timestamp(line.timestamp),
-        text: clean(&line.text, max_chars),
+        text,
+        truncated: truncated.then_some(true),
         seq: Some(seq),
         stream: Some(line.channel),
         source,
@@ -80,11 +82,47 @@ pub(super) fn source_name(name: &str) -> String {
     }
 }
 
-fn clean(text: &str, max_chars: usize) -> String {
-    text.chars()
-        .filter(|character| !character.is_control() || *character == '\t')
-        .take(max_chars)
-        .collect()
+/// The readable text of a line and whether it was cut.
+fn clean(text: &str, max_chars: usize) -> (String, bool) {
+    let mut cleaned = String::new();
+    let mut length = 0;
+    let mut rest = text.chars();
+    while let Some(character) = rest.next() {
+        if character == ESCAPE {
+            skip_sequence(&mut rest);
+        } else if !character.is_control() || character == '\t' {
+            if length == max_chars {
+                return (cleaned, true);
+            }
+            cleaned.push(character);
+            length += 1;
+        }
+    }
+    (cleaned, false)
+}
+
+const ESCAPE: char = '\u{1b}';
+const BELL: char = '\u{7}';
+
+/// Skips a terminal sequence, such as a colour, whose escape character was just read. Without its
+/// first character the rest would stay in the text as `[31m`.
+fn skip_sequence(rest: &mut std::str::Chars<'_>) {
+    match rest.next() {
+        Some('[') => {
+            rest.find(|character| ('@'..='~').contains(character));
+        }
+        // A title or a link ends with a bell or with an escape and a backslash.
+        Some(']') => {
+            if rest.find(|character| matches!(*character, BELL | ESCAPE)) == Some(ESCAPE) {
+                rest.next();
+            }
+        }
+        // A character set is named by one more character.
+        Some('(' | ')') => {
+            rest.next();
+        }
+        _ => {}
+    }
 }
 
 #[cfg(test)]
@@ -119,9 +157,32 @@ mod tests {
     fn control_characters_are_removed_and_the_text_is_cut_by_characters() {
         let mut sequences = Sequences::default();
         let record = shape(line("web", "\u{1b}[31mred\u{7}\ttab\r"), 5, &mut sequences);
-        assert_eq!(record.text, "[31mr");
+        assert_eq!(
+            (record.text.as_str(), record.truncated),
+            ("red\tt", Some(true))
+        );
         let wide = shape(line("web", "ééééé"), 3, &mut sequences);
-        assert_eq!(wide.text, "ééé");
+        assert_eq!((wide.text.as_str(), wide.truncated), ("ééé", Some(true)));
+        let whole = shape(line("web", "ééé\u{1b}[0m"), 3, &mut sequences);
+        assert_eq!((whole.text.as_str(), whole.truncated), ("ééé", None));
+    }
+
+    #[test]
+    fn terminal_sequences_disappear_as_a_whole() {
+        for (raw, text) in [
+            ("\u{1b}[1;31mERROR\u{1b}[0m failed", "ERROR failed"),
+            ("\u{1b}]0;title\u{7}after a title", "after a title"),
+            (
+                "\u{1b}]8;;https://nodestats.example\u{1b}\\link\u{1b}]8;;\u{1b}\\ end",
+                "link end",
+            ),
+            ("\u{1b}(Bplain\u{1b}M", "plain"),
+            ("rate[5m] and [31m stay", "rate[5m] and [31m stay"),
+            ("cut off \u{1b}[3", "cut off "),
+            ("\u{1b}", ""),
+        ] {
+            assert_eq!(clean(raw, 100), (text.to_owned(), false), "{raw:?}");
+        }
     }
 
     #[test]

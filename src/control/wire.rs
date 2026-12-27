@@ -31,6 +31,20 @@ pub(crate) const MAX_ERROR_CODE_CHARS: usize = 64;
 pub(crate) const MAX_ERROR_MESSAGE_CHARS: usize = 512;
 /// The optional extension of version 1 that streams the logs of a workload.
 pub(crate) const FEATURE_LOG_STREAM: &str = "logStream.v1";
+/// The optional extension of version 1 that executes cleanup jobs in dependency order for bundles.
+pub(crate) const FEATURE_CLEANUP_BUNDLES: &str = "cleanupBundles.v1";
+/// The optional extension of version 1 that supports `processAction`.
+pub(crate) const FEATURE_PROCESS_ACTION: &str = "processAction.v1";
+/// Listed when the agent runs the benchmark's disk test on a chosen volume (`runBenchmark` with `volume`).
+pub(crate) const FEATURE_BENCHMARK_VOLUME: &str = "benchmarkVolume.v1";
+/// The feature of an agent whose volume test is the storage test `volume-2` and takes its presets.
+pub(crate) const FEATURE_BENCHMARK_STORAGE: &str = "benchmarkStorage.v1";
+/// Listed when the agent runs the network speed test (`runBenchmark` with `mode: network`).
+pub(crate) const FEATURE_BENCHMARK_NETWORK: &str = "benchmarkNetwork.v1";
+/// The optional extension of version 1 that supports `startupItemAction`.
+pub(crate) const FEATURE_STARTUP_ITEM_ACTION: &str = "startupItemAction.v1";
+/// The optional extension of version 1 that supports `processDetails`.
+pub(crate) const FEATURE_PROCESS_DETAILS: &str = "processDetails.v1";
 
 /// Application close codes of the control channel and the standard ones the agent reacts to.
 pub(crate) mod close_code {
@@ -74,8 +88,8 @@ pub(crate) enum AgentMessage {
         #[serde(skip_serializing_if = "Option::is_none")]
         capabilities: Option<Value>,
         resume: Resume,
-        #[serde(skip_serializing_if = "<[_]>::is_empty")]
-        features: &'static [&'static str],
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        features: Vec<&'static str>,
     },
     /// The capability report after a change, a resync request or an hour without one.
     Capabilities { capabilities: Value },
@@ -136,6 +150,9 @@ pub(crate) struct LogRecord {
     pub(crate) seq: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) stream: Option<LogChannel>,
+    /// Set when the text is only the beginning of the line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) truncated: Option<bool>,
 }
 
 /// The lines the agent skipped itself since the previous chunk.
@@ -420,7 +437,7 @@ mod tests {
                 inflight: vec![COMMAND_ID.into()],
                 unconfirmed: vec![],
             },
-            features: &[],
+            features: vec![],
         })
         .unwrap();
         assert_eq!(
@@ -441,10 +458,25 @@ mod tests {
             agent_version: "0.3.0",
             capabilities: None,
             resume: Resume::default(),
-            features: &[FEATURE_LOG_STREAM],
+            features: vec![
+                FEATURE_LOG_STREAM,
+                FEATURE_CLEANUP_BUNDLES,
+                FEATURE_PROCESS_ACTION,
+                FEATURE_STARTUP_ITEM_ACTION,
+                FEATURE_PROCESS_DETAILS,
+            ],
         })
         .unwrap();
-        assert_eq!(parse(&frame)["features"], json!(["logStream.v1"]));
+        assert_eq!(
+            parse(&frame)["features"],
+            json!([
+                "logStream.v1",
+                "cleanupBundles.v1",
+                "processAction.v1",
+                "startupItemAction.v1",
+                "processDetails.v1"
+            ])
+        );
     }
 
     #[test]
@@ -457,6 +489,7 @@ mod tests {
                 text: "GET /health 200".into(),
                 seq: Some(41),
                 stream: Some(LogChannel::Stderr),
+                truncated: Some(true),
             }],
             dropped: Some(Dropped {
                 count: 12,
@@ -470,7 +503,7 @@ mod tests {
                 "v": 1, "type": "logChunk", "streamId": COMMAND_ID,
                 "records": [{
                     "source": "web", "timestamp": "2026-01-01T00:00:00.120Z",
-                    "text": "GET /health 200", "seq": 41, "stream": "stderr",
+                    "text": "GET /health 200", "seq": 41, "stream": "stderr", "truncated": true,
                 }],
                 "dropped": {"count": 12, "source": "web"},
             })

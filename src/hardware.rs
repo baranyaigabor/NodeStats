@@ -14,6 +14,7 @@
 pub(crate) mod apple_silicon;
 #[cfg(any(target_os = "linux", test))]
 pub(crate) mod attributes;
+pub(crate) mod fans;
 pub(crate) mod gpu_details;
 pub(crate) mod power_devices;
 
@@ -104,7 +105,7 @@ pub(crate) fn round(value: f64, digits: i32) -> f64 {
 /// A registration problem is logged and never stops the agent.
 pub(crate) fn register(sections: &mut Sections, scheduler: &Scheduler, policy: &Arc<PolicyHandle>) {
     register_platform_sections(sections, scheduler);
-    log_registration(sections.register(scheduler, gpu_details::GpuDetailsSection::new()));
+    log_registration(sections.register(scheduler, gpu_details::GpuDetailsSection::new(policy)));
     log_registration(sections.register(
         scheduler,
         power_devices::PowerSection::new(Arc::clone(policy)),

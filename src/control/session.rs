@@ -20,10 +20,14 @@ use super::{
     transport::Socket,
     tuning::Tuning,
     wire::{
-        AckStatus, AgentMessage, DecodeError, EncodeError, FEATURE_LOG_STREAM, MAX_LOG_CHARS,
-        ServerError, ServerMessage, Welcome, close_code, decode, encode,
+        AckStatus, AgentMessage, DecodeError, EncodeError, FEATURE_BENCHMARK_NETWORK,
+        FEATURE_BENCHMARK_STORAGE, FEATURE_BENCHMARK_VOLUME, FEATURE_CLEANUP_BUNDLES,
+        FEATURE_LOG_STREAM, FEATURE_PROCESS_ACTION, FEATURE_PROCESS_DETAILS,
+        FEATURE_STARTUP_ITEM_ACTION, MAX_LOG_CHARS, ServerError, ServerMessage, Welcome,
+        close_code, decode, encode,
     },
 };
+use crate::benchmark::ChannelLink;
 use std::{
     collections::HashMap,
     fmt,
@@ -81,6 +85,8 @@ pub(crate) struct Environment {
     pub(crate) enabled: EnabledSwitch,
     /// Opens the log sources of `logSubscribe`. Without it the agent does not offer log streams.
     pub(crate) logs: Option<Arc<dyn LogOpener>>,
+    /// Whether the channel is connected, which a long benchmark run watches.
+    pub(crate) link: ChannelLink,
 }
 
 /// Why a session ended.
@@ -189,15 +195,46 @@ impl Session<'_> {
     fn establish(&mut self) -> Result<Link, EndReason> {
         let environment = self.environment;
         let report = environment.capabilities.report();
+        let mut features = Vec::new();
+        if environment.logs.is_some() {
+            features.push(FEATURE_LOG_STREAM);
+        }
+        features.push(FEATURE_CLEANUP_BUNDLES);
+        if environment
+            .dispatcher
+            .kinds()
+            .contains(&super::executors::process::ACTION_KIND)
+        {
+            features.push(FEATURE_PROCESS_ACTION);
+        }
+        if environment
+            .dispatcher
+            .kinds()
+            .contains(&super::executors::benchmark::KIND)
+        {
+            features.push(FEATURE_BENCHMARK_VOLUME);
+            features.push(FEATURE_BENCHMARK_STORAGE);
+            features.push(FEATURE_BENCHMARK_NETWORK);
+        }
+        if environment
+            .dispatcher
+            .kinds()
+            .contains(&super::executors::startup::KIND)
+        {
+            features.push(FEATURE_STARTUP_ITEM_ACTION);
+        }
+        if environment
+            .dispatcher
+            .kinds()
+            .contains(&super::executors::process_details::KIND)
+        {
+            features.push(FEATURE_PROCESS_DETAILS);
+        }
         let hello = AgentMessage::Hello {
             agent_version: env!("CARGO_PKG_VERSION"),
             capabilities: Some(report.clone()),
             resume: environment.ledger.resume(),
-            features: if environment.logs.is_some() {
-                &[FEATURE_LOG_STREAM]
-            } else {
-                &[]
-            },
+            features,
         };
         self.send(&hello).map_err(EndReason::Lost)?;
         let deadline = Instant::now() + environment.tuning.welcome_timeout;

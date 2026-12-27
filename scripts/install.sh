@@ -97,4 +97,4 @@ fi
 
 echo "Installed nodestats v$VERSION to $INSTALL_DIR/nodestats"
 echo "Run the following to pair this host and start background telemetry:"
-echo "  nodestats setup --server https://nodestats.hu"
+echo "  nodestats setup"

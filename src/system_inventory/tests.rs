@@ -176,7 +176,7 @@ fn disks_come_out_in_a_fixed_order_without_duplicates_and_within_the_bound() {
 
 #[test]
 fn macos_profiler_output_gives_disks_with_serials_only() {
-    let output = r#"{"SPNVMeDataType":[{"_items":[{"_name":"APPLE SSD AP1024Z","device_model":"APPLE SSD AP1024Z","device_serial":"0573c01a3ed9a02e","size_in_bytes":1000555581440,"volumes":[{"_name":"Macintosh HD","size_in_bytes":994610155520}]}],"_name":"Apple SSD Controller"}],"SPSerialATADataType":[]}"#;
+    let output = r#"{"SPNVMeDataType":[{"_items":[{"_name":"APPLE SSD AP1024Z","device_model":"APPLE SSD AP1024Z","device_serial":"0000example0serial","size_in_bytes":1000555581440,"volumes":[{"_name":"Macintosh HD","size_in_bytes":994610155520}]}],"_name":"Apple SSD Controller"}],"SPSerialATADataType":[]}"#;
     let records = macos::parse(output).unwrap();
     assert_eq!(records.len(), 1);
     assert_eq!(
@@ -187,7 +187,7 @@ fn macos_profiler_output_gives_disks_with_serials_only() {
         ),
         (
             Some("APPLE SSD AP1024Z"),
-            Some("0573c01a3ed9a02e"),
+            Some("0000example0serial"),
             Some(1_000_555_581_440)
         )
     );
@@ -290,6 +290,10 @@ fn full() -> Gathered {
                 size_bytes: Some(1_000),
             }]),
         },
+        external: super::external::Reading {
+            drives: Vec::new(),
+            readable: true,
+        },
         engines: vec![
             Engine {
                 name: EngineName::Podman,
@@ -304,6 +308,44 @@ fn full() -> Gathered {
         ],
         engines_failed: Vec::new(),
     }
+}
+
+#[test]
+fn external_drives_are_rendered_as_their_own_list_and_an_unreadable_list_is_named() {
+    let mut gathered = full();
+    gathered.external = super::external::Reading {
+        drives: vec![super::external::ExternalDrive {
+            id: Some("0123456789abcdef01234567".into()),
+            model: Some("EXAMPLE-SSD-480".into()),
+            size_bytes: Some(480_000_000_000),
+            protocol: Some(super::external::Protocol::Usb),
+            removable: Some(false),
+            solid_state: Some(true),
+            firmware: None,
+            logical_sector_bytes: Some(512),
+            physical_sector_bytes: None,
+            link_speed_bps: Some(480_000_000),
+            enclosure_vendor: Some("Ugreen".into()),
+            enclosure_product: None,
+            usb_vendor_id: Some("0bda".into()),
+            usb_product_id: Some("9210".into()),
+            volumes: Vec::new(),
+            smart: None,
+        }],
+        readable: true,
+    };
+    let section = render(&gathered).unwrap();
+    assert_eq!(section["complete"], true);
+    assert_eq!(section["externalDrives"][0]["protocol"], "usb");
+    assert_eq!(section["externalDrives"][0]["linkSpeedBps"], 480_000_000);
+    assert!(section["externalDrives"][0].get("firmware").is_none());
+    assert_eq!(section["disks"][0]["idSource"], "serial");
+
+    gathered.external = super::external::Reading::default();
+    let section = render(&gathered).unwrap();
+    assert_eq!(section["complete"], false);
+    assert!(section.get("externalDrives").is_none());
+    assert_eq!(section["uncollected"], json!(["externalDrives"]));
 }
 
 #[test]
@@ -399,10 +441,10 @@ fn the_real_host_facts_are_read() {
 }
 
 #[test]
-fn the_provider_is_a_slow_on_change_section() {
+fn the_provider_is_a_medium_tier_section_delivered_on_change() {
     let mut provider = SystemInventory::with_gather(full_fn);
     assert_eq!(provider.name(), "inventory");
-    assert_eq!(provider.tier(), Tier::Slow);
+    assert_eq!(provider.tier(), Tier::Medium);
     assert_eq!(
         provider.delivery(),
         Delivery::OnChange {

@@ -2,7 +2,7 @@
 
 use super::{
     control::Cancel,
-    model::Settings,
+    model::{RunMode, Settings},
     runner::{Run, RunError, Runner},
 };
 use crate::policy::{Authority, Capability, Denial};
@@ -40,7 +40,16 @@ pub(crate) fn execute(
     cancel: &Cancel,
 ) -> Result<Run, Refusal> {
     authority
-        .authorize(Capability::Benchmark, None, expires_at)
+        .authorize(capability_of(settings.mode), None, expires_at)
         .map_err(Refusal::Denied)?;
     runner.run(run_id, settings, cancel).map_err(Refusal::Run)
+}
+
+/// The capability a run of `mode` needs: the load modes need the stress grant. The standard and the network
+/// speed test need the benchmark grant.
+const fn capability_of(mode: RunMode) -> Capability {
+    match mode {
+        RunMode::Standard | RunMode::Network => Capability::Benchmark,
+        RunMode::Stress | RunMode::Stability => Capability::Stress,
+    }
 }

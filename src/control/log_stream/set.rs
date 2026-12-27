@@ -4,7 +4,7 @@ use super::{
     super::{
         send_budget::SendBudget,
         server_clock::ServerClock,
-        wire::{AgentMessage, LogSubscribe, StreamEnd, encode, is_uuid},
+        wire::{AgentMessage, LogSubscribe, StreamEnd, StreamLimits, encode, is_uuid},
     },
     source::{LogOpener, OpenFailure, OpenRequest},
     stream::{MAX_END_MESSAGE_CHARS, Opened, Stream},
@@ -12,7 +12,11 @@ use super::{
 use std::{
     collections::VecDeque,
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::{Arc, mpsc},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -24,9 +28,34 @@ pub(crate) const MAX_WINDOW: Duration = Duration::from_secs(900);
 /// The most history lines a stream starts with.
 pub(crate) const MAX_TAIL: u32 = 200;
 
+/// The most sources that may be opening at once. A cancelled open still counts until its thread ends, so asking and
+/// cancelling in a loop cannot pile up threads.
+const MAX_OPENING: usize = 2 * MAX_STREAMS;
 const MAX_OUTBOX: usize = 16;
+/// The most events that wait to be taken.
+const MAX_EVENTS: usize = 4 * MAX_STREAMS;
 const LONGEST_TARGET: usize = 200;
 const OPEN_THREAD: &str = "nodestats-log-open";
+
+/// What happened to a stream with a confirming reader, beside the frames.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum StreamEvent {
+    /// Its source opened, so lines may follow.
+    Opened,
+    /// Its window ran out.
+    Expired,
+}
+
+/// A stream of a reader on this computer, which has no server clock and confirms what it read.
+pub(super) struct LocalSubscribe {
+    pub(super) stream_id: String,
+    pub(super) target: String,
+    pub(super) tail: u32,
+    pub(super) window: Duration,
+    pub(super) limits: StreamLimits,
+    /// How many chunks may be unconfirmed.
+    pub(super) chunk_window: u32,
+}
 
 /// The streams of a connection and the refusals that still have to be sent.
 ///
@@ -36,6 +65,8 @@ pub(crate) struct StreamSet {
     opener: Option<Arc<dyn LogOpener>>,
     streams: Vec<Stream>,
     outbox: VecDeque<String>,
+    events: Vec<(String, StreamEvent)>,
+    opening: Arc<AtomicUsize>,
 }
 
 impl StreamSet {
@@ -45,7 +76,14 @@ impl StreamSet {
             opener,
             streams: Vec::new(),
             outbox: VecDeque::new(),
+            events: Vec::new(),
+            opening: Arc::default(),
         }
+    }
+
+    /// Whether there is nothing to advance and nothing to send.
+    pub(super) fn is_idle(&self) -> bool {
+        self.streams.is_empty() && self.outbox.is_empty()
     }
 
     /// How many streams are open or opening.
@@ -58,31 +96,9 @@ impl StreamSet {
     ///
     /// A malformed or already known stream id is ignored, so a repeated message is harmless.
     pub(crate) fn subscribe(&mut self, request: LogSubscribe, clock: &ServerClock, now: Instant) {
-        if !is_uuid(&request.stream_id) || self.streams.iter().any(|s| s.id() == request.stream_id)
-        {
+        let Some(opener) = self.admit(&request.stream_id, &request.target) else {
             return;
-        }
-        let Some(opener) = self.opener.clone() else {
-            return self.refuse(
-                &request.stream_id,
-                StreamEnd::Unsupported,
-                "This agent cannot stream logs",
-            );
         };
-        if request.target.len() > LONGEST_TARGET || !request.target.starts_with("workload.") {
-            return self.refuse(
-                &request.stream_id,
-                StreamEnd::Error,
-                "The stream target is malformed",
-            );
-        }
-        if self.streams.len() >= MAX_STREAMS {
-            return self.refuse(
-                &request.stream_id,
-                StreamEnd::Error,
-                "Too many log streams are open on this agent",
-            );
-        }
         if clock.is_expired(request.expires_at, now) {
             return;
         }
@@ -91,25 +107,92 @@ impl StreamSet {
             .unwrap_or(Duration::ZERO)
             .min(MAX_WINDOW);
         let open = OpenRequest {
-            stream_id: request.stream_id.clone(),
-            target: request.target.clone(),
+            stream_id: request.stream_id,
+            target: request.target,
             tail: request.tail.min(MAX_TAIL),
         };
-        let Some(opened) = spawn_open(opener, open) else {
-            return self.refuse(
-                &request.stream_id,
-                StreamEnd::Error,
-                "The log source could not be opened",
-            );
+        if let Some(stream) = self.start(opener, open, now + remaining, request.limits, now) {
+            self.streams.push(stream);
+        }
+    }
+
+    /// Starts a stream for a reader on this computer. It follows the same rules as
+    /// [`StreamSet::subscribe`].
+    pub(super) fn subscribe_local(&mut self, request: LocalSubscribe, now: Instant) {
+        let Some(opener) = self.admit(&request.stream_id, &request.target) else {
+            return;
         };
-        self.streams.push(Stream::opening(
-            request.stream_id,
-            request.target,
-            now + remaining,
-            request.limits,
-            opened,
-            now,
-        ));
+        let deadline = now + request.window.min(MAX_WINDOW);
+        let open = OpenRequest {
+            stream_id: request.stream_id,
+            target: request.target,
+            tail: request.tail.min(MAX_TAIL),
+        };
+        if let Some(stream) = self.start(opener, open, deadline, request.limits, now) {
+            self.streams.push(stream.with_window(request.chunk_window));
+        }
+    }
+
+    /// The reader of a stream has taken one of its chunks.
+    pub(super) fn confirm(&mut self, stream_id: &str) {
+        if let Some(stream) = self.streams.iter_mut().find(|s| s.id() == stream_id) {
+            stream.confirm();
+        }
+    }
+
+    /// The events since the last call. Only streams with a confirming reader have any.
+    pub(super) fn take_events(&mut self) -> Vec<(String, StreamEvent)> {
+        std::mem::take(&mut self.events)
+    }
+
+    /// The opener for a new stream, or `None` after the request was ignored or refused.
+    fn admit(&mut self, stream_id: &str, target: &str) -> Option<Arc<dyn LogOpener>> {
+        if !is_uuid(stream_id) || self.streams.iter().any(|s| s.id() == stream_id) {
+            return None;
+        }
+        let Some(opener) = self.opener.clone() else {
+            self.refuse(
+                stream_id,
+                StreamEnd::Unsupported,
+                "This agent cannot stream logs",
+            );
+            return None;
+        };
+        if target.len() > LONGEST_TARGET || !target.starts_with("workload.") {
+            self.refuse(
+                stream_id,
+                StreamEnd::Error,
+                "The stream target is malformed",
+            );
+            return None;
+        }
+        if self.streams.len() >= MAX_STREAMS || self.opening.load(Ordering::Acquire) >= MAX_OPENING
+        {
+            self.refuse(
+                stream_id,
+                StreamEnd::Error,
+                "Too many log streams are open on this agent",
+            );
+            return None;
+        }
+        Some(opener)
+    }
+
+    fn start(
+        &mut self,
+        opener: Arc<dyn LogOpener>,
+        open: OpenRequest,
+        deadline: Instant,
+        limits: StreamLimits,
+        now: Instant,
+    ) -> Option<Stream> {
+        let id = open.stream_id.clone();
+        let target = open.target.clone();
+        let Some(opened) = spawn_open(opener, open, &self.opening) else {
+            self.refuse(&id, StreamEnd::Error, "The log source could not be opened");
+            return None;
+        };
+        Some(Stream::opening(id, target, deadline, limits, opened, now))
     }
 
     /// Stops the stream the server ended, if it is still open.
@@ -130,8 +213,17 @@ impl StreamSet {
         let Some(opener) = self.opener.clone() else {
             return frames;
         };
+        let events = &mut self.events;
         self.streams.retain_mut(|stream| {
             let output = stream.step(now, &*opener, budget);
+            if stream.is_windowed() && events.len() < MAX_EVENTS {
+                if output.opened {
+                    events.push((stream.id().to_owned(), StreamEvent::Opened));
+                }
+                if output.expired {
+                    events.push((stream.id().to_owned(), StreamEvent::Expired));
+                }
+            }
             frames.extend(output.frames);
             !output.finished
         });
@@ -153,11 +245,33 @@ impl StreamSet {
     }
 }
 
-fn spawn_open(opener: Arc<dyn LogOpener>, request: OpenRequest) -> Option<mpsc::Receiver<Opened>> {
+/// Counts one open for as long as its thread runs.
+struct Opening(Arc<AtomicUsize>);
+
+impl Opening {
+    fn start(count: &Arc<AtomicUsize>) -> Self {
+        count.fetch_add(1, Ordering::AcqRel);
+        Self(Arc::clone(count))
+    }
+}
+
+impl Drop for Opening {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn spawn_open(
+    opener: Arc<dyn LogOpener>,
+    request: OpenRequest,
+    count: &Arc<AtomicUsize>,
+) -> Option<mpsc::Receiver<Opened>> {
     let (sender, receiver) = mpsc::channel();
+    let opening = Opening::start(count);
     thread::Builder::new()
         .name(String::from(OPEN_THREAD))
         .spawn(move || {
+            let _opening = opening;
             let opened =
                 catch_unwind(AssertUnwindSafe(|| opener.open(&request))).unwrap_or_else(|_| {
                     Err(OpenFailure::Failed(String::from(
@@ -176,7 +290,6 @@ mod tests {
         super::{fakes::FakeLogs, source::SourceState},
         *,
     };
-    use crate::control::wire::StreamLimits;
     use serde_json::Value;
     use time::OffsetDateTime;
 
@@ -237,6 +350,32 @@ mod tests {
 
     fn ends(seen: &[Value]) -> bool {
         seen.iter().any(|frame| frame["type"] == "logEnd")
+    }
+
+    #[test]
+    fn asking_and_cancelling_in_a_loop_cannot_pile_up_opens() {
+        let logs = FakeLogs::new();
+        logs.slow_open(Duration::from_millis(300));
+        let mut set = set(&logs);
+        let mut budget = budget();
+        let mut seen = Vec::new();
+        for number in 0..100 {
+            set.subscribe(request(number, TARGET, 300), &clock(), Instant::now());
+            set.cancel(&stream_id(number));
+            seen.extend(frames(&mut set, &mut budget));
+        }
+        assert_eq!(set.opening.load(Ordering::Acquire), MAX_OPENING);
+        assert_eq!(seen.len(), 100 - MAX_OPENING);
+        assert!(seen.iter().all(|frame| frame["reason"] == "error"));
+
+        // The slots come back once the abandoned opens are through.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while set.opening.load(Ordering::Acquire) > 0 {
+            assert!(Instant::now() < deadline, "an open never ended");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        set.subscribe(request(200, TARGET, 300), &clock(), Instant::now());
+        assert_eq!(set.len(), 1);
     }
 
     #[test]

@@ -27,6 +27,7 @@ fn granted(policy: &Policy) -> Vec<&'static str> {
         Capability::Benchmark,
         Capability::Updater,
         Capability::Cleanup,
+        Capability::ServiceControl,
         Capability::RemoteExec,
     ]
     .into_iter()
@@ -71,6 +72,20 @@ fn legacy_task_flag_maps_to_task_management_and_process_kill() {
     };
     let policy = host(&ConfigState::Missing, &no_env(), flags);
     assert_eq!(granted(&policy), ["taskManagement", "processKill"]);
+    assert!(policy.allows(Capability::ProcessRead));
+    assert!(!Capability::ProcessRead.is_write());
+
+    let read_only = host(&file("read_only = true\n"), &no_env(), flags);
+    assert!(read_only.allows(Capability::ProcessRead));
+    assert!(!read_only.allows(Capability::ProcessKill));
+
+    let desktop = Policy::resolve(
+        EntryPoint::DesktopLocal,
+        &ConfigState::Missing,
+        &no_env(),
+        Flags::default(),
+    );
+    assert!(desktop.allows(Capability::ProcessRead));
 }
 
 #[test]
@@ -217,10 +232,25 @@ fn invalid_configuration_fails_closed_and_names_the_reason() {
     let policy = host(&file("allow_docker_contol = true\n"), &no_env(), flags);
     assert!(policy.read_only());
     assert!(policy.invalid_reason().unwrap().contains("line 1"));
-    assert_eq!(
-        granted(&policy),
-        ["taskManagement", "workloadManagement", "logRead"]
-    );
+    assert_eq!(granted(&policy), ["taskManagement", "workloadManagement"]);
+}
+
+#[test]
+fn a_broken_file_does_not_bring_back_log_reading_on_the_desktop() {
+    let read = |text: &str| {
+        Policy::resolve(
+            EntryPoint::DesktopLocal,
+            &file(text),
+            &no_env(),
+            Flags::default(),
+        )
+        .allows(Capability::LogRead)
+    };
+    assert!(read(""));
+    assert!(!read("allow_log_read = false\n"));
+    assert!(!read(
+        "allow_log_read = false\nallow_docker_contol = true\n"
+    ));
 }
 
 #[test]
@@ -411,6 +441,10 @@ fn denials_have_readable_messages() {
         "cleanup is blocked by read-only mode"
     );
     assert_eq!(
+        Denial::ReadOnly(Capability::ServiceControl).to_string(),
+        "serviceControl is blocked by read-only mode"
+    );
+    assert_eq!(
         Denial::NotGranted(Capability::DockerControl).to_string(),
         "dockerControl is not granted by the policy"
     );
@@ -473,6 +507,36 @@ fn handle_reads_the_environment_once_at_startup() {
     assert!(handle.fresh().read_only());
     assert!(!handle.allows(Capability::DockerControl));
     assert!(handle.allows(Capability::LogRead));
+    assert!(handle.allows(Capability::StartupInventory));
+}
+
+#[test]
+fn startup_inventory_is_off_for_host_and_on_for_desktop_local_and_survives_read_only() {
+    let host_policy = host(&ConfigState::Missing, &no_env(), Flags::default());
+    assert!(!host_policy.allows(Capability::StartupInventory));
+
+    let host_enabled = host(
+        &file("allow_startup_inventory = true\nread_only = true\n"),
+        &no_env(),
+        Flags::default(),
+    );
+    assert!(host_enabled.allows(Capability::StartupInventory));
+
+    let local_default = Policy::resolve(
+        EntryPoint::DesktopLocal,
+        &ConfigState::Missing,
+        &no_env(),
+        Flags::default(),
+    );
+    assert!(local_default.allows(Capability::StartupInventory));
+
+    let local_disabled = Policy::resolve(
+        EntryPoint::DesktopLocal,
+        &file("allow_startup_inventory = false\n"),
+        &no_env(),
+        Flags::default(),
+    );
+    assert!(!local_disabled.allows(Capability::StartupInventory));
 }
 
 #[test]

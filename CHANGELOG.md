@@ -2,6 +2,29 @@
 
 All notable changes to the NodeStats Rust collector CLI are documented in this file.
 
+## [0.4.0] - 2026-12-27
+
+### Added
+- `nodestats esxi setup`: watch a VMware ESXi host and its virtual machines from a Linux machine over the read-only vSphere API. The host appears as its own node. The certificate is pinned by its fingerprint, and setup installs its own service next to the normal agent. `nodestats esxi check` tests a login without storing anything.
+- `nodestats setup --allow` chooses what the dashboard may do on this host beyond watching.
+- Samples are kept on disk while the server is unreachable and are sent afterwards (`[backlog]`).
+- Stress and stability runs, a storage test on a chosen volume, live progress and a network speed test. The stress runs need `allow_stress`.
+- Hardware health: a `hardwareHealth` section with fan readings, more NVMe and SATA SMART fields, battery temperature and manufacture date.
+- Storage: external drives with their health or the reason it is missing, operations per second and errors per drive, read-only volumes, and an on-request scan of what takes up the space of a volume. Names and paths of that scan stay on the machine.
+- Task management: complete process snapshots, details on request, suspend, resume, priority and process trees, watched processes, and a list of startup items (`allow_startup_inventory`, `allow_service_control`).
+- Docker network rates per container and per project.
+- Cleanup: pins, protection patterns, keep labels, and a risk level per item.
+- macOS: GPU clock states, Neural Engine activity, GPU time per process, and file descriptor usage.
+
+### Changed
+- `nodestats setup` pairs with `https://api.nodestats.hu` when no `--server` is given. Existing pairings are not affected.
+- The nominal core clock of Apple Silicon is no longer reported as a measurement.
+
+### Fixed
+- SMART self-test outcomes are read correctly, and SMART is checked at startup.
+- Log streams end when a replica restarts, and terminal control codes are dropped as a whole.
+- A volume shows the readings of its physical drive under its own key.
+
 ## [0.3.0] - 2026-12-14
 
 ### Added

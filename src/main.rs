@@ -1,19 +1,26 @@
+mod access;
 mod auth_events;
+mod backlog;
 mod benchmark;
 mod capabilities;
 mod cleanup;
 mod config;
+mod config_cli;
 mod control;
 mod devices;
 mod disk_activity;
 mod engine_access;
 mod engines;
 mod enroll;
+mod esxi;
 mod hardware;
+mod hardware_health;
 mod host;
 mod image_freshness;
 mod image_reference;
 mod io_metrics;
+#[cfg(target_os = "macos")]
+mod iokit;
 #[cfg(target_os = "linux")]
 mod linux;
 mod listeners;
@@ -34,11 +41,15 @@ mod sections;
 mod service;
 mod service_map;
 mod smart;
+mod startup_items;
 mod status;
+mod storage_scan;
 mod system_inventory;
 mod tasks;
 mod update;
 mod uptime_checks;
+mod volume_drives;
+mod watched_processes;
 #[cfg(target_os = "windows")]
 mod windows;
 mod workload_control;
@@ -61,7 +72,11 @@ use std::{
     env, fs,
     io::{self, BufRead, IsTerminal, Read, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex, mpsc},
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -92,6 +107,22 @@ enum Cmd {
         /// authEvents section can read the Security log.
         #[arg(long)]
         audit_log_access: bool,
+        /// What this machine lets NodeStats do beyond watching, as a comma separated list. It applies to the
+        /// background agent only, never to the desktop app. An existing configuration is never changed.
+        #[arg(long, value_enum, value_delimiter = ',')]
+        allow: Vec<access::Access>,
+    },
+    /// Apply the --allow choice of setup to the state directory of the service, from the elevated setup script.
+    #[cfg(target_os = "windows")]
+    #[command(hide = true)]
+    ApplyAccess {
+        #[arg(long)]
+        state_dir: PathBuf,
+        #[arg(long, value_enum, value_delimiter = ',')]
+        allow: Vec<access::Access>,
+        /// Where to leave the words for the person at the terminal, who cannot see this process.
+        #[arg(long)]
+        report: PathBuf,
     },
     /// Show the background agent's status.
     Status {
@@ -108,6 +139,8 @@ enum Cmd {
     },
     /// Redeem a one-time enrollment token from the dashboard and store the credential.
     Enroll(enroll::Options),
+    /// Watch a VMware ESXi host from this machine and report it as its own node.
+    Esxi(esxi::Options),
     /// Apply a signed update through the background service, or show how the last one ended.
     Update(update::cli::Options),
     /// Start the configured background agent.
@@ -123,6 +156,9 @@ enum Cmd {
     Snapshot,
     /// Run the fixed processor, memory and disk benchmark, or compare stored results.
     Benchmark(benchmark::cli::BenchmarkArgs),
+    /// Show or change the settings file of the desktop app, `desktop-settings.toml`.
+    #[command(hide = true)]
+    Config(config_cli::ConfigArgs),
     /// Stream local samples and respond to process requests over standard I/O.
     #[command(hide = true)]
     DesktopLocal {
@@ -478,6 +514,17 @@ fn enroll(
     pending_path: Option<&Path>,
 ) -> Result<Identity> {
     let metadata = enroll::host_identity(&name, workload.as_deref());
+    pair(http, server, &metadata, access, pending_path)
+}
+
+/// Shows a pairing code and waits until the user enters it. `metadata` describes the new node.
+fn pair(
+    http: &ureq::Agent,
+    server: &str,
+    metadata: &serde_json::Value,
+    access: Option<&AccessCredentials>,
+    pending_path: Option<&Path>,
+) -> Result<Identity> {
     let pending = pending_path
         .and_then(|path| fs::File::open(path).ok())
         .and_then(|file| serde_json::from_reader::<_, PairStart>(file).ok())
@@ -485,7 +532,7 @@ fn enroll(
     let start: PairStart = match pending {
         Some(pending) => pending,
         None => loop {
-            match monitor_request(http, server, "pair/start", access).send_json(&metadata) {
+            match monitor_request(http, server, "pair/start", access).send_json(metadata) {
                 Ok(response) => break pairing_response(response)?,
                 Err(ureq::Error::Transport(_) | ureq::Error::Status(429 | 500..=599, _))
                     if pending_path.is_some() =>
@@ -635,6 +682,7 @@ fn load_identity(
             write_private(&identity_path, &identity)?
                 .persist_noclobber(&identity_path)
                 .context("Saving paired identity")?;
+            backlog::clear(dir);
             Ok(identity)
         }
         Err(e) => Err(e.into()),
@@ -646,7 +694,9 @@ fn setup(
     name: Option<String>,
     state: Option<PathBuf>,
     audit_log_access: bool,
+    allow: &[access::Access],
 ) -> Result<()> {
+    access::validate(allow)?;
     let manager = service::Manager::detect()?;
     manager.check_setup()?;
     let dir = resolve_state_dir(state)?;
@@ -669,15 +719,20 @@ fn setup(
                 workload: None,
                 pending: None,
                 allow_pairing: true,
-                default_server: "https://nodestats.hu",
+                default_server: "https://api.nodestats.hu",
             },
         )?;
         anstream::println!("\x1b[32mPaired\x1b[0m to {}", identity.server);
     }
+    // The Windows service has its own state directory, which only the elevated setup script can write.
+    #[cfg(not(target_os = "windows"))]
+    if let Some(report) = access::apply(&dir, allow)? {
+        println!("{report}");
+    }
     anstream::println!(
         "Setting up automatic startup. Your operating system may ask for administrator approval."
     );
-    manager.install(&dir, audit_log_access)?;
+    manager.install(&dir, audit_log_access, allow)?;
     anstream::println!("\x1b[32mReady\x1b[0m  Background agent started and enabled at boot.");
     #[cfg(target_os = "windows")]
     println!("You can close this window. Use the NodeStats startup task to check the agent.");
@@ -824,6 +879,32 @@ struct IngestResponse {
     task: Option<tasks::TaskCommand>,
     workload_command: Option<workload_control::Command>,
     refresh_interval_ms: Option<u64>,
+    task_list: Option<String>,
+    process_watches: Option<Vec<String>>,
+}
+
+fn wants_full_task_list(response: &IngestResponse) -> bool {
+    response.task_list.as_deref() == Some("full")
+}
+
+fn build_task_fields(
+    snapshot: &tasks::TaskSnapshot,
+    result: Option<&tasks::TaskResult>,
+    include_full_task_list: bool,
+) -> Result<(serde_json::Value, Option<serde_json::Value>)> {
+    let legacy_count = snapshot.processes.len().min(tasks::LEGACY_TASK_LIMIT);
+    let mut report = json!({"processes": &snapshot.processes[..legacy_count]});
+    if let Some(result) = result {
+        report["result"] = serde_json::to_value(result)?;
+    }
+    let task_list = if include_full_task_list {
+        Some(serde_json::to_value(
+            snapshot.lean_task_list(tasks::TASK_LIST_MAX_BYTES),
+        )?)
+    } else {
+        None
+    };
+    Ok((report, task_list))
 }
 
 fn run(options: RunOptions) -> Result<()> {
@@ -944,7 +1025,9 @@ fn run(options: RunOptions) -> Result<()> {
     });
     let host = matches!(platform_name(), "linux" | "macos" | "windows")
         && workload_name(workload_for_tasks).is_none();
-    let (mut registry, engines) = sections::standard_with_engines(&scheduler, &policy, host);
+    let process_watches = Arc::new(watched_processes::ProcessWatchList::new());
+    let (mut registry, engines) =
+        sections::standard_with_engines(&scheduler, &policy, host, Arc::clone(&process_watches));
     let control = control::ControlChannel::start(
         control_settings(
             &identity,
@@ -964,6 +1047,7 @@ fn run(options: RunOptions) -> Result<()> {
         status_cache
     };
     let mut tasks: Option<tasks::Tasks> = None;
+    let mut send_full_task_list = false;
     let mut workload_result: Option<workload_control::Result> = None;
     let mut task_result: Option<tasks::TaskResult> = None;
     let ping = (!desktop_samples).then(|| network::Ping::start(&identity.server, interval));
@@ -981,9 +1065,22 @@ fn run(options: RunOptions) -> Result<()> {
         gzip_enabled: true,
     };
     let mut confirm_update = skip_update;
+    let mut backlog = backlog::Backlog::open(
+        &dir,
+        &identity.node_id,
+        config::BacklogSettings::resolve(&config::load_merged(&dir)),
+    );
+    let mut backlog_config_at = Instant::now();
     loop {
         let start = Instant::now();
         let sampling = policy.sampling();
+        if backlog_config_at.elapsed() >= Duration::from_secs(2) {
+            backlog.apply_settings(
+                config::BacklogSettings::resolve(&config::load_merged(&dir)),
+                OffsetDateTime::now_utc(),
+            );
+            backlog_config_at = Instant::now();
+        }
         scheduler.set_interval(Tier::Medium, sampling.medium);
         scheduler.set_interval(Tier::Slow, sampling.slow);
         let mut sample = if let Some(collector) = &mut collector {
@@ -1012,6 +1109,11 @@ fn run(options: RunOptions) -> Result<()> {
         };
         let mut pending = registry.pending(Instant::now());
         sample.attach(pending.take_sections());
+        if let Some(backlog_status) = backlog.status()
+            && let Ok(value) = serde_json::to_value(&backlog_status)
+        {
+            sample.attach(BTreeMap::from([("backlog", value)]));
+        }
         if let Some(control) = &control {
             control.publish_inventory(sample.workload_inventory());
         }
@@ -1021,15 +1123,19 @@ fn run(options: RunOptions) -> Result<()> {
             &mut tasks,
             host && policy.allows(Capability::TaskManagement),
         );
-        let task_processes = tasks.as_mut().map(tasks::Tasks::snapshot);
+        if tasks.is_none() {
+            send_full_task_list = false;
+        }
+        let task_snapshot = tasks.as_mut().map(tasks::Tasks::snapshot);
         let command_sample = if tasks.is_some() || manage_workloads {
             let mut value = serde_json::to_value(&sample)?;
-            if let Some(processes) = &task_processes {
-                let mut report = json!({"processes": processes});
-                if let Some(result) = &task_result {
-                    report["result"] = serde_json::to_value(result)?;
-                }
+            if let Some(snapshot) = &task_snapshot {
+                let (report, task_list) =
+                    build_task_fields(snapshot, task_result.as_ref(), send_full_task_list)?;
                 value["tasks"] = report;
+                if let Some(task_list) = task_list {
+                    value["taskList"] = task_list;
+                }
             }
             if manage_workloads {
                 value["workloadControl"] = match &workload_result {
@@ -1058,6 +1164,7 @@ fn run(options: RunOptions) -> Result<()> {
                 if let Ok(body) = serde_json::from_reader::<_, IngestResponse>(
                     response.into_reader().take(65_536),
                 ) {
+                    process_watches.set(body.process_watches.clone().unwrap_or_default());
                     let next_interval = body
                         .refresh_interval_ms
                         .map(clamp_sample_interval)
@@ -1081,6 +1188,7 @@ fn run(options: RunOptions) -> Result<()> {
                             let _ = io::stdout().flush();
                         }
                     }
+                    send_full_task_list = tasks.is_some() && wants_full_task_list(&body);
                     if tasks.is_some() || manage_workloads {
                         task_result = None;
                         workload_result = None;
@@ -1095,10 +1203,8 @@ fn run(options: RunOptions) -> Result<()> {
                         let workload_command = body
                             .workload_command
                             .filter(|command| !handled(command.id()));
-                        if let (Some(manager), Some(processes), Some(task)) =
-                            (&tasks, &task_processes, task)
-                        {
-                            task_result = Some(manager.force_quit(task, processes, &authority));
+                        if let (Some(manager), Some(task)) = (&tasks, task) {
+                            task_result = Some(manager.force_quit(task, &authority));
                         }
                         if manage_workloads && let Some(command) = workload_command {
                             workload_result = Some(
@@ -1117,6 +1223,12 @@ fn run(options: RunOptions) -> Result<()> {
                     eprintln!("Reporting resumed.");
                 }
                 failing = false;
+                backlog.drain_one(
+                    &http,
+                    &identity.server,
+                    &upload.authorization,
+                    access.as_ref(),
+                );
             }
             Err(error) => match *error {
                 ureq::Error::Status(401 | 403, _) => bail!(
@@ -1126,6 +1238,9 @@ fn run(options: RunOptions) -> Result<()> {
                     return Err(anyhow!("The server rejected this sample (HTTP {s})."));
                 }
                 e => {
+                    if backlog::should_buffer_error(&e) {
+                        backlog.record_sample(&sample);
+                    }
                     if !failing {
                         eprintln!("Reporting interrupted ({e}). Retrying.");
                     }
@@ -1159,11 +1274,57 @@ enum LocalCommand {
         id: String,
     },
     ForceQuit(tasks::TaskCommand),
+    ProcessAction(tasks::ProcessActionCommand),
+    ProcessDetails(tasks::ProcessDetailsCommand),
+    ProcessPath(tasks::TaskCommand),
+    #[serde(rename_all = "camelCase")]
+    StartupItemAction {
+        id: String,
+        item_id: String,
+        action: startup_items::StartupItemAction,
+    },
     WorkloadAction(workload_control::Command),
+    #[serde(rename_all = "camelCase")]
+    Cleanup {
+        id: String,
+        #[serde(default)]
+        dry_run: bool,
+        items: Vec<serde_json::Value>,
+    },
+    Benchmark {
+        id: String,
+        #[serde(default)]
+        settings: serde_json::Value,
+    },
+    #[serde(rename_all = "camelCase")]
+    CancelBenchmark {
+        id: String,
+        run_id: String,
+    },
+    /// Lists what takes up the space of one volume. `mode` is `overview` or `duplicates`; the answer carries the
+    /// command id, which the app uses as the scan id. The volume is named by its key only.
+    #[serde(rename_all = "camelCase")]
+    StorageScan {
+        id: String,
+        volume: String,
+        mode: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    CancelStorageScan {
+        id: String,
+        scan_id: String,
+    },
     #[serde(rename_all = "camelCase")]
     SetInterval {
         interval_ms: u64,
     },
+}
+
+/// A progress line of a storage scan. It has no `id`, so the app never reads it as an answer.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StorageScanProgressLine<'a> {
+    storage_scan_progress: &'a storage_scan::Progress,
 }
 
 #[derive(Serialize)]
@@ -1180,6 +1341,8 @@ struct LocalSample<'a> {
 struct LocalProcesses<'a> {
     id: &'a str,
     processes: &'a [tasks::TaskProcess],
+    totals: &'a tasks::TaskTotals,
+    truncated: bool,
 }
 
 fn write_json_line(buffer: &mut Vec<u8>, value: &impl Serialize) -> Result<()> {
@@ -1221,7 +1384,7 @@ fn desktop_local(
     let hostname = System::host_name();
     println!(
         "{}",
-        json!({"status":"local", "node": {
+        json!({"status":"local", "features": [control::LOCAL_LOG_FEATURE], "node": {
             "name": hostname.as_deref().unwrap_or("This machine"),
             "hostname": hostname,
             "platform": env::consts::OS,
@@ -1245,11 +1408,20 @@ fn desktop_local(
         },
         interval,
     );
-    let mut registry = sections::standard(&scheduler, &policy, false);
+    let mut registry = sections::standard(&scheduler, &policy, true);
     let (commands, requests) = mpsc::sync_channel(8);
+    // Log streams have their own thread, so sampling never delays them and they never delay it.
+    let logs = control::LocalLogs::start(Arc::clone(&policy), |lines| {
+        let mut stdout = io::stdout().lock();
+        stdout.write_all(lines)?;
+        stdout.flush()
+    })?;
+    let log_commands = logs.commands();
     thread::spawn(move || {
         for line in io::stdin().lock().lines().map_while(Result::ok) {
-            if let Ok(command) = serde_json::from_str(&line)
+            if let Ok(command) = serde_json::from_str::<control::LocalLogCommand>(&line) {
+                let _ = log_commands.send(command);
+            } else if let Ok(command) = serde_json::from_str(&line)
                 && commands.send(command).is_err()
             {
                 break;
@@ -1258,40 +1430,87 @@ fn desktop_local(
     });
 
     let mut tasks = tasks::Tasks::new();
-    let mut processes = Vec::new();
-    let mut processes_at = Instant::now();
     let mut workload_inventory = Vec::new();
     let mut inventory_at = Instant::now();
     let mut workload_action: Option<thread::JoinHandle<()>> = None;
+    let mut cleanup_job: Option<thread::JoinHandle<()>> = None;
+    let local_benchmark = Arc::new(control::LocalBenchmark::new(Arc::clone(&policy)));
+    let mut benchmark_job: Option<thread::JoinHandle<()>> = None;
+    let mut benchmark_cancel: Option<thread::JoinHandle<()>> = None;
+    let mut storage_scan_job: Option<thread::JoinHandle<()>> = None;
+    let mut storage_scan_stop: Option<(String, Arc<AtomicBool>)> = None;
     let mut next_sample = Instant::now() + interval;
     let mut output = Vec::new();
     loop {
         match requests.recv_timeout(next_sample.saturating_duration_since(Instant::now())) {
             Ok(LocalCommand::Processes { id }) => {
-                processes = if policy.allows(Capability::TaskManagement) {
+                let snapshot = if policy.allows(Capability::TaskManagement) {
                     tasks.snapshot()
                 } else {
-                    Vec::new()
+                    tasks::TaskSnapshot::empty()
                 };
-                processes_at = Instant::now();
                 write_json_line(
                     &mut output,
                     &LocalProcesses {
                         id: &id,
-                        processes: &processes,
+                        processes: &snapshot.processes,
+                        totals: &snapshot.totals,
+                        truncated: snapshot.truncated,
                     },
                 )?;
             }
             Ok(LocalCommand::ForceQuit(command)) => {
-                let authority = Authority::system(
-                    &policy,
-                    processes_at.elapsed(),
-                    local_state_max_age(interval),
-                );
-                write_json_line(
-                    &mut output,
-                    &tasks.force_quit(command, &processes, &authority),
-                )?;
+                let authority =
+                    Authority::system(&policy, Duration::ZERO, local_state_max_age(interval));
+                write_json_line(&mut output, &tasks.force_quit(command, &authority))?;
+            }
+            Ok(LocalCommand::ProcessAction(command)) => {
+                let policy = Arc::clone(&policy);
+                let max_state_age = local_state_max_age(interval);
+                thread::spawn(move || {
+                    let authority = Authority::system(&policy, Duration::ZERO, max_state_age);
+                    let result = tasks::Tasks::new().process_action(command, &authority);
+                    let _ = write_json_line(&mut Vec::new(), &result);
+                });
+            }
+            Ok(LocalCommand::ProcessDetails(command)) => {
+                let policy = Arc::clone(&policy);
+                thread::spawn(move || {
+                    let result = if policy.allows(Capability::ProcessRead) {
+                        tasks::Tasks::new()
+                            .process_details(command, tasks::details::DetailMode::Local)
+                    } else {
+                        tasks::ProcessDetailsResult {
+                            id: command.id,
+                            status: "denied",
+                            details: None,
+                        }
+                    };
+                    let _ = write_json_line(&mut Vec::new(), &result);
+                });
+            }
+            Ok(LocalCommand::ProcessPath(command)) => {
+                let result = if policy.allows(Capability::TaskManagement) {
+                    tasks.process_path(command)
+                } else {
+                    tasks::ProcessPathResult {
+                        id: command.id,
+                        status: "unavailable",
+                        path: None,
+                    }
+                };
+                write_json_line(&mut output, &result)?;
+            }
+            Ok(LocalCommand::StartupItemAction {
+                id,
+                item_id,
+                action,
+            }) => {
+                let policy = Arc::clone(&policy);
+                thread::spawn(move || {
+                    let result = startup_items::run_local_action(policy, &id, &item_id, action);
+                    let _ = write_json_line(&mut Vec::new(), &result);
+                });
             }
             Ok(LocalCommand::WorkloadAction(command)) => {
                 if workload_action
@@ -1310,6 +1529,88 @@ fn desktop_local(
                         let _ = write_json_line(&mut Vec::new(), &outcome);
                     }));
                 }
+            }
+            Ok(LocalCommand::Cleanup { id, dry_run, items }) => {
+                if cleanup_job.as_ref().is_some_and(|job| !job.is_finished()) {
+                    write_json_line(&mut output, &control::local_cleanup::busy(&id))?;
+                } else {
+                    let policy = Arc::clone(&policy);
+                    cleanup_job = Some(thread::spawn(move || {
+                        let result = control::local_cleanup::run(policy, &id, dry_run, items);
+                        let _ = write_json_line(&mut Vec::new(), &result);
+                    }));
+                }
+            }
+            Ok(LocalCommand::Benchmark { id, settings }) => {
+                if benchmark_job.as_ref().is_some_and(|job| !job.is_finished()) {
+                    write_json_line(&mut output, &control::local_benchmark_busy(&id))?;
+                } else {
+                    let benchmark = Arc::clone(&local_benchmark);
+                    benchmark_job = Some(thread::spawn(move || {
+                        let result = benchmark.run(&id, settings);
+                        let _ = write_json_line(&mut Vec::new(), &result);
+                    }));
+                }
+            }
+            Ok(LocalCommand::CancelBenchmark { id, run_id }) => {
+                if !benchmark_cancel
+                    .as_ref()
+                    .is_some_and(|job| !job.is_finished())
+                {
+                    let benchmark = Arc::clone(&local_benchmark);
+                    benchmark_cancel = Some(thread::spawn(move || {
+                        let result = benchmark.cancel(&id, &run_id);
+                        let _ = write_json_line(&mut Vec::new(), &result);
+                    }));
+                }
+            }
+            Ok(LocalCommand::StorageScan { id, volume, mode }) => {
+                if storage_scan_job
+                    .as_ref()
+                    .is_some_and(|job| !job.is_finished())
+                {
+                    write_json_line(&mut output, &storage_scan::busy(&id))?;
+                } else {
+                    let stop = Arc::new(AtomicBool::new(false));
+                    storage_scan_stop = Some((id.clone(), Arc::clone(&stop)));
+                    let policy = Arc::clone(&policy);
+                    storage_scan_job = Some(thread::spawn(move || {
+                        storage_scan::lower_io_priority();
+                        // The app waits for one answer, so a panic must not swallow it.
+                        let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            storage_scan::run(
+                                &id,
+                                &volume,
+                                &mode,
+                                &policy,
+                                &stop,
+                                &mut |progress| {
+                                    let _ = write_json_line(
+                                        &mut Vec::new(),
+                                        &StorageScanProgressLine {
+                                            storage_scan_progress: progress,
+                                        },
+                                    );
+                                },
+                            )
+                        }))
+                        .unwrap_or_else(|_| storage_scan::crashed(&id));
+                        let _ = write_json_line(&mut Vec::new(), &answer);
+                    }));
+                }
+            }
+            Ok(LocalCommand::CancelStorageScan { id, scan_id }) => {
+                let running = storage_scan_job
+                    .as_ref()
+                    .is_some_and(|job| !job.is_finished());
+                let status = match &storage_scan_stop {
+                    Some((current, stop)) if running && *current == scan_id => {
+                        stop.store(true, Ordering::Relaxed);
+                        "stopping"
+                    }
+                    _ => "notRunning",
+                };
+                write_json_line(&mut output, &storage_scan::CancelAnswer { id, status })?;
             }
             Ok(LocalCommand::SetInterval { interval_ms }) => {
                 let next = clamp_sample_interval(interval_ms);
@@ -1340,6 +1641,7 @@ fn desktop_local(
                 .filter_map(|metric| serde_json::to_value(metric).ok())
                 .collect();
             inventory_at = Instant::now();
+            logs.publish_inventory(workload_inventory.clone());
             if let Some(cache) = &mut status_cache {
                 cache.publish(&status::Snapshot::from_observations(
                     status::observe_metrics(&sample.metrics),
@@ -1373,7 +1675,17 @@ fn main() -> Result<()> {
             name,
             state_dir,
             audit_log_access,
-        } => setup(server, name, state_dir, audit_log_access),
+            allow,
+        } => setup(server, name, state_dir, audit_log_access, &allow),
+        #[cfg(target_os = "windows")]
+        Cmd::ApplyAccess {
+            state_dir,
+            allow,
+            report,
+        } => {
+            let words = access::apply(&state_dir, &allow)?.unwrap_or_default();
+            fs::write(&report, words).context("Writing the access report")
+        }
         Cmd::Status {
             json: true,
             state_dir,
@@ -1386,6 +1698,7 @@ fn main() -> Result<()> {
             service::Manager::detect()?.control(service::Action::Status)
         }
         Cmd::Enroll(options) => enroll::run(options),
+        Cmd::Esxi(options) => esxi::run(options),
         Cmd::Update(options) => update::cli::run(options),
         Cmd::Start => service::Manager::detect()?.control(service::Action::Start),
         Cmd::Stop => service::Manager::detect()?.control(service::Action::Stop),
@@ -1399,6 +1712,10 @@ fn main() -> Result<()> {
             read_only,
         } => desktop_local(server, interval_ms, state_dir, read_only),
         Cmd::Benchmark(args) => benchmark::cli::execute(args),
+        Cmd::Config(args) => match config_cli::run(args)? {
+            true => Ok(()),
+            false => std::process::exit(1),
+        },
         Cmd::Snapshot => {
             let interval = sample_interval(platform_name(), false, desktop_app_installed());
             let mut c = Collector::new(
@@ -1416,6 +1733,22 @@ fn main() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn setup_takes_a_list_of_access_choices_and_refuses_anything_else() {
+        use super::{Cli, Cmd, access::Access};
+        use clap::Parser;
+        let parsed = Cli::try_parse_from(["nodestats", "setup", "--allow=logs,docker-control"])
+            .unwrap_or_else(|error| panic!("{error}"));
+        let Cmd::Setup { allow, .. } = parsed.command else {
+            panic!("setup must parse as setup");
+        };
+        assert_eq!(allow, [Access::Logs, Access::DockerControl]);
+        for refused in ["updater", "remote-exec", "everything", ""] {
+            let line = ["nodestats", "setup", "--allow", refused];
+            assert!(Cli::try_parse_from(line).is_err(), "{refused}");
+        }
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn metal_fps_provenance_is_only_in_the_desktop_local_envelope() {
@@ -1548,12 +1881,137 @@ mod tests {
             super::LocalCommand::SetInterval { interval_ms: 10 }
         ));
 
+        let cleanup: super::LocalCommand = serde_json::from_str(
+            r#"{"type":"cleanup","id":"c1","dryRun":true,"items":[{"id":"a"}]}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            cleanup,
+            super::LocalCommand::Cleanup { ref id, dry_run: true, ref items }
+                if id == "c1" && items.len() == 1
+        ));
+        let benchmark: super::LocalCommand = serde_json::from_str(
+            r#"{"type":"benchmark","id":"b1","settings":{"cases":["cpu"],"threads":1}}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            benchmark,
+            super::LocalCommand::Benchmark { ref id, ref settings }
+                if id == "b1" && settings["threads"] == 1
+        ));
+        let standard: super::LocalCommand =
+            serde_json::from_str(r#"{"type":"benchmark","id":"b2"}"#).unwrap();
+        assert!(matches!(
+            standard,
+            super::LocalCommand::Benchmark { ref settings, .. } if settings.is_null()
+        ));
+        let cancel: super::LocalCommand =
+            serde_json::from_str(r#"{"type":"cancelBenchmark","id":"c1","runId":"b1"}"#).unwrap();
+        assert!(matches!(
+            cancel,
+            super::LocalCommand::CancelBenchmark { ref id, ref run_id }
+                if id == "c1" && run_id == "b1"
+        ));
+        let defaulted: super::LocalCommand =
+            serde_json::from_str(r#"{"type":"cleanup","id":"c2","items":[]}"#).unwrap();
+        assert!(matches!(
+            defaulted,
+            super::LocalCommand::Cleanup { dry_run: false, .. }
+        ));
+        let process_action: super::LocalCommand = serde_json::from_str(
+            r#"{"type":"processAction","id":"a1","pid":42,"started":"100","action":"setPriority","scope":"tree","priority":"belowNormal"}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            process_action,
+            super::LocalCommand::ProcessAction(ref cmd)
+                if cmd.id == "a1"
+                    && cmd.pid == 42
+                    && cmd.started == "100"
+                    && cmd.action == crate::tasks::ProcessActionKind::SetPriority
+                    && cmd.scope == crate::tasks::ProcessActionScope::Tree
+                    && cmd.priority == Some(crate::tasks::ProcessPriority::BelowNormal)
+        ));
+        let process_details: super::LocalCommand =
+            serde_json::from_str(r#"{"type":"processDetails","id":"d1","pid":42,"started":"100"}"#)
+                .unwrap();
+        assert!(matches!(
+            process_details,
+            super::LocalCommand::ProcessDetails(ref cmd) if cmd.id == "d1" && cmd.pid == 42
+        ));
+        let process_path: super::LocalCommand =
+            serde_json::from_str(r#"{"type":"processPath","id":"p1","pid":42,"started":"100"}"#)
+                .unwrap();
+        assert!(matches!(
+            process_path,
+            super::LocalCommand::ProcessPath(ref cmd) if cmd.id == "p1"
+        ));
+        let startup_action: super::LocalCommand = serde_json::from_str(
+            r#"{"type":"startupItemAction","id":"s1","itemId":"launchAgent:abc","action":"disable"}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            startup_action,
+            super::LocalCommand::StartupItemAction { ref id, ref item_id, action }
+                if id == "s1"
+                    && item_id == "launchAgent:abc"
+                    && action == crate::startup_items::StartupItemAction::Disable
+        ));
+
         let with_refresh: super::IngestResponse =
             serde_json::from_str(r#"{"ok":true,"refreshIntervalMs":250}"#).unwrap();
         assert_eq!(with_refresh.refresh_interval_ms, Some(250));
+        assert!(!super::wants_full_task_list(&with_refresh));
+        let with_full_list: super::IngestResponse =
+            serde_json::from_str(r#"{"ok":true,"taskList":"full"}"#).unwrap();
+        assert!(super::wants_full_task_list(&with_full_list));
+        let with_other_list: super::IngestResponse =
+            serde_json::from_str(r#"{"ok":true,"taskList":"legacy"}"#).unwrap();
+        assert!(!super::wants_full_task_list(&with_other_list));
+        let with_watches: super::IngestResponse =
+            serde_json::from_str(r#"{"ok":true,"processWatches":["postgres","node"]}"#).unwrap();
+        assert_eq!(
+            with_watches.process_watches.as_deref(),
+            Some(&["postgres".to_owned(), "node".to_owned()][..])
+        );
         let default_refresh: super::IngestResponse =
             serde_json::from_str(r#"{"ok":true}"#).unwrap();
         assert_eq!(default_refresh.refresh_interval_ms, None);
+        assert_eq!(default_refresh.process_watches, None);
+        assert!(!super::wants_full_task_list(&default_refresh));
+    }
+
+    #[test]
+    fn task_fields_keep_legacy_200_cut_and_gate_task_list_on_server_negotiation() {
+        let mut manager = super::tasks::Tasks::new();
+        let snapshot = manager.snapshot();
+        let expected_legacy = snapshot
+            .processes
+            .len()
+            .min(super::tasks::LEGACY_TASK_LIMIT);
+
+        let (legacy_only, task_list_none) =
+            super::build_task_fields(&snapshot, None, false).unwrap();
+        assert_eq!(
+            legacy_only["processes"].as_array().unwrap().len(),
+            expected_legacy
+        );
+        assert!(task_list_none.is_none());
+
+        let (legacy_with_full, task_list_some) =
+            super::build_task_fields(&snapshot, None, true).unwrap();
+        assert_eq!(
+            legacy_with_full["processes"].as_array().unwrap().len(),
+            expected_legacy
+        );
+        let full = task_list_some.expect("taskList emitted when server negotiates full");
+        assert!(serde_json::to_vec(&full).unwrap().len() <= super::tasks::TASK_LIST_MAX_BYTES);
+        assert_eq!(full["totals"]["count"], snapshot.totals.count);
+        if let Some(first) = full["processes"].as_array().and_then(|rows| rows.first()) {
+            assert!(first.get("exe").is_none());
+            assert!(first.get("command").is_none());
+            assert!(first.get("virtualMemory").is_none());
+        }
     }
 
     #[test]

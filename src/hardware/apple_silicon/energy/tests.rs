@@ -129,7 +129,9 @@ fn an_unprivileged_m5_pro_marks_the_withheld_counters_instead_of_reporting_zero_
 
     assert_eq!(energy.cpu.status, SourceStatus::Denied);
     assert_eq!(energy.cpu.watts, None);
-    assert_eq!(energy.dram.status, SourceStatus::Denied);
+    assert_eq!(energy.cpu.reason.as_deref(), Some(CPU_NEEDS_HELPER));
+    assert_eq!(energy.dram.status, SourceStatus::Unsupported);
+    assert_eq!(energy.dram.reason.as_deref(), Some(DRAM_NOT_REPORTED));
     assert_eq!(energy.gpu.status, SourceStatus::Ok);
     assert_eq!(watts(&energy.gpu), Some(0.053));
     assert_eq!(energy.ane.status, SourceStatus::Unknown);
@@ -163,8 +165,14 @@ fn a_zero_gpu_or_ane_reading_is_real_while_the_always_powered_counters_advance()
         ONE_SECOND,
     );
 
-    assert_eq!(energy.gpu, DomainReading::measured(0.0));
-    assert_eq!(energy.ane, DomainReading::measured(0.0));
+    assert_eq!(
+        energy.gpu,
+        DomainReading::measured(0.0, EnergySource::Ioreport)
+    );
+    assert_eq!(
+        energy.ane,
+        DomainReading::measured(0.0, EnergySource::Ioreport)
+    );
 }
 
 #[test]
@@ -226,7 +234,10 @@ fn a_zero_over_a_short_window_is_not_yet_proof_of_a_withheld_counter() {
         Duration::from_millis(100),
     );
 
-    assert_eq!(energy.cpu, DomainReading::measured(0.0));
+    assert_eq!(
+        energy.cpu,
+        DomainReading::measured(0.0, EnergySource::Ioreport)
+    );
 }
 
 #[test]
@@ -262,10 +273,10 @@ fn serialization_names_the_domains_and_leaves_out_missing_numbers() {
         json,
         json!({
             "windowMs": 1000,
-            "cpu": { "status": "ok", "watts": 2.04 },
-            "gpu": { "status": "ok", "watts": 0.185 },
-            "ane": { "status": "ok", "watts": 0.0 },
-            "dram": { "status": "ok", "watts": 0.62 },
+            "cpu": { "status": "ok", "watts": 2.04, "source": "ioreport" },
+            "gpu": { "status": "ok", "watts": 0.185, "source": "ioreport" },
+            "ane": { "status": "ok", "watts": 0.0, "source": "ioreport" },
+            "dram": { "status": "ok", "watts": 0.62, "source": "ioreport" },
             "combinedWatts": 2.225
         })
     );

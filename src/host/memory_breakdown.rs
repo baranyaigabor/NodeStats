@@ -24,7 +24,7 @@ use sysinfo::{MemoryRefreshKind, System};
 #[cfg(target_os = "windows")]
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 
-mod drilldown;
+pub(crate) mod drilldown;
 #[cfg(any(target_os = "linux", test))]
 mod meminfo;
 #[cfg(test)]
@@ -173,8 +173,10 @@ struct Payload {
     missing: Vec<Part>,
     #[serde(skip_serializing_if = "Option::is_none")]
     processes: Option<drilldown::Processes>,
+    processes_status: drilldown::Status,
     #[serde(skip_serializing_if = "Option::is_none")]
     containers: Option<drilldown::Containers>,
+    containers_status: drilldown::Status,
 }
 
 /// The medium tier provider of the section.
@@ -196,9 +198,19 @@ impl MemoryBreakdown {
             .policy
             .allows(Capability::TaskManagement)
             .then(|| self.drilldown.processes());
-        let containers = self
-            .policy
-            .allows(Capability::WorkloadManagement)
+        let processes_status = if processes.is_some() {
+            drilldown::Status::Ok
+        } else {
+            drilldown::Status::Denied
+        };
+        let containers_status = if !Drilldown::containers_supported() {
+            drilldown::Status::Unsupported
+        } else if self.policy.allows(Capability::WorkloadManagement) {
+            drilldown::Status::Ok
+        } else {
+            drilldown::Status::Denied
+        };
+        let containers = (containers_status == drilldown::Status::Ok)
             .then(|| self.drilldown.containers())
             .flatten();
         Payload {
@@ -208,7 +220,9 @@ impl MemoryBreakdown {
             parts: breakdown.parts,
             missing: breakdown.missing,
             processes,
+            processes_status,
             containers,
+            containers_status,
         }
     }
 }

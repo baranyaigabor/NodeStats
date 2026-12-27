@@ -47,8 +47,6 @@ pub fn sensors(counters: &mut EnergyCounters) -> Vec<Metric> {
                 Some(("power", "W", 1e-6))
             } else if base.starts_with("energy") && measure == "input" {
                 Some(("power", "Wh", 1. / 3.6e9))
-            } else if base.starts_with("fan") && measure == "input" {
-                Some(("system", "RPM", 1.))
             } else {
                 None
             };

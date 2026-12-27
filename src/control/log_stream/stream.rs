@@ -117,12 +117,22 @@ impl Tally {
     }
 }
 
+/// How many chunks of a stream may be on their way to a reader that confirms them.
+struct Window {
+    limit: u32,
+    unconfirmed: u32,
+}
+
 /// What one step of a stream produced.
 pub(super) struct Output {
     /// The encoded frames to send, in order.
     pub(super) frames: Vec<String>,
     /// Whether the stream is over and can be forgotten.
     pub(super) finished: bool,
+    /// Whether the source opened in this step.
+    pub(super) opened: bool,
+    /// Whether the window of the stream ran out, which sends nothing by itself.
+    pub(super) expired: bool,
 }
 
 /// One open log stream of this connection.
@@ -139,6 +149,7 @@ pub(super) struct Stream {
     next_pull: Instant,
     next_check: Instant,
     ending: Option<Ending>,
+    window: Option<Window>,
 }
 
 impl Stream {
@@ -165,6 +176,29 @@ impl Stream {
             next_pull: now,
             next_check: now + PERMISSION_INTERVAL,
             ending: None,
+            window: None,
+        }
+    }
+
+    /// Sends at most `chunks` chunks before the reader confirms one with [`Stream::confirm`]. What
+    /// does not fit waits, and is counted as dropped once the queues are full.
+    pub(super) fn with_window(mut self, chunks: u32) -> Self {
+        self.window = Some(Window {
+            limit: chunks.max(1),
+            unconfirmed: 0,
+        });
+        self
+    }
+
+    /// Whether the reader of the stream confirms its chunks.
+    pub(super) fn is_windowed(&self) -> bool {
+        self.window.is_some()
+    }
+
+    /// The reader has taken one chunk.
+    pub(super) fn confirm(&mut self) {
+        if let Some(window) = &mut self.window {
+            window.unconfirmed = window.unconfirmed.saturating_sub(1);
         }
     }
 
@@ -184,26 +218,35 @@ impl Stream {
             return Output {
                 frames: Vec::new(),
                 finished: true,
+                opened: false,
+                expired: true,
             };
         }
-        self.advance_opening();
-        if self.ending.is_none() {
-            self.check_permission(now, opener);
-        }
+        let opened = self.advance_opening();
+        self.check_permission(now, opener);
         if self.ending.is_none() {
             self.pull(now);
         }
         let mut frames = self.drain(now, budget);
         let finished = self.finish(now, budget, &mut frames);
-        Output { frames, finished }
+        Output {
+            frames,
+            finished,
+            opened,
+            expired: false,
+        }
     }
 
-    fn advance_opening(&mut self) {
+    /// Takes over the source once the helper thread has it, and says whether it did just now.
+    fn advance_opening(&mut self) -> bool {
         let Phase::Opening(receiver) = &self.phase else {
-            return;
+            return false;
         };
         match receiver.try_recv() {
-            Ok(Ok(source)) => self.phase = Phase::Reading(source),
+            Ok(Ok(source)) => {
+                self.phase = Phase::Reading(source);
+                return true;
+            }
             Ok(Err(failure)) => {
                 let (reason, message) = failure.into_end();
                 self.end_with(reason, Some(message));
@@ -213,15 +256,20 @@ impl Stream {
             }
             Err(TryRecvError::Empty) => {}
         }
+        false
     }
 
     fn check_permission(&mut self, now: Instant, opener: &dyn LogOpener) {
-        if !matches!(self.phase, Phase::Reading(_)) || now < self.next_check {
+        // Lines of a source that already ended still wait for the budget or the reader.
+        let readable = matches!(self.phase, Phase::Reading(_)) || !self.pending.is_empty();
+        if !readable || now < self.next_check {
             return;
         }
         self.next_check = now + PERMISSION_INTERVAL;
         if !opener.permitted(&self.target) {
             self.pending.clear();
+            self.tally.clear();
+            self.ending = None;
             self.end_with(
                 StreamEnd::Denied,
                 Some("The local policy no longer allows reading the logs".to_owned()),
@@ -274,11 +322,21 @@ impl Stream {
     fn drain(&mut self, now: Instant, budget: &mut SendBudget) -> Vec<String> {
         let mut frames = Vec::new();
         while !self.pending.is_empty() || !self.tally.is_empty() {
-            if !budget.try_take(now) {
+            if self
+                .window
+                .as_ref()
+                .is_some_and(|window| window.unconfirmed >= window.limit)
+                || !budget.try_take(now)
+            {
                 break;
             }
             match self.next_chunk() {
-                Some(frame) => frames.push(frame),
+                Some(frame) => {
+                    if let Some(window) = &mut self.window {
+                        window.unconfirmed += 1;
+                    }
+                    frames.push(frame);
+                }
                 None => break,
             }
         }
@@ -590,6 +648,44 @@ mod tests {
     }
 
     #[test]
+    fn a_reader_that_confirms_nothing_holds_only_its_window_and_a_bounded_queue() {
+        let start = Instant::now();
+        let logs = FakeLogs::new();
+        let mut stream = open(&logs, limits(1_000, 200), start).with_window(2);
+        let mut budget = plenty(start);
+        let mut sent = 0;
+        for second in 0..30 {
+            for number in 0..1_000 {
+                logs.line(TARGET, "web", &format!("line {second} {number}"));
+            }
+            let now = start + Duration::from_secs(second);
+            sent += stream.step(now, &*logs, &mut budget).frames.len();
+            assert!(stream.pending.len() <= MAX_PENDING);
+        }
+        assert_eq!(sent, 2);
+        // A full queue takes nothing more, so the rest stays in the source, which is bounded itself.
+        assert_eq!(stream.pending.len(), MAX_PENDING);
+        stream.confirm();
+        let now = start + Duration::from_secs(31);
+        let frames = json_frames(&stream.step(now, &*logs, &mut budget));
+        assert_eq!(records_of(&frames), 200);
+        assert_eq!(frames.len(), 1);
+    }
+
+    #[test]
+    fn a_stream_without_a_window_never_waits_for_a_confirmation() {
+        let start = Instant::now();
+        let logs = FakeLogs::new();
+        for number in 0..30 {
+            logs.line(TARGET, "web", &format!("line {number}"));
+        }
+        let mut stream = open(&logs, limits(300, 1), start);
+        let output = stream.step(start, &*logs, &mut plenty(start));
+        assert_eq!(output.frames.len(), 30);
+        assert!(!stream.is_windowed());
+    }
+
+    #[test]
     fn the_end_of_the_source_follows_its_last_lines() {
         let start = Instant::now();
         let logs = FakeLogs::new();
@@ -661,6 +757,30 @@ mod tests {
         let output = stream.step(start, &*logs, &mut plenty(start));
         assert_eq!(json_frames(&output)[0]["reason"], "error");
         assert!(output.finished);
+    }
+
+    #[test]
+    fn a_withdrawn_permission_also_stops_the_last_lines_of_an_ended_source() {
+        let start = Instant::now();
+        let logs = FakeLogs::new();
+        for number in 0..50 {
+            logs.line(TARGET, "web", &format!("line {number}"));
+        }
+        logs.end(TARGET, SourceState::Finished);
+        let mut stream = open(&logs, limits(300, 10), start).with_window(1);
+        let mut budget = plenty(start);
+        let first = stream.step(start, &*logs, &mut budget);
+        assert_eq!(records_of(&json_frames(&first)), 10);
+        assert!(!first.finished);
+        logs.permit(false);
+        stream.confirm();
+        let later = start + PERMISSION_INTERVAL + Duration::from_millis(1);
+        let last = stream.step(later, &*logs, &mut budget);
+        let frames = json_frames(&last);
+        assert_eq!(records_of(&frames), 0);
+        assert_eq!(frames[0]["type"], "logEnd");
+        assert_eq!(frames[0]["reason"], "denied");
+        assert!(last.finished);
     }
 
     #[test]

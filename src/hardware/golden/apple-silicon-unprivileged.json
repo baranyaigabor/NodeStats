@@ -7,18 +7,19 @@
     },
     "energy": {
         "ane": {
-            "reason": "a zero cannot be told from a withheld reading while the CPU or DRAM counter is withheld",
+            "reason": "a zero cannot be told from a withheld reading; this power needs the NodeStats system helper",
             "status": "unknown"
         },
         "cpu": {
-            "reason": "the CPU energy counter does not advance for this account although the domain is always powered; elevated access may be required",
+            "reason": "macOS withholds the CPU energy counter from apps; CPU power needs the NodeStats system helper (one click in the desktop app)",
             "status": "denied"
         },
         "dram": {
-            "reason": "the DRAM energy counter does not advance for this account although the domain is always powered; elevated access may be required",
-            "status": "denied"
+            "reason": "macOS does not report DRAM power on this Mac",
+            "status": "unsupported"
         },
         "gpu": {
+            "source": "ioreport",
             "status": "ok",
             "watts": 0.053
         },
@@ -36,8 +37,16 @@
             "reason": "no reading for: cpu, ane, dram",
             "status": "ok"
         },
+        "ioreportStates": {
+            "reason": "the GPU and Neural Engine state channels are not published",
+            "status": "unsupported"
+        },
         "memoryPressure": {
             "status": "ok"
+        },
+        "powermetrics": {
+            "reason": "the NodeStats system helper is not installed",
+            "status": "unsupported"
         }
     }
 }

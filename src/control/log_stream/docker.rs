@@ -36,56 +36,81 @@ const COMPOSE_SERVICE: &str = "com.docker.compose.service";
 pub(crate) struct DockerLogs {
     gate: Gate,
     inventory: Arc<WorkloadInventory>,
+    max_age: Duration,
 }
 
 impl DockerLogs {
     /// An opener that resolves targets in `inventory` and authorizes them through `gate`.
     pub(crate) fn new(gate: Gate, inventory: Arc<WorkloadInventory>) -> Self {
-        Self { gate, inventory }
+        Self {
+            gate,
+            inventory,
+            max_age: MAX_INVENTORY_AGE,
+        }
     }
 
-    fn authorize(&self, request: &OpenRequest) -> Result<Arc<Vec<Value>>, OpenFailure> {
-        if !self.gate.is_host() {
-            return Err(OpenFailure::Unsupported(String::from(
-                "This agent runs inside a container and cannot read workload logs",
-            )));
-        }
-        if request.target.len() > LONGEST_TARGET {
-            return Err(OpenFailure::Failed(String::from(
-                "The workload target is too long",
-            )));
-        }
-        let Some(snapshot) = self.inventory.latest() else {
-            return Err(OpenFailure::Failed(String::from(
-                "No workload inventory has been reported yet",
-            )));
-        };
-        let command: Command = serde_json::from_value(
-            json!({"id": request.stream_id, "target": request.target, "operation": "logs"}),
-        )
-        .map_err(|_| OpenFailure::Failed(String::from("The workload target is malformed")))?;
-        let authority = self.gate.authority(snapshot.age, MAX_INVENTORY_AGE);
-        match command.refusal(&snapshot.metrics, &authority) {
-            None => Ok(snapshot.metrics),
-            Some(Refusal::UnknownTarget) => Err(OpenFailure::SourceGone(String::from(
-                "The target is not part of the reported workload inventory",
-            ))),
-            Some(Refusal::Denied(refusal)) => {
-                let code = denial::outcome_for(refusal)
-                    .failure
-                    .map(|failure| failure.code().to_owned())
-                    .unwrap_or_default();
-                Err(OpenFailure::Denied(format!(
-                    "Reading the logs was refused: {code}"
-                )))
-            }
+    /// Accepts an inventory up to `max_age` old.
+    pub(super) fn with_max_age(mut self, max_age: Duration) -> Self {
+        self.max_age = max_age;
+        self
+    }
+}
+
+/// Checks that the target of `request` is part of an inventory no older than `max_age` and that
+/// reading its log is allowed, exactly like the `workloadLogs` command. Returns that inventory.
+pub(super) fn authorize(
+    gate: &Gate,
+    inventory: &WorkloadInventory,
+    request: &OpenRequest,
+    max_age: Duration,
+) -> Result<Arc<Vec<Value>>, OpenFailure> {
+    if !gate.is_host() {
+        return Err(OpenFailure::Unsupported(String::from(
+            "This agent runs inside a container and cannot read workload logs",
+        )));
+    }
+    if request.target.len() > LONGEST_TARGET {
+        return Err(OpenFailure::Failed(String::from(
+            "The workload target is too long",
+        )));
+    }
+    let Some(snapshot) = inventory.latest() else {
+        return Err(OpenFailure::Failed(String::from(
+            "No workload inventory has been reported yet",
+        )));
+    };
+    let command: Command = serde_json::from_value(
+        json!({"id": request.stream_id, "target": request.target, "operation": "logs"}),
+    )
+    .map_err(|_| OpenFailure::Failed(String::from("The workload target is malformed")))?;
+    let authority = gate.authority(snapshot.age, max_age);
+    match command.refusal(&snapshot.metrics, &authority) {
+        None => Ok(snapshot.metrics),
+        Some(Refusal::UnknownTarget) => Err(OpenFailure::SourceGone(String::from(
+            "The target is not part of the reported workload inventory",
+        ))),
+        Some(Refusal::Denied(refusal)) => {
+            let code = denial::outcome_for(refusal)
+                .failure
+                .map(|failure| failure.code().to_owned())
+                .unwrap_or_default();
+            Err(OpenFailure::Denied(format!(
+                "Reading the logs was refused: {code}"
+            )))
         }
     }
 }
 
+/// Whether the local policy still allows reading logs at all.
+pub(super) fn log_read_allowed(gate: &Gate) -> bool {
+    gate.authority(Duration::ZERO, MAX_INVENTORY_AGE)
+        .authorize(Capability::LogRead, None, None)
+        .is_ok()
+}
+
 impl LogOpener for DockerLogs {
     fn open(&self, request: &OpenRequest) -> Result<Box<dyn LogSource>, OpenFailure> {
-        let metrics = self.authorize(request)?;
+        let metrics = authorize(&self.gate, &self.inventory, request, self.max_age)?;
         let plan = Plan::of(&request.target, &metrics)?;
         let cli = tool("docker").ok_or_else(|| {
             OpenFailure::Unsupported(String::from("The Docker command line is not installed"))
@@ -110,10 +135,7 @@ impl LogOpener for DockerLogs {
     }
 
     fn permitted(&self, _target: &str) -> bool {
-        self.gate
-            .authority(Duration::ZERO, MAX_INVENTORY_AGE)
-            .authorize(Capability::LogRead, None, None)
-            .is_ok()
+        log_read_allowed(&self.gate)
     }
 }
 

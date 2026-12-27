@@ -1,7 +1,9 @@
 use super::{limits, tiny_settings};
-use crate::benchmark::model::{
-    CaseKind, Limits, Metric, RANDOM_READ_BYTES, Settings, SettingsError,
+use crate::benchmark::{
+    model::{CaseKind, Limits, Metric, RANDOM_READ_BYTES, Settings, SettingsError},
+    storage::wire::Preset,
 };
+use std::time::Duration;
 
 const MIB: u64 = 1 << 20;
 
@@ -116,4 +118,49 @@ fn metrics_are_rounded_so_they_survive_storage() {
 #[test]
 fn a_random_read_is_one_aligned_page() {
     assert_eq!(RANDOM_READ_BYTES, 4096);
+}
+
+#[test]
+fn the_storage_settings_need_a_volume_and_a_sustained_limit_the_sustained_preset() {
+    let limits = Limits::for_host(8, 8 << 30);
+    let volume = Settings::volume(&limits, "0a1b2c3d");
+    assert_eq!(volume.preset, Some(Preset::Quick));
+    assert_eq!(volume.test_version(), "volume-2");
+    assert_eq!(volume.validate(&limits), Ok(()));
+    assert_eq!(limits.budget_for(&volume), Duration::from_secs(120));
+
+    let sustained = Settings {
+        preset: Some(Preset::Sustained),
+        sustained_bytes: Some(8 << 30),
+        ..volume.clone()
+    };
+    assert_eq!(sustained.validate(&limits), Ok(()));
+    assert_eq!(limits.budget_for(&sustained), Duration::from_secs(600));
+
+    let without_volume = Settings {
+        preset: Some(Preset::Sustained),
+        ..Settings::standard(&limits)
+    };
+    assert_eq!(
+        without_volume.validate(&limits),
+        Err(SettingsError::StorageVolume)
+    );
+    let quick_with_limit = Settings {
+        sustained_bytes: Some(8 << 30),
+        ..volume.clone()
+    };
+    assert_eq!(
+        quick_with_limit.validate(&limits),
+        Err(SettingsError::SustainedPreset)
+    );
+    for bytes in [(1 << 30) - 1, (128 << 30) + 1] {
+        let settings = Settings {
+            sustained_bytes: Some(bytes),
+            ..sustained.clone()
+        };
+        assert!(matches!(
+            settings.validate(&limits),
+            Err(SettingsError::SustainedBytes(..))
+        ));
+    }
 }

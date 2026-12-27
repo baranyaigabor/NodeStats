@@ -22,7 +22,7 @@ use sysinfo::System;
 
 const IDENTITY_FILE: &str = "identity.json";
 const REDEEM_ROUTE: &str = "enroll/redeem";
-const DEFAULT_SERVER: &str = "https://nodestats.hu";
+const DEFAULT_SERVER: &str = "https://api.nodestats.hu";
 const TOKEN_PREFIX: &str = "nsenr_";
 const TOKEN_BODY_LENGTH: usize = 43;
 const CREDENTIAL_PREFIX: &str = "ns_";

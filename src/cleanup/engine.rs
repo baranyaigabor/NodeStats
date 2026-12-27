@@ -70,7 +70,7 @@ impl fmt::Display for RequestError {
 }
 
 /// The current state of a selected object.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Probe {
     /// The object does not exist any more, or the name now belongs to another object.
     Missing,
@@ -79,6 +79,8 @@ pub(crate) enum Probe {
         in_use: bool,
         estimated_bytes: Option<u64>,
     },
+    /// The object carries the `nodestats.cleanup=keep` label and must never be removed.
+    Protected { reason: String },
 }
 
 /// Why an executor could not probe or remove an item.
@@ -86,6 +88,8 @@ pub(crate) enum Probe {
 pub(crate) enum ExecError {
     /// The executor cannot act on this kind of object.
     Unsupported,
+    /// The object is protected by a keep label and must never be removed.
+    Protected { message: String },
     /// The attempt failed. `retryable` tells whether a later attempt may pass.
     Failed { message: String, retryable: bool },
 }
@@ -97,6 +101,18 @@ pub(crate) trait CleanupExecutor {
 
     /// Removes exactly the selected object and returns the bytes it freed, when known.
     fn remove(&mut self, item: &Selection) -> Result<Option<u64>, ExecError>;
+
+    /// For dry-run bundle simulation: returns the stopped container holder ids for an `in_use`
+    /// image or volume when no running container holds it. Returns `None` otherwise.
+    fn stopped_holders(&mut self, _item: &Selection) -> Option<Vec<String>> {
+        None
+    }
+
+    /// Verifies that an object that was previously probed as `in_use` is not protected by a keep
+    /// label before simulating its removal in a dry run.
+    fn ensure_unprotected(&mut self, _item: &Selection) -> Result<(), ExecError> {
+        Ok(())
+    }
 }
 
 /// What happened to one item.
@@ -242,6 +258,10 @@ fn failure(item: &Selection, error: ExecError, attempts: u32) -> ItemResult {
             attempts,
             Some("this kind of object cannot be removed here"),
         ),
+        ExecError::Protected { message } => ItemResult {
+            retryable: false,
+            ..result(item, Status::Failed, attempts, Some(&message))
+        },
         ExecError::Failed { message, retryable } => ItemResult {
             retryable: retryable && attempts < MAX_ATTEMPTS,
             ..result(item, Status::Failed, attempts, Some(&message))
@@ -285,6 +305,7 @@ fn process(
     item: &Selection,
     dry_run: bool,
     attempts: u32,
+    simulated_removed: &mut BTreeSet<String>,
 ) -> ItemResult {
     let probe = match executor.probe(item) {
         Ok(probe) => probe,
@@ -297,16 +318,41 @@ fn process(
             attempts,
             Some("it no longer exists as it was selected"),
         ),
+        Probe::Protected { reason } => ItemResult {
+            retryable: false,
+            ..result(item, Status::Failed, attempts, Some(&reason))
+        },
+        Probe::Present {
+            in_use: true,
+            estimated_bytes,
+        } if dry_run
+            && executor.stopped_holders(item).is_some_and(|holders| {
+                !holders.is_empty() && holders.iter().all(|id| simulated_removed.contains(id))
+            }) =>
+        {
+            if let Err(error) = executor.ensure_unprotected(item) {
+                return failure(item, error, attempts);
+            }
+            ItemResult {
+                estimated_bytes,
+                ..result(item, Status::WouldRemove, attempts, None)
+            }
+        }
         Probe::Present { in_use: true, .. } => {
             result(item, Status::SkippedInUse, attempts, Some("it is used now"))
         }
         Probe::Present {
             in_use: false,
             estimated_bytes,
-        } if dry_run => ItemResult {
-            estimated_bytes,
-            ..result(item, Status::WouldRemove, attempts, None)
-        },
+        } if dry_run => {
+            if item.kind == ResourceKind::StoppedContainer {
+                simulated_removed.insert(item.id.clone());
+            }
+            ItemResult {
+                estimated_bytes,
+                ..result(item, Status::WouldRemove, attempts, None)
+            }
+        }
         Probe::Present {
             in_use: false,
             estimated_bytes,
@@ -323,22 +369,37 @@ fn cancelled(item: &Selection, attempts: u32) -> ItemResult {
     )
 }
 
-/// Runs a job. Items run in the order they were selected. After `cancel` is set the remaining items
-/// are reported as cancelled and nothing more is removed.
+/// Dependency execution rank: stopped containers, then images (and dangling layers), then volumes,
+/// then build cache, then read-only/other kinds.
+pub(crate) const fn execution_order(kind: ResourceKind) -> u8 {
+    match kind {
+        ResourceKind::StoppedContainer => 0,
+        ResourceKind::Image | ResourceKind::DanglingLayer => 1,
+        ResourceKind::Volume => 2,
+        ResourceKind::BuildCache => 3,
+        ResourceKind::UnusedClaim | ResourceKind::FinishedPod | ResourceKind::SystemLog => 4,
+    }
+}
+
+/// Runs a job. Items run in dependency order (stopped containers, images, volumes, build cache),
+/// preserving relative order within each kind. After `cancel` is set the remaining items are
+/// reported as cancelled and nothing more is removed.
 pub(crate) fn run(
     executor: &mut dyn CleanupExecutor,
     request: &Request,
     cancel: &AtomicBool,
 ) -> Result<Outcome, RequestError> {
     validate(request)?;
-    let results = request
-        .items
-        .iter()
+    let mut ordered: Vec<&Selection> = request.items.iter().collect();
+    ordered.sort_by_key(|item| execution_order(item.kind));
+    let mut simulated_removed = BTreeSet::new();
+    let results = ordered
+        .into_iter()
         .map(|item| {
             if cancel.load(Ordering::SeqCst) {
                 cancelled(item, 0)
             } else {
-                process(executor, item, request.dry_run, 1)
+                process(executor, item, request.dry_run, 1, &mut simulated_removed)
             }
         })
         .collect();
@@ -357,6 +418,7 @@ fn retry_item(
     item: &Selection,
     previous: &Outcome,
     cancel: &AtomicBool,
+    simulated_removed: &mut BTreeSet<String>,
 ) -> ItemResult {
     let earlier = previous.results.iter().find(|result| result.id == item.id);
     match earlier {
@@ -367,6 +429,7 @@ fn retry_item(
             item,
             previous.dry_run,
             earlier.map_or(1, |result| result.attempts + 1),
+            simulated_removed,
         ),
     }
 }
@@ -387,10 +450,12 @@ pub(crate) fn retry(
     cancel: &AtomicBool,
 ) -> Result<Outcome, RequestError> {
     validate(request)?;
-    let results = request
-        .items
-        .iter()
-        .map(|item| retry_item(executor, item, previous, cancel))
+    let mut ordered: Vec<&Selection> = request.items.iter().collect();
+    ordered.sort_by_key(|item| execution_order(item.kind));
+    let mut simulated_removed = BTreeSet::new();
+    let results = ordered
+        .into_iter()
+        .map(|item| retry_item(executor, item, previous, cancel, &mut simulated_removed))
         .collect();
     Ok(Outcome::new(previous.dry_run, results))
 }

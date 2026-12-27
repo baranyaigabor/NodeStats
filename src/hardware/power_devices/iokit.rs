@@ -7,7 +7,7 @@
 
 use super::model::{
     BatteryReading, CapacityBasis, ChargeState, DeviceKind, DeviceSource, PowerDevice,
-    estimate_minutes,
+    estimate_minutes, plausible_temperature_c, serial_number,
 };
 use crate::hardware::{SourceState, round};
 use plist::{Dictionary, Value};
@@ -18,9 +18,19 @@ use std::ffi::CStr;
 /// The registry class of the internal battery.
 #[cfg(target_os = "macos")]
 const BATTERY_CLASS: &CStr = c"AppleSmartBattery";
+/// The child object of the battery that carries the gauge data, including `Temperature`. On Apple
+/// silicon it is a separate registry entry, so the reader asks for it by its own class.
+#[cfg(target_os = "macos")]
+const PACK_CLASS: &CStr = c"AppleSmartBatteryPack";
+/// The registry properties of the battery pack the reader needs.
+#[cfg(target_os = "macos")]
+const PACK_KEYS: &[(&str, &CStr)] = &[("BatteryData", c"BatteryData")];
 /// The registry properties the reader needs.
 #[cfg(target_os = "macos")]
 const BATTERY_KEYS: &[(&str, &CStr)] = &[
+    ("Serial", c"Serial"),
+    ("DeviceName", c"DeviceName"),
+    ("Manufacturer", c"Manufacturer"),
     ("CurrentCapacity", c"CurrentCapacity"),
     ("MaxCapacity", c"MaxCapacity"),
     ("DesignCapacity", c"DesignCapacity"),
@@ -48,6 +58,12 @@ const UNKNOWN_MINUTES: i64 = 0xFFFF;
 const IDLE_CURRENT_MA: f64 = 25.0;
 const MILLI: f64 = 1e-3;
 const MICRO: f64 = 1e-6;
+/// The pack's `BatteryData.Temperature` (and `VirtualTemperature`) is in hundredths of a degree
+/// Celsius (centi-Celsius). Verified on an Apple Silicon Mac where `Temperature` matches
+/// `VirtualTemperature` (e.g. ~3169 -> 31.7 °C) alongside `LifetimeData` bounds (12..45 °C).
+const CENTI_CELSIUS_SCALE: f64 = 100.0;
+/// The longest text property that is passed on, in characters.
+const MAX_TEXT_CHARS: usize = 64;
 /// Plausible bounds of the pack voltage in millivolts. Anything outside is a bad reading.
 const VOLTAGE_RANGE_MV: std::ops::RangeInclusive<f64> = 3_000.0..=60_000.0;
 /// Capacity bounds in milliamp hours.
@@ -60,12 +76,28 @@ const CURRENT_RANGE_MA: std::ops::RangeInclusive<f64> = -50_000.0..=50_000.0;
 pub(crate) fn read() -> BatteryReading {
     let dictionaries = crate::macos::native_registry(BATTERY_CLASS, BATTERY_KEYS)
         .unwrap_or_else(|| crate::macos::registry("AppleSmartBattery"));
-    from_dictionaries(&dictionaries)
+    let pack = crate::macos::native_registry(PACK_CLASS, PACK_KEYS)
+        .and_then(|packs| packs.into_iter().next())
+        .and_then(|pack| {
+            pack.get("BatteryData")
+                .and_then(Value::as_dictionary)
+                .cloned()
+        });
+    from_registry(&dictionaries, pack.as_ref())
 }
 
 /// Maps registry entries to a reading. An empty list is a Mac without a battery.
+#[cfg(test)]
 pub(crate) fn from_dictionaries(dictionaries: &[Dictionary]) -> BatteryReading {
-    let devices: Vec<PowerDevice> = dictionaries.iter().filter_map(device).collect();
+    from_registry(dictionaries, None)
+}
+
+/// Maps the battery entries and the optional gauge data of the battery pack to a reading.
+fn from_registry(dictionaries: &[Dictionary], pack: Option<&Dictionary>) -> BatteryReading {
+    let devices: Vec<PowerDevice> = dictionaries
+        .iter()
+        .filter_map(|dictionary| device(dictionary, pack))
+        .collect();
     if devices.is_empty() {
         return BatteryReading::none("this Mac has no battery");
     }
@@ -79,7 +111,7 @@ pub(crate) fn from_dictionaries(dictionaries: &[Dictionary]) -> BatteryReading {
     }
 }
 
-fn device(dictionary: &Dictionary) -> Option<PowerDevice> {
+fn device(dictionary: &Dictionary, pack: Option<&Dictionary>) -> Option<PowerDevice> {
     if boolean(dictionary, "BatteryInstalled") == Some(false) {
         return None;
     }
@@ -88,10 +120,26 @@ fn device(dictionary: &Dictionary) -> Option<PowerDevice> {
         .and_then(Value::as_dictionary)
         .cloned()
         .unwrap_or_default();
+    let pack_data = pack.cloned().unwrap_or_default();
     let property = |key: &str| number(dictionary, key).or_else(|| number(&battery_data, key));
+    // Identity and temperature are read from the battery entry first, then from the pack.
+    let text_of = |key: &str| {
+        text_value(dictionary, key)
+            .or_else(|| text_value(&battery_data, key))
+            .or_else(|| text_value(&pack_data, key))
+    };
 
     let mut device = PowerDevice::new(DEVICE_ID, DeviceKind::Battery, DeviceSource::Iokit);
     device.name = Some(DEVICE_NAME.into());
+    device.manufacturer = text_of("Manufacturer");
+    device.model = text_of("DeviceName");
+    device.serial_number = text_of("Serial").as_deref().and_then(serial_number);
+    // The manufacture date is not populated on macOS. The `ManufactureDate` value that Apple's
+    // gauge reports is outside the 16 bit SBS date layout, so it is not decoded.
+    device.temperature_c = [dictionary, &battery_data, &pack_data]
+        .into_iter()
+        .find_map(|source| number(source, "Temperature"))
+        .and_then(|centi_c| plausible_temperature_c(centi_c / CENTI_CELSIUS_SCALE));
     device.cycle_count = property("CycleCount")
         .filter(|cycles| *cycles >= 0.0)
         .map(|cycles| cycles as u32);
@@ -173,6 +221,15 @@ fn number(dictionary: &Dictionary, key: &str) -> Option<f64> {
         .as_real()
         .or_else(|| value.as_signed_integer().map(|integer| integer as f64))
         .or_else(|| value.as_unsigned_integer().map(|integer| integer as f64))
+}
+
+fn text_value(dictionary: &Dictionary, key: &str) -> Option<String> {
+    dictionary
+        .get(key)
+        .and_then(Value::as_string)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(|text| text.chars().take(MAX_TEXT_CHARS).collect())
 }
 
 fn signed(dictionary: &Dictionary, key: &str) -> Option<f64> {

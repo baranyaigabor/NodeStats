@@ -1,0 +1,4 @@
+{"Id":"sha256:fed7e452f8e58ec579d2bd62e946a345e892bf0e634b7bd381a7331bcdd82190","RepoDigests":["nginx@sha256:996aabedb632ac0d6b7fcd5e52cbd0b89022349a49dd94ced33e74f911e9cda5"],"Labels":null}
+{"Id":"sha256:1f2c6f1093f135af5a9d507fbf818a221cd50677c7427bb5c35e285cff61b4c0","RepoDigests":[],"Labels":{}}
+{"Id":"sha256:7900208c88fcb13806a34b632b8c5bf999a0262fd6285ce5706d6820a19cb929","RepoDigests":[],"Labels":{"com.example.secret":"hunter2"}}
+{"Id":"sha256:d3c284129a0da330248234c535753a99f6e44084dbde438fee0f13d4e8b43dac","RepoDigests":[],"Labels":{"nodestats.cleanup":"keep","com.example.secret":"hunter2"}}

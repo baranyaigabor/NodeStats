@@ -6,7 +6,7 @@
 
 use super::model::{
     BatteryReading, CapacityBasis, ChargeState, DeviceKind, DeviceSource, PowerDevice,
-    estimate_minutes,
+    estimate_minutes, manufacture_date, plausible_temperature_c, serial_number,
 };
 use crate::hardware::{SourceState, round};
 use serde::Deserialize;
@@ -22,6 +22,7 @@ const QUERY_TIMEOUT: Duration = Duration::from_secs(10);
 /// The most batteries one reading carries.
 const MAX_BATTERIES: usize = 8;
 const MILLI: f64 = 1e-3;
+const KELVIN_OFFSET: f64 = 273.15;
 /// WMI reports an unknown rate or voltage as the largest 32 bit value.
 const UNKNOWN_U32: i64 = 0xFFFF_FFFF;
 const MAX_TEXT_CHARS: usize = 64;
@@ -33,6 +34,8 @@ const QUERY: &str = r#"
 $ErrorActionPreference='SilentlyContinue'
 $static=@{}
 foreach($s in Get-CimInstance -Namespace root/wmi BatteryStaticData){$static[$s.InstanceName]=$s}
+$temp=@{}
+try{foreach($t in Get-CimInstance -Namespace root/wmi BatteryTemperature -ErrorAction SilentlyContinue){$temp[$t.InstanceName]=$t.Temperature}}catch{}
 $full=@{}
 foreach($f in Get-CimInstance -Namespace root/wmi BatteryFullChargedCapacity){$full[$f.InstanceName]=$f.FullChargedCapacity}
 $cycles=@{}
@@ -40,7 +43,7 @@ foreach($c in Get-CimInstance -Namespace root/wmi BatteryCycleCount){$cycles[$c.
 $list=@()
 foreach($b in Get-CimInstance -Namespace root/wmi BatteryStatus){
 $i=$b.InstanceName
-$list+=@{instance=$i;manufacturer=$static[$i].ManufactureName;model=$static[$i].DeviceName;chemistry=$static[$i].Chemistry;designMwh=$static[$i].DesignedCapacity;fullMwh=$full[$i];cycleCount=$cycles[$i];remainingMwh=$b.RemainingCapacity;voltageMv=$b.Voltage;chargeRateMw=$b.ChargeRate;dischargeRateMw=$b.DischargeRate;charging=[bool]$b.Charging;discharging=[bool]$b.Discharging;powerOnline=[bool]$b.PowerOnline}
+$list+=@{instance=$i;manufacturer=$static[$i].ManufactureName;model=$static[$i].DeviceName;chemistry=$static[$i].Chemistry;serialNumber=$(if($null -ne $static[$i].SerialNumber){"$($static[$i].SerialNumber)"});manufactureYear=$static[$i].ManufactureDate.Year;manufactureMonth=$static[$i].ManufactureDate.Month;manufactureDay=$static[$i].ManufactureDate.Day;temperatureDk=$temp[$i];designMwh=$static[$i].DesignedCapacity;fullMwh=$full[$i];cycleCount=$cycles[$i];remainingMwh=$b.RemainingCapacity;voltageMv=$b.Voltage;chargeRateMw=$b.ChargeRate;dischargeRateMw=$b.DischargeRate;charging=[bool]$b.Charging;discharging=[bool]$b.Discharging;powerOnline=[bool]$b.PowerOnline}
 }
 ConvertTo-Json -InputObject @($list) -Compress -Depth 3
 "#;
@@ -52,6 +55,14 @@ struct Row {
     manufacturer: Option<String>,
     model: Option<String>,
     chemistry: Option<String>,
+    /// Sensitive. Never logged. May arrive as a string or integer from WMI.
+    #[serde(default, deserialize_with = "deserialize_optional_string_or_number")]
+    serial_number: Option<String>,
+    manufacture_year: Option<f64>,
+    manufacture_month: Option<f64>,
+    manufacture_day: Option<f64>,
+    /// Tenths of a Kelvin, from `root/wmi BatteryTemperature`. Absent on most machines.
+    temperature_dk: Option<f64>,
     design_mwh: Option<i64>,
     full_mwh: Option<i64>,
     cycle_count: Option<i64>,
@@ -112,6 +123,19 @@ fn device(row: &Row) -> PowerDevice {
     device.manufacturer = text(row.manufacturer.as_deref());
     device.model = text(row.model.as_deref());
     device.technology = text(row.chemistry.as_deref());
+    device.serial_number = row.serial_number.as_deref().and_then(serial_number);
+    device.manufacture_date = match (
+        row.manufacture_year,
+        row.manufacture_month,
+        row.manufacture_day,
+    ) {
+        (Some(year), Some(month), Some(day)) => manufacture_date(year, month, day),
+        _ => None,
+    };
+    // BatteryTemperature is in tenths of a Kelvin.
+    device.temperature_c = row
+        .temperature_dk
+        .and_then(|deci_kelvin| plausible_temperature_c(deci_kelvin / 10.0 - KELVIN_OFFSET));
     device.cycle_count = row
         .cycle_count
         .filter(|cycles| *cycles >= 0 && *cycles != UNKNOWN_U32)
@@ -200,6 +224,20 @@ fn sanitize(text: &str) -> String {
             }
         })
         .collect()
+}
+
+fn deserialize_optional_string_or_number<'de, D>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value: Option<serde_json::Value> = Option::deserialize(deserializer)?;
+    Ok(match value {
+        Some(serde_json::Value::String(s)) => Some(s),
+        Some(serde_json::Value::Number(n)) => Some(n.to_string()),
+        _ => None,
+    })
 }
 
 fn text(value: Option<&str>) -> Option<String> {

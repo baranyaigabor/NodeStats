@@ -6,10 +6,11 @@
 //! channel and a label that is not recognised makes the domain `unsupported` instead of scaling it
 //! with a guess.
 //!
-//! An account without elevated rights reads an exact zero from the always powered domains on some
-//! macOS releases. A CPU or DRAM counter that does not advance over a real window is therefore
-//! reported as `denied`, never as 0 W, and a zero from a domain that may idle is `unknown` while
-//! those counters are withheld.
+//! An app reads an exact zero from the always powered domains on recent macOS releases, also as
+//! root. A CPU counter that does not advance over a real window is therefore reported as `denied`
+//! (the NodeStats system helper of `system_helper.rs` supplies it instead), a DRAM counter that does
+//! not advance is `unsupported` because macOS reports DRAM power nowhere else, neither is ever
+//! 0 W, and a zero from a domain that may idle is `unknown` while those counters are withheld.
 
 use crate::hardware::{SourceState, SourceStatus, round};
 use serde::Serialize;
@@ -33,8 +34,26 @@ const JOULES_PER_UNIT: [(&str, f64); 5] = [
 const WATT_DIGITS: i32 = 3;
 const MIN_WINDOW: Duration = Duration::from_millis(50);
 const MIN_FLOOR_WINDOW: Duration = Duration::from_millis(200);
-const MAX_PLAUSIBLE_WATTS: f64 = 600.0;
+pub(crate) const MAX_PLAUSIBLE_WATTS: f64 = 600.0;
 const MAX_UNIT_CHARS: usize = 16;
+
+/// Why the CPU domain has no value while the counter is withheld and the helper is not installed.
+pub(crate) const CPU_NEEDS_HELPER: &str = "macOS withholds the CPU energy counter from apps; CPU power needs the NodeStats system helper (one click in the desktop app)";
+/// Why the DRAM domain has no value while its counter does not advance.
+pub(crate) const DRAM_NOT_REPORTED: &str = "macOS does not report DRAM power on this Mac";
+/// Why a GPU or ANE zero is not trusted while the CPU or DRAM counter is withheld.
+pub(crate) const ZERO_UNTRUSTED: &str =
+    "a zero cannot be told from a withheld reading; this power needs the NodeStats system helper";
+
+/// Where the value of one domain came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum EnergySource {
+    /// The IOReport energy counters, read by the agent itself.
+    Ioreport,
+    /// Apple's `powermetrics`, run by the NodeStats system helper.
+    Powermetrics,
+}
 
 /// One channel of an IOReport delta sample.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,26 +79,30 @@ pub(crate) struct DomainReading {
     pub(crate) watts: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) source: Option<EnergySource>,
 }
 
 impl DomainReading {
-    fn measured(watts: f64) -> Self {
+    pub(crate) fn measured(watts: f64, source: EnergySource) -> Self {
         Self {
             status: SourceStatus::Ok,
             watts: Some(round(watts, WATT_DIGITS)),
             reason: None,
+            source: Some(source),
         }
     }
 
-    fn without_value(state: SourceState) -> Self {
+    pub(crate) fn without_value(state: SourceState) -> Self {
         Self {
             status: state.status,
             watts: None,
             reason: state.reason,
+            source: None,
         }
     }
 
-    fn is_ok(&self) -> bool {
+    pub(crate) fn is_ok(&self) -> bool {
         self.status == SourceStatus::Ok
     }
 
@@ -239,12 +262,12 @@ impl Tally {
             )));
         }
         if watts == 0.0 && domain.always_powered() && elapsed >= MIN_FLOOR_WINDOW {
-            return DomainReading::without_value(SourceState::denied(format!(
-                "the {} energy counter does not advance for this account although the domain is always powered; elevated access may be required",
-                domain.label()
-            )));
+            return DomainReading::without_value(match domain {
+                Domain::Dram => SourceState::unsupported(DRAM_NOT_REPORTED),
+                _ => SourceState::denied(CPU_NEEDS_HELPER),
+            });
         }
-        DomainReading::measured(watts)
+        DomainReading::measured(watts, EnergySource::Ioreport)
     }
 }
 
@@ -268,7 +291,8 @@ pub(crate) fn summarize(window: &Window) -> ChipEnergy {
     }
     let cpu = tallies.cpu.reading(Domain::Cpu, window.elapsed);
     let dram = tallies.dram.reading(Domain::Dram, window.elapsed);
-    let withheld = cpu.status == SourceStatus::Denied || dram.status == SourceStatus::Denied;
+    let withheld =
+        cpu.status == SourceStatus::Denied || dram.reason.as_deref() == Some(DRAM_NOT_REPORTED);
     let gpu = distrust_zero(tallies.gpu.reading(Domain::Gpu, window.elapsed), withheld);
     let ane = distrust_zero(tallies.ane.reading(Domain::Ane, window.elapsed), withheld);
     let combined_watts = combined(&cpu, &gpu, &ane);
@@ -296,14 +320,17 @@ fn all_domains(window_ms: u64, state: &SourceState) -> ChipEnergy {
 
 fn distrust_zero(reading: DomainReading, withheld: bool) -> DomainReading {
     if withheld && reading.is_zero() {
-        return DomainReading::without_value(SourceState::unknown(
-            "a zero cannot be told from a withheld reading while the CPU or DRAM counter is withheld",
-        ));
+        return DomainReading::without_value(SourceState::unknown(ZERO_UNTRUSTED));
     }
     reading
 }
 
-fn combined(cpu: &DomainReading, gpu: &DomainReading, ane: &DomainReading) -> Option<f64> {
+/// CPU + GPU + ANE, only when all three were measured.
+pub(crate) fn combined(
+    cpu: &DomainReading,
+    gpu: &DomainReading,
+    ane: &DomainReading,
+) -> Option<f64> {
     let parts = [cpu, gpu, ane];
     parts.iter().all(|reading| reading.is_ok()).then(|| {
         round(

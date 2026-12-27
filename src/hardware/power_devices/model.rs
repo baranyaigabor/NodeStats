@@ -79,7 +79,7 @@ pub(crate) struct UpsDetails {
 }
 
 /// One battery or UPS.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PowerDevice {
     pub(crate) id: String,
@@ -96,6 +96,15 @@ pub(crate) struct PowerDevice {
     pub(crate) model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) technology: Option<String>,
+    /// Sensitive. Never logged, never a metric label and never part of an export.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) serial_number: Option<String>,
+    /// `YYYY-MM-DD`, only for a real calendar date between 1990 and 2100.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) manufacture_date: Option<String>,
+    /// Degrees Celsius, only inside the plausible battery range.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) temperature_c: Option<f64>,
     #[serde(
         skip_serializing_if = "Option::is_none",
         with = "time::serde::rfc3339::option"
@@ -131,6 +140,43 @@ pub(crate) struct PowerDevice {
     pub(crate) ups: Option<UpsDetails>,
 }
 
+impl std::fmt::Debug for PowerDevice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PowerDevice")
+            .field("id", &self.id)
+            .field("kind", &self.kind)
+            .field("source", &self.source)
+            .field("status", &self.status)
+            .field("reason", &self.reason)
+            .field("name", &self.name)
+            .field("manufacturer", &self.manufacturer)
+            .field("model", &self.model)
+            .field("technology", &self.technology)
+            .field(
+                "serial_number",
+                &self.serial_number.as_ref().map(|_| "<redacted>"),
+            )
+            .field("manufacture_date", &self.manufacture_date)
+            .field("temperature_c", &self.temperature_c)
+            .field("collected_at", &self.collected_at)
+            .field("state", &self.state)
+            .field("ac_online", &self.ac_online)
+            .field("percent", &self.percent)
+            .field("cycle_count", &self.cycle_count)
+            .field("design_wh", &self.design_wh)
+            .field("full_charge_wh", &self.full_charge_wh)
+            .field("current_wh", &self.current_wh)
+            .field("health_percent", &self.health_percent)
+            .field("capacity_basis", &self.capacity_basis)
+            .field("charge_rate_w", &self.charge_rate_w)
+            .field("voltage_v", &self.voltage_v)
+            .field("time_to_empty_minutes", &self.time_to_empty_minutes)
+            .field("time_to_full_minutes", &self.time_to_full_minutes)
+            .field("ups", &self.ups)
+            .finish()
+    }
+}
+
 impl PowerDevice {
     /// A device with a healthy status and no readings yet.
     pub(crate) fn new(id: impl Into<String>, kind: DeviceKind, source: DeviceSource) -> Self {
@@ -144,6 +190,9 @@ impl PowerDevice {
             manufacturer: None,
             model: None,
             technology: None,
+            serial_number: None,
+            manufacture_date: None,
+            temperature_c: None,
             collected_at: None,
             state: None,
             ac_online: None,
@@ -234,6 +283,57 @@ pub(crate) fn power_source(
         (_, true) => Some(PowerSourceKind::Ac),
         (false, false) => None,
     }
+}
+
+/// The longest serial number that is passed on, in characters.
+const MAX_SERIAL_CHARS: usize = 64;
+/// Plausible battery temperatures in degrees Celsius. Anything outside is a bad reading.
+const TEMPERATURE_RANGE_C: std::ops::RangeInclusive<f64> = -20.0..=100.0;
+/// The earliest and latest manufacture year that is passed on.
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+const MANUFACTURE_YEARS: std::ops::RangeInclusive<f64> = 1990.0..=2100.0;
+
+/// A plausible battery temperature in degrees Celsius, rounded to one decimal, or `None`.
+pub(crate) fn plausible_temperature_c(celsius: f64) -> Option<f64> {
+    TEMPERATURE_RANGE_C
+        .contains(&celsius)
+        .then(|| round(celsius, 1))
+}
+
+/// A serial number as it is passed on: trimmed, without control characters, at most 64 characters.
+/// `None` when nothing is left. The value is sensitive and must never be logged.
+pub(crate) fn serial_number(raw: &str) -> Option<String> {
+    let serial: String = raw
+        .trim()
+        .chars()
+        .filter(|character| !character.is_control())
+        .take(MAX_SERIAL_CHARS)
+        .collect();
+    (!serial.is_empty()).then_some(serial)
+}
+
+/// A manufacture date as `YYYY-MM-DD`. The parts must be whole numbers that form a real calendar
+/// date with a year from 1990 to 2100. Anything else is `None`, never a guessed date.
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+pub(crate) fn manufacture_date(year: f64, month: f64, day: f64) -> Option<String> {
+    if [year, month, day].iter().any(|part| part.fract() != 0.0) {
+        return None;
+    }
+    if !MANUFACTURE_YEARS.contains(&year) {
+        return None;
+    }
+    let (year, month, day) = (year as u32, month as u32, day as u32);
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let days_in_month = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return None,
+    };
+    (1..=days_in_month)
+        .contains(&day)
+        .then(|| format!("{year:04}-{month:02}-{day:02}"))
 }
 
 /// A time estimate in whole minutes.

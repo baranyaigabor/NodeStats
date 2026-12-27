@@ -1,4 +1,5 @@
 use super::{Action, checked};
+use crate::access::{self, Access};
 use anyhow::{Context, Result};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use std::{
@@ -63,23 +64,54 @@ fn elevate(script: &str, operation: &str) -> Result<()> {
 
 /// The setup script with the paths and the switches it needs written in front of it.
 ///
-/// `audit_log_access` makes the script add the service account to the Event Log Readers group.
-fn setup_script(executable: &Path, state: &Path, audit_log_access: bool) -> Result<String> {
+/// `audit_log_access` makes the script add the service account to the Event Log Readers group. `allow` is
+/// what the service may do, applied to its own configuration when it has none yet.
+fn setup_script(
+    executable: &Path,
+    state: &Path,
+    audit_log_access: bool,
+    allow: &[Access],
+) -> Result<String> {
     Ok(format!(
-        "$sourceBinary = {}\n$sourceIdentity = {}\n$sourceAccess = {}\n$auditLogAccess = ${}\n{}",
+        "$sourceBinary = {}\n$sourceIdentity = {}\n$sourceAccess = {}\n$auditLogAccess = ${}\n$allow = {}\n{}",
         path_literal(executable)?,
         path_literal(&state.join("identity.json"))?,
         path_literal(&state.join("cloudflare-access.json"))?,
         audit_log_access,
+        literal(&access::joined(allow)),
         include_str!("windows-setup.ps1"),
     ))
 }
 
-pub fn install(executable: &Path, state: &Path, audit_log_access: bool) -> Result<()> {
-    elevate(
-        &setup_script(executable, state, audit_log_access)?,
-        "Registering the NodeStats startup task",
+/// Where the elevated setup leaves its words about the access choice. Every account may read it.
+fn access_report() -> Option<PathBuf> {
+    Some(
+        PathBuf::from(env::var_os("ProgramData")?)
+            .join("NodeStats")
+            .join("access-report.txt"),
     )
+}
+
+pub fn install(
+    executable: &Path,
+    state: &Path,
+    audit_log_access: bool,
+    allow: &[Access],
+) -> Result<()> {
+    elevate(
+        &setup_script(executable, state, audit_log_access, allow)?,
+        "Registering the NodeStats startup task",
+    )?;
+    if let Some(words) = access_report().and_then(|path| std::fs::read_to_string(path).ok()) {
+        let printable: String = words
+            .chars()
+            .filter(|character| *character == '\n' || !character.is_control())
+            .collect();
+        if !printable.is_empty() {
+            println!("{printable}");
+        }
+    }
+    Ok(())
 }
 
 /// The script that stops the agent. The task is disabled first, so its repeating trigger cannot
@@ -134,6 +166,7 @@ pub fn unregister() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clap::ValueEnum;
 
     /// The longest command line Windows accepts for a new process, in UTF-16 units.
     const COMMAND_LINE_LIMIT: usize = 32_767;
@@ -176,13 +209,35 @@ mod tests {
     fn the_audit_log_switch_is_written_in_front_of_the_setup_script() {
         let executable = Path::new(r"C:\Temp\nodestats.exe");
         let state = Path::new(r"C:\Temp\state");
-        let off = setup_script(executable, state, false).unwrap();
-        let on = setup_script(executable, state, true).unwrap();
+        let off = setup_script(executable, state, false, &[]).unwrap();
+        let on = setup_script(executable, state, true, &[]).unwrap();
         assert!(off.contains("$auditLogAccess = $false\n"));
         assert!(on.contains("$auditLogAccess = $true\n"));
         assert!(
             on.find("$auditLogAccess = $true").unwrap() < on.find("if ($auditLogAccess)").unwrap()
         );
+    }
+
+    #[test]
+    fn the_access_choice_reaches_the_service_configuration_before_it_is_locked_down() {
+        let executable = Path::new(r"C:\Temp\nodestats.exe");
+        let state = Path::new(r"C:\Temp\state");
+        let none = setup_script(executable, state, false, &[]).unwrap();
+        let chosen = setup_script(
+            executable,
+            state,
+            false,
+            &[Access::Logs, Access::DockerControl],
+        )
+        .unwrap();
+        assert!(none.contains("$allow = ''\n"));
+        assert!(chosen.contains("$allow = 'logs,docker-control'\n"));
+        let setup = include_str!("windows-setup.ps1");
+        let apply = setup.find("& $agent @accessArguments").unwrap();
+        let protect = setup.find("foreach ($protected in").unwrap();
+        let register = setup.find("Register-ScheduledTask").unwrap();
+        assert!(apply < protect && protect < register);
+        assert!(setup.contains("$config, $desktopSettings)) {"));
     }
 
     #[test]
@@ -204,7 +259,7 @@ mod tests {
         let executable = PathBuf::from(format!(r"C:\Users\{long}\AppData\Local\nodestats.exe"));
         let state = PathBuf::from(format!(r"C:\Users\{long}\AppData\Roaming\nodestats"));
         let scripts = [
-            setup_script(&executable, &state, true).unwrap(),
+            setup_script(&executable, &state, true, Access::value_variants()).unwrap(),
             include_str!("windows-unregister.ps1").to_owned(),
             restart_script(),
         ];

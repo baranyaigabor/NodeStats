@@ -1,0 +1,84 @@
+{
+    "json_format_version": [1, 0],
+    "smartctl": {
+        "version": [7, 5],
+        "exit_status": 0
+    },
+    "device": {
+        "name": "/dev/sda",
+        "type": "sat",
+        "protocol": "ATA"
+    },
+    "model_name": "EXAMPLE SATA SSD 512",
+    "serial_number": "NS-FIXTURE-SATA-0003",
+    "smart_status": { "passed": true },
+    "temperature": { "current": 31 },
+    "power_cycle_count": 96,
+    "power_on_time": { "hours": 4210 },
+    "ata_smart_attributes": {
+        "table": [
+            {
+                "id": 5,
+                "name": "Reallocated_Sector_Ct",
+                "value": 100,
+                "worst": 100,
+                "thresh": 10,
+                "raw": { "value": 0, "string": "0" }
+            },
+            {
+                "id": 177,
+                "name": "Wear_Leveling_Count",
+                "value": 93,
+                "worst": 93,
+                "thresh": 0,
+                "raw": { "value": 7, "string": "7" }
+            },
+            {
+                "id": 199,
+                "name": "UDMA_CRC_Error_Count",
+                "value": 200,
+                "worst": 200,
+                "thresh": 0,
+                "raw": { "value": 0, "string": "0" }
+            }
+        ]
+    },
+    "ata_device_statistics": {
+        "pages": [
+            {
+                "number": 7,
+                "name": "Solid State Device Statistics",
+                "table": [
+                    {
+                        "offset": 8,
+                        "name": "Percentage Used Endurance Indicator",
+                        "size": 1,
+                        "value": 7,
+                        "flags": { "valid": true }
+                    }
+                ]
+            }
+        ]
+    },
+    "ata_smart_self_test_log": {
+        "standard": {
+            "revision": 1,
+            "table": [
+                {
+                    "type": { "value": 1, "string": "Short offline" },
+                    "status": { "value": 0, "string": "Completed without error", "passed": true },
+                    "lifetime_hours": 4208,
+                    "num": 1
+                },
+                {
+                    "type": { "value": 2, "string": "Extended offline" },
+                    "status": { "value": 121, "string": "Completed: read failure", "passed": false },
+                    "lifetime_hours": 4100,
+                    "num": 2
+                }
+            ],
+            "count": 2,
+            "error_count_total": 1
+        }
+    }
+}

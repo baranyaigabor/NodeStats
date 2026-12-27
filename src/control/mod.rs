@@ -28,6 +28,7 @@ mod executor;
 mod executors;
 mod inventory;
 mod ledger;
+mod local_benchmark;
 mod log_stream;
 mod manager;
 mod outcome;
@@ -40,7 +41,10 @@ mod transport;
 mod tuning;
 mod wire;
 
+pub(crate) use self::executors::cleanup::local as local_cleanup;
 pub(crate) use self::inventory::is_inventory_key;
+pub(crate) use self::local_benchmark::{LocalBenchmark, busy as local_benchmark_busy};
+pub(crate) use self::log_stream::{LOCAL_LOG_FEATURE, LocalLogCommand, LocalLogs};
 use self::{
     backoff::SystemJitter,
     capability_feed::{CapabilitySource, LiveCapabilities},
@@ -51,7 +55,9 @@ use self::{
         benchmark::{LocalMeasure, Measure, RunBenchmark},
         cancel_benchmark::{ActiveRuns, CancelBenchmark},
         cleanup::{Cleanup, DockerCleaner},
-        process::ProcessForceQuit,
+        process::{ProcessAction, ProcessForceQuit},
+        process_details::ProcessDetails,
+        startup::StartupItemActionExecutor,
         update::{BuildJob, SelfUpdate, UpdateJob},
         workload::{WorkloadAction, WorkloadLogs},
     },
@@ -66,6 +72,7 @@ use self::{
 };
 
 use crate::{
+    benchmark::ChannelLink,
     config::{self, ConfigState, FileConfig},
     engines::Engines,
     policy::PolicyHandle,
@@ -137,6 +144,7 @@ impl ControlChannel {
             }
         };
         let inventory = Arc::new(WorkloadInventory::new());
+        let link = ChannelLink::default();
         let gate = Gate::system(Arc::clone(&policy), settings.host);
         let logs: Arc<dyn LogOpener> =
             Arc::new(DockerLogs::new(gate.clone(), Arc::clone(&inventory)));
@@ -148,7 +156,7 @@ impl ControlChannel {
                 settings.managed,
                 settings.desktop,
             ),
-            LocalMeasure::new(settings.state_dir.clone()),
+            LocalMeasure::new(settings.state_dir.clone()).with_channel(link.clone()),
         );
         let state_dir = settings.state_dir;
         let parts = Parts {
@@ -160,6 +168,7 @@ impl ControlChannel {
             enabled: config_switch(state_dir),
             logs: Some(logs),
             inventory,
+            link,
         };
         match spawn(parts) {
             Ok(channel) => Some(channel),
@@ -210,6 +219,7 @@ struct Parts {
     enabled: EnabledSwitch,
     logs: Option<Arc<dyn LogOpener>>,
     inventory: Arc<WorkloadInventory>,
+    link: ChannelLink,
 }
 
 fn spawn(parts: Parts) -> io::Result<ControlChannel> {
@@ -223,6 +233,7 @@ fn spawn(parts: Parts) -> io::Result<ControlChannel> {
         stop: stop.clone(),
         enabled: parts.enabled,
         logs: parts.logs,
+        link: parts.link,
     };
     eprintln!(
         "Control channel starting for {} (commands: {}).",
@@ -253,14 +264,17 @@ fn standard_registry(
 ) -> ExecutorRegistry {
     let mut registry = ExecutorRegistry::new();
     let runs = ActiveRuns::default();
-    let executors: [Arc<dyn executor::CommandExecutor>; 7] = [
+    let executors: [Arc<dyn executor::CommandExecutor>; 10] = [
         Arc::new(ProcessForceQuit::new(gate.clone())),
+        Arc::new(ProcessAction::new(gate.clone())),
+        Arc::new(ProcessDetails::new(gate.clone())),
         Arc::new(WorkloadAction::new(gate.clone(), Arc::clone(inventory))),
         Arc::new(WorkloadLogs::new(gate.clone(), Arc::clone(inventory))),
         Arc::new(SelfUpdate::new(gate.clone(), update)),
         Arc::new(RunBenchmark::new(gate.clone(), measure, runs.clone())),
         Arc::new(CancelBenchmark::new(gate.clone(), runs)),
-        Arc::new(Cleanup::new(gate, DockerCleaner)),
+        Arc::new(Cleanup::new(gate.clone(), DockerCleaner)),
+        Arc::new(StartupItemActionExecutor::new(gate)),
     ];
     for executor in executors {
         if let Err(error) = registry.register(executor) {
@@ -276,13 +290,13 @@ fn config_switch(state_dir: PathBuf) -> EnabledSwitch {
 
 /// Whether the control channel is switched on.
 ///
-/// `NODESTATS_CONTROL_ENABLED` wins over `control_enabled` in `config.toml`. The channel is on
-/// unless one of them says `false`.
+/// `NODESTATS_CONTROL_ENABLED` wins over `control_enabled` in `config.toml`, which wins over the
+/// desktop settings file. The channel is on unless one of them says `false`.
 pub(crate) fn is_enabled(state_dir: &Path, lookup: &dyn Fn(&str) -> Option<String>) -> bool {
     let environment = FileConfig::from_env(lookup)
         .ok()
         .and_then(|layer| layer.control_enabled);
-    let file = match config::load(state_dir) {
+    let file = match config::load_merged(state_dir) {
         ConfigState::Loaded(layer) => layer.control_enabled,
         ConfigState::Missing | ConfigState::Invalid(_) => None,
     };

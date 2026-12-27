@@ -1,16 +1,21 @@
 //! The `inventory` section: what the machine is, as opposed to how it is doing.
 //!
 //! It reports the host name, the operating system and kernel, the CPU model and count, the
-//! physical memory, the disks with a stable identity and the installed container engines. It is a
-//! slow tier section that is sent at start and whenever its content changes, so nothing volatile
-//! belongs in it. The section is versioned and states whether it is complete. A field that could
-//! not be read is left out and named in `uncollected`: a partial inventory never means that
+//! physical memory, the disks with a stable identity, the external drives and the installed
+//! container engines. The section is versioned and states whether it is complete. A field that
+//! could not be read is left out and named in `uncollected`: a partial inventory never means that
 //! something was removed, only that it was not seen this time.
+//!
+//! It is delivered when its content changes, at the latest every hour. It is collected on the
+//! medium tier, so a drive that is plugged in shows within about ten seconds. The slow parts (host
+//! facts, container engines and the internal disks) are read every five minutes, and the external
+//! drives on every collection, or once a minute on Windows, where reading them starts PowerShell. External drives are not part of drift: see `externalDrives`.
 
 mod containers;
 #[cfg(any(target_os = "linux", test))]
 mod cpu_model;
 mod disks;
+pub(crate) mod external;
 
 #[cfg(test)]
 mod tests;
@@ -22,9 +27,13 @@ use crate::{
 };
 use containers::Engine;
 use disks::{Disk, Disks};
+use external::{ExternalDrive, Reader as ExternalReader, Reading as ExternalReading};
 use serde::Serialize;
 use serde_json::Value;
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 use sysinfo::{CpuRefreshKind, System};
 
 /// The section name used in the sample.
@@ -32,6 +41,8 @@ pub(crate) const SECTION: &str = "inventory";
 /// The version of the inventory layout.
 pub(crate) const INVENTORY_VERSION: u8 = 1;
 const REFRESH: Duration = Duration::from_secs(3600);
+/// How often the slow parts are read again, so a changed disk or a failed read does not stay for long.
+const SLOW_REFRESH: Duration = Duration::from_secs(300);
 const MAX_TEXT_CHARS: usize = 128;
 
 /// Everything one pass gathered. A field is `None` when it could not be read.
@@ -47,6 +58,7 @@ pub(crate) struct Gathered {
     pub cpu_physical: Option<usize>,
     pub memory_bytes: Option<u64>,
     pub disks: Disks,
+    pub external: ExternalReading,
     pub engines: Vec<Engine>,
     pub engines_failed: Vec<&'static str>,
 }
@@ -102,6 +114,8 @@ struct Report<'a> {
     memory: MemoryReport,
     #[serde(skip_serializing_if = "Option::is_none")]
     disks: Option<&'a [Disk]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    external_drives: Option<&'a [ExternalDrive]>,
     container_engines: &'a [Engine],
 }
 
@@ -173,6 +187,7 @@ fn uncollected(gathered: &Gathered) -> Vec<&'static str> {
             "disks.id",
             gathered.disks.readable && gathered.disks.disks.iter().any(|disk| disk.id.is_none()),
         ),
+        ("externalDrives", !gathered.external.readable),
     ]
     .into_iter()
     .filter_map(|(field, absent)| absent.then_some(field))
@@ -212,6 +227,10 @@ pub(crate) fn render(gathered: &Gathered) -> Option<Value> {
             .disks
             .readable
             .then_some(gathered.disks.disks.as_slice()),
+        external_drives: gathered
+            .external
+            .readable
+            .then_some(gathered.external.drives.as_slice()),
         container_engines: &engines,
     })
     .ok()
@@ -220,17 +239,28 @@ pub(crate) fn render(gathered: &Gathered) -> Option<Value> {
 /// Reports the machine inventory.
 pub(crate) struct SystemInventory {
     gather: fn() -> Gathered,
+    /// The slow parts of the last full read and when it was taken.
+    slow: Option<(Instant, Gathered)>,
+    external: ExternalReader,
 }
 
 impl SystemInventory {
     /// A provider that reads the real machine.
     pub(crate) fn new() -> Self {
-        Self { gather }
+        Self::with_source(gather)
+    }
+
+    fn with_source(gather: fn() -> Gathered) -> Self {
+        Self {
+            gather,
+            slow: None,
+            external: ExternalReader::default(),
+        }
     }
 
     #[cfg(test)]
     pub(crate) fn with_gather(gather: fn() -> Gathered) -> Self {
-        Self { gather }
+        Self::with_source(gather)
     }
 }
 
@@ -240,7 +270,7 @@ impl SectionProvider for SystemInventory {
     }
 
     fn tier(&self) -> Tier {
-        Tier::Slow
+        Tier::Medium
     }
 
     fn delivery(&self) -> Delivery {
@@ -251,6 +281,17 @@ impl SectionProvider for SystemInventory {
     }
 
     fn collect(&mut self, _context: &Context) -> Option<Value> {
-        render(&(self.gather)())
+        let now = Instant::now();
+        let fresh = self
+            .slow
+            .as_ref()
+            .is_some_and(|(read, _)| now.saturating_duration_since(*read) < SLOW_REFRESH);
+        if !fresh {
+            self.slow = Some((now, (self.gather)()));
+        }
+        let (_, slow) = self.slow.as_ref()?;
+        let mut gathered = slow.clone();
+        gathered.external = self.external.read(now);
+        render(&gathered)
     }
 }

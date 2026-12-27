@@ -12,7 +12,7 @@ use crate::{
     sections::{MAX_SECTION_BYTES, SectionProvider},
 };
 use serde_json::Value;
-use std::{env, thread, time::Duration};
+use std::{env, sync::Arc, thread, time::Duration};
 
 const SECTION_INTERVAL: Duration = Duration::from_secs(10);
 const WINDOW_PAUSE: Duration = Duration::from_secs(2);
@@ -52,7 +52,13 @@ fn the_apple_silicon_section_of_this_machine() {
 #[test]
 #[ignore = "reads the real hardware of this machine"]
 fn the_gpu_details_section_of_this_machine() {
-    let mut section = GpuDetailsSection::new();
+    let policy = Arc::new(PolicyHandle::load(
+        EntryPoint::Host,
+        None,
+        Flags::default(),
+        &|name| env::var(name).ok(),
+    ));
+    let mut section = GpuDetailsSection::new(&policy);
     print_section("gpuDetails", &collect_live(&mut section));
 }
 

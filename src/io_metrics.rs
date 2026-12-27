@@ -8,6 +8,7 @@ use std::{
 pub(crate) struct Snapshot {
     values: Vec<Metric>,
     counters: BTreeMap<String, Counter>,
+    totals: BTreeMap<String, Total>,
     interfaces: BTreeMap<String, [Option<u64>; 4]>,
 }
 
@@ -19,6 +20,13 @@ struct Counter {
     // A denominator counter gives an average per completed operation.
     operations: Option<u64>,
     scale: f64,
+}
+
+/// A count the device keeps since it was attached, such as its read errors. It is published as it is.
+struct Total {
+    label: String,
+    unit: &'static str,
+    value: u64,
 }
 
 impl Snapshot {
@@ -39,6 +47,39 @@ impl Snapshot {
                 total: ticks,
                 operations: Some(operations),
                 scale: ms_per_tick,
+            },
+        );
+        self.disk_operations(name, direction, operations);
+    }
+
+    /// Records the completed operations of one direction. Their rate is the delta over the elapsed time, so an idle
+    /// disk reads as zero. A device that has never done any I/O reports no rate at all.
+    fn disk_operations(&mut self, name: &str, direction: &str, operations: u64) {
+        if operations == 0 {
+            return;
+        }
+        self.counters.insert(
+            format!("storage.{}.iops.{direction}", id(name)),
+            Counter {
+                label: format!("{name} {direction} operations per second"),
+                group: "storage",
+                unit: "ops/s",
+                total: operations,
+                operations: None,
+                scale: 1.,
+            },
+        );
+    }
+
+    /// Records a count the device keeps since it was attached, such as `errors` or `retries` for one direction.
+    #[cfg(any(target_os = "macos", all(test, unix)))]
+    pub(crate) fn disk_total(&mut self, name: &str, field: &str, direction: &str, value: u64) {
+        self.totals.insert(
+            format!("storage.{}.{field}.{direction}", id(name)),
+            Total {
+                label: format!("{name} {direction} {field}"),
+                unit: "count",
+                value,
             },
         );
     }
@@ -72,6 +113,23 @@ impl Snapshot {
             operations as f64,
             "host",
         ));
+    }
+
+    /// Records the major page faults since boot, which are pages read in from storage. Published as a
+    /// rate per second, so the first reading gives no value.
+    #[cfg(any(target_os = "linux", target_os = "macos", all(test, unix)))]
+    fn major_faults(&mut self, total: u64) {
+        self.counters.insert(
+            "memory.faults.major".to_owned(),
+            Counter {
+                label: "Major page faults".to_owned(),
+                group: "memory",
+                unit: "/s",
+                total,
+                operations: None,
+                scale: 1.,
+            },
+        );
     }
 
     #[cfg(unix)]
@@ -146,8 +204,45 @@ impl Snapshot {
                 ));
             }
         }
+        for (key, total) in &self.totals {
+            // The count is shown only when the earlier sample has the same device. A lower count means the
+            // device restarted its counts, so the new count is a gap until the next sample.
+            let value = previous
+                .and_then(|prev| prev.totals.get(key))
+                .filter(|old| total.value >= old.value)
+                .map(|_| total.value as f64);
+            if let Some(value) = value {
+                values.push(Metric::new(
+                    key,
+                    &total.label,
+                    "storage",
+                    total.unit,
+                    value,
+                    "host",
+                ));
+            }
+        }
         values
     }
+}
+
+/// The device a reading of this module names in its label, such as `disk0` for `disk0 read latency`.
+/// The labels are the ones [`Snapshot`] writes, so a reading can be traced to its device without the key.
+pub(crate) fn device_name(label: &str) -> Option<&str> {
+    [
+        "read latency",
+        "write latency",
+        "read operations per second",
+        "write operations per second",
+        "average queue depth",
+        "operations in flight",
+        "read errors",
+        "write errors",
+        "read retries",
+        "write retries",
+    ]
+    .iter()
+    .find_map(|suffix| label.strip_suffix(suffix)?.strip_suffix(' '))
 }
 
 /// The previous snapshot of a source and the longest interval that still counts as a sample.
@@ -224,6 +319,12 @@ fn linux_files(
     for line in vmstat.lines() {
         let mut fields = line.split_ascii_whitespace();
         let direction = match fields.next() {
+            Some("pgmajfault") => {
+                if let Some(faults) = fields.next().and_then(|s| s.parse().ok()) {
+                    snap.major_faults(faults);
+                }
+                continue;
+            }
             Some("pswpin") => "in",
             Some("pswpout") => "out",
             _ => continue,
@@ -319,6 +420,7 @@ fn mac(snap: &mut Snapshot) {
             let size = libc::sysconf(libc::_SC_PAGESIZE);
             snap.swap("in", stats.swapins, size);
             snap.swap("out", stats.swapouts, size);
+            snap.major_faults(stats.pageins);
         }
     }
     mac_network(snap);
@@ -465,6 +567,41 @@ mod tests {
     }
 
     #[test]
+    fn major_faults_are_a_rate_and_the_first_reading_gives_none() {
+        let now = Instant::now();
+        let mut history = History::default();
+        let mut first = Snapshot::default();
+        linux_files(&mut first, "", "pgmajfault 1000\npswpin 3\n", "", "", 4096);
+        assert_eq!(
+            value(&history.update(first, now), "memory.faults.major"),
+            None
+        );
+
+        let mut second = Snapshot::default();
+        linux_files(&mut second, "", "pgmajfault 1500\n", "", "", 4096);
+        let metrics = history.update(second, now + Duration::from_secs(2));
+        let rate = metrics
+            .iter()
+            .find(|metric| metric.key == "memory.faults.major")
+            .expect("the fault rate after two readings");
+        assert_eq!(rate.value, Some(250.0));
+        assert_eq!(rate.unit, "/s");
+    }
+
+    #[test]
+    fn a_fault_counter_that_falls_gives_no_negative_rate() {
+        let now = Instant::now();
+        let mut history = History::default();
+        let mut first = Snapshot::default();
+        linux_files(&mut first, "", "pgmajfault 9000\n", "", "", 4096);
+        history.update(first, now);
+        let mut restarted = Snapshot::default();
+        linux_files(&mut restarted, "", "pgmajfault 12\n", "", "", 4096);
+        let metrics = history.update(restarted, now + Duration::from_secs(1));
+        assert_eq!(value(&metrics, "memory.faults.major"), None);
+    }
+
+    #[test]
     fn queue_depth_is_the_weighted_io_time_delta_over_the_elapsed_time() {
         let mut first = diskstats("sda", 10, 10, 2, 1000);
         let mut second = diskstats("sda", 20, 20, 3, 2500);
@@ -560,6 +697,106 @@ mod tests {
             start + Duration::from_secs(1000),
         );
         assert!(value(&metrics, "queue_depth").is_some());
+    }
+
+    #[test]
+    fn the_label_of_every_device_reading_names_its_device() {
+        let snapshot = |reads: u64| {
+            let mut snapshot = Snapshot::default();
+            snapshot.disk("0 C: D:", "read", reads, reads, 1.);
+            snapshot.disk_queue("sda", reads, 1.);
+            snapshot.disk_inflight("1 E:", 1);
+            snapshot
+        };
+        let first = snapshot(1);
+        let metrics = snapshot(2).finish(Some(&first), 1.);
+        let mut devices: Vec<_> = metrics
+            .iter()
+            .filter_map(|metric| device_name(&metric.label))
+            .collect();
+        devices.sort_unstable();
+        assert_eq!(devices.len(), metrics.len());
+        // The read latency of `0 C: D:` also gives its operations per second.
+        assert_eq!(devices, ["0 C: D:", "0 C: D:", "1 E:", "sda"]);
+        assert_eq!(device_name("Swap in"), None);
+    }
+
+    #[test]
+    fn the_operations_per_second_are_the_delta_over_the_interval_and_an_idle_direction_is_zero() {
+        let mut first = diskstats("sda", 10, 10, 0, 0);
+        let mut second = diskstats("sda", 30, 10, 0, 0);
+        first.finish(None, 0.);
+        let metrics = second.finish(Some(&first), 2.);
+        let read = metrics
+            .iter()
+            .find(|m| m.key.ends_with("iops.read"))
+            .unwrap();
+        assert_eq!((read.value, read.unit), (Some(10.), "ops/s"));
+        assert_eq!(read.label, "sda read operations per second");
+        assert_eq!(value(&metrics, "iops.write"), Some(0.));
+    }
+
+    #[test]
+    fn a_reset_of_the_operation_counts_is_a_gap_and_never_a_negative_rate() {
+        let mut before = diskstats("sda", 100, 100, 0, 0);
+        let mut reset = diskstats("sda", 5, 5, 0, 0);
+        before.finish(None, 0.);
+        let metrics = reset.finish(Some(&before), 1.);
+        assert_eq!(value(&metrics, "iops.read"), None);
+        assert_eq!(value(&metrics, "iops.write"), None);
+    }
+
+    #[test]
+    fn counts_since_attach_are_published_only_after_an_earlier_sample_of_the_same_device() {
+        let count = |errors: u64| {
+            let mut snapshot = Snapshot::default();
+            snapshot.disk_total("disk4", "errors", "read", errors);
+            snapshot
+        };
+        let first = count(2);
+        assert_eq!(value(&count(2).finish(None, 0.), "errors.read"), None);
+        let metrics = count(3).finish(Some(&first), 1.);
+        let errors = metrics
+            .iter()
+            .find(|m| m.key.ends_with("errors.read"))
+            .unwrap();
+        assert_eq!((errors.value, errors.unit), (Some(3.), "count"));
+        assert_eq!(errors.label, "disk4 read errors");
+        // A count of zero is a reading the platform gave, so it is published.
+        assert_eq!(
+            value(&count(0).finish(Some(&count(0)), 1.), "errors.read"),
+            Some(0.)
+        );
+        // A count that went down means the device restarted its counts: a gap, not a value.
+        assert_eq!(
+            value(&count(1).finish(Some(&first), 1.), "errors.read"),
+            None
+        );
+        // A device that was absent from the earlier sample has no baseline.
+        assert_eq!(
+            value(
+                &count(3).finish(Some(&Snapshot::default()), 1.),
+                "errors.read"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn the_label_of_every_count_and_rate_names_its_device() {
+        let snapshot = |n: u64| {
+            let mut snapshot = Snapshot::default();
+            snapshot.disk("disk4", "write", n, n, 1.);
+            snapshot.disk_total("disk4", "retries", "write", n);
+            snapshot
+        };
+        let metrics = snapshot(2).finish(Some(&snapshot(1)), 1.);
+        let labels: Vec<_> = metrics.iter().map(|m| m.label.as_str()).collect();
+        assert!(labels.contains(&"disk4 write operations per second"));
+        assert!(labels.contains(&"disk4 write retries"));
+        for metric in &metrics {
+            assert_eq!(device_name(&metric.label), Some("disk4"));
+        }
     }
 
     #[test]

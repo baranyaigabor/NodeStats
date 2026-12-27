@@ -164,3 +164,82 @@ fn reading_the_real_registry_never_fails() {
         SourceStatus::Ok | SourceStatus::Unsupported
     ));
 }
+
+fn text(value: &str) -> Value {
+    Value::String(value.into())
+}
+
+fn battery_entry(extra: &[(&str, Value)]) -> Dictionary {
+    let mut entries = vec![
+        ("ExternalConnected", Value::Boolean(false)),
+        ("Voltage", int(12_000)),
+        ("CurrentCapacity", int(50)),
+        ("MaxCapacity", int(100)),
+    ];
+    entries.extend_from_slice(extra);
+    dictionary(&entries)
+}
+
+#[test]
+fn model_serial_and_temperature_come_from_the_battery_entry_and_its_pack() {
+    let battery = battery_entry(&[
+        ("DeviceName", text("FAKE-CELL-MODEL")),
+        ("Serial", text("FAKE-BAT-001")),
+        ("Manufacturer", text("Acme Power")),
+    ]);
+    // 3000 hundredths of a degree Celsius is 30.0 °C.
+    let pack = dictionary(&[("Temperature", int(3000))]);
+    let reading = from_registry(&[battery], Some(&pack));
+    let device = &reading.devices[0];
+    assert_eq!(device.model.as_deref(), Some("FAKE-CELL-MODEL"));
+    assert_eq!(device.serial_number.as_deref(), Some("FAKE-BAT-001"));
+    assert_eq!(device.manufacturer.as_deref(), Some("Acme Power"));
+    let temperature = device.temperature_c.expect("a plausible temperature");
+    assert!((temperature - 30.0).abs() < 1e-9, "got {temperature}");
+    // The Mac reader does not decode the manufacture date, so it is never guessed.
+    assert_eq!(device.manufacture_date, None);
+}
+
+#[test]
+fn the_battery_entry_wins_over_the_pack_and_blank_text_is_absent() {
+    let battery = battery_entry(&[
+        ("Serial", text("   ")),
+        ("Manufacturer", text("   ")),
+        (
+            "BatteryData",
+            Value::Dictionary(dictionary(&[("Temperature", int(3100))])),
+        ),
+    ]);
+    let pack = dictionary(&[
+        ("Temperature", int(2500)),
+        ("Serial", text("FAKE-PACK-002")),
+    ]);
+    let reading = from_registry(&[battery], Some(&pack));
+    let device = &reading.devices[0];
+    // The battery's own BatteryData is read before the pack, so 3100 (31.0 °C) wins over 2500.
+    let temperature = device.temperature_c.expect("a plausible temperature");
+    assert!((temperature - 31.0).abs() < 1e-9, "got {temperature}");
+    // A blank serial on the battery entry falls through to the pack.
+    assert_eq!(device.serial_number.as_deref(), Some("FAKE-PACK-002"));
+    assert_eq!(device.manufacturer, None);
+}
+
+#[test]
+fn an_unrealistic_temperature_is_dropped() {
+    for centi_c in [-5_000, 15_000] {
+        let battery = battery_entry(&[]);
+        let pack = dictionary(&[("Temperature", int(centi_c))]);
+        let reading = from_registry(&[battery], Some(&pack));
+        assert_eq!(reading.devices[0].temperature_c, None, "{centi_c}");
+    }
+}
+
+#[test]
+fn a_mac_without_the_new_keys_keeps_them_absent() {
+    let reading = from_dictionaries(&on_adapter(&[]));
+    let device = &reading.devices[0];
+    assert_eq!(device.serial_number, None);
+    assert_eq!(device.temperature_c, None);
+    assert_eq!(device.manufacturer, None);
+    assert_eq!(device.model, None);
+}

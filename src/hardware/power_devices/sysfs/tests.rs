@@ -25,7 +25,11 @@ const CHARGING_LAPTOP: &[(&str, &str)] = &[
     ("BAT0/technology", "Li-ion\n"),
     ("BAT0/manufacturer", "SMP\n"),
     ("BAT0/model_name", "5B10W13930\n"),
-    ("BAT0/serial_number", "0123456789\n"),
+    ("BAT0/serial_number", "FAKE-BAT-001\n"),
+    ("BAT0/temp", "312\n"),
+    ("BAT0/manufacture_year", "2021\n"),
+    ("BAT0/manufacture_month", "2\n"),
+    ("BAT0/manufacture_day", "9\n"),
     ("BAT0/energy_full_design", "57000000\n"),
     ("BAT0/energy_full", "51300000\n"),
     ("BAT0/energy_now", "31806000\n"),
@@ -58,12 +62,64 @@ fn a_charging_battery_reports_energy_rate_and_health() {
     assert_eq!(battery.time_to_empty_minutes, None);
     assert_eq!(battery.manufacturer.as_deref(), Some("SMP"));
     assert_eq!(battery.model.as_deref(), Some("5B10W13930"));
-    assert!(
-        !serde_json::to_string(battery)
-            .unwrap()
-            .contains("0123456789"),
-        "the serial number never leaves the machine"
-    );
+    assert_eq!(battery.serial_number.as_deref(), Some("FAKE-BAT-001"));
+    let json = serde_json::to_value(battery).unwrap();
+    assert_eq!(json["serialNumber"], "FAKE-BAT-001");
+    assert_eq!(json["temperatureC"], 31.2);
+    assert_eq!(json["manufactureDate"], "2021-02-09");
+}
+
+#[test]
+fn a_kernel_temperature_in_tenths_of_a_degree_and_a_manufacture_date_are_read() {
+    let dir = tree(&[
+        ("BAT0/type", "Battery\n"),
+        ("BAT0/present", "1\n"),
+        ("BAT0/status", "Discharging\n"),
+        ("BAT0/temp", "312\n"),
+        ("BAT0/serial_number", "  FAKE-BAT-002  \n"),
+        ("BAT0/manufacture_year", "2020\n"),
+        ("BAT0/manufacture_month", "2\n"),
+        ("BAT0/manufacture_day", "29\n"),
+    ]);
+    let battery = read(dir.path()).devices.into_iter().next().unwrap();
+    assert_eq!(battery.temperature_c, Some(31.2));
+    assert_eq!(battery.serial_number.as_deref(), Some("FAKE-BAT-002"));
+    assert_eq!(battery.manufacture_date.as_deref(), Some("2020-02-29"));
+}
+
+#[test]
+fn an_unrealistic_temperature_an_empty_serial_and_an_impossible_date_stay_absent() {
+    let dir = tree(&[
+        ("BAT0/type", "Battery\n"),
+        ("BAT0/present", "1\n"),
+        ("BAT0/status", "Discharging\n"),
+        ("BAT0/temp", "1500\n"),
+        ("BAT0/serial_number", "   \n"),
+        ("BAT0/manufacture_year", "2021\n"),
+        ("BAT0/manufacture_month", "2\n"),
+        ("BAT0/manufacture_day", "30\n"),
+    ]);
+    let battery = read(dir.path()).devices.into_iter().next().unwrap();
+    assert_eq!(battery.temperature_c, None);
+    assert_eq!(battery.serial_number, None);
+    assert_eq!(battery.manufacture_date, None);
+    let json = serde_json::to_value(&battery).unwrap();
+    assert!(json.get("temperatureC").is_none());
+    assert!(json.get("serialNumber").is_none());
+    assert!(json.get("manufactureDate").is_none());
+}
+
+#[test]
+fn a_manufacture_date_needs_all_three_parts() {
+    let dir = tree(&[
+        ("BAT0/type", "Battery\n"),
+        ("BAT0/present", "1\n"),
+        ("BAT0/status", "Discharging\n"),
+        ("BAT0/manufacture_year", "2021\n"),
+        ("BAT0/manufacture_month", "2\n"),
+    ]);
+    let battery = read(dir.path()).devices.into_iter().next().unwrap();
+    assert_eq!(battery.manufacture_date, None);
 }
 
 #[test]

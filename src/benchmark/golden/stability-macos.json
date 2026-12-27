@@ -1,0 +1,110 @@
+{
+    "version": 1,
+    "runId": "local-1797851099-85632",
+    "testVersion": "stability-1",
+    "status": "completed",
+    "startedAt": "2026-12-21T11:04:59Z",
+    "finishedAt": "2026-12-21T11:05:09Z",
+    "host": {
+        "os": "macos",
+        "arch": "aarch64",
+        "logicalCores": 18
+    },
+    "settings": {
+        "mode": "stability",
+        "cases": ["cpu", "memory", "disk"],
+        "cpuIterations": 150000000,
+        "threads": 17,
+        "memoryBytes": 128983040,
+        "diskBytes": 134217728,
+        "blockBytes": 1048576,
+        "randomReads": 2048,
+        "durationSeconds": 10,
+        "workloads": ["cpu", "memory", "disk"],
+        "verifyResults": true
+    },
+    "cases": [
+        {
+            "case": "cpu",
+            "status": "ok",
+            "durationMs": 10233,
+            "metrics": [
+                {
+                    "name": "mismatches",
+                    "value": 0.0,
+                    "unit": "count"
+                }
+            ]
+        },
+        {
+            "case": "memory",
+            "status": "ok",
+            "durationMs": 10233,
+            "metrics": [
+                {
+                    "name": "mismatches",
+                    "value": 0.0,
+                    "unit": "count"
+                }
+            ]
+        },
+        {
+            "case": "disk",
+            "status": "ok",
+            "durationMs": 10233,
+            "metrics": [
+                {
+                    "name": "mismatches",
+                    "value": 0.0,
+                    "unit": "count"
+                }
+            ]
+        }
+    ],
+    "stability": {
+        "durationSeconds": 10,
+        "verification": {
+            "passed": true,
+            "totalMismatches": 0,
+            "cases": [
+                {
+                    "case": "cpu",
+                    "mismatches": 0
+                },
+                {
+                    "case": "memory",
+                    "mismatches": 0
+                },
+                {
+                    "case": "disk",
+                    "mismatches": 0
+                }
+            ],
+            "recorded": []
+        },
+        "pinning": "unsupported",
+        "cpuWorkers": 13,
+        "memoryBytes": 128983040,
+        "diskBytes": 134217728,
+        "patterns": [
+            {
+                "pattern": "walking ones",
+                "passes": 698
+            },
+            {
+                "pattern": "alternating bits",
+                "passes": 697
+            },
+            {
+                "pattern": "address in address",
+                "passes": 697
+            },
+            {
+                "pattern": "seeded random",
+                "passes": 694
+            }
+        ],
+        "peakCelsius": 89.06235,
+        "verdict": "Stable: no wrong result in 10 seconds."
+    }
+}

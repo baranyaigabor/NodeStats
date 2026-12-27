@@ -15,8 +15,16 @@
             "reason": "this Mac does not have an Apple Silicon chip",
             "status": "unsupported"
         },
+        "ioreportStates": {
+            "reason": "this Mac does not have an Apple Silicon chip",
+            "status": "unsupported"
+        },
         "memoryPressure": {
             "status": "ok"
+        },
+        "powermetrics": {
+            "reason": "this Mac does not have an Apple Silicon chip",
+            "status": "unsupported"
         }
     }
 }

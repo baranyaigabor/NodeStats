@@ -11,8 +11,8 @@ Homebrew (`homebrew-core` and public taps) and Linux package managers fetch rele
 Bump `version` in `Cargo.toml` (and `Cargo.lock`) and add a `## [<version>]` section to `CHANGELOG.md`, then tag and push:
 
 ```sh
-git tag -a v0.3.0 -m "v0.3.0"
-git push origin main v0.3.0
+git tag -a v0.4.0 -m "v0.4.0"
+git push origin main v0.4.0
 ```
 
 Use `git tag -s` instead of `git tag -a` for a signed tag. `packaging/release-checks.sh version` runs in CI and in the release workflow and fails when `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md` and the tag disagree.
@@ -54,7 +54,7 @@ To test the signing setup locally, run `APT_GPG_PRIVATE_KEY="$(gpg --armor --exp
 Use `packaging/homebrew/nodestats.rb`:
 1. Download the GitHub source tarball for the tag and compute its SHA-256:
    ```sh
-   curl -fsSL https://github.com/baranyaigabor/NodeStats/archive/refs/tags/v0.3.0.tar.gz | shasum -a 256
+   curl -fsSL https://github.com/baranyaigabor/NodeStats/archive/refs/tags/v0.4.0.tar.gz | shasum -a 256
    ```
 2. Put that hash in `packaging/homebrew/nodestats.rb`.
 3. Fork `Homebrew/homebrew-core`, copy the formula to `Formula/n/nodestats.rb`, and verify strictly:

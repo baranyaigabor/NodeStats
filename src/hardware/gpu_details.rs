@@ -23,11 +23,14 @@ mod drm_sysfs;
 mod fdinfo;
 #[cfg(target_os = "macos")]
 mod macos_registry;
+#[cfg(target_os = "macos")]
+mod macos_usage;
 #[cfg(any(windows, test))]
 mod windows_counters;
 
 use crate::{
     hardware::SourceState,
+    policy::{Capability, PolicyHandle},
     scheduler::{Context, Tier},
     sections::{Delivery, SectionProvider},
 };
@@ -35,7 +38,7 @@ use model::{GpuAdapter, GpuProcess};
 use serde::Serialize;
 use serde_json::Value;
 use sources::GpuSource;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 #[cfg(any(target_os = "linux", windows))]
 use nvml::native::NativeNvml;
@@ -45,27 +48,58 @@ use sources::NvmlSource;
 /// The name of the section in a sample.
 pub(crate) const SECTION: &str = "gpuDetails";
 
+/// Whether the platform has a reader that attributes graphics memory to processes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum ProcessSource {
+    /// At least one source lists processes, so `processes` is a ranked, bounded sample.
+    Available,
+    /// No source of this platform lists processes, so `processes` is empty by construction and
+    /// not because nothing uses the adapter.
+    Unsupported,
+}
+
 /// The payload of the `gpuDetails` section.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct GpuPayload {
     adapters: Vec<GpuAdapter>,
     processes: Vec<GpuProcess>,
+    process_source: ProcessSource,
     sources: BTreeMap<&'static str, SourceState>,
 }
 
 /// The provider of the `gpuDetails` section.
 pub(crate) struct GpuDetailsSection {
     sources: Vec<Box<dyn GpuSource>>,
+    /// Gates the process names on macOS by the task sharing opt-in, as `processSample` does. Absent on
+    /// the other platforms, which name processes as they always have.
+    task_policy: Option<Arc<PolicyHandle>>,
 }
 
 impl GpuDetailsSection {
     /// A provider with the readers of this platform.
-    pub(crate) fn new() -> Self {
-        Self::with_sources(platform_sources())
+    pub(crate) fn new(policy: &Arc<PolicyHandle>) -> Self {
+        let mut section = Self::with_sources(platform_sources());
+        section.task_policy = cfg!(target_os = "macos").then(|| Arc::clone(policy));
+        section
     }
 
     fn with_sources(sources: Vec<Box<dyn GpuSource>>) -> Self {
-        Self { sources }
+        Self {
+            sources,
+            task_policy: None,
+        }
+    }
+
+    fn lists_processes(&self) -> bool {
+        self.sources.iter().any(|source| source.lists_processes())
+    }
+
+    fn names_allowed(&self) -> bool {
+        self.task_policy
+            .as_ref()
+            .is_none_or(|policy| policy.allows(Capability::TaskManagement))
     }
 
     fn payload(&mut self) -> GpuPayload {
@@ -79,10 +113,17 @@ impl GpuDetailsSection {
             readings.push(reading);
         }
         let mut merged = merge::merge(readings);
-        name_processes(&mut merged.processes);
+        if self.names_allowed() {
+            name_processes(&mut merged.processes);
+        }
         GpuPayload {
             adapters: merged.adapters,
             processes: merged.processes,
+            process_source: if self.lists_processes() {
+                ProcessSource::Available
+            } else {
+                ProcessSource::Unsupported
+            },
             sources: states,
         }
     }
@@ -97,8 +138,10 @@ impl SectionProvider for GpuDetailsSection {
         Tier::Medium
     }
 
+    /// Partial only where the process list is a bounded, ranked sample. Where no source lists
+    /// processes there is nothing to cut, and the adapter list is complete.
     fn partial(&self) -> bool {
-        true
+        self.lists_processes()
     }
 
     fn delivery(&self) -> Delivery {
@@ -140,7 +183,10 @@ fn platform_sources() -> Vec<Box<dyn GpuSource>> {
 
 #[cfg(target_os = "macos")]
 fn platform_sources() -> Vec<Box<dyn GpuSource>> {
-    vec![Box::new(sources::RegistrySource)]
+    vec![
+        Box::new(sources::RegistrySource),
+        Box::new(sources::RegistryUsageSource::new()),
+    ]
 }
 
 #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]

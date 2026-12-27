@@ -31,7 +31,7 @@ class Nodestats < Formula
   def caveats
     <<~EOS
       Pair this machine and register the background agent:
-        nodestats setup --server https://nodestats.hu
+        nodestats setup
     EOS
   end
 

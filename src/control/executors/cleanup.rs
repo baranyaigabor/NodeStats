@@ -31,6 +31,8 @@ use crate::{
 use serde::Deserialize;
 use std::{fmt::Write, sync::atomic::AtomicBool, time::Duration};
 
+pub(crate) mod local;
+
 /// The command kind of a cleanup.
 pub(crate) const KIND: &str = "cleanup";
 /// The error code of a job in which an item could not be removed.
@@ -762,5 +764,85 @@ mod tests {
                 "{grant:?}"
             );
         }
+    }
+
+    fn local(executor: &Cleanup, dry_run: bool, items: Vec<Value>) -> Value {
+        serde_json::to_value(local::run_with(executor, COMMAND_ID, dry_run, items)).unwrap()
+    }
+
+    #[test]
+    fn a_local_dry_run_changes_nothing_and_answers_with_the_command_id() {
+        let fake = Fake::with(&[("a", Fate::Removes(1_000))]);
+        let (_dir, executor) = executor(fake.clone(), GRANT);
+        let answer = local(&executor, true, vec![item("a")]);
+        assert_eq!(answer["id"], COMMAND_ID);
+        assert_eq!(answer["status"], "succeeded");
+        assert_eq!(answer["output"]["cleanup"]["dryRun"], true);
+        assert_eq!(
+            answer["output"]["cleanup"]["results"][0]["status"],
+            "wouldRemove"
+        );
+        assert!(fake.requests()[0].dry_run);
+        assert!(fake.removed().is_empty());
+    }
+
+    #[test]
+    fn a_local_cleanup_reports_every_item_and_skips_a_moved_selection() {
+        let fake = Fake::with(&[
+            ("a", Fate::Removes(1_000)),
+            ("b", Fate::InUse),
+            ("c", Fate::Gone),
+        ]);
+        let (_dir, executor) = executor(fake.clone(), GRANT);
+        let answer = local(&executor, false, vec![item("a"), item("b"), item("c")]);
+        let statuses: Vec<&Value> = answer["output"]["cleanup"]["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|result| &result["status"])
+            .collect();
+        assert_eq!(statuses, ["removed", "skippedInUse", "skippedMissing"]);
+        assert_eq!(
+            answer["output"]["cleanup"]["results"][0]["reclaimedBytes"],
+            1_000
+        );
+        assert_eq!(fake.removed(), ["a"]);
+    }
+
+    #[test]
+    fn a_local_cleanup_is_refused_in_read_only_mode_before_it_reaches_docker() {
+        let (_dir, executor) = executor(
+            DockerCleaner,
+            "allow_cleanup = true\nallow_workload_management = true\nread_only = true\n",
+        );
+        let answer = local(&executor, false, vec![item("a")]);
+        assert_eq!(answer["status"], "denied");
+        assert_eq!(answer["failure"]["code"], "readOnly");
+        assert_eq!(answer["output"], Value::Null);
+    }
+
+    #[test]
+    fn a_local_cleanup_is_refused_without_the_capabilities() {
+        let (_dir, executor) = executor(DockerCleaner, "allow_cleanup = true\n");
+        let answer = local(&executor, true, vec![item("a")]);
+        assert_eq!(answer["status"], "denied");
+        assert_eq!(answer["failure"]["code"], "capabilityMissing");
+    }
+
+    #[test]
+    fn a_local_cleanup_with_a_malformed_selection_never_reaches_the_job() {
+        let fake = Fake::default();
+        let (_dir, executor) = executor(fake.clone(), GRANT);
+        let answer = local(&executor, false, vec![json!({"id": "a", "path": "/"})]);
+        assert_eq!(answer["failure"]["code"], "invalidArguments");
+        assert!(fake.requests().is_empty());
+    }
+
+    #[test]
+    fn a_second_local_cleanup_is_answered_as_unavailable_while_one_runs() {
+        let answer = serde_json::to_value(local::busy(COMMAND_ID)).unwrap();
+        assert_eq!(answer["id"], COMMAND_ID);
+        assert_eq!(answer["status"], "unavailable");
+        assert_eq!(answer["failure"]["code"], local::CLEANUP_RUNNING);
     }
 }

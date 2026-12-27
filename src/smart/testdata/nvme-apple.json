@@ -1,0 +1,56 @@
+{
+    "json_format_version": [1, 0],
+    "smartctl": {
+        "version": [7, 5],
+        "pre_release": false,
+        "svn_revision": "5714",
+        "platform_info": "Darwin 27.2.0 arm64",
+        "build_info": "(local build)",
+        "argv": ["smartctl", "--json", "-a", "disk0"],
+        "messages": [
+            {
+                "string": "Read 1 entries from Error Information Log failed: GetLogPage failed: system=0x38, sub=0x0, code=745",
+                "severity": "error"
+            }
+        ],
+        "exit_status": 4
+    },
+    "device": {
+        "name": "disk0",
+        "info_name": "disk0",
+        "type": "nvme",
+        "protocol": "NVMe"
+    },
+    "model_name": "APPLE SSD AP1024Z",
+    "serial_number": "NS-FIXTURE-APPLE-0001",
+    "firmware_version": "241.40.4",
+    "smart_support": { "available": true, "enabled": true },
+    "nvme_optional_admin_commands": { "value": 4, "self_test": false, "other": 0 },
+    "smart_status": {
+        "passed": true,
+        "nvme": { "value": 0 }
+    },
+    "nvme_smart_health_information_log": {
+        "nsid": -1,
+        "critical_warning": 0,
+        "temperature": 37,
+        "available_spare": 100,
+        "available_spare_threshold": 99,
+        "percentage_used": 3,
+        "data_units_read": 1000000,
+        "data_units_written": 2000000,
+        "host_reads": 30000000,
+        "host_writes": 40000000,
+        "controller_busy_time": 0,
+        "power_cycles": 200,
+        "power_on_hours": 1000,
+        "unsafe_shutdowns": 10,
+        "media_errors": 0,
+        "num_err_log_entries": 0
+    },
+    "temperature": { "current": 37 },
+    "spare_available": { "current_percent": 100, "threshold_percent": 99 },
+    "endurance_used": { "current_percent": 3 },
+    "power_cycle_count": 188,
+    "power_on_time": { "hours": 693 }
+}

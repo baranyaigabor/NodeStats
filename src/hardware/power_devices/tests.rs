@@ -4,7 +4,10 @@ use crate::{
     policy::{self, EntryPoint, Flags},
     scheduler::Context,
 };
-use model::{CapacityBasis, ChargeState, DeviceKind, DeviceSource, UpsDetails};
+use model::{
+    CapacityBasis, ChargeState, DeviceKind, DeviceSource, UpsDetails, manufacture_date,
+    plausible_temperature_c, serial_number,
+};
 use serde_json::json;
 use std::{fs, time::Duration};
 
@@ -161,6 +164,9 @@ fn laptop_battery() -> PowerDevice {
     device.manufacturer = Some("SMP".into());
     device.model = Some("L19M4PF1".into());
     device.technology = Some("Li-poly".into());
+    device.serial_number = Some("FAKE-BAT-001".into());
+    device.manufacture_date = Some("2021-02-09".into());
+    device.temperature_c = Some(31.2);
     device.state = Some(ChargeState::Discharging);
     device.ac_online = Some(false);
     device.percent = Some(64.0);
@@ -236,4 +242,213 @@ fn the_golden_payload_of_a_machine_without_power_hardware_is_stable() {
     let payload = PowerPayload::assemble(BatteryReading::none("no battery"), no_ups(), now());
 
     assert_golden!("power-none", &serde_json::to_value(payload).unwrap());
+}
+
+#[test]
+fn manufacture_dates_must_be_real_calendar_dates_between_1990_and_2100() {
+    assert_eq!(
+        manufacture_date(2021.0, 2.0, 9.0).as_deref(),
+        Some("2021-02-09")
+    );
+    assert_eq!(
+        manufacture_date(2000.0, 2.0, 29.0).as_deref(),
+        Some("2000-02-29")
+    );
+    assert_eq!(
+        manufacture_date(2024.0, 2.0, 29.0).as_deref(),
+        Some("2024-02-29")
+    );
+    assert_eq!(
+        manufacture_date(2100.0, 12.0, 31.0).as_deref(),
+        Some("2100-12-31")
+    );
+    assert_eq!(manufacture_date(2023.0, 2.0, 29.0), None);
+    assert_eq!(manufacture_date(2100.0, 2.0, 29.0), None);
+    assert_eq!(manufacture_date(2021.0, 4.0, 31.0), None);
+    assert_eq!(manufacture_date(2021.0, 13.0, 1.0), None);
+    assert_eq!(manufacture_date(2021.0, 0.0, 1.0), None);
+    assert_eq!(manufacture_date(2021.0, 1.0, 0.0), None);
+    assert_eq!(manufacture_date(1989.0, 12.0, 31.0), None);
+    assert_eq!(manufacture_date(2101.0, 1.0, 1.0), None);
+    assert_eq!(manufacture_date(2021.5, 1.0, 1.0), None);
+    assert_eq!(manufacture_date(f64::NAN, 1.0, 1.0), None);
+}
+
+#[test]
+fn battery_temperatures_outside_minus_20_to_100_celsius_are_dropped() {
+    assert_eq!(plausible_temperature_c(-20.0), Some(-20.0));
+    assert_eq!(plausible_temperature_c(100.0), Some(100.0));
+    assert_eq!(plausible_temperature_c(31.26), Some(31.3));
+    assert_eq!(plausible_temperature_c(-20.1), None);
+    assert_eq!(plausible_temperature_c(100.1), None);
+    assert_eq!(plausible_temperature_c(f64::NAN), None);
+}
+
+#[test]
+fn serial_numbers_are_trimmed_bounded_and_never_blank() {
+    assert_eq!(
+        serial_number("  FAKE-BAT-001 ").as_deref(),
+        Some("FAKE-BAT-001")
+    );
+    assert_eq!(serial_number(" \t ").as_deref(), None);
+    assert_eq!(serial_number("FAKE\u{7}BAT").as_deref(), Some("FAKEBAT"));
+    let long = serial_number(&"S".repeat(100)).unwrap();
+    assert_eq!(long.chars().count(), 64);
+}
+
+/// A battery of the test fixtures with a name, a health and a cycle count, from the given source.
+fn named_battery(name: &str, source: DeviceSource) -> PowerDevice {
+    let mut device = PowerDevice::new(format!("test:{name}"), DeviceKind::Battery, source);
+    device.name = Some(name.into());
+    device.health_percent = Some(91.5);
+    device.cycle_count = Some(212);
+    device
+}
+
+#[test]
+fn health_and_cycles_are_keyed_per_battery_by_a_token_of_its_name() {
+    let metrics = battery_metrics(&[named_battery("BAT-TEST-A", DeviceSource::Sysfs)]);
+    let token = crate::metrics::id("BAT-TEST-A");
+    let health = metrics
+        .iter()
+        .find(|metric| metric.key == format!("battery.health.{token}"))
+        .expect("health metric");
+    assert_eq!(health.unit, "%");
+    assert_eq!(health.group, "system");
+    assert_eq!(health.scope, "battery");
+    assert_eq!(health.value, Some(91.5));
+    let cycles = metrics
+        .iter()
+        .find(|metric| metric.key == format!("battery.cycles.{token}"))
+        .expect("cycle metric");
+    assert_eq!(cycles.unit, "cycles");
+    assert_eq!(cycles.value, Some(212.0));
+    assert_eq!(
+        metrics.len(),
+        2,
+        "a sysfs battery adds no charge, the fast sensors report it"
+    );
+}
+
+#[test]
+fn the_serial_number_and_the_identifier_never_reach_a_key_or_a_label() {
+    let mut device = named_battery("BAT-TEST-B", DeviceSource::Wmi);
+    device.serial_number = Some("SN-FAKE-7781".into());
+    device.manufacturer = Some("Example Power Co".into());
+    for metric in battery_metrics(&[device]) {
+        assert!(!metric.key.contains("SN-FAKE"), "{}", metric.key);
+        assert!(!metric.label.contains("SN-FAKE"), "{}", metric.label);
+        assert!(
+            !metric.key.contains("test:"),
+            "the device identifier stays out of keys"
+        );
+    }
+}
+
+#[test]
+fn a_missing_health_or_cycle_count_emits_nothing_and_never_a_zero() {
+    let mut device = named_battery("BAT-TEST-C", DeviceSource::Sysfs);
+    device.health_percent = None;
+    device.cycle_count = None;
+    assert!(battery_metrics(&[device]).is_empty());
+}
+
+#[test]
+fn health_above_one_hundred_percent_is_reported_as_read() {
+    let mut device = named_battery("BAT-TEST-D", DeviceSource::Sysfs);
+    device.health_percent = Some(103.0);
+    let metrics = battery_metrics(&[device]);
+    assert_eq!(metrics[0].value, Some(103.0));
+}
+
+#[test]
+fn windows_charge_is_emitted_under_the_battery_token_and_other_sources_are_left_alone() {
+    let mut windows = named_battery("BAT0", DeviceSource::Wmi);
+    windows.percent = Some(64.0);
+    let token = crate::metrics::id("BAT0");
+    let metrics = battery_metrics(&[windows]);
+    let charge = metrics
+        .iter()
+        .find(|metric| metric.key == format!("system.battery.{token}"))
+        .expect("Windows charge");
+    assert_eq!(charge.unit, "%");
+    assert_eq!(charge.value, Some(64.0));
+
+    let mut linux = named_battery("BAT1", DeviceSource::Sysfs);
+    linux.percent = Some(40.0);
+    let mut mac = named_battery("AppleSmartBattery", DeviceSource::Iokit);
+    mac.percent = Some(55.0);
+    let others = battery_metrics(&[linux, mac]);
+    assert!(
+        others
+            .iter()
+            .all(|metric| !metric.key.starts_with("system.battery.")),
+        "Linux and macOS charge comes from the fast sensors under their own keys"
+    );
+}
+
+#[test]
+fn ups_devices_add_no_battery_metrics() {
+    let mut device = PowerDevice::new("test:ups", DeviceKind::Ups, DeviceSource::Nut);
+    device.name = Some("UPS-TEST".into());
+    device.health_percent = Some(80.0);
+    device.cycle_count = Some(3);
+    assert!(battery_metrics(&[device]).is_empty());
+}
+
+#[test]
+fn battery_metric_keys_stay_out_of_the_power_family_and_the_charge_family() {
+    let mut device = named_battery("BAT-TEST-E", DeviceSource::Wmi);
+    device.percent = Some(70.0);
+    let keys: Vec<String> = battery_metrics(&[device])
+        .into_iter()
+        .map(|metric| metric.key)
+        .collect();
+    assert_eq!(keys.len(), 3);
+    for key in &keys {
+        assert!(
+            !key.starts_with("power."),
+            "{key} would reach the power source classifier"
+        );
+        assert!(!key.starts_with("power"), "{key}");
+    }
+    let token = crate::metrics::id("BAT-TEST-E");
+    assert!(keys.contains(&format!("battery.health.{token}")));
+    assert!(keys.contains(&format!("battery.cycles.{token}")));
+    assert!(keys.contains(&format!("system.battery.{token}")));
+}
+
+#[test]
+fn the_cache_reads_the_batteries_at_most_once_a_minute() {
+    use std::cell::Cell;
+    let reads = Cell::new(0);
+    let read = || {
+        reads.set(reads.get() + 1);
+        vec![named_battery("BAT-TEST-F", DeviceSource::Sysfs)]
+    };
+    let start = Instant::now();
+    let mut cache = BatteryMetrics::default();
+    let first = cache.sample(start, read);
+    assert_eq!(first.len(), 2);
+    cache.sample(start + Duration::from_secs(30), read);
+    assert_eq!(
+        reads.get(),
+        1,
+        "a sample within the cadence reuses the last read"
+    );
+    let later = cache.sample(start + Duration::from_secs(61), read);
+    assert_eq!(reads.get(), 2);
+    let keys = |metrics: &[Metric]| -> Vec<(String, Option<f64>)> {
+        metrics
+            .iter()
+            .map(|metric| (metric.key.clone(), metric.value))
+            .collect()
+    };
+    assert_eq!(keys(&later), keys(&first));
+}
+
+#[test]
+fn the_battery_token_matches_the_vector_the_frontend_model_pins() {
+    // The same vector is asserted by the frontend battery history model, so both sides name a battery alike.
+    assert_eq!(crate::metrics::id("BAT-TEST-A"), "a4cdd489");
 }

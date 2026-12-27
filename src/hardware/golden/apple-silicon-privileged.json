@@ -7,19 +7,23 @@
     },
     "energy": {
         "ane": {
+            "source": "ioreport",
             "status": "ok",
             "watts": 0.0
         },
         "combinedWatts": 5.173,
         "cpu": {
+            "source": "ioreport",
             "status": "ok",
             "watts": 5.12
         },
         "dram": {
+            "source": "ioreport",
             "status": "ok",
             "watts": 0.48
         },
         "gpu": {
+            "source": "ioreport",
             "status": "ok",
             "watts": 0.053
         },
@@ -36,8 +40,16 @@
         "ioreport": {
             "status": "ok"
         },
+        "ioreportStates": {
+            "reason": "the GPU and Neural Engine state channels are not published",
+            "status": "unsupported"
+        },
         "memoryPressure": {
             "status": "ok"
+        },
+        "powermetrics": {
+            "reason": "the NodeStats system helper is not installed",
+            "status": "unsupported"
         }
     }
 }

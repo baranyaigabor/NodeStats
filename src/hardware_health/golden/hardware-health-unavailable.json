@@ -1,0 +1,58 @@
+{
+    "checks": [
+        {
+            "id": "smart",
+            "reason": "No sample has been published yet.",
+            "verdict": "unavailable"
+        },
+        {
+            "id": "ssdWear",
+            "reason": "No sample has been published yet.",
+            "verdict": "unavailable"
+        },
+        {
+            "id": "battery",
+            "reason": "this Mac has no battery",
+            "verdict": "unavailable"
+        },
+        {
+            "id": "memoryEcc",
+            "reason": "macOS exposes no memory error counters.",
+            "verdict": "unavailable"
+        },
+        {
+            "id": "machineChecks",
+            "reason": "The kernel log is not readable by this account.",
+            "verdict": "unavailable"
+        },
+        {
+            "id": "diskIoErrors",
+            "reason": "The kernel log is not readable by this account.",
+            "verdict": "unavailable"
+        },
+        {
+            "id": "thermalState",
+            "reason": "The thermal pressure level could not be read.",
+            "verdict": "unavailable"
+        },
+        {
+            "id": "fans",
+            "reason": "No fan reading has been published yet.",
+            "verdict": "unavailable"
+        },
+        {
+            "id": "stabilityFailure",
+            "reason": "No stability check has run on this machine yet.",
+            "verdict": "unavailable"
+        }
+    ],
+    "observedAt": "2026-12-21T10:00:00Z",
+    "overall": "unavailable",
+    "summary": {
+        "critical": 0,
+        "ok": 0,
+        "unavailable": 9,
+        "unsupported": 0,
+        "warning": 0
+    }
+}

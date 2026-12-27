@@ -144,10 +144,13 @@ fn merge_processes(
         }
     }
     let mut list: Vec<GpuProcess> = merged.into_values().collect();
+    // Processes with a measured share of the time rank first. Without one, memory ranks them as before.
     list.sort_by(|left, right| {
         right
-            .weight()
-            .cmp(&left.weight())
+            .gpu_percent
+            .unwrap_or_default()
+            .total_cmp(&left.gpu_percent.unwrap_or_default())
+            .then(right.weight().cmp(&left.weight()))
             .then(left.pid.cmp(&right.pid))
     });
     list.truncate(MAX_PROCESSES);

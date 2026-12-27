@@ -17,16 +17,20 @@ mod sysfs;
 mod wmi;
 
 use super::SourceState;
+use crate::metrics::{Metric, id};
 use crate::{
     policy::PolicyHandle,
     scheduler::{Context, Tier},
     sections::{Delivery, SectionProvider},
 };
-use model::{BatteryReading, PowerDevice, PowerSourceKind};
+use model::{BatteryReading, DeviceKind, DeviceSource, PowerDevice, PowerSourceKind};
 use nut::{NutPoller, NutReading};
 use serde::Serialize;
 use serde_json::Value;
-use std::sync::Arc;
+use std::{
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 use time::OffsetDateTime;
 
 /// The name of the section in a sample.
@@ -83,7 +87,7 @@ impl PowerPayload {
 }
 
 /// Reads the batteries of this machine with the reader of the platform.
-fn read_batteries() -> BatteryReading {
+pub(crate) fn read_batteries() -> BatteryReading {
     #[cfg(target_os = "linux")]
     {
         sysfs::read(std::path::Path::new(sysfs::POWER_SUPPLY_ROOT))
@@ -99,6 +103,114 @@ fn read_batteries() -> BatteryReading {
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         BatteryReading::none(NO_BATTERY_READER)
+    }
+}
+
+/// How often the battery metrics are read. Health and cycle count change over months, and a Windows
+/// read starts a process, so the fast sensors do not read them.
+const BATTERY_METRICS_CADENCE: Duration = Duration::from_secs(60);
+
+/// The token that names a battery inside a metric key: the hash the agent gives every name part, so
+/// the key never holds the name, the identifier or a serial number.
+fn battery_token(device: &PowerDevice) -> String {
+    id(device.name.as_deref().unwrap_or(&device.id))
+}
+
+/// Metrics of the batteries that the fast sensors do not report.
+///
+/// Health and cycle count are emitted for every battery that reports them. The charge is emitted
+/// only for Windows, because macOS and Linux already report it from the fast sensors under their
+/// own keys. Keys are `battery.health.<token>`, `battery.cycles.<token>` and `system.battery.<token>`.
+/// None of them starts with `power.`, so the power source classifier never sees them.
+pub(crate) fn battery_metrics(devices: &[PowerDevice]) -> Vec<Metric> {
+    let mut metrics = Vec::new();
+    for device in devices
+        .iter()
+        .filter(|device| device.kind == DeviceKind::Battery)
+    {
+        let token = battery_token(device);
+        let name = device.name.as_deref().unwrap_or(&device.id);
+        if let Some(health) = device.health_percent {
+            metrics.push(Metric::new(
+                format!("battery.health.{token}"),
+                format!("{name} health"),
+                "system",
+                "%",
+                health,
+                "battery",
+            ));
+        }
+        if let Some(cycles) = device.cycle_count {
+            metrics.push(Metric::new(
+                format!("battery.cycles.{token}"),
+                format!("{name} cycle count"),
+                "system",
+                "cycles",
+                f64::from(cycles),
+                "battery",
+            ));
+        }
+        if device.source == DeviceSource::Wmi
+            && let Some(percent) = device.percent
+        {
+            metrics.push(Metric::new(
+                format!("system.battery.{token}"),
+                format!("{name} charge"),
+                "system",
+                "%",
+                percent,
+                "battery",
+            ));
+        }
+    }
+    metrics
+}
+
+/// Latest battery metrics published by the medium-tier [`PowerSection`] collect.
+///
+/// Sharing these lets the fast sensor loop emit battery health, cycle count and Windows charge
+/// metrics without duplicating reads or running a slow Windows PowerShell query on the fast tier.
+static LATEST_BATTERY_METRICS: Mutex<Option<Vec<Metric>>> = Mutex::new(None);
+
+/// Stores the latest battery metrics derived from a [`PowerSection`] collect.
+pub(crate) fn publish_battery_metrics(devices: &[PowerDevice]) {
+    let metrics = battery_metrics(devices);
+    if let Ok(mut guard) = LATEST_BATTERY_METRICS.lock() {
+        *guard = Some(metrics);
+    }
+}
+
+/// Returns the latest battery metrics published by [`PowerSection`], if any.
+pub(crate) fn latest_battery_metrics() -> Option<Vec<Metric>> {
+    LATEST_BATTERY_METRICS
+        .lock()
+        .ok()
+        .and_then(|guard| guard.clone())
+}
+
+/// Caches the battery metrics between samples of the fast tier.
+#[cfg_attr(windows, allow(dead_code))]
+#[derive(Default)]
+pub(crate) struct BatteryMetrics {
+    last: Option<(Instant, Vec<Metric>)>,
+}
+
+impl BatteryMetrics {
+    /// The metrics at `now`. `read` runs only when the last read is older than the cadence.
+    #[cfg_attr(windows, allow(dead_code))]
+    pub(crate) fn sample(
+        &mut self,
+        now: Instant,
+        read: impl FnOnce() -> Vec<PowerDevice>,
+    ) -> Vec<Metric> {
+        if let Some((at, metrics)) = &self.last
+            && now.duration_since(*at) < BATTERY_METRICS_CADENCE
+        {
+            return metrics.clone();
+        }
+        let metrics = battery_metrics(&read());
+        self.last = Some((now, metrics.clone()));
+        metrics
     }
 }
 
@@ -133,6 +245,7 @@ impl SectionProvider for PowerSection {
 
     fn collect(&mut self, _context: &Context) -> Option<Value> {
         let batteries = read_batteries();
+        publish_battery_metrics(&batteries.devices);
         let ups = self.nut.refresh(self.policy.nut().as_ref());
         let payload = PowerPayload::assemble(batteries, ups, OffsetDateTime::now_utc());
         serde_json::to_value(payload).ok()

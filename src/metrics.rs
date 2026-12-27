@@ -1,6 +1,6 @@
 use crate::{
     config::Sampling,
-    devices::Devices,
+    devices::{Devices, Readings as DeviceReadings},
     scheduler::{Handle, Registration, Scheduler, SectionReport, Tier},
     smart::{self, Smart},
     workloads::Discovery,
@@ -109,6 +109,26 @@ pub fn id(s: &str) -> String {
     format!("{hash:08x}")
 }
 
+/// Whether the clock the operating system library reports for a core is a measurement. On Apple
+/// Silicon it is the nominal frequency of the fastest state, constant while the cores scale, so it
+/// is not reported there until a real source exists.
+const CORE_CLOCK_IS_MEASURED: bool = !cfg!(target_os = "macos");
+
+/// The clock metric of core `index`, or `None` where the clock is unknown (0 MHz) or not a
+/// measurement. A missing clock is never reported as a number.
+fn core_clock(index: usize, megahertz: u64, measured: bool, scope: &'static str) -> Option<Metric> {
+    (measured && megahertz > 0).then(|| {
+        Metric::new(
+            format!("cpu.frequency.{index}"),
+            format!("Core {index} clock"),
+            "cpu",
+            "MHz",
+            megahertz as f64,
+            scope,
+        )
+    })
+}
+
 /// What a [`Collector`] gathers besides the always-on CPU, memory and network readings.
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
@@ -124,7 +144,7 @@ pub struct Collector {
     nets: Networks,
     last: Instant,
     scheduler: Scheduler,
-    devices: Handle<Vec<Metric>>,
+    devices: Handle<DeviceReadings>,
     extended: crate::platform::Extras,
     smart: Option<Handle<Vec<Metric>>>,
     discovery: Option<Handle<Vec<Metric>>>,
@@ -176,9 +196,8 @@ impl Collector {
                 Devices::new(workload),
             ),
             extended: crate::platform::Extras::new(scheduler, interactive, desktop, !workload),
-            smart: ((desktop || smart) && !workload).then(|| {
-                scheduler.register(Registration::new("smart", Tier::Slow), Smart::default())
-            }),
+            smart: ((desktop || smart) && !workload)
+                .then(|| scheduler.register(Registration::new("smart", Tier::Slow), Smart::new())),
             discovery,
             interval,
             workload,
@@ -221,16 +240,12 @@ impl Collector {
                     cpu.cpu_usage() as f64,
                     scope,
                 ));
-                if cpu.frequency() > 0 {
-                    m.push(Metric::new(
-                        format!("cpu.frequency.{i}"),
-                        format!("Core {i} clock"),
-                        "cpu",
-                        "MHz",
-                        cpu.frequency() as f64,
-                        scope,
-                    ));
-                }
+                m.extend(core_clock(
+                    i,
+                    cpu.frequency(),
+                    CORE_CLOCK_IS_MEASURED,
+                    scope,
+                ));
             }
             let used = self.sys.used_memory() as f64;
             let total = self.sys.total_memory() as f64;
@@ -282,8 +297,10 @@ impl Collector {
             m.extend(self.cg.sample(self.sys.cpus().len()));
         }
         let devices = self.devices.read();
-        if let Some(rows) = &devices.value {
-            m.extend(rows.iter().cloned());
+        let mut links = Vec::new();
+        if let Some(readings) = &devices.value {
+            m.extend(readings.rows.iter().cloned());
+            links.clone_from(&readings.links);
         }
         sections.insert(self.devices.name(), devices.report);
         let mut download = 0u64;
@@ -397,6 +414,9 @@ impl Collector {
                 m.push(Metric::missing(key, label, group, unit, "host", reason));
             }
         }
+        // After the placeholders above, so a value here never hides a missing reading of its group.
+        #[cfg(target_os = "macos")]
+        m.extend(crate::hardware::apple_silicon::graphics_metrics());
         if let Some(smart) = &self.smart {
             let reading = smart.read();
             m.extend(smart::rows(&reading));
@@ -404,6 +424,7 @@ impl Collector {
         }
         let mut keys = std::collections::HashSet::new();
         m.retain(|v| keys.insert(v.key.clone()));
+        crate::hardware_health::publish(&m);
         if let Some(discovery) = &self.discovery {
             let reading = discovery.read();
             if let Some(rows) = &reading.value {
@@ -411,12 +432,15 @@ impl Collector {
             }
             sections.insert(discovery.name(), reading.report);
         }
-        // Preserve room for the ping added by the reporting and desktop callers.
+        // The drive readings of each volume follow the device rows. Preserve room for the ping added by the
+        // reporting and desktop callers.
+        let drive_rows = crate::volume_drives::drive_rows(&links, &extended.readings.io);
         m.extend(
             extended
                 .readings
                 .io
                 .into_iter()
+                .chain(drive_rows)
                 .take(4095usize.saturating_sub(m.len())),
         );
         Sample {
@@ -456,6 +480,39 @@ mod tests {
             interactive: false,
             desktop: false,
             smart: false,
+        }
+    }
+
+    #[test]
+    fn a_core_clock_is_reported_only_when_it_is_a_measurement() {
+        let metric = core_clock(3, 3200, true, "host").expect("a measured clock is reported");
+        assert_eq!(metric.key, "cpu.frequency.3");
+        assert_eq!(metric.value, Some(3200.0));
+        assert!(core_clock(3, 0, true, "host").is_none());
+        assert!(core_clock(3, 4608, false, "host").is_none());
+    }
+
+    #[test]
+    fn the_nominal_clock_of_apple_silicon_is_not_published() {
+        assert_eq!(CORE_CLOCK_IS_MEASURED, !cfg!(target_os = "macos"));
+        let mut collector = Collector::new(false, false, false, Duration::from_secs(1));
+        let sample = collector.sample();
+        assert!(
+            sample
+                .metrics
+                .iter()
+                .any(|metric| metric.key == "cpu.usage")
+        );
+        // Per core clocks (`cpu.frequency.<index>`). The cluster clocks of the NodeStats system
+        // helper (`cpu.frequency.<cluster>`, `cpu.frequency.average`) are measurements and allowed.
+        let published = sample.metrics.iter().any(|metric| {
+            metric
+                .key
+                .strip_prefix("cpu.frequency.")
+                .is_some_and(|rest| rest.bytes().all(|byte| byte.is_ascii_digit()))
+        });
+        if cfg!(target_os = "macos") {
+            assert!(!published);
         }
     }
 

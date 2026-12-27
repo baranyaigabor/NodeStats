@@ -1,4 +1,5 @@
 use crate::{
+    hardware::apple_silicon::system_helper::{self, Helper},
     metrics::{Metric, id},
     platform::probe,
 };
@@ -34,6 +35,18 @@ unsafe extern "C" {
         allocator: CfRef,
         options: u32,
     ) -> i32;
+    fn IORegistryEntryCreateCFProperty(
+        entry: u32,
+        key: CfRef,
+        allocator: CfRef,
+        options: u32,
+    ) -> CfRef;
+    fn IORegistryEntryGetParentIterator(
+        entry: u32,
+        plane: *const c_char,
+        iterator: *mut u32,
+    ) -> i32;
+    fn IOObjectConformsTo(object: u32, class_name: *const c_char) -> u8;
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -399,16 +412,35 @@ pub(crate) fn fps_reading() -> (Metric, Option<MetalFrameRate>) {
 }
 
 type PowerCache = Arc<Mutex<HashMap<String, (Instant, Metric)>>>;
+/// Chip power, and with the NodeStats system helper also the CPU cluster clocks.
+///
+/// Where the system helper is installed its output is the only source: the agent never asks for
+/// administrator permission and never starts `sudo`. Without the helper the command line agent
+/// keeps its opt-in `sudo powermetrics` sampler.
 pub struct Power {
     cache: PowerCache,
     declined: bool,
+    helper_installed: bool,
 }
 impl Power {
     pub fn start(interactive: bool, interval: Duration) -> Self {
-        Self::start_with_input(interactive, interval, io::stdin().lock())
+        let helper_installed = !matches!(system_helper::read_current(), Helper::Missing);
+        Self::start_with_input(interactive, interval, io::stdin().lock(), helper_installed)
     }
-    fn start_with_input(interactive: bool, interval: Duration, mut input: impl BufRead) -> Self {
+    fn start_with_input(
+        interactive: bool,
+        interval: Duration,
+        mut input: impl BufRead,
+        helper_installed: bool,
+    ) -> Self {
         let cache = PowerCache::default();
+        if helper_installed {
+            return Self {
+                cache,
+                declined: false,
+                helper_installed,
+            };
+        }
         if interactive {
             eprint!(
                 "Allow macOS to request administrator permission for CPU and GPU power readings? [Y/n] "
@@ -424,6 +456,7 @@ impl Power {
                 return Self {
                     cache,
                     declined: true,
+                    helper_installed,
                 };
             }
         }
@@ -468,9 +501,19 @@ impl Power {
         Self {
             cache,
             declined: false,
+            helper_installed,
         }
     }
     pub fn read(&self) -> Vec<Metric> {
+        self.read_with(&system_helper::read_current())
+    }
+    fn read_with(&self, helper: &Helper) -> Vec<Metric> {
+        if let Helper::Fresh(sample) = helper {
+            let metrics = system_helper::metrics(sample);
+            if !metrics.is_empty() {
+                return metrics;
+            }
+        }
         let mut m = self
             .cache
             .lock()
@@ -480,7 +523,9 @@ impl Power {
             .map(|(_, m)| m.clone())
             .collect::<Vec<_>>();
         if m.is_empty() {
-            let reason = if self.declined {
+            let reason = if self.helper_installed {
+                system_helper::METRICS_HELPER_NOT_REPORTING
+            } else if self.declined {
                 "Administrator permission for chip power readings was declined."
             } else {
                 "The macOS powermetrics sampler needs administrator approval and compatible hardware."
@@ -527,6 +572,113 @@ fn power_line(line: &str) -> Option<Metric> {
     ))
 }
 
+/// The device name of every mounted file system, keyed by mount point. The kernel keeps the table, so no
+/// file system is asked and an unresponsive network mount cannot hold this up.
+pub(crate) fn mount_devices() -> HashMap<String, String> {
+    let mut table: *mut libc::statfs = std::ptr::null_mut();
+    // The table belongs to the C library and stays valid until the next call.
+    let count = unsafe { libc::getmntinfo(&mut table, libc::MNT_NOWAIT) };
+    if count <= 0 || table.is_null() {
+        return HashMap::new();
+    }
+    let mounts = unsafe { std::slice::from_raw_parts(table, count as usize) };
+    mounts
+        .iter()
+        .filter_map(|mount| {
+            // Both names are NUL terminated strings inside the fixed size table entry.
+            let point = unsafe { CStr::from_ptr(mount.f_mntonname.as_ptr()) };
+            let device = unsafe { CStr::from_ptr(mount.f_mntfromname.as_ptr()) };
+            let device = device.to_str().ok()?.strip_prefix("/dev/")?;
+            Some((point.to_string_lossy().into_owned(), device.to_owned()))
+        })
+        .collect()
+}
+
+/// The BSD names of the media objects above each media object in the I/O registry, keyed by BSD name.
+///
+/// A volume sits on its container, a container on its physical stores and a store on its whole disk,
+/// which has no media above it. The walk up each path stops at the nearest media object.
+pub(crate) fn media_parents() -> HashMap<String, Vec<String>> {
+    let mut parents = HashMap::new();
+    unsafe {
+        let matching = IOServiceMatching(c"IOMedia".as_ptr());
+        if matching.is_null() {
+            return parents;
+        }
+        let mut handle = 0;
+        if IOServiceGetMatchingServices(0, matching, &mut handle) != 0 || handle == 0 {
+            return parents;
+        }
+        let media = IoObject(handle);
+        loop {
+            let entry = IOIteratorNext(media.0);
+            if entry == 0 {
+                break;
+            }
+            let entry = IoObject(entry);
+            if let Some(name) = bsd_name(entry.0) {
+                parents.insert(name, media_above(entry.0, 0));
+            }
+        }
+    }
+    parents
+}
+
+/// The BSD name of a registry entry, such as `disk7s1`.
+fn bsd_name(entry: u32) -> Option<String> {
+    unsafe {
+        let key = CfOwned::new(CFStringCreateWithCString(
+            std::ptr::null(),
+            c"BSD Name".as_ptr(),
+            0x0800_0100,
+        ))?;
+        let value = CfOwned::new(IORegistryEntryCreateCFProperty(
+            entry,
+            key.0,
+            std::ptr::null(),
+            0,
+        ))?;
+        let mut bytes = [0; 256];
+        CFStringGetCString(value.0, bytes.as_mut_ptr(), 256, 0x0800_0100).then(|| {
+            CStr::from_ptr(bytes.as_ptr())
+                .to_string_lossy()
+                .into_owned()
+        })
+    }
+}
+
+/// The BSD names of the nearest media objects above a registry entry. The walk through other objects
+/// stops at a fixed depth, which bounds the cost of a long chain of drivers.
+fn media_above(entry: u32, depth: u32) -> Vec<String> {
+    const MAX_DEPTH: u32 = 24;
+    let mut names = Vec::new();
+    if depth > MAX_DEPTH {
+        return names;
+    }
+    unsafe {
+        let mut handle = 0;
+        if IORegistryEntryGetParentIterator(entry, c"IOService".as_ptr(), &mut handle) != 0
+            || handle == 0
+        {
+            return names;
+        }
+        let parents = IoObject(handle);
+        loop {
+            let parent = IOIteratorNext(parents.0);
+            if parent == 0 {
+                break;
+            }
+            let parent = IoObject(parent);
+            if IOObjectConformsTo(parent.0, c"IOMedia".as_ptr()) != 0 {
+                names.extend(bsd_name(parent.0));
+            } else {
+                names.extend(media_above(parent.0, depth + 1));
+            }
+        }
+    }
+    names
+}
+
 pub(crate) fn disk_times(snap: &mut crate::io_metrics::Snapshot) {
     for device in native_registry(c"IOBlockStorageDriver", &[("Statistics", c"Statistics")])
         .unwrap_or_default()
@@ -546,6 +698,17 @@ pub(crate) fn disk_times(snap: &mut crate::io_metrics::Snapshot) {
                 stats.get(count).and_then(Value::as_unsigned_integer),
             ) {
                 snap.disk(name, direction, ns, ops, 0.000001);
+            }
+        }
+        // Counts since the driver was attached. The kernel keeps them per whole disk, not per volume.
+        for (field, direction, key) in [
+            ("errors", "read", "Errors (Read)"),
+            ("errors", "write", "Errors (Write)"),
+            ("retries", "read", "Retries (Read)"),
+            ("retries", "write", "Retries (Write)"),
+        ] {
+            if let Some(total) = stats.get(key).and_then(Value::as_unsigned_integer) {
+                snap.disk_total(name, field, direction, total);
             }
         }
     }
@@ -578,10 +741,39 @@ mod tests {
                 true,
                 std::time::Duration::from_secs(1),
                 input.as_bytes(),
+                false,
             );
             assert!(power.declined);
-            assert!(power.read()[0].reason.unwrap().contains("declined"));
+            let missing = power.read_with(&super::Helper::Missing);
+            assert!(missing[0].reason.unwrap().contains("declined"));
         }
+    }
+    #[test]
+    fn an_installed_system_helper_replaces_the_sudo_prompt() {
+        // The answer would agree, but with the helper installed nothing is asked and no sudo starts.
+        let mut input = "y\n".as_bytes();
+        let power = super::Power::start_with_input(
+            true,
+            std::time::Duration::from_secs(1),
+            &mut input,
+            true,
+        );
+        assert!(!power.declined);
+        assert_eq!(input, b"y\n");
+        let stale = power.read_with(&super::Helper::NotReporting("old"));
+        assert_eq!(stale.len(), 1);
+        assert_eq!(stale[0].value, None);
+        assert!(stale[0].reason.unwrap().contains("system helper"));
+        let fresh = power.read_with(&super::Helper::Fresh(
+            crate::hardware::apple_silicon::system_helper::PowerSample {
+                cpu_watts: Some(31.764),
+                average_mhz: Some(3447.6),
+                ..Default::default()
+            },
+        ));
+        let keys: Vec<&str> = fresh.iter().map(|metric| metric.key.as_str()).collect();
+        assert!(keys.contains(&"cpu.frequency.average"));
+        assert!(keys.iter().any(|key| key.starts_with("power.soc.")));
     }
     #[test]
     fn converts_milliwatts() {

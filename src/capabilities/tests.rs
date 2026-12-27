@@ -63,6 +63,7 @@ fn report_has_exactly_the_shape_of_the_contract() {
         json!({
             "version": 1,
             "agentVersion": env!("CARGO_PKG_VERSION"),
+            "features": ["readOnlyVolumes"],
             "policyRevision": policy.revision(),
             "readOnly": false,
             "policy": {
@@ -70,16 +71,20 @@ fn report_has_exactly_the_shape_of_the_contract() {
                 "workloadManagement": false,
                 "dockerControl": false,
                 "kubernetesControl": false,
+                "processRead": false,
                 "processKill": false,
                 "logRead": false,
                 "benchmark": false,
+                "stress": false,
                 "updater": false,
                 "cleanup": false,
                 "remoteExec": false,
                 "networkInventory": false,
                 "vpnInventory": false,
                 "auditEvents": false,
-                "trafficSummary": false
+                "trafficSummary": false,
+                "startupInventory": false,
+                "serviceControl": false
             },
             "engines": {
                 "docker": "available",
@@ -87,13 +92,16 @@ fn report_has_exactly_the_shape_of_the_contract() {
                 "processes": "available"
             },
             "effective": {
+                "processRead": false,
                 "processKill": false,
                 "dockerControl": false,
                 "kubernetesControl": false,
                 "logRead": false,
                 "benchmark": false,
+                "stress": false,
                 "updater": false,
-                "cleanup": false
+                "cleanup": false,
+                "serviceControl": false
             },
             "reportedAt": "1970-01-01T00:00:00Z"
         })
@@ -114,6 +122,7 @@ fn effective_is_the_intersection_of_policy_engines_and_read_only() {
     assert!(effective.docker_control);
     assert!(!effective.kubernetes_control);
     assert!(!effective.process_kill);
+    assert!(effective.process_read);
     assert!(effective.log_read);
 
     let read_only = policy("read_only = true\n", legacy_flags());
@@ -121,6 +130,7 @@ fn effective_is_the_intersection_of_policy_engines_and_read_only() {
     assert!(!effective.docker_control);
     assert!(!effective.kubernetes_control);
     assert!(!effective.process_kill);
+    assert!(effective.process_read);
     assert!(effective.log_read);
 }
 

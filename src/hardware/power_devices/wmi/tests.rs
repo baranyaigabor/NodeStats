@@ -86,3 +86,42 @@ fn the_number_of_batteries_is_bounded() {
     let json = format!("[{}]", rows.join(","));
     assert_eq!(parse(json.as_bytes()).devices.len(), MAX_BATTERIES);
 }
+
+#[test]
+fn serial_manufacture_date_and_temperature_are_read_when_reported() {
+    let json = r#"[{"instance":"ACPI\\PNP0C0A\\1_0","manufacturer":"Acme Power","model":"FAKE-MODEL-1","chemistry":"LiP","serialNumber":"  FAKE-BAT-001  ","manufactureYear":2021,"manufactureMonth":2,"manufactureDay":9,"temperatureDk":3000,"designMwh":57000,"fullMwh":51300,"cycleCount":212,"remainingMwh":25650,"voltageMv":11800,"chargeRateMw":0,"dischargeRateMw":12825,"charging":false,"discharging":true,"powerOnline":false}]"#;
+    let battery = &parse(json.as_bytes()).devices[0];
+    assert_eq!(battery.serial_number.as_deref(), Some("FAKE-BAT-001"));
+    assert_eq!(battery.manufacture_date.as_deref(), Some("2021-02-09"));
+    // 300.0 K is 26.85 degrees Celsius, rounded to one decimal.
+    let temperature = battery.temperature_c.expect("a plausible temperature");
+    assert!((temperature - 26.9).abs() < 1e-9, "got {temperature}");
+}
+
+#[test]
+fn missing_or_implausible_identity_and_temperature_stay_absent() {
+    let json = r#"[{"instance":"B","serialNumber":"   ","manufactureYear":2021,"manufactureMonth":13,"manufactureDay":1,"temperatureDk":0,"charging":false,"discharging":false,"powerOnline":false},{"instance":"C","manufactureYear":1950,"manufactureMonth":1,"manufactureDay":1,"temperatureDk":4294967295,"charging":false,"discharging":false,"powerOnline":false}]"#;
+    let reading = parse(json.as_bytes());
+    for battery in &reading.devices {
+        assert_eq!(battery.serial_number, None);
+        assert_eq!(battery.manufacture_date, None);
+        assert_eq!(battery.temperature_c, None);
+    }
+}
+
+#[test]
+fn a_numeric_serial_number_parses_without_breaking_the_battery_read() {
+    let json = r#"[{"instance":"ACPI\\PNP0C0A\\1_0","serialNumber":4829103,"designMwh":57000,"fullMwh":51300,"remainingMwh":25650,"voltageMv":11800,"charging":false,"discharging":true,"powerOnline":false}]"#;
+    let reading = parse(json.as_bytes());
+    assert_eq!(reading.devices.len(), 1);
+    assert_eq!(reading.devices[0].serial_number.as_deref(), Some("4829103"));
+}
+
+#[test]
+fn a_query_without_the_new_fields_still_parses() {
+    let reading = parse(DISCHARGING_LAPTOP.as_bytes());
+    let battery = &reading.devices[0];
+    assert_eq!(battery.serial_number, None);
+    assert_eq!(battery.manufacture_date, None);
+    assert_eq!(battery.temperature_c, None);
+}

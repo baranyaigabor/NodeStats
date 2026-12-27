@@ -1,0 +1,55 @@
+{
+    "json_format_version": [1, 0],
+    "smartctl": {
+        "version": [7, 5],
+        "exit_status": 0
+    },
+    "device": {
+        "name": "/dev/nvme1",
+        "type": "nvme",
+        "protocol": "NVMe"
+    },
+    "model_name": "EXAMPLE NVME 1TB",
+    "serial_number": "NS-FIXTURE-NVME-0002",
+    "smart_status": {
+        "passed": false,
+        "nvme": { "value": 1 }
+    },
+    "nvme_smart_health_information_log": {
+        "critical_warning": 13,
+        "temperature": 84,
+        "available_spare": 4,
+        "available_spare_threshold": 10,
+        "percentage_used": 100,
+        "data_units_read": 900000,
+        "data_units_written": 700000,
+        "power_cycles": 4100,
+        "power_on_hours": 15000,
+        "unsafe_shutdowns": 260,
+        "media_errors": 12,
+        "num_err_log_entries": 37
+    },
+    "nvme_self_test_log": {
+        "current_self_test_operation": { "value": 0, "string": "No self-test in progress" },
+        "table": [
+            {
+                "self_test_code": { "value": 1, "string": "Short" },
+                "self_test_result": { "value": 0, "string": "Operation completed without error" },
+                "power_on_hours": 800,
+                "self_test_number": 0
+            },
+            {
+                "self_test_code": { "value": 1, "string": "Short" },
+                "self_test_result": { "value": 5, "string": "Operation completed with a fatal error" },
+                "power_on_hours": 900,
+                "self_test_number": 1
+            },
+            {
+                "self_test_code": { "value": 0, "string": "No self-test" },
+                "self_test_result": { "value": 15, "string": "Entry not used" },
+                "power_on_hours": 0,
+                "self_test_number": 2
+            }
+        ]
+    }
+}

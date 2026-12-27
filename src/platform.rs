@@ -179,6 +179,8 @@ struct Sensors {
     #[cfg(windows)]
     disks: Option<crate::windows::disk_latency::DiskLatency>,
     io_history: crate::io_metrics::History,
+    #[cfg(not(windows))]
+    batteries: crate::hardware::power_devices::BatteryMetrics,
     #[cfg(target_os = "macos")]
     cached_fps: Option<(Instant, Metric, Option<crate::macos::MetalFrameRate>)>,
 }
@@ -194,6 +196,8 @@ impl Sensors {
             #[cfg(windows)]
             disks: host.then(crate::windows::disk_latency::start),
             io_history: crate::io_metrics::History::default(),
+            #[cfg(not(windows))]
+            batteries: Default::default(),
             #[cfg(target_os = "macos")]
             cached_fps: None,
         }
@@ -249,7 +253,18 @@ impl Provider for Sensors {
             }
             io
         };
+        if let Some(battery_metrics) = crate::hardware::power_devices::latest_battery_metrics() {
+            values.extend(battery_metrics);
+        } else {
+            #[cfg(not(windows))]
+            values.extend(self.batteries.sample(Instant::now(), || {
+                crate::hardware::power_devices::read_batteries().devices
+            }));
+        }
         values.push(crate::network::buffer());
+        values.extend(crate::hardware::fans::metrics(
+            &crate::hardware::fans::read(),
+        ));
         Readings {
             sensors: values,
             io,

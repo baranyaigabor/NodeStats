@@ -20,6 +20,8 @@ use crate::{
         Availability, Context, Grant, Handle, Provider, Reading, Registration, Scheduler,
         SectionReport, Status, Tier,
     },
+    startup_items::StartupItems,
+    watched_processes::{ProcessWatchList, WatchedProcesses},
     workload_sections,
 };
 use ring::digest::{self, Digest};
@@ -41,11 +43,13 @@ pub(crate) const MAX_NAME_LEN: usize = 32;
 /// The largest serialized payload of one section. Larger payloads are dropped.
 pub(crate) const MAX_SECTION_BYTES: usize = 256 * 1024;
 /// Top-level fields the sample already owns. A section cannot use these names.
-pub(crate) const RESERVED_NAMES: [&str; 7] = [
+pub(crate) const RESERVED_NAMES: [&str; 9] = [
     "at",
     "metrics",
     "sections",
     "tasks",
+    "taskList",
+    "backlog",
     "workloadControl",
     "sample",
     "metalFps",
@@ -527,7 +531,13 @@ pub(crate) fn standard(
     policy: &Arc<PolicyHandle>,
     process_sample: bool,
 ) -> Sections {
-    standard_with_engines(scheduler, policy, process_sample).0
+    standard_with_engines(
+        scheduler,
+        policy,
+        process_sample,
+        Arc::new(ProcessWatchList::new()),
+    )
+    .0
 }
 
 /// Registers the standard sections like [`standard`] and also returns the engine reachability
@@ -536,6 +546,7 @@ pub(crate) fn standard_with_engines(
     scheduler: &Scheduler,
     policy: &Arc<PolicyHandle>,
     process_sample: bool,
+    process_watches: Arc<ProcessWatchList>,
 ) -> (Sections, Handle<engines::Engines>) {
     let mut sections = Sections::new();
     let engines = scheduler.register(
@@ -548,10 +559,16 @@ pub(crate) fn standard_with_engines(
     ));
     if process_sample {
         log_registration(sections.register(scheduler, ProcessSampler::new(Arc::clone(policy))));
+        log_registration(sections.register(
+            scheduler,
+            WatchedProcesses::new(Arc::clone(policy), process_watches),
+        ));
     }
     hardware::register(&mut sections, scheduler, policy);
+    crate::hardware_health::register(&mut sections, scheduler);
     host::register(&mut sections, scheduler, policy);
     crate::network_sections::register(&mut sections, scheduler, policy);
+    log_registration(sections.register(scheduler, StartupItems::new(Arc::clone(policy))));
     workload_sections::register(&mut sections, scheduler, policy);
     (sections, engines)
 }

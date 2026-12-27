@@ -323,6 +323,48 @@ fn install_systemd(binary: &str, state: &str) -> Result<()> {
     )
 }
 
+/// The unit of an ESXi collector. It has no status directory of its own, so it never touches the one of the normal agent.
+#[cfg(any(target_os = "linux", test))]
+fn esxi_systemd_unit(uid: u32, binary: &str, state: &str) -> String {
+    let state = systemd_argument(state);
+    format!(
+        "[Unit]\nDescription=NodeStats ESXi collector\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nUser={uid}\nExecStart=:{binary} esxi run --state-dir {state}\nRestart=always\nRestartSec=30s\nNoNewPrivileges=yes\n\n[Install]\nWantedBy=multi-user.target\n"
+    )
+}
+
+/// Installs `esxi run` of this executable as the systemd unit `unit`, runs it as the current user, and enables it at boot.
+/// No other unit is changed.
+#[cfg(target_os = "linux")]
+pub fn install_esxi_systemd(unit: &str, state: &Path) -> Result<()> {
+    check_setup()?;
+    let state = state
+        .to_str()
+        .context("Use a UTF-8 path for the ESXi state directory")?;
+    let executable = std::env::current_exe().context("Locating the NodeStats executable")?;
+    let binary = install_executable(&executable)?;
+    // SAFETY: getuid has no arguments or side effects.
+    let uid = unsafe { libc::getuid() };
+    install_config(
+        esxi_systemd_unit(uid, &binary, state).as_bytes(),
+        &format!("/etc/systemd/system/{unit}"),
+        "0644",
+    )?;
+    let systemctl = systemctl()?;
+    manage(systemctl, &["daemon-reload"], true, "Reloading systemd")?;
+    manage(
+        systemctl,
+        &["enable", unit],
+        true,
+        "Enabling the ESXi collector at boot",
+    )?;
+    manage(
+        systemctl,
+        &["restart", unit],
+        true,
+        "Starting the ESXi collector",
+    )
+}
+
 #[cfg(any(target_os = "linux", test))]
 fn sh_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
@@ -484,6 +526,19 @@ mod service_definition_tests {
             "ExecStart=:/usr/local/bin/nodestats run --managed --state-dir \"/home/a/state\"\n"
         ));
         assert!(unit.contains("NoNewPrivileges=yes\n"));
+    }
+
+    #[test]
+    fn the_esxi_unit_runs_the_collector_as_the_user_without_a_status_directory() {
+        let unit = esxi_systemd_unit(
+            1000,
+            "/usr/local/bin/nodestats",
+            "/home/a/My \"state\" 50%/x",
+        );
+        assert_eq!(
+            unit,
+            "[Unit]\nDescription=NodeStats ESXi collector\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nUser=1000\nExecStart=:/usr/local/bin/nodestats esxi run --state-dir \"/home/a/My \\\"state\\\" 50%%/x\"\nRestart=always\nRestartSec=30s\nNoNewPrivileges=yes\n\n[Install]\nWantedBy=multi-user.target\n"
+        );
     }
 
     #[test]

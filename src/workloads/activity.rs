@@ -3,23 +3,69 @@ use crate::disk_activity::Counters;
 use serde_json::Value;
 use std::collections::HashMap;
 
+/// What a pair of cumulative counters measures. It only selects the wording of the reasons.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Signal {
+    #[default]
+    Disk,
+    Network,
+}
+
+impl Signal {
+    fn waiting(self) -> &'static str {
+        match self {
+            Self::Disk => "Waiting for consecutive disk I/O samples.",
+            Self::Network => "Waiting for consecutive network samples.",
+        }
+    }
+
+    fn partial(self) -> &'static str {
+        match self {
+            Self::Disk => "Disk I/O counters are unavailable for one or more containers.",
+            Self::Network => "Network counters are unavailable for one or more containers.",
+        }
+    }
+
+    /// The reason of a reading no source delivers at all.
+    pub fn unavailable(self) -> &'static str {
+        match self {
+            Self::Disk => "Disk I/O counters are unavailable from this runtime.",
+            Self::Network => "Network counters are unavailable from this runtime.",
+        }
+    }
+}
+
+/// The rates of two cumulative counters, such as read and write bytes or received and sent bytes,
+/// and how many of the expected containers they represent.
 #[derive(Default)]
 pub(super) struct Activity {
     pub rates: Option<[f64; 2]>,
     pub represented: u32,
     pub expected: u32,
     pub reason: Option<&'static str>,
+    pub signal: Signal,
 }
 
 impl Activity {
+    /// An activity of `signal` that has no reading yet.
+    pub fn empty(signal: Signal) -> Self {
+        Self {
+            signal,
+            ..Self::default()
+        }
+    }
+
     pub fn from_rates(rates: Option<[f64; 2]>) -> Self {
+        Self::from_signal_rates(Signal::Disk, rates)
+    }
+
+    pub fn from_signal_rates(signal: Signal, rates: Option<[f64; 2]>) -> Self {
         Self {
             rates,
             represented: u32::from(rates.is_some()),
             expected: 1,
-            reason: rates
-                .is_none()
-                .then_some("Waiting for consecutive disk I/O samples."),
+            reason: rates.is_none().then_some(signal.waiting()),
+            signal,
         }
     }
 
@@ -27,9 +73,7 @@ impl Activity {
         self.expected += other.expected.max(1);
         self.represented += other.represented;
         self.reason = match (self.reason, other.reason) {
-            (Some(current), Some(next)) if current != next => {
-                Some("Disk I/O counters are unavailable for one or more containers.")
-            }
+            (Some(current), Some(next)) if current != next => Some(self.signal.partial()),
             (current, next) => current.or(next),
         };
         if let Some([read, write]) = other.rates {
@@ -70,15 +114,42 @@ fn docker_counters(sample: &Value) -> Option<Counters> {
     pair_counters(devices)
 }
 
+/// Sums the received and sent bytes of every interface of a container stats sample.
+///
+/// The counters are kept per interface, so a counter that restarts at zero is noticed for the
+/// interface it belongs to, and an interface that appears or vanishes drops the baseline instead of
+/// producing a rate. A container without interfaces (host or none network mode) has no counters.
+#[cfg(any(unix, test))]
+fn docker_network_counters(sample: &Value) -> Option<Counters> {
+    let interfaces = sample["networks"].as_object()?;
+    let devices = interfaces
+        .iter()
+        .map(|(name, counters)| {
+            (
+                name.clone(),
+                [counters["rx_bytes"].as_u64(), counters["tx_bytes"].as_u64()],
+            )
+        })
+        .collect();
+    pair_counters(devices)
+}
+
+/// The cumulative counters one Docker stats call delivers for each container.
+#[derive(Default)]
+pub(super) struct DockerRaw {
+    pub disk: HashMap<String, Counters>,
+    pub network: HashMap<String, Counters>,
+}
+
 #[cfg(unix)]
-pub(super) fn docker_raw(socket: &str, ids: &[&str]) -> HashMap<String, Counters> {
+pub(super) fn docker_raw(socket: &str, ids: &[&str]) -> DockerRaw {
     use std::{fs, path::Path};
 
     let Some(curl) = super::tool("curl") else {
-        return HashMap::new();
+        return DockerRaw::default();
     };
     let Ok(temp) = tempfile::tempdir() else {
-        return HashMap::new();
+        return DockerRaw::default();
     };
     let results = ids
         .iter()
@@ -108,27 +179,32 @@ pub(super) fn docker_raw(socket: &str, ids: &[&str]) -> HashMap<String, Counters
     ];
     for (_, url, file) in &results {
         let Some(file) = file.to_str() else {
-            return HashMap::new();
+            return DockerRaw::default();
         };
         args.extend(["--url", url, "--output", file]);
     }
     // A disconnected container may fail its own request while other responses succeed.
     let _ = super::output(&curl, &args);
     let load = |file: &Path| serde_json::from_slice::<Value>(&fs::read(file).ok()?).ok();
-    results
-        .into_iter()
-        .filter_map(|(id, _, file)| {
-            let sample = load(&file)?;
-            let full_id = sample["id"].as_str()?;
-            full_id.starts_with(id).then_some(())?;
-            Some((full_id.to_owned(), docker_counters(&sample)?))
-        })
-        .collect()
+    let mut raw = DockerRaw::default();
+    for (id, _, file) in results {
+        let Some(sample) = load(&file) else { continue };
+        let Some(full_id) = sample["id"].as_str().filter(|full| full.starts_with(id)) else {
+            continue;
+        };
+        if let Some(counters) = docker_counters(&sample) {
+            raw.disk.insert(full_id.to_owned(), counters);
+        }
+        if let Some(counters) = docker_network_counters(&sample) {
+            raw.network.insert(full_id.to_owned(), counters);
+        }
+    }
+    raw
 }
 
 #[cfg(not(unix))]
-pub(super) fn docker_raw(_socket: &str, _ids: &[&str]) -> HashMap<String, Counters> {
-    HashMap::new()
+pub(super) fn docker_raw(_socket: &str, _ids: &[&str]) -> DockerRaw {
+    DockerRaw::default()
 }
 
 #[derive(Default)]
@@ -270,6 +346,63 @@ mod tests {
             Some([("8:0".into(), [231, 941])].into())
         );
         assert_eq!(docker_counters(&json!({"blkio_stats":{}})), None);
+    }
+
+    #[test]
+    fn docker_network_counters_are_kept_per_interface() {
+        let payload = json!({"networks":{
+            "eth0":{"rx_bytes":1000,"tx_bytes":400,"rx_packets":5},
+            "eth1":{"rx_bytes":7,"tx_bytes":0}
+        }});
+        assert_eq!(
+            docker_network_counters(&payload),
+            Some([("eth0".into(), [1000, 400]), ("eth1".into(), [7, 0]),].into())
+        );
+    }
+
+    #[test]
+    fn a_container_without_interfaces_or_with_a_partial_interface_has_no_network_counters() {
+        assert_eq!(docker_network_counters(&json!({})), None);
+        assert_eq!(docker_network_counters(&json!({"networks":{}})), None);
+        assert_eq!(
+            docker_network_counters(&json!({"networks":{"eth0":{"rx_bytes":1}}})),
+            None
+        );
+        assert_eq!(
+            docker_network_counters(&json!({"networks":{"eth0":{"rx_bytes":"1","tx_bytes":2}}})),
+            None
+        );
+    }
+
+    #[test]
+    fn the_wording_of_the_reasons_follows_the_signal() {
+        let waiting = Activity::from_signal_rates(Signal::Network, None);
+        assert_eq!(
+            waiting.reason,
+            Some("Waiting for consecutive network samples.")
+        );
+        let mut total = Activity::empty(Signal::Network);
+        total.add(&waiting);
+        total.add(&Activity::from_signal_rates(
+            Signal::Network,
+            Some([1., 2.]),
+        ));
+        assert_eq!(total.rates, Some([1., 2.]));
+        assert_eq!((total.represented, total.expected), (1, 2));
+        assert_eq!(total.signal, Signal::Network);
+        let mut mixed = Activity::empty(Signal::Network);
+        mixed.add(&Activity {
+            reason: Some("a"),
+            ..Activity::default()
+        });
+        mixed.add(&Activity {
+            reason: Some("b"),
+            ..Activity::default()
+        });
+        assert_eq!(
+            mixed.reason,
+            Some("Network counters are unavailable for one or more containers.")
+        );
     }
 
     #[test]

@@ -19,11 +19,12 @@ pub(super) struct Opened {
     pub mode: IoMode,
 }
 
-/// What the file is opened for.
+/// What the file is opened for. `Update` writes into the file as it is, without truncating it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Access {
     Write,
     Read,
+    Update,
 }
 
 /// Opens `path`, direct when the platform and file system allow it and buffered otherwise.
@@ -46,8 +47,33 @@ fn options(access: Access) -> OpenOptions {
     match access {
         Access::Write => options.write(true).create(true).truncate(true),
         Access::Read => options.read(true),
+        Access::Update => options.read(true).write(true),
     };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(NO_FOLLOW);
+    }
     options
+}
+
+/// The test file is never reached through a symbolic link somebody else put in its place.
+#[cfg(unix)]
+const NO_FOLLOW: i32 = libc::O_NOFOLLOW;
+
+/// Flushes the data of `file` to the drive, not only to the operating system's cache. On macOS `fsync` stops at the
+/// drive's own cache, so `F_FULLFSYNC` is asked for first; a file system that refuses it gets `fsync`. Elsewhere
+/// `sync_all` is `fsync` on Linux and `FlushFileBuffers` on Windows.
+pub(super) fn flush_to_drive(file: &File) -> io::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::fd::AsRawFd;
+        // SAFETY: the descriptor belongs to `file`, which outlives the call, and F_FULLFSYNC takes no argument.
+        if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_FULLFSYNC) } != -1 {
+            return Ok(());
+        }
+    }
+    file.sync_all()
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
@@ -62,7 +88,9 @@ fn direct_mode(method: &str) -> IoMode {
 #[cfg(target_os = "linux")]
 fn open_direct(path: &Path, access: Access) -> io::Result<Opened> {
     use std::os::unix::fs::OpenOptionsExt;
-    let file = options(access).custom_flags(libc::O_DIRECT).open(path)?;
+    let file = options(access)
+        .custom_flags(libc::O_DIRECT | NO_FOLLOW)
+        .open(path)?;
     Ok(Opened {
         file,
         mode: direct_mode("o_direct"),

@@ -5,8 +5,10 @@ use crate::benchmark::{
     direct_io::{self, Access, AlignedBuffer},
     disk::{self, Environment},
     memory,
+    model::RunMode,
     model::{BLOCK_ALIGNMENT, CaseKind, CaseStatus, Limits, Settings},
     outcome::Abort,
+    run_live::{Header, Meter, PhaseState, plan_of},
     scratch::Scratch,
 };
 use std::{
@@ -26,6 +28,7 @@ fn disk_environment<'a>(
         scratch,
         space,
         limits,
+        volume: None,
     }
 }
 
@@ -289,4 +292,41 @@ fn every_case_kind_has_a_unique_command_line_name() {
     names.sort_unstable();
     names.dedup();
     assert_eq!(names.len(), CaseKind::ALL.len());
+}
+
+#[test]
+fn the_standard_tests_record_every_phase_and_the_bytes_of_the_drive() {
+    let directory = tempfile::tempdir().unwrap();
+    let scratch = Scratch::create(directory.path(), "phases").unwrap();
+    let limits = limits();
+    let space = plenty_of_space();
+    let cancel = Cancel::default();
+    let settings = tiny_settings();
+    let meter = Meter::new(plan_of(&settings), None);
+    let control = Control::new(&cancel, GENEROUS_BUDGET).with_meter(&meter);
+    cpu::run(&settings, &control);
+    memory::run(&settings, &control);
+    disk::run(
+        &settings,
+        &disk_environment(&scratch, &space, &limits),
+        &control,
+    );
+    let record = meter.record(&Header {
+        run_id: "phases".to_owned(),
+        mode: RunMode::Standard,
+        test_version: "1".to_owned(),
+        started_at: "2026-12-26T10:00:00Z".to_owned(),
+    });
+    assert_eq!(record.phase, None);
+    for phase in &record.phases {
+        assert_eq!(phase.state, PhaseState::Done, "{:?}", phase.id);
+        let samples = record.samples.iter().filter(|s| s.phase == phase.id);
+        assert!(samples.clone().count() > 0, "{:?}", phase.id);
+        assert!(samples.clone().all(|s| s.value > 0.0), "{:?}", phase.id);
+    }
+    assert_eq!(record.bytes_written, settings.disk_bytes);
+    assert_eq!(
+        record.bytes_read,
+        settings.disk_bytes + u64::from(settings.random_reads) * 4096
+    );
 }

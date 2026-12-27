@@ -20,10 +20,12 @@ try {
     $lock = Join-Path $state 'agent.lock'
     $access = Join-Path $state 'cloudflare-access.json'
     $config = Join-Path $state 'config.toml'
+    $desktopSettings = Join-Path $state 'desktop-settings.toml'
     $auditMarker = Join-Path $state 'audit-log-access'
     $statusRoot = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'NodeStats'
     $status = Join-Path $statusRoot 'status'
-    foreach ($path in @($root, $agent, $state, $identity, $lock, $access, $config, $auditMarker, $statusRoot, $status)) {
+    $report = Join-Path $statusRoot 'access-report.txt'
+    foreach ($path in @($root, $agent, $state, $identity, $lock, $access, $config, $desktopSettings, $auditMarker, $statusRoot, $status, $report)) {
         Assert-RegularPath $path
     }
 
@@ -53,7 +55,13 @@ try {
     elseif (Test-Path -LiteralPath $access) { Remove-Item -LiteralPath $access }
     if (-not (Test-Path -LiteralPath $lock)) { New-Item -ItemType File -Path $lock | Out-Null }
     Set-Access $lock @("${admins}:F", "${system}:F", "${service}:M")
-    foreach ($protected in @($identity, $access, $config)) {
+    # The service keeps its own configuration, so the access choice of setup is applied here.
+    Remove-Item -LiteralPath $report -Force -ErrorAction SilentlyContinue
+    $accessArguments = @('apply-access', '--state-dir', $state, '--report', $report)
+    if ($allow) { $accessArguments += @('--allow', $allow) }
+    & $agent @accessArguments
+    if ($LASTEXITCODE -ne 0) { throw 'Could not apply the access choice.' }
+    foreach ($protected in @($identity, $access, $config, $desktopSettings)) {
         if (Test-Path -LiteralPath $protected) { Set-Access $protected @("${admins}:F", "${system}:F", "${service}:R") }
     }
 

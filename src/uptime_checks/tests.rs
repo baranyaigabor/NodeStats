@@ -536,14 +536,17 @@ fn the_runner_never_runs_more_probes_at_once_than_its_cap() {
 }
 
 #[test]
-fn the_provider_follows_the_configuration_and_sends_an_empty_section_once_when_it_is_cleared() {
+fn the_provider_follows_the_configuration_and_keeps_sending_an_empty_section_when_it_is_cleared() {
     let server = serve(None, router());
     let (dir, policy) = policy::testing::handle(EntryPoint::Host, Flags::default());
     let mut provider = UptimeChecks::with_prober(Arc::clone(&policy), plain_prober());
     let context = Context {
         interval: Duration::from_secs(10),
     };
-    assert!(provider.collect(&context).is_none());
+    let unconfigured = provider.collect(&context).unwrap();
+    assert_eq!(unconfigured["checks"], json!([]));
+    assert_eq!(unconfigured["rejected"], json!([]));
+    assert_eq!(unconfigured["version"], SECTION_VERSION);
     let config = format!(
         "[[uptime.check]]\nname = \"local\"\nkind = \"http\"\ntarget = \"http://{}/ok?token=SECRET\"\ninterval_s = 10\ntimeout_s = 2\n\n[[uptime.check]]\nname = \"bad\"\nkind = \"tcp\"\ntarget = \"no-port\"\n",
         server.address
@@ -561,7 +564,7 @@ fn the_provider_follows_the_configuration_and_sends_an_empty_section_once_when_i
     policy.fresh();
     let cleared = provider.collect(&context).unwrap();
     assert_eq!(cleared["checks"], json!([]));
-    assert!(provider.collect(&context).is_none());
+    assert_eq!(provider.collect(&context).unwrap()["checks"], json!([]));
 }
 
 #[test]
