@@ -345,7 +345,7 @@ impl Snapshot {
         let rate = |case: CaseKind, work: u64, unit: f64| {
             settings
                 .exercises(case)
-                .then(|| work as f64 / unit / seconds)
+                .then_some(work as f64 / unit / seconds)
         };
         Rates {
             cpu: rate(CaseKind::Cpu, self.cpu - earlier.cpu, MEGA),

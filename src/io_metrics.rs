@@ -189,7 +189,7 @@ impl Snapshot {
                         _ => return None,
                     };
                     (divisor > 0. && counter.scale == old.scale)
-                        .then(|| delta as f64 * counter.scale / divisor)
+                        .then_some(delta as f64 * counter.scale / divisor)
                 });
             // An idle disk has no observed service time. A reset or a new device
             // also has no valid interval until the next pair of samples.
