@@ -1,4 +1,7 @@
-//! Cross-platform zero-config live screen FPS measurement.
+//! Cross-platform zero-config display scanout / refresh-rate measurement (`--probe-fps`).
+//!
+//! NOTE: This module probes the display's scanout/refresh rate (Hz), NOT an
+//! individual application's rendered FPS.
 //!
 //! - macOS: Apple Silicon Display Coprocessor (`IOReport` `DCP*/scanout`) with
 //!   automatic `CVDisplayLink` fallback on Intel Macs or non-DCP displays.

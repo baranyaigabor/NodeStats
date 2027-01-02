@@ -125,7 +125,7 @@ impl Capture {
     fn subscribe_damage(connection: &RustConnection, window: u32) -> Option<u32> {
         damage::query_version(connection, 1, 1).ok()?.reply().ok()?;
         let id = connection.generate_id().ok()?;
-        damage::create(connection, id, window, damage::ReportLevel::RAW_RECTANGLES)
+        damage::create(connection, id, window, damage::ReportLevel::NON_EMPTY)
             .ok()?
             .check()
             .ok()?;

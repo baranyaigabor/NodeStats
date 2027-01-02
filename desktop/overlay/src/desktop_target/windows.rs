@@ -3,7 +3,7 @@ use std::path::Path;
 use std::ptr::{null_mut, NonNull};
 use std::sync::OnceLock;
 
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, RECT};
+use windows_sys::Win32::Foundation::{CloseHandle, ERROR_INSUFFICIENT_BUFFER, HANDLE, HWND, LPARAM, RECT};
 use windows_sys::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
 };
@@ -38,13 +38,26 @@ impl Drop for Process {
 }
 
 fn process_path(pid: u32) -> Option<String> {
+    use windows_sys::Win32::Foundation::GetLastError;
+
     let process = Process::open(pid)?;
-    let mut buffer = vec![0_u16; 32_768];
-    let mut length = buffer.len() as u32;
+    let mut stack_buf = [0_u16; 1024];
+    let mut length = stack_buf.len() as u32;
     let success = unsafe {
-        QueryFullProcessImageNameW(process.handle(), 0, buffer.as_mut_ptr(), &mut length)
+        QueryFullProcessImageNameW(process.handle(), 0, stack_buf.as_mut_ptr(), &mut length)
     };
-    (success != 0 && length > 0).then(|| String::from_utf16_lossy(&buffer[..length as usize]))
+    if success != 0 && length > 0 {
+        return Some(String::from_utf16_lossy(&stack_buf[..length as usize]));
+    }
+    if unsafe { GetLastError() } != ERROR_INSUFFICIENT_BUFFER {
+        return None;
+    }
+    let mut heap_buf = vec![0_u16; 32_768];
+    let mut length = heap_buf.len() as u32;
+    let success = unsafe {
+        QueryFullProcessImageNameW(process.handle(), 0, heap_buf.as_mut_ptr(), &mut length)
+    };
+    (success != 0 && length > 0).then(|| String::from_utf16_lossy(&heap_buf[..length as usize]))
 }
 
 fn process_id(window: HWND) -> Option<u32> {
