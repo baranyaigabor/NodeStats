@@ -10,6 +10,7 @@
 //! - `low1_fps = 1000 / mean(slowest ceil(n * 0.01) intervals)`
 //! - `low01_fps = 1000 / mean(slowest ceil(n * 0.001) intervals)`
 
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::time::Duration;
 
@@ -20,7 +21,7 @@ use crate::render::{MetricLine, MetricStatus};
 /// Length of the rolling window, measured on the timeline of the recorded frames.
 pub(crate) const WINDOW_MICROS: u64 = 60_000_000;
 /// Hard bound on the number of intervals kept in memory.
-pub(crate) const CAPACITY: usize = 8_192;
+pub(crate) const CAPACITY: usize = 2_048;
 /// Shortest accepted interval; faster values are timer noise or duplicate events.
 pub(crate) const MIN_FRAME_MS: f64 = 0.25;
 /// Longest accepted interval; slower values are pauses rather than frames.
@@ -44,6 +45,7 @@ struct Frame {
 #[derive(Debug, Default)]
 pub(crate) struct FrameWindow {
     frames: VecDeque<Frame>,
+    scratch: RefCell<Vec<f64>>,
     #[cfg(any(target_os = "linux", test))]
     last_timestamp: Option<u64>,
 }
@@ -122,9 +124,10 @@ impl FrameWindow {
             return None;
         }
         let newest = self.frames.back()?.at;
-        let mut sorted: Vec<f64> = self.frames.iter().map(|frame| frame.ms).collect();
-        sorted.sort_by(f64::total_cmp);
-        let sum: f64 = sorted.iter().sum();
+        let mut scratch = self.scratch.borrow_mut();
+        scratch.clear();
+        scratch.extend(self.frames.iter().map(|frame| frame.ms));
+        let sum: f64 = scratch.iter().sum();
         let avg_ms = sum / samples as f64;
         let (recent_sum, recent_count) = self
             .frames
@@ -134,6 +137,40 @@ impl FrameWindow {
             .fold((0.0, 0_usize), |(sum, count), frame| {
                 (sum + frame.ms, count + 1)
             });
+
+        // Partition in strictly descending index order using O(n) selection so
+        // every upper slice holds exactly the slowest elements and each
+        // percentile index lands on its exact nearest-rank value.
+        let mut upper = samples;
+        let low01_fps = if samples >= MIN_LOW_01_SAMPLES {
+            let count = samples.div_ceil(1_000).clamp(1, samples);
+            let idx = samples - count;
+            if idx < upper {
+                scratch[..upper].select_nth_unstable_by(idx, f64::total_cmp);
+                upper = idx;
+            }
+            let mean = scratch[idx..].iter().sum::<f64>() / count as f64;
+            (mean > 0.0).then(|| 1000.0 / mean)
+        } else {
+            None
+        };
+        let low1_fps = if samples >= MIN_LOW_1_SAMPLES {
+            let count = samples.div_ceil(100).clamp(1, samples);
+            let idx = samples - count;
+            if idx < upper {
+                scratch[..upper].select_nth_unstable_by(idx, f64::total_cmp);
+                upper = idx;
+            }
+            let mean = scratch[idx..].iter().sum::<f64>() / count as f64;
+            (mean > 0.0).then(|| 1000.0 / mean)
+        } else {
+            None
+        };
+
+        let p99_ms = select_percentile(&mut scratch, &mut upper, 99);
+        let p95_ms = select_percentile(&mut scratch, &mut upper, 95);
+        let p50_ms = select_percentile(&mut scratch, &mut upper, 50);
+
         Some(FrameStats {
             samples,
             avg_ms,
@@ -142,34 +179,24 @@ impl FrameWindow {
             } else {
                 avg_ms
             },
-            p50_ms: percentile(&sorted, 50),
-            p95_ms: percentile(&sorted, 95),
-            p99_ms: percentile(&sorted, 99),
+            p50_ms,
+            p95_ms,
+            p99_ms,
             avg_fps: 1000.0 / avg_ms,
-            low1_fps: if samples >= MIN_LOW_1_SAMPLES {
-                low_fps(&sorted, 100)
-            } else {
-                None
-            },
-            low01_fps: if samples >= MIN_LOW_01_SAMPLES {
-                low_fps(&sorted, 1_000)
-            } else {
-                None
-            },
+            low1_fps,
+            low01_fps,
         })
     }
 }
 
-fn percentile(sorted: &[f64], percent: usize) -> f64 {
-    let rank = (sorted.len() * percent).div_ceil(100);
-    sorted[rank.clamp(1, sorted.len()) - 1]
-}
-
-fn low_fps(sorted: &[f64], one_in: usize) -> Option<f64> {
-    let count = sorted.len().div_ceil(one_in).clamp(1, sorted.len());
-    let slowest = &sorted[sorted.len() - count..];
-    let mean = slowest.iter().sum::<f64>() / count as f64;
-    (mean > 0.0).then(|| 1000.0 / mean)
+fn select_percentile(data: &mut [f64], upper: &mut usize, percent: usize) -> f64 {
+    let rank = (data.len() * percent).div_ceil(100);
+    let idx = rank.clamp(1, data.len()) - 1;
+    if idx < *upper {
+        data[..*upper].select_nth_unstable_by(idx, f64::total_cmp);
+        *upper = idx;
+    }
+    data[idx]
 }
 
 fn round(value: f64, places: i32) -> f64 {
@@ -545,5 +572,40 @@ mod tests {
 
         apply_lines(&mut lines, None);
         assert!(lines[..3].iter().all(|line| line.value == "--"));
+    }
+
+    #[test]
+    fn selection_stats_match_full_sort_reference() {
+        let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
+        let samples: Vec<f64> = (0..1_337)
+            .map(|i| {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                if i % 73 == 0 {
+                    42.5 // duplicates
+                } else {
+                    1.0 + ((seed >> 33) as f64 / u32::MAX as f64) * 80.0
+                }
+            })
+            .collect();
+        let window = window_of(samples.iter().copied());
+        let actual = window.stats().unwrap();
+
+        let mut sorted = samples.clone();
+        sorted.sort_by(f64::total_cmp);
+        let pct = |p: usize| {
+            let rank = (sorted.len() * p).div_ceil(100);
+            sorted[rank.clamp(1, sorted.len()) - 1]
+        };
+        let low = |one_in: usize| {
+            let count = sorted.len().div_ceil(one_in).clamp(1, sorted.len());
+            1000.0 / (sorted[sorted.len() - count..].iter().sum::<f64>() / count as f64)
+        };
+
+        assert_eq!(actual.samples, sorted.len());
+        assert_close(actual.p50_ms, pct(50));
+        assert_close(actual.p95_ms, pct(95));
+        assert_close(actual.p99_ms, pct(99));
+        assert_close(actual.low1_fps.unwrap(), low(100));
+        assert_close(actual.low01_fps.unwrap(), low(1_000));
     }
 }
