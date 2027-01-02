@@ -14,12 +14,14 @@ const MIN_PLAUSIBLE_TEMPERATURE: f32 = -100.;
 const MAX_PLAUSIBLE_TEMPERATURE: f32 = 250.;
 const WORKLOAD_VOLUME: &str = "/";
 const MIN_REFRESH_SPACING: Duration = Duration::from_millis(250);
+const FULL_REFRESH_INTERVAL: Duration = Duration::from_secs(20);
 
 /// Collects volume usage, volume throughput and temperatures.
 pub struct Devices {
     disks: Disks,
     temps: Components,
     previous: Option<Instant>,
+    last_full_refresh: Instant,
     latest: Vec<Metric>,
     workload: bool,
 }
@@ -31,6 +33,7 @@ impl Devices {
             disks: Disks::new_with_refreshed_list(),
             temps: Components::new_with_refreshed_list(),
             previous: None,
+            last_full_refresh: Instant::now(),
             latest: Vec::new(),
             workload,
         }
@@ -133,8 +136,12 @@ impl Provider for Devices {
         {
             return self.latest.clone();
         }
-        self.disks.refresh(true);
-        self.temps.refresh(true);
+        let full_refresh = self.last_full_refresh.elapsed() >= FULL_REFRESH_INTERVAL;
+        self.disks.refresh(full_refresh);
+        self.temps.refresh(full_refresh);
+        if full_refresh {
+            self.last_full_refresh = Instant::now();
+        }
         let refreshed = Instant::now();
         let seconds = self
             .previous

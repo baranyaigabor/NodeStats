@@ -6,11 +6,12 @@
 
 use super::{
     Fans,
-    smc::{KeySource, KeyValue, read_fans},
+    smc::{FanMetadata, KeySource, KeyValue, read_fans_cached},
 };
 use std::{
     ffi::{c_char, c_void},
     mem::size_of,
+    sync::Mutex,
 };
 
 type CfRef = *const c_void;
@@ -159,12 +160,47 @@ impl KeySource for Connection {
     }
 }
 
-/// Reads the fans through the AppleSMC user client.
+struct CachedSmc {
+    connection: Connection,
+    metadata: FanMetadata,
+}
+
+static SMC: Mutex<Option<CachedSmc>> = Mutex::new(None);
+
+/// Reads the fans through a persistent AppleSMC user client, caching static keys (`FNum`, `Mn`,
+/// `Mx`) so only `F{n}Ac` is queried on each tick. Reopens the handle on error and closes on drop.
 pub(super) fn read() -> Fans {
-    match Connection::open() {
-        Some(mut connection) => read_fans(&mut connection),
-        None => Fans::Unavailable(OPEN_FAILED),
+    let mut guard = SMC.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.is_none() {
+        let Some(connection) = Connection::open() else {
+            return Fans::Unavailable(OPEN_FAILED);
+        };
+        *guard = Some(CachedSmc {
+            connection,
+            metadata: FanMetadata::default(),
+        });
     }
+    let Some(cached) = guard.as_mut() else {
+        return Fans::Unavailable(OPEN_FAILED);
+    };
+    let result = read_fans_cached(&mut cached.connection, &mut cached.metadata);
+    if matches!(result, Fans::Unavailable(_)) {
+        // Drop and reopen once on error in case the connection went stale (e.g. sleep/wake).
+        *guard = None;
+        let Some(mut connection) = Connection::open() else {
+            return result;
+        };
+        let mut metadata = FanMetadata::default();
+        let retry = read_fans_cached(&mut connection, &mut metadata);
+        if !matches!(retry, Fans::Unavailable(_)) {
+            *guard = Some(CachedSmc {
+                connection,
+                metadata,
+            });
+        }
+        return retry;
+    }
+    result
 }
 
 #[cfg(test)]

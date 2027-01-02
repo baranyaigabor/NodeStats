@@ -54,25 +54,44 @@ fn number(source: &mut impl KeySource, index: usize, suffix: &str) -> Option<f64
     decode(&source.read(key)?)
 }
 
-/// Reads every fan the SMC reports.
-pub(super) fn read_fans(source: &mut impl KeySource) -> Fans {
-    let count = source
-        .read(FAN_COUNT_KEY)
-        .and_then(|value| decode(&value))
-        .filter(|count| *count >= 0.0 && count.fract() == 0.0);
-    let Some(count) = count else {
-        return Fans::Unavailable(NO_COUNT);
+/// Cached static SMC fan metadata (`FNum`, `F{n}Mn`, `F{n}Mx`) so fast ticks only query `F{n}Ac`.
+#[derive(Clone, Debug, Default)]
+pub(super) struct FanMetadata {
+    pub(super) count: Option<usize>,
+    pub(super) limits: Vec<(Option<f64>, Option<f64>)>,
+}
+
+/// Reads every fan the SMC reports, using and populating `cache` for static keys.
+pub(super) fn read_fans_cached(source: &mut impl KeySource, cache: &mut FanMetadata) -> Fans {
+    let count = match cache.count {
+        Some(count) => count,
+        None => {
+            let count = source
+                .read(FAN_COUNT_KEY)
+                .and_then(|value| decode(&value))
+                .filter(|count| *count >= 0.0 && count.fract() == 0.0);
+            let Some(count) = count else {
+                return Fans::Unavailable(NO_COUNT);
+            };
+            let count = (count as usize).min(MAX_FANS.min(10));
+            let limits = (0..count)
+                .map(|index| (number(source, index, "Mn"), number(source, index, "Mx")))
+                .collect();
+            cache.count = Some(count);
+            cache.limits = limits;
+            count
+        }
     };
-    if count == 0.0 {
+    if count == 0 {
         return Fans::NoFan;
     }
-    let count = (count as usize).min(MAX_FANS.min(10));
     let fans: Vec<Fan> = (0..count)
         .filter_map(|index| {
             let rpm = number(source, index, "Ac")?;
+            let (min, max) = cache.limits.get(index).copied().unwrap_or((None, None));
             Fan {
-                min: number(source, index, "Mn"),
-                max: number(source, index, "Mx"),
+                min,
+                max,
                 ..Fan::new(index, rpm)
             }
             .sanitized()
@@ -83,4 +102,11 @@ pub(super) fn read_fans(source: &mut impl KeySource) -> Fans {
     } else {
         Fans::Present(fans)
     }
+}
+
+/// Reads every fan the SMC reports.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(super) fn read_fans(source: &mut impl KeySource) -> Fans {
+    let mut cache = FanMetadata::default();
+    read_fans_cached(source, &mut cache)
 }

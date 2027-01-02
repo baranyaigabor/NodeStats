@@ -138,9 +138,22 @@ fn buffer_bytes() -> Option<u64> {
 }
 
 #[cfg(target_os = "macos")]
+const BUFFER_CACHE_TTL: Duration = Duration::from_secs(20);
+
+#[cfg(target_os = "macos")]
 fn buffer_bytes() -> Option<u64> {
-    let output = crate::platform::probe("/usr/sbin/netstat", &["-m"])?;
-    macos_buffer_bytes(&String::from_utf8_lossy(&output))
+    static CACHE: Mutex<Option<(Instant, Option<u64>)>> = Mutex::new(None);
+    let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, value)) = *cache
+        && at.elapsed() < BUFFER_CACHE_TTL
+    {
+        return value;
+    }
+    drop(cache);
+    let value = crate::platform::probe("/usr/sbin/netstat", &["-m"])
+        .and_then(|output| macos_buffer_bytes(&String::from_utf8_lossy(&output)));
+    *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), value));
+    value
 }
 
 #[cfg(target_os = "macos")]
