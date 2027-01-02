@@ -125,12 +125,13 @@ impl Capture {
         }
         let displays = self.displays.lock().map_err(|_| ())?;
         let now = Instant::now();
+        let (rate, stats) = displays.rate_and_stats(now);
         Ok(FrameReading {
-            rate: displays.rate(now).map(|value| FrameRate {
+            rate: rate.map(|value| FrameRate {
                 value,
                 estimated: false,
             }),
-            stats: displays.stats(now),
+            stats,
         })
     }
 }

@@ -44,7 +44,7 @@ const CHAIN_RETENTION: Duration = Duration::from_secs(10);
 
 struct ChainFrames {
     window: FrameWindow,
-    timeline_micros: u64,
+    timeline_micros: f64,
     last_frame: Instant,
 }
 
@@ -83,11 +83,13 @@ impl Displays {
         }
         let frames = self.chains.entry(chain).or_insert_with(|| ChainFrames {
             window: FrameWindow::default(),
-            timeline_micros: 0,
+            timeline_micros: 0.0,
             last_frame: now,
         });
-        frames.timeline_micros += (duration * 1000.0) as u64;
-        frames.window.record(frames.timeline_micros, duration);
+        frames.timeline_micros += duration * 1000.0;
+        frames
+            .window
+            .record(frames.timeline_micros.round() as u64, duration);
         frames.last_frame = now;
     }
 
@@ -108,14 +110,23 @@ impl Displays {
             .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.2.total_cmp(&a.2)))
     }
 
-    pub(super) fn rate(&self, now: Instant) -> Option<u32> {
-        let (_, count, duration) = self.dominant_chain(now)?;
-        (count >= 2).then(|| (count as f64 * 1000.0 / duration).round() as u32)
+    pub(super) fn rate_and_stats(&self, now: Instant) -> (Option<u32>, Option<FrameStats>) {
+        let Some((chain, count, duration)) = self.dominant_chain(now) else {
+            return (None, None);
+        };
+        let rate = (count >= 2).then(|| (count as f64 * 1000.0 / duration).round() as u32);
+        let stats = self.chains.get(&chain).and_then(|c| c.window.stats());
+        (rate, stats)
     }
 
+    #[cfg(test)]
+    pub(super) fn rate(&self, now: Instant) -> Option<u32> {
+        self.rate_and_stats(now).0
+    }
+
+    #[cfg(test)]
     pub(super) fn stats(&self, now: Instant) -> Option<FrameStats> {
-        let (chain, _, _) = self.dominant_chain(now)?;
-        self.chains.get(&chain)?.window.stats()
+        self.rate_and_stats(now).1
     }
 }
 
@@ -177,5 +188,22 @@ mod tests {
             displays.push(chain, 16.0, start + Duration::from_millis(chain));
         }
         assert!(displays.chains.len() <= MAX_CHAINS);
+    }
+
+    #[test]
+    fn fractional_microseconds_do_not_truncate_timeline() {
+        let mut displays = Displays::default();
+        let start = Instant::now();
+        // Each frame is 333.3 microseconds. Integer truncation would lose 0.3 us/frame (300 us over 1000 frames).
+        for _ in 0..1_000 {
+            displays.push(1, 0.3333, start);
+        }
+        let chain = displays.chains.get(&1).expect("chain 1 present");
+        let expected = 1_000.0 * 333.3;
+        assert!(
+            (chain.timeline_micros - expected).abs() < 1e-6,
+            "expected timeline_micros={expected}, got {}",
+            chain.timeline_micros
+        );
     }
 }
