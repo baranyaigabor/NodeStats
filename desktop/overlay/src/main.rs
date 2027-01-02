@@ -1,6 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-mod app_memory;
+mod app_metrics;
 #[cfg(any(windows, target_os = "linux"))]
 mod desktop_target;
 mod fps;
@@ -40,7 +40,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use render::{HudColor, HudLayout, HudRenderer, HudSize, MetricLine, MetricStatus};
+use render::{HudColor, HudLayout, HudRenderer, HudSize, MetricHistory, MetricLine, MetricStatus};
 use serde_json::Value;
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
@@ -108,6 +108,23 @@ fn work_area(_origin: (i32, i32), _size: (u32, u32)) -> Option<Rect> {
     None
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum MetricScope {
+    #[default]
+    System,
+    App,
+}
+
+impl MetricScope {
+    fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "system" => Some(Self::System),
+            "app" => Some(Self::App),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Config {
     position: Position,
@@ -115,6 +132,8 @@ struct Config {
     color: HudColor,
     layout: HudLayout,
     opacity: u8,
+    graphs: bool,
+    scope: MetricScope,
 }
 
 impl Default for Config {
@@ -125,6 +144,8 @@ impl Default for Config {
             color: HudColor::Green,
             layout: HudLayout::Vertical,
             opacity: 80,
+            graphs: false,
+            scope: MetricScope::System,
         }
     }
 }
@@ -159,6 +180,15 @@ impl Config {
             })
             .map(|n| n.clamp(30, 100) as u8)
             .unwrap_or(fallback.opacity);
+        let graphs = map
+            .get("graphs")
+            .and_then(Value::as_bool)
+            .unwrap_or(fallback.graphs);
+        let scope = map
+            .get("metricScope")
+            .and_then(Value::as_str)
+            .and_then(MetricScope::parse)
+            .unwrap_or(fallback.scope);
 
         Self {
             position,
@@ -166,6 +196,8 @@ impl Config {
             color,
             layout,
             opacity,
+            graphs,
+            scope,
         }
     }
 }
@@ -211,6 +243,21 @@ impl MetalFps {
             .elapsed()
             .is_ok_and(|now| self.is_fresh_at(now.as_millis() as u64))
     }
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn metal_fps_matches_tree(reading_pid: i32, foreground_pid: i32, descendants: &[u32]) -> bool {
+    if reading_pid <= 0 || foreground_pid <= 0 {
+        return false;
+    }
+    if reading_pid == foreground_pid {
+        return true;
+    }
+    u32::try_from(reading_pid).is_ok_and(|pid| descendants.contains(&pid))
+}
+
+fn should_apply_app_scope(application: &[u8], scope: MetricScope) -> bool {
+    !application.is_empty() && scope == MetricScope::App
 }
 
 fn value_to_text<'a>(val: &'a Value, default: &'a str) -> String {
@@ -753,9 +800,14 @@ mod platform {
         })
     }
 
+    fn xlib() -> Option<&'static x11_dl::xlib::Xlib> {
+        static CACHE: OnceLock<Option<x11_dl::xlib::Xlib>> = OnceLock::new();
+        CACHE.get_or_init(|| x11_dl::xlib::Xlib::open().ok()).as_ref()
+    }
+
     fn x11_handles(
         window: &Window,
-    ) -> Option<(x11_dl::xlib::Xlib, *mut x11_dl::xlib::Display, c_ulong)> {
+    ) -> Option<(&'static x11_dl::xlib::Xlib, *mut x11_dl::xlib::Display, c_ulong)> {
         let disp_handle = window.display_handle().ok()?;
         let win_handle = window.window_handle().ok()?;
         let (RawDisplayHandle::Xlib(xlib_disp), RawWindowHandle::Xlib(xlib_win)) =
@@ -767,7 +819,7 @@ mod platform {
         if xlib_win.window == 0 {
             return None;
         }
-        let xlib = x11_dl::xlib::Xlib::open().ok()?;
+        let xlib = xlib()?;
         Some((
             xlib,
             display_nn.as_ptr().cast::<x11_dl::xlib::Display>(),
@@ -1027,6 +1079,9 @@ struct HudVisual {
     size: HudSize,
     color: HudColor,
     layout: HudLayout,
+    graphs: bool,
+    scope_app: bool,
+    history_revision: u64,
     scale_factor: f64,
 }
 
@@ -1047,6 +1102,8 @@ struct OverlayApp {
     lines: Vec<MetricLine>,
     pixel_buf: Vec<u32>,
     renderer: HudRenderer,
+    history: MetricHistory,
+    history_dirty: bool,
     state: Option<WindowState>,
     should_exit: bool,
     hovered: bool,
@@ -1071,7 +1128,10 @@ struct OverlayApp {
     observing_focus: bool,
     show_hud: bool,
     application: std::ffi::CString,
-    app_memory: app_memory::AppMemory,
+    app_metrics: app_metrics::AppMetricsSampler,
+    app_pid: u32,
+    #[cfg(target_os = "macos")]
+    last_foreground_pid: u32,
     #[cfg(target_os = "macos")]
     metal_fps: Option<MetalFps>,
     estimated_fps: bool,
@@ -1095,6 +1155,8 @@ impl OverlayApp {
             lines: Vec::new(),
             pixel_buf: Vec::new(),
             renderer: HudRenderer::new(),
+            history: MetricHistory::default(),
+            history_dirty: false,
             state: None,
             should_exit: false,
             hovered: false,
@@ -1119,7 +1181,10 @@ impl OverlayApp {
             observing_focus: false,
             show_hud: demo_mode,
             application: std::ffi::CString::default(),
-            app_memory: app_memory::AppMemory::default(),
+            app_metrics: app_metrics::AppMetricsSampler::default(),
+            app_pid: 0,
+            #[cfg(target_os = "macos")]
+            last_foreground_pid: 0,
             #[cfg(target_os = "macos")]
             metal_fps: None,
             estimated_fps: false,
@@ -1135,6 +1200,16 @@ impl OverlayApp {
             #[cfg(windows)]
             last_work_area_check: Instant::now(),
         }
+    }
+
+    fn is_app_scope_active(&self) -> bool {
+        should_apply_app_scope(self.application.as_bytes(), self.config.scope)
+    }
+
+    fn reset_scope_state(&mut self) {
+        self.app_metrics.reset();
+        self.history.clear();
+        self.history_dirty = false;
     }
 
     fn current_opacity(&self) -> u8 {
@@ -1168,8 +1243,8 @@ impl OverlayApp {
             .or_else(|| event_loop.available_monitors().next())
     }
 
-    fn monitor_area(&self, event_loop: &ActiveEventLoop) -> Rect {
-        match self.monitor(event_loop) {
+    fn monitor_area_from(monitor: Option<&winit::monitor::MonitorHandle>) -> Rect {
+        match monitor {
             Some(monitor) => {
                 let position = monitor.position();
                 let size = monitor.size();
@@ -1179,14 +1254,25 @@ impl OverlayApp {
         }
     }
 
+    #[cfg(windows)]
+    fn monitor_area(&self, event_loop: &ActiveEventLoop) -> Rect {
+        Self::monitor_area_from(self.monitor(event_loop).as_ref())
+    }
+
+    #[cfg(windows)]
     fn current_work_area(&self, event_loop: &ActiveEventLoop) -> Option<Rect> {
         let (origin, size) = self.monitor_area(event_loop);
         work_area(origin, size)
     }
 
-    fn update_position(&mut self, event_loop: &ActiveEventLoop, win_size: (u32, u32), force: bool) {
-        let monitor_area = self.monitor_area(event_loop);
-        let work_area = self.current_work_area(event_loop);
+    fn update_position_with_monitor(
+        &mut self,
+        monitor: Option<&winit::monitor::MonitorHandle>,
+        win_size: (u32, u32),
+        force: bool,
+    ) {
+        let monitor_area = Self::monitor_area_from(monitor);
+        let work_area = work_area(monitor_area.0, monitor_area.1);
         #[cfg(windows)]
         {
             self.last_work_area = work_area;
@@ -1217,6 +1303,11 @@ impl OverlayApp {
         }
     }
 
+    fn update_position(&mut self, event_loop: &ActiveEventLoop, win_size: (u32, u32), force: bool) {
+        let monitor = self.monitor(event_loop);
+        self.update_position_with_monitor(monitor.as_ref(), win_size, force);
+    }
+
     fn render_and_present(&mut self, event_loop: &ActiveEventLoop) {
         if !self.show_hud {
             return;
@@ -1224,13 +1315,14 @@ impl OverlayApp {
         let Some(scale_factor) = self.state.as_ref().map(|ws| ws.window.scale_factor()) else {
             return;
         };
+        let cached_monitor = self.monitor(event_loop);
         let mut display_lines = resolve_display_lines(&self.lines, self.screen_fps, self.demo_mode);
         for line in &mut display_lines {
             match line.metric.as_deref() {
                 Some("fps") if self.estimated_fps => line.label = "FPS~".to_owned(),
                 Some("displayHz") => {
-                    if let Some(rate) = self
-                        .monitor(event_loop)
+                    if let Some(rate) = cached_monitor
+                        .as_ref()
                         .and_then(|monitor| monitor.refresh_rate_millihertz())
                     {
                         line.value = (f64::from(rate) / 1000.0).round().to_string();
@@ -1242,14 +1334,30 @@ impl OverlayApp {
         }
         #[cfg(any(windows, target_os = "linux"))]
         frametime::apply_lines(&mut display_lines, self.frame_stats.as_ref());
-        if !self.application.as_bytes().is_empty() {
-            self.app_memory.apply(&mut display_lines);
+        let scope_app = self.is_app_scope_active();
+        if scope_app {
+            self.app_metrics.apply(self.app_pid, &mut display_lines);
+        }
+        if self.config.graphs {
+            if self.history_dirty {
+                self.history.record(&display_lines);
+                self.history_dirty = false;
+            }
+        } else {
+            self.history_dirty = false;
         }
         let visual = HudVisual {
             lines: display_lines,
             size: self.config.size,
             color: self.config.color,
             layout: self.config.layout,
+            graphs: self.config.graphs,
+            scope_app,
+            history_revision: if self.config.graphs {
+                self.history.revision()
+            } else {
+                0
+            },
             scale_factor,
         };
         let Some(ws) = self.state.as_mut() else {
@@ -1257,12 +1365,14 @@ impl OverlayApp {
         };
         let previous_size = ws.last_size;
         if ws.visual.as_ref() != Some(&visual) {
-            ws.last_size = Some(self.renderer.render(
+            ws.last_size = Some(self.renderer.render_with_options(
                 &visual.lines,
                 visual.size,
                 visual.color,
                 visual.layout,
                 visual.scale_factor,
+                visual.graphs.then_some(&self.history),
+                visual.scope_app,
                 &mut self.pixel_buf,
             ));
             ws.visual = Some(visual);
@@ -1278,7 +1388,7 @@ impl OverlayApp {
                 .request_inner_size(PhysicalSize::new(width, height));
         }
         if self.position_dirty || size_changed {
-            self.update_position(event_loop, (width, height), true);
+            self.update_position_with_monitor(cached_monitor.as_ref(), (width, height), true);
             self.position_dirty = false;
         }
 
@@ -1325,11 +1435,19 @@ impl OverlayApp {
         let preferred_fps = self
             .metal_fps
             .filter(|reading| self.fps_wanted && reading.is_fresh());
+        let metal_matched_before = if let Some(metal) = preferred_fps {
+            let prev_fg = self.last_foreground_pid;
+            let descendants = self.app_metrics.cached_descendants(prev_fg);
+            metal_fps_matches_tree(metal.pid, prev_fg as libc::pid_t, descendants)
+        } else {
+            false
+        };
+        let measure_sc = self.fps_wanted && !metal_matched_before;
         // AppKit lookups run on the overlay event loop's main thread.
         let reading = unsafe {
             ns_window_fps(
                 application,
-                self.fps_wanted,
+                measure_sc,
                 refresh_window,
                 preferred_fps.map_or(0, |reading| reading.pid),
                 &mut self.target_display,
@@ -1337,28 +1455,42 @@ impl OverlayApp {
             )
         };
         let visible = !self.lines.is_empty() && reading != -2;
+        let fg_u32 = u32::try_from(foreground_pid).unwrap_or(0);
+        self.last_foreground_pid = fg_u32;
         let reported_fps = preferred_fps
-            .filter(|reading| reading.pid == foreground_pid)
-            .map(|reading| reading.fps);
+            .filter(|metal| {
+                let descendants = self.app_metrics.cached_descendants(fg_u32);
+                metal_fps_matches_tree(metal.pid, foreground_pid, descendants)
+            })
+            .map(|metal| metal.fps);
+        if measure_sc && reported_fps.is_some() {
+            // Ensure SCStream is stopped immediately on the next cycle now that Metal HUD matches.
+            self.context_changed = true;
+        }
         let captured_fps = u32::try_from(reading).ok();
         let fps = reported_fps.or(captured_fps);
         let estimated_fps = reported_fps.is_none() && captured_fps.is_some();
-        let memory_pid = if visible
-            && !self.application.as_bytes().is_empty()
-            && self.lines.iter().any(app_memory::is_memory_line)
+        let app_pid = if visible
+            && self.is_app_scope_active()
+            && self.lines.iter().any(app_metrics::is_scoped_line)
         {
-            u32::try_from(foreground_pid).unwrap_or(0)
+            fg_u32
         } else {
             0
         };
-        let memory_changed = self.app_memory.update(memory_pid);
+        self.app_pid = app_pid;
+        let metrics_changed = self.app_metrics.update(app_pid);
         let position_changed = self.target_display != previous_display;
         let became_visible = visible && !self.show_hud;
 
         self.position_dirty |= refresh_window || position_changed || became_visible;
-        self.present_pending |= self.screen_fps != fps
+        let fps_changed = self.screen_fps != fps;
+        if self.config.graphs && fps_changed {
+            self.history_dirty = true;
+        }
+        self.present_pending |= fps_changed
             || self.estimated_fps != estimated_fps
-            || memory_changed
+            || metrics_changed
             || self.position_dirty;
         self.screen_fps = fps;
         self.estimated_fps = estimated_fps;
@@ -1372,24 +1504,27 @@ impl OverlayApp {
 
     #[cfg(any(windows, target_os = "linux"))]
     fn refresh_desktop_context(&mut self, now: Instant, focus_changed: bool) {
-        let scoped = !self.application.as_bytes().is_empty();
-        let watch_app = !self.lines.is_empty() && (scoped || self.fps_wanted);
+        let has_app = !self.application.as_bytes().is_empty();
+        let watch_app = !self.lines.is_empty() && (has_app || self.fps_wanted);
         let foreground = watch_app.then(|| self.foreground.foreground()).flatten();
         let selected = foreground
             .as_ref()
-            .filter(|app| !scoped || app.id.as_bytes() == self.application.as_bytes());
-        let visible = !self.lines.is_empty() && (!scoped || selected.is_some());
-        let center = selected.filter(|_| scoped).and_then(|app| app.center);
+            .filter(|app| !has_app || app.id.as_bytes() == self.application.as_bytes());
+        let visible = !self.lines.is_empty() && (!has_app || selected.is_some());
+        let center = selected.filter(|_| has_app).and_then(|app| app.center);
         if self.target_center != center {
             self.target_center = center;
             self.position_dirty = true;
             self.present_pending = true;
         }
 
-        let memory_pid = selected
-            .filter(|_| scoped && self.lines.iter().any(app_memory::is_memory_line))
+        let app_pid = selected
+            .filter(|_| {
+                self.is_app_scope_active() && self.lines.iter().any(app_metrics::is_scoped_line)
+            })
             .map_or(0, |app| app.target.pid);
-        self.present_pending |= self.app_memory.update(memory_pid);
+        self.app_pid = app_pid;
+        self.present_pending |= self.app_metrics.update(app_pid);
         self.set_hud_visible(visible);
         if focus_changed {
             if let Some(ws) = self.state.as_ref().filter(|ws| ws.visible) {
@@ -1459,7 +1594,7 @@ impl OverlayApp {
                 platform::apply_opacity(&ws.window, effective_opacity(opacity, hovered));
             }
         }
-        self.next_maintenance = Some(now + Duration::from_millis(100));
+        self.next_maintenance = Some(now + Duration::from_millis(250));
     }
 }
 
@@ -1474,12 +1609,13 @@ impl ApplicationHandler<UserEvent> for OverlayApp {
         }
 
         let display_lines = resolve_display_lines(&self.lines, self.screen_fps, self.demo_mode);
-        let (init_w, init_h) = self.renderer.render(
+        let (init_w, init_h) = self.renderer.render_with_graphs(
             &display_lines,
             self.config.size,
             self.config.color,
             self.config.layout,
             1.0,
+            self.config.graphs.then_some(&self.history),
             &mut self.pixel_buf,
         );
 
@@ -1558,15 +1694,21 @@ impl ApplicationHandler<UserEvent> for OverlayApp {
             UserEvent::Message(IncomingMessage::Application(target)) => {
                 if self.application != target {
                     self.application = target;
-                    self.app_memory = app_memory::AppMemory::default();
+                    self.app_pid = 0;
+                    self.reset_scope_state();
                     self.show_hud = false;
                     self.context_changed = true;
+                    self.present_pending = true;
                 }
             }
             UserEvent::ContextChanged => self.context_changed = true,
             UserEvent::Message(IncomingMessage::Config(next_cfg)) => {
                 let prev = self.config;
                 self.config = next_cfg;
+                if prev.scope != self.config.scope {
+                    self.reset_scope_state();
+                    self.context_changed = true;
+                }
                 if prev.opacity != self.config.opacity {
                     let opacity = self.current_opacity();
                     if let Some(ws) = self.state.as_ref() {
@@ -1592,8 +1734,11 @@ impl ApplicationHandler<UserEvent> for OverlayApp {
                     self.context_changed |= self.metal_fps != metal_fps;
                     self.metal_fps = metal_fps;
                 }
-                self.context_changed |= self.lines.iter().any(app_memory::is_memory_line)
-                    != next_lines.iter().any(app_memory::is_memory_line);
+                self.context_changed |= self.lines.iter().any(app_metrics::is_scoped_line)
+                    != next_lines.iter().any(app_metrics::is_scoped_line);
+                if self.config.graphs {
+                    self.history_dirty = true;
+                }
                 if self.lines != next_lines {
                     self.lines = next_lines;
                     self.present_pending = true;
@@ -1604,10 +1749,12 @@ impl ApplicationHandler<UserEvent> for OverlayApp {
                 if self.fps_wanted && self.fps_target == target {
                     let fps = reading.rate.map(|rate| rate.value);
                     let estimated = reading.rate.is_some_and(|rate| rate.estimated);
-                    self.present_pending |= self.screen_fps != fps
+                    let changed = self.screen_fps != fps
                         || self.estimated_fps != estimated
                         || self.frame_stats.map(frametime::FrameStats::display_key)
                             != reading.stats.map(frametime::FrameStats::display_key);
+                    self.history_dirty |= changed && self.config.graphs;
+                    self.present_pending |= changed;
                     self.screen_fps = fps;
                     self.estimated_fps = estimated;
                     self.frame_stats = reading.stats;
@@ -1924,7 +2071,7 @@ mod tests {
 
     #[test]
     fn parses_full_config_message() {
-        let raw = r#"{"type":"config","position":"bottom-right","size":"Large","color":"cyan","layout":"horizontal","opacity":90}"#;
+        let raw = r#"{"type":"config","position":"bottom-right","size":"Large","color":"cyan","layout":"horizontal","opacity":90,"graphs":true,"metricScope":"app"}"#;
         let parsed = parse_message(raw).expect("expected valid config message");
         assert_eq!(
             parsed,
@@ -1934,13 +2081,15 @@ mod tests {
                 color: HudColor::Cyan,
                 layout: HudLayout::Horizontal,
                 opacity: 90,
+                graphs: true,
+                scope: MetricScope::App,
             })
         );
     }
 
     #[test]
     fn config_defaults_clamp_and_ignore_unknown_fields() {
-        let raw = r#"{"type":"config","position":"unknown-corner","color":"orange","opacity":5,"extra":"ignored"}"#;
+        let raw = r#"{"type":"config","position":"unknown-corner","color":"orange","opacity":5,"metricScope":"invalid","extra":"ignored"}"#;
         let parsed = parse_message(raw).expect("expected valid config with defaults");
         assert_eq!(
             parsed,
@@ -1950,6 +2099,8 @@ mod tests {
                 color: HudColor::Orange,
                 layout: HudLayout::Vertical,
                 opacity: 30,
+                graphs: false,
+                scope: MetricScope::System,
             })
         );
 
@@ -2266,11 +2417,74 @@ mod tests {
                     color: HudColor::Yellow,
                     layout: HudLayout::Vertical,
                     opacity: 80,
+                    graphs: false,
+                    scope: MetricScope::System,
                 },
                 demo: true,
             }
         );
         assert_eq!(parse_cli_args(["--probe-fps"]), CliAction::ProbeFps);
         assert_eq!(parse_cli_args(["--help"]), CliAction::Help);
+    }
+
+    #[test]
+    fn app_scope_gating_requires_both_application_and_app_scope() {
+        assert!(!should_apply_app_scope(b"", MetricScope::System));
+        assert!(!should_apply_app_scope(b"", MetricScope::App));
+        assert!(!should_apply_app_scope(b"com.example.game", MetricScope::System));
+        assert!(should_apply_app_scope(b"com.example.game", MetricScope::App));
+    }
+
+    #[test]
+    fn metal_fps_matches_foreground_and_descendant_pids() {
+        let descendants = [100, 200, 300];
+        assert!(metal_fps_matches_tree(100, 100, &descendants));
+        assert!(metal_fps_matches_tree(200, 100, &descendants));
+        assert!(metal_fps_matches_tree(300, 100, &descendants));
+        assert!(!metal_fps_matches_tree(999, 100, &descendants));
+        assert!(!metal_fps_matches_tree(0, 100, &descendants));
+        assert!(!metal_fps_matches_tree(-1, 100, &descendants));
+        assert!(!metal_fps_matches_tree(200, 0, &descendants));
+    }
+
+    #[test]
+    fn reset_scope_state_clears_history_and_history_dirty_stays_false_without_graphs() {
+        let mut app = OverlayApp::new(Config::default(), false);
+        app.history.record(&[MetricLine {
+            metric: Some("cpu".to_string()),
+            label: "CPU".to_string(),
+            value: "55".to_string(),
+            unit: "%".to_string(),
+            status: Some(MetricStatus::Good),
+        }]);
+        assert!(app.history.samples(Some("cpu"), "CPU").is_some());
+
+        app.reset_scope_state();
+        assert!(app.history.samples(Some("cpu"), "CPU").is_none());
+        assert!(!app.history_dirty);
+        assert!(!app.config.graphs);
+
+        let lines = vec![MetricLine {
+            metric: Some("cpu".to_string()),
+            label: "CPU".to_string(),
+            value: "55".to_string(),
+            unit: "%".to_string(),
+            status: Some(MetricStatus::Good),
+        }];
+        let wants_fps = wants_capture(&lines);
+        assert!(!wants_fps);
+        // Simulate receiving a frame with graphs == false.
+        app.lines = lines.clone();
+        app.present_pending = false;
+        app.history_dirty = false;
+        if app.config.graphs {
+            app.history_dirty = true;
+        }
+        if app.lines != lines {
+            app.lines = lines;
+            app.present_pending = true;
+        }
+        assert!(!app.history_dirty);
+        assert!(!app.present_pending);
     }
 }

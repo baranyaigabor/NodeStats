@@ -37,13 +37,13 @@ use wayland_client::{
 use wayland_protocols_plasma::plasma_window_management::client::org_kde_plasma_window_management::OrgKdePlasmaWindowManagement;
 
 use crate::{
-    app_memory::{self, AppMemory},
+    app_metrics::{self, AppMetricsSampler},
     desktop_target::{ForegroundTracker, FrameTarget},
     frame_capture::{FrameMonitor, FrameRate, FrameReading},
     frametime::{self, FrameStats},
-    render::{MetricLine, MetricStatus, COLOR_OUTSIDE},
-    resolve_display_lines, wants_capture, Config, HudRenderer, HudVisual, IncomingMessage,
-    Position,
+    render::{MetricHistory, MetricLine, MetricStatus, COLOR_OUTSIDE},
+    resolve_display_lines, should_apply_app_scope, wants_capture, Config, HudRenderer, HudVisual,
+    IncomingMessage, Position,
 };
 
 type Error = Box<dyn std::error::Error>;
@@ -123,6 +123,8 @@ struct Hud {
     buffers: Vec<Buffer>,
     pixels: Vec<u32>,
     renderer: HudRenderer,
+    history: MetricHistory,
+    history_dirty: bool,
     visual: Option<HudVisual>,
     dimensions: (u32, u32),
     buffer_dimensions: (u32, u32),
@@ -130,7 +132,7 @@ struct Hud {
     config: Config,
     application: std::ffi::CString,
     lines: Vec<MetricLine>,
-    memory: AppMemory,
+    app_metrics: AppMetricsSampler,
     memory_deadline: Option<Instant>,
     capture: Option<FrameMonitor>,
     fps_target: Option<FrameTarget>,
@@ -173,6 +175,8 @@ impl Session {
             buffers: Vec::new(),
             pixels: Vec::new(),
             renderer: HudRenderer::new(),
+            history: MetricHistory::default(),
+            history_dirty: false,
             visual: None,
             dimensions: (0, 0),
             buffer_dimensions: (0, 0),
@@ -181,7 +185,7 @@ impl Session {
             qh,
             application: Default::default(),
             lines: Vec::new(),
-            memory: AppMemory::default(),
+            app_metrics: AppMetricsSampler::default(),
             memory_deadline: None,
             capture: None,
             fps_target: None,
@@ -298,10 +302,27 @@ impl Hud {
     fn update(&mut self, update: Update) {
         match update {
             Update::Message(IncomingMessage::Application(application)) => {
-                self.application = application
+                if self.application != application {
+                    self.application = application;
+                    self.app_metrics.reset();
+                    self.history.clear();
+                    self.history_dirty = false;
+                }
             }
-            Update::Message(IncomingMessage::Config(config)) => self.config = config,
-            Update::Message(IncomingMessage::Frame { lines }) => self.lines = lines,
+            Update::Message(IncomingMessage::Config(config)) => {
+                if self.config.scope != config.scope {
+                    self.app_metrics.reset();
+                    self.history.clear();
+                    self.history_dirty = false;
+                }
+                self.config = config;
+            }
+            Update::Message(IncomingMessage::Frame { lines }) => {
+                self.lines = lines;
+                if self.config.graphs {
+                    self.history_dirty = true;
+                }
+            }
             Update::SwayTarget(target, output) => {
                 self.sway_target = target;
                 self.sway_output = output;
@@ -309,6 +330,9 @@ impl Hud {
             Update::Frames(target, reading) if self.fps_target == Some(target) => {
                 self.fps = reading.rate;
                 self.frame_stats = reading.stats;
+                if self.config.graphs {
+                    self.history_dirty = true;
+                }
             }
             Update::Frames(..) => {}
             Update::Exit => self.exit = true,
@@ -391,12 +415,13 @@ impl Hud {
                 capture.set_target(fps_target);
             }
         }
+        let scope_app = should_apply_app_scope(self.application.as_bytes(), self.config.scope);
         let pid = target
             .as_ref()
-            .filter(|_| visible && scoped && self.lines.iter().any(app_memory::is_memory_line))
+            .filter(|_| visible && scope_app && self.lines.iter().any(app_metrics::is_scoped_line))
             .map_or(0, |target| target.pid);
-        self.memory.update(pid);
-        self.memory_deadline = self.memory.deadline();
+        self.app_metrics.update(pid);
+        self.memory_deadline = self.app_metrics.deadline();
         if !visible {
             self.layer = None;
             return Ok(());
@@ -437,23 +462,40 @@ impl Hud {
                 _ => {}
             }
         }
-        if scoped {
-            self.memory.apply(&mut lines);
+        if scope_app {
+            self.app_metrics.apply(pid, &mut lines);
+        }
+        if self.config.graphs {
+            if self.history_dirty {
+                self.history.record(&lines);
+                self.history_dirty = false;
+            }
+        } else {
+            self.history_dirty = false;
         }
         let visual = HudVisual {
             lines,
             size: self.config.size,
             color: self.config.color,
             layout: self.config.layout,
+            graphs: self.config.graphs,
+            scope_app,
+            history_revision: if self.config.graphs {
+                self.history.revision()
+            } else {
+                0
+            },
             scale_factor: f64::from(scale),
         };
         if self.visual.as_ref() != Some(&visual) {
-            let size = self.renderer.render(
+            let size = self.renderer.render_with_options(
                 &visual.lines,
                 visual.size,
                 visual.color,
                 visual.layout,
                 visual.scale_factor,
+                visual.graphs.then_some(&self.history),
+                visual.scope_app,
                 &mut self.pixels,
             );
             if self.dimensions != size {
