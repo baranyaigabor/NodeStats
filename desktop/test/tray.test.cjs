@@ -197,3 +197,58 @@ test('createMenuBarImage shows the logo only when no readings are displayed', as
     assert.equal(trayImages.length, 3)
     assert.equal(trayImages[2], icon)
 })
+
+test('createMenuBarImage renders valid 1x and 2x template PNG buffers without BrowserWindow', () => {
+    const icon = { kind: 'logo-icon' }
+    const trayImages = []
+    const tray = {
+        setImage: (img) => trayImages.push(img),
+        isDestroyed: () => false,
+    }
+    const createdImages = []
+    const nativeImage = {
+        createEmpty() {
+            const img = {
+                representations: [],
+                template: false,
+                addRepresentation(rep) {
+                    img.representations.push(rep)
+                },
+                setTemplateImage(value) {
+                    img.template = value
+                },
+            }
+            createdImages.push(img)
+            return img
+        },
+    }
+    const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
+    const update = createMenuBarImage({ nativeImage, icon, tray })
+
+    update([
+        { label: 'CPU', value: '12%', percent: true },
+        { label: 'TMP', value: '48 °C', percent: false },
+        { label: 'NET', value: '2 KiB/s', percent: false },
+        { label: 'GPU', value: '—', percent: true },
+    ])
+
+    assert.equal(trayImages.length, 1)
+    assert.equal(createdImages[0].template, true)
+    assert.equal(createdImages[0].representations.length, 2)
+
+    const [rep1x, rep2x] = createdImages[0].representations
+    assert.equal(rep1x.scaleFactor, 1)
+    assert.equal(rep2x.scaleFactor, 2)
+    assert.ok(Buffer.isBuffer(rep1x.buffer))
+    assert.ok(Buffer.isBuffer(rep2x.buffer))
+    assert.deepEqual(rep1x.buffer.subarray(0, 8), pngSignature)
+    assert.deepEqual(rep2x.buffer.subarray(0, 8), pngSignature)
+    const w1 = rep1x.buffer.readUInt32BE(16)
+    const h1 = rep1x.buffer.readUInt32BE(20)
+    const w2 = rep2x.buffer.readUInt32BE(16)
+    const h2 = rep2x.buffer.readUInt32BE(20)
+    assert.equal(h1, 20)
+    assert.equal(h2, 40)
+    assert.ok(w1 > 0)
+    assert.equal(w2, w1 * 2)
+})
