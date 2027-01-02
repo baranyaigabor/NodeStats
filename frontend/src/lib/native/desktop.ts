@@ -88,6 +88,8 @@ export type OverlayPosition = (typeof overlayPositions)[number]
 export const overlaySizes = hudSizes
 export const overlayColors = ['green', 'white', 'yellow', 'cyan', 'orange'] as const
 export const overlayLayouts = ['vertical', 'horizontal'] as const
+export const overlayScopes = ['system', 'app'] as const
+export type OverlayScope = (typeof overlayScopes)[number]
 export const overlayOpacities = [30, 40, 50, 60, 70, 80, 90, 100] as const
 export type OverlayMetric = (typeof overlayMetrics)[number]
 export type OverlaySettings = {
@@ -99,6 +101,8 @@ export type OverlaySettings = {
     layout: (typeof overlayLayouts)[number]
     /** Percent, 30 to 100 in steps of 10. */
     opacity: number
+    graphs: boolean
+    metricScope: OverlayScope
 }
 export type OverlayStatus = {
     running: boolean
@@ -125,6 +129,8 @@ const defaultOverlay: OverlaySettings = {
     color: 'green',
     layout: 'vertical',
     opacity: 80,
+    graphs: false,
+    metricScope: 'system',
 }
 const pick = <T extends string>(options: readonly T[], value: unknown, fallback: T) =>
     options.find((option) => option === value) ?? fallback
@@ -146,6 +152,8 @@ export function normalizeOverlay(value: unknown): OverlaySettings {
         color: pick(overlayColors, saved.color, defaultOverlay.color),
         layout: pick(overlayLayouts, saved.layout, defaultOverlay.layout),
         opacity: normalizeOverlayOpacity(saved.opacity),
+        graphs: saved.graphs === true,
+        metricScope: pick(overlayScopes, saved.metricScope, defaultOverlay.metricScope),
     }
 }
 
@@ -394,6 +402,7 @@ interface DesktopPlatform {
     openQuickPanel?(): Promise<void>
     trayStatus?(): Promise<TrayStatus>
     localSnapshot(): Promise<LocalSnapshot>
+    localSummary?(): Promise<LocalSnapshot>
     localSeries(start: number, end: number, keys: string[], relative: boolean): Promise<MonitorSeries>
     setLocalWorkloadManagement?(enabled: boolean): Promise<void>
     localWorkloadActions?(target: string, operation?: WorkloadOperation): Promise<WorkloadActions>

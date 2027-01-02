@@ -87,6 +87,8 @@ test('normalizeOverlay whitelists fields, deduplicates metrics in order, and ret
         color: 'green',
         layout: 'vertical',
         opacity: 80,
+        graphs: false,
+        metricScope: 'system',
     }
     const first = normalizeOverlay(undefined)
     assert.deepEqual(structuredClone(first), defaults)
@@ -102,6 +104,8 @@ test('normalizeOverlay whitelists fields, deduplicates metrics in order, and ret
                 color: 'yellow',
                 layout: 'horizontal',
                 opacity: 46,
+                graphs: true,
+                metricScope: 'app',
             }),
         ),
         {
@@ -111,8 +115,11 @@ test('normalizeOverlay whitelists fields, deduplicates metrics in order, and ret
             color: 'yellow',
             layout: 'horizontal',
             opacity: 50,
+            graphs: true,
+            metricScope: 'app',
         },
     )
+    assert.equal(normalizeOverlay({ metricScope: 'unknown' }).metricScope, 'system')
     assert.deepEqual(Array.from(normalizeOverlay({ metrics: [] }).metrics), [])
 })
 
@@ -133,6 +140,8 @@ test('desktop preferences persist and sanitize overlay settings alongside corrup
             color: 'orange',
             layout: 'horizontal',
             opacity: 90,
+            graphs: true,
+            metricScope: 'app',
         },
     })
     assert.deepEqual(structuredClone(useDesktopPreferences('user-1').overlay), {
@@ -142,6 +151,8 @@ test('desktop preferences persist and sanitize overlay settings alongside corrup
         color: 'orange',
         layout: 'horizontal',
         opacity: 90,
+        graphs: true,
+        metricScope: 'app',
     })
 
     localStorage.setItem('nodestats:desktop:user-1', '{invalid-json')

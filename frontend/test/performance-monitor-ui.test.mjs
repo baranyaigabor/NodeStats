@@ -126,6 +126,7 @@ test('PerformanceMonitor exposes toggleable and reorderable FPS across macOS, Wi
                 overlayMetrics,
                 overlayOpacities: [30, 80, 100],
                 overlayPositions: ['top-left', 'top-right'],
+                overlayScopes: ['system', 'app'],
                 overlaySizes: ['Compact', 'Standard', 'Large'],
                 publishOverlayStatus() {},
                 saveDesktopPreferences(_, next) {
@@ -140,6 +141,8 @@ test('PerformanceMonitor exposes toggleable and reorderable FPS across macOS, Wi
                         color: 'green',
                         layout: 'vertical',
                         opacity: 80,
+                        graphs: false,
+                        metricScope: 'system',
                     },
                 }),
                 useLocalCollectionPaused: () => false,
@@ -149,6 +152,11 @@ test('PerformanceMonitor exposes toggleable and reorderable FPS across macOS, Wi
         })
 
         const tree = renderTree(PerformanceMonitor({ open: true, onOpenChange() {} }))
+        assert.equal(
+            findElements(tree, (el) => el.props?.role === 'group' && el.props?.['aria-label'] === 'Metric scope').length,
+            0,
+            `${platformName} should hide scope toggle when All applications is selected`,
+        )
         const sheetHead = findElements(tree, (el) => el.props?.className === 'sheet-head')
         assert.equal(sheetHead.length, 1, `${platformName} should render .sheet-head`)
         const headerTitleGroup = findElements(sheetHead[0], (el) => el.props?.className === 'sheet-head-title')
@@ -171,8 +179,30 @@ test('PerformanceMonitor exposes toggleable and reorderable FPS across macOS, Wi
         )
         assert.equal(/(afterburner|\bosd\b|\bhud\b)/i.test(descriptionText), false)
 
-        const checkboxes = findElements(tree, (el) => el.type === 'input' && el.props?.type === 'checkbox')
-        assert.equal(checkboxes.length, overlayMetrics.length, `${platformName} should render every overlay metric`)
+        const metricsList = findElements(
+            tree,
+            (el) => el.type === 'ul' && el.props?.className?.includes('overlay-metrics'),
+        )
+        assert.equal(metricsList.length, 1)
+        const checkboxes = findElements(metricsList[0], (el) => el.type === 'input' && el.props?.type === 'checkbox')
+        const expectedCount = platformName === 'darwin' ? overlayMetrics.length - 3 : overlayMetrics.length
+        assert.equal(checkboxes.length, expectedCount, `${platformName} should render every supported overlay metric`)
+        if (platformName === 'darwin') {
+            const listText = textContent(metricsList[0])
+            assert.equal(listText.includes('Frame time'), false, 'macOS should hide Frame time')
+            assert.equal(listText.includes('1% low FPS'), false, 'macOS should hide 1% low FPS')
+            assert.equal(listText.includes('0.1% low FPS'), false, 'macOS should hide 0.1% low FPS')
+        }
+
+        const graphsLabel = findElements(tree, (el) => el.type === 'label' && textContent(el).includes('Show graphs'))
+        assert.equal(graphsLabel.length, 1, `${platformName} should render Show graphs toggle`)
+        const graphsCheckbox = findElements(
+            graphsLabel[0],
+            (el) => el.type === 'input' && el.props?.type === 'checkbox',
+        )
+        assert.equal(graphsCheckbox.length, 1)
+        graphsCheckbox[0].props.onChange({ target: { checked: true } })
+        assert.equal(savedPreferences.overlay.graphs, true)
         assert.equal(
             findElements(tree, (el) => el.type === 'option' && textContent(el) === 'All applications').length,
             1,
@@ -215,6 +245,103 @@ test('PerformanceMonitor exposes toggleable and reorderable FPS across macOS, Wi
         assert.ok(fpsCheckbox)
         fpsCheckbox.props.onChange({ target: { checked: true } })
         assert.deepEqual(Array.from(savedPreferences.overlay.metrics), ['cpu', 'fps'])
+    }
+})
+
+test('PerformanceMonitor shows metric scope toggle and per-metric hints when an application is selected', () => {
+    for (const platformName of ['darwin', 'win32', 'linux']) {
+        let savedPreferences
+        const renderWithScope = (metricScope) => {
+            const PerformanceMonitor = compileComponent('../src/components/desktop/PerformanceMonitor.tsx', {
+                'radix-ui': { Dialog: makeNamedModule('Dialog') },
+                react: { useState: (initial) => [initial, () => {}], useEffect() {} },
+                'react-icons/lu': makeNamedModule('Lu'),
+                sonner: { toast: { error() {} } },
+                '@/components/monitor/MetricIcon': ({ group }) => jsx('MetricIcon', { group }),
+                '@/components/ui/button': { Button: (props) => jsx('button', props) },
+                '@/components/ui/combobox': { Combobox: ({ label }) => jsx('Combobox', { label }) },
+                '@/lib/native/desktop': {
+                    desktopPlatform: () => ({
+                        platform: platformName,
+                        launchOverlay: async () => ({ running: true, supported: true }),
+                        stopOverlay: async () => ({ running: false, supported: true }),
+                        listOverlayApplications: async () => ({}),
+                        overlayScreenAccess: async () => false,
+                    }),
+                    overlayColors: ['green', 'white'],
+                    overlayLayouts: ['vertical', 'horizontal'],
+                    overlayMetrics,
+                    overlayOpacities: [30, 80, 100],
+                    overlayPositions: ['top-left', 'top-right'],
+                    overlayScopes: ['system', 'app'],
+                    overlaySizes: ['Compact', 'Standard', 'Large'],
+                    publishOverlayStatus() {},
+                    saveDesktopPreferences(_, next) {
+                        savedPreferences = next
+                    },
+                    setLocalCollectionPaused() {},
+                    useDesktopPreferences: () => ({
+                        overlay: {
+                            application: '/Applications/Game.app',
+                            metrics: ['fps', 'cpu', 'gpu', 'memory', 'memoryUsed', 'network', 'temperature', 'power'],
+                            position: 'top-left',
+                            size: 'Standard',
+                            color: 'green',
+                            layout: 'vertical',
+                            opacity: 80,
+                            graphs: false,
+                            metricScope,
+                        },
+                    }),
+                    useLocalCollectionPaused: () => false,
+                    useOverlayStatus: () => ({
+                        running: false,
+                        supported: true,
+                        collecting: true,
+                        applicationTargeting: true,
+                    }),
+                },
+                '@/lib/use-session': { useSession: () => ({ data: { user: { id: 'user-1' } } }) },
+            })
+            return renderTree(PerformanceMonitor({ open: true, onOpenChange() {} }))
+        }
+
+        const systemTree = renderWithScope('system')
+        const scopeGroup = findElements(
+            systemTree,
+            (el) => el.props?.role === 'group' && el.props?.['aria-label'] === 'Metric scope',
+        )
+        assert.equal(scopeGroup.length, 1, `${platformName} should show Metric scope toggle`)
+        const scopeButtons = findElements(scopeGroup[0], (el) => el.type === 'button')
+        assert.deepEqual(
+            scopeButtons.map((btn) => textContent(btn)),
+            ['System', 'Selected app'],
+        )
+        assert.equal(scopeButtons[0].props['aria-pressed'], true)
+        assert.equal(scopeButtons[1].props['aria-pressed'], false)
+        assert.equal(textContent(scopeGroup[0]).includes('Whole machine'), true)
+
+        scopeButtons[1].props.onClick()
+        assert.equal(savedPreferences.overlay.metricScope, 'app')
+
+        const appTree = renderWithScope('app')
+        const metricsList = findElements(
+            appTree,
+            (el) => el.type === 'ul' && el.props?.className?.includes('overlay-metrics'),
+        )[0]
+        const itemTexts = findElements(metricsList, (el) => el.type === 'li').map(textContent)
+        assert.ok(itemTexts.some((t) => t.includes('FPS') && t.includes('App')))
+        assert.ok(itemTexts.some((t) => t.includes('CPU usage') && t.includes('App')))
+        assert.ok(itemTexts.some((t) => t.includes('RAM usage') && t.includes('App')))
+        assert.ok(itemTexts.some((t) => t.includes('RAM used') && t.includes('App')))
+        assert.ok(
+            itemTexts.some(
+                (t) => t.includes('GPU usage') && t.includes(platformName === 'darwin' ? 'System (macOS)' : 'System'),
+            ),
+        )
+        assert.ok(itemTexts.some((t) => t.includes('Temperature') && t.includes('System')))
+        assert.ok(itemTexts.some((t) => t.includes('Power') && t.includes('System')))
+        assert.ok(itemTexts.some((t) => t.includes('Network') && t.includes('System')))
     }
 })
 

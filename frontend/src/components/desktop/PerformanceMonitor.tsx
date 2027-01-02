@@ -14,6 +14,7 @@ import {
     overlayMetrics,
     overlayOpacities,
     overlayPositions,
+    overlayScopes,
     overlaySizes,
     publishOverlayStatus,
     saveDesktopPreferences,
@@ -22,6 +23,7 @@ import {
     useLocalCollectionPaused,
     useOverlayStatus,
     type OverlayMetric,
+    type OverlayScope,
     type OverlaySettings,
 } from '@/lib/native/desktop'
 import { useSession } from '@/lib/use-session'
@@ -55,6 +57,21 @@ const metricIcons: Record<OverlayMetric, Group> = {
     low01: 'gpu',
 }
 const frameStatistics: readonly OverlayMetric[] = ['frametime', 'low1', 'low01']
+const appScopedMetrics: readonly OverlayMetric[] = ['cpu', 'memory', 'memoryUsed', 'fps']
+const scopeOptionLabels: Record<OverlayScope, string> = {
+    system: 'System',
+    app: 'Selected app',
+}
+const scopeOptionHints: Record<OverlayScope, string> = {
+    system: 'Whole machine (all apps & processes)',
+    app: 'Selected app & its helper processes',
+}
+const metricScopeHint = (metric: OverlayMetric, platformName?: string) => {
+    if (appScopedMetrics.includes(metric)) return 'App'
+    if (metric === 'gpu' && platformName === 'darwin') return 'System (macOS)'
+    if (metric === 'temperature' || metric === 'power' || metric === 'network' || metric === 'gpu') return 'System'
+    return undefined
+}
 const label = (value: string) => value.charAt(0).toUpperCase() + value.slice(1).replace('-', ' ')
 const applicationLabel = (id: string, platform?: string) =>
     (id.startsWith('wayland:') ? id.slice('wayland:'.length).split('.').at(-1) : undefined) ??
@@ -100,9 +117,13 @@ export default function PerformanceMonitor({
     }, [open, platform])
     const outdated = !platform?.launchOverlay || !platform.stopOverlay
     const running = status?.running === true
-    const enabled = preferences.overlay.metrics.filter((metric) => overlayMetrics.includes(metric))
+    const supportedMetrics =
+        platform?.platform === 'darwin'
+            ? overlayMetrics.filter((metric) => !frameStatistics.includes(metric))
+            : overlayMetrics
+    const enabled = preferences.overlay.metrics.filter((metric) => supportedMetrics.includes(metric))
     const settings: OverlaySettings = { ...preferences.overlay, metrics: enabled }
-    const rows = [...enabled, ...overlayMetrics.filter((metric) => !enabled.includes(metric))]
+    const rows = [...enabled, ...supportedMetrics.filter((metric) => !enabled.includes(metric))]
     const selectedApp = settings.application
     const selectedAppName = selectedApp
         ? (applications[selectedApp] ?? applicationLabel(selectedApp, platform?.platform))
@@ -222,6 +243,35 @@ export default function PerformanceMonitor({
                                     )}
                                 </label>
                             )}
+                        {selectedApp && status?.applicationTargeting !== false && (
+                            <div className='grid gap-2 text-sm' role='group' aria-label='Metric scope'>
+                                <span className='font-medium'>Metric scope</span>
+                                <div className='grid grid-cols-2 gap-1 rounded-md border border-border bg-muted/40 p-1'>
+                                    {overlayScopes.map((scope) => {
+                                        const active = settings.metricScope === scope
+                                        return (
+                                            <button
+                                                key={scope}
+                                                type='button'
+                                                aria-pressed={active}
+                                                className={
+                                                    'rounded-sm px-3 py-1.5 text-xs font-medium transition-colors ' +
+                                                    (active
+                                                        ? 'bg-background text-foreground shadow-sm'
+                                                        : 'text-muted-foreground hover:text-foreground')
+                                                }
+                                                onClick={() => update({ metricScope: scope })}
+                                            >
+                                                {scopeOptionLabels[scope]}
+                                            </button>
+                                        )
+                                    })}
+                                </div>
+                                <span className='text-xs text-muted-foreground'>
+                                    {scopeOptionHints[settings.metricScope]}
+                                </span>
+                            </div>
+                        )}
                         {status?.nativeWayland && status.applicationTargeting === false && (
                             <p className='text-xs text-muted-foreground'>
                                 {selectedApp
@@ -298,10 +348,12 @@ export default function PerformanceMonitor({
                                                 />
                                                 <MetricIcon group={metricIcons[metric]} compact />
                                                 {name}
-                                                {frameStatistics.includes(metric) &&
-                                                    platform?.platform === 'darwin' && (
+                                                {settings.metricScope === 'app' &&
+                                                    selectedApp &&
+                                                    status?.applicationTargeting !== false &&
+                                                    metricScopeHint(metric, platform?.platform) && (
                                                         <span className='text-xs text-muted-foreground'>
-                                                            Not measurable on macOS
+                                                            {metricScopeHint(metric, platform?.platform)}
                                                         </span>
                                                     )}
                                             </label>
@@ -369,6 +421,20 @@ export default function PerformanceMonitor({
                                 onChange={(opacity) => update({ opacity })}
                             />
                         </div>
+                        <label className='flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2 text-sm'>
+                            <span className='grid gap-0.5'>
+                                <span className='font-medium'>Show graphs</span>
+                                <span className='text-xs text-muted-foreground'>
+                                    Display compact sparklines next to each metric.
+                                </span>
+                            </span>
+                            <input
+                                className='accent-primary'
+                                type='checkbox'
+                                checked={settings.graphs}
+                                onChange={(event) => update({ graphs: event.target.checked })}
+                            />
+                        </label>
                         {(collectorPaused || status?.collecting === false) && (
                             <div className='flex flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm'>
                                 <span className='text-muted-foreground'>Local metric collection is paused.</span>
