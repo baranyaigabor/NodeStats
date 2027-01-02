@@ -29,6 +29,7 @@ const overlayPositionLabels = Object.freeze({
 const overlaySizes = ['Compact', 'Standard', 'Large']
 const overlayColors = ['green', 'white', 'yellow', 'cyan', 'orange']
 const overlayLayouts = ['vertical', 'horizontal']
+const overlayScopes = ['system', 'app']
 const defaultOverlaySettings = Object.freeze({
     metrics: Object.freeze(['fps', 'cpu', 'gpu', 'memory', 'temperature']),
     position: 'top-left',
@@ -36,9 +37,12 @@ const defaultOverlaySettings = Object.freeze({
     color: 'green',
     layout: 'vertical',
     opacity: 80,
+    graphs: false,
+    metricScope: 'system',
 })
 const staleAfter = 10_000
 const metalFpsStaleAfter = 3000
+const metalFpsHeartbeatMs = 1500
 const missing = '--'
 
 const pick = (value, allowed, fallback) => (allowed.includes(value) ? value : fallback)
@@ -78,56 +82,12 @@ function normalizeOverlaySettings(input, platform = process.platform) {
         color: pick(source.color, overlayColors, defaultOverlaySettings.color),
         layout: pick(source.layout, overlayLayouts, defaultOverlaySettings.layout),
         opacity,
+        graphs: source.graphs === true,
+        metricScope: pick(source.metricScope, overlayScopes, defaultOverlaySettings.metricScope),
     }
 }
 
 const measured = (metric) => metric != null && typeof metric.value === 'number' && Number.isFinite(metric.value)
-
-// Mirrors networkReadings() in frontend/src/components/monitor/data.ts.
-function networkReadings(metrics) {
-    const download = metrics.find((metric) => metric.key === 'network.download')
-    const upload = metrics.find((metric) => metric.key === 'network.upload')
-    if (download && upload) return { download, upload }
-
-    let rx
-    for (const metric of metrics) {
-        if (!/^network\.[a-f0-9]+\.rx$/.test(metric.key) || /^(lo\d*|loopback)\b/i.test(String(metric.label))) continue
-        if (!rx || String(metric.label).localeCompare(String(rx.label)) < 0) rx = metric
-    }
-    const pairedTxKey = rx?.key.replace(/\.rx$/, '.tx')
-    return {
-        download: download ?? rx,
-        upload: upload ?? (pairedTxKey && metrics.find((metric) => metric.key === pairedTxKey)),
-    }
-}
-
-// Mirrors primary() in frontend/src/components/monitor/data.ts for the non-network groups.
-function primary(group, metrics) {
-    const canonicalKey = group + '.usage'
-    let first
-    let canonical
-    let firstMeasured
-    let preferred
-    let watts
-    for (const metric of metrics) {
-        if (metric.group !== group) continue
-        first ??= metric
-        if (!canonical && metric.key === canonicalKey) {
-            canonical = metric
-            if (measured(metric)) return metric
-        }
-        if (!measured(metric)) continue
-        firstMeasured ??= metric
-        if (group === 'power') {
-            if (metric.key === 'power.system.load') preferred ??= metric
-            if (metric.unit === 'W') watts ??= metric
-        } else if (group === 'gpu' && metric.unit === '%' && metric.key.endsWith('.usage')) {
-            preferred ??= metric
-        }
-    }
-    if (group === 'power' || group === 'gpu') return preferred ?? watts ?? firstMeasured ?? first
-    return firstMeasured ?? canonical ?? first
-}
 
 function decimal(value) {
     const rounded = Math.round(value * 10) / 10
@@ -172,7 +132,50 @@ function networkBytesPerSecond(reading) {
     return reading.value
 }
 
-function metricStatus(kind, reading, metrics = []) {
+function createPrimarySlot(group) {
+    return {
+        group,
+        canonicalKey: group + '.usage',
+        first: undefined,
+        canonical: undefined,
+        canonicalMeasured: undefined,
+        firstMeasured: undefined,
+        preferred: undefined,
+        watts: undefined,
+    }
+}
+
+function recordPrimary(slot, metric, isMeasured) {
+    slot.first ??= metric
+    if (!slot.canonical && metric.key === slot.canonicalKey) {
+        slot.canonical = metric
+        if (isMeasured) slot.canonicalMeasured ??= metric
+    }
+    if (!isMeasured) return
+    slot.firstMeasured ??= metric
+    if (slot.group === 'power') {
+        if (metric.key === 'power.system.load') slot.preferred ??= metric
+        if (metric.unit === 'W') slot.watts ??= metric
+    } else if (slot.group === 'gpu' && metric.unit === '%' && metric.key.endsWith('.usage')) {
+        slot.preferred ??= metric
+    }
+}
+
+function resolvePrimary(slot) {
+    if (slot.canonicalMeasured) return slot.canonicalMeasured
+    if (slot.group === 'power' || slot.group === 'gpu')
+        return slot.preferred ?? slot.watts ?? slot.firstMeasured ?? slot.first
+    return slot.firstMeasured ?? slot.canonical ?? slot.first
+}
+
+const makeLine = (metric, label, reading, fallbackUnit, memoryPct, memoryTotal) => ({
+    metric,
+    label,
+    ...formatReading(reading, fallbackUnit),
+    status: metricStatusWithContext(metric, reading, memoryPct, memoryTotal),
+})
+
+function metricStatusWithContext(kind, reading, memoryPct, memoryTotal) {
     if (!measured(reading)) return 'unknown'
     const { value } = reading
     switch (kind) {
@@ -186,10 +189,9 @@ function metricStatus(kind, reading, metrics = []) {
         case 'memory':
             return thresholdStatus(value, 70, 85)
         case 'memoryUsed': {
-            const pct = metrics.find((metric) => metric.key === 'memory.usage' && metric.unit === '%')
-            if (measured(pct)) return thresholdStatus(pct.value, 70, 85)
-            const total = metrics.find((metric) => metric.key === 'memory.total')
-            if (measured(total) && total.value > 0) return thresholdStatus((value / total.value) * 100, 70, 85)
+            if (measured(memoryPct)) return thresholdStatus(memoryPct.value, 70, 85)
+            if (measured(memoryTotal) && memoryTotal.value > 0)
+                return thresholdStatus((value / memoryTotal.value) * 100, 70, 85)
             return 'good'
         }
         case 'temperature':
@@ -203,79 +205,111 @@ function metricStatus(kind, reading, metrics = []) {
     }
 }
 
-const line = (metric, label, reading, fallbackUnit, metrics) => ({
-    metric,
-    label,
-    ...formatReading(reading, fallbackUnit),
-    status: metricStatus(metric, reading, metrics),
-})
-
-const metricLines = {
-    fps: (metrics) => [
-        line(
-            'fps',
-            'FPS',
-            metrics.find((m) => m.key === 'gpu.metal.fps'),
-            '',
-            metrics,
-        ),
-    ],
-    cpu: (metrics) => [line('cpu', 'CPU', primary('cpu', metrics), '%', metrics)],
-    gpu: (metrics) => [line('gpu', 'GPU', primary('gpu', metrics), '%', metrics)],
-    memory: (metrics) => [line('memory', 'RAM', primary('memory', metrics), '%', metrics)],
-    memoryUsed: (metrics) => [
-        line(
-            'memoryUsed',
-            'MEM',
-            metrics.find((m) => m.key === 'memory.used'),
-            'GB',
-            metrics,
-        ),
-    ],
-    temperature: (metrics) => {
-        let hottest
-        for (const metric of metrics) {
-            if (metric.unit === '°C' && measured(metric) && (!hottest || metric.value > hottest.value)) hottest = metric
-        }
-        return [line('temperature', 'TEMP', hottest, '°C', metrics)]
-    },
-    power: (metrics) => [line('power', 'PWR', primary('power', metrics), 'W', metrics)],
-    displayHz: () => [line('displayHz', 'DISPLAY', undefined, 'Hz')],
-    frametime: () => [line('frametime', 'FRAME', undefined, 'ms')],
-    low1: () => [line('low1', '1% LOW', undefined, '')],
-    low01: () => [line('low01', '0.1% LOW', undefined, '')],
-    network: (metrics) => {
-        const { download, upload } = networkReadings(metrics)
-        return [line('network', 'DL', download, 'B/s', metrics), line('network', 'UL', upload, 'B/s', metrics)]
-    },
-}
-
 function overlayFrame(sample, settings, now = Date.now()) {
     return frameFromMetrics(sample, normalizeOverlaySettings(settings), now <= Date.parse(sample?.at) + staleAfter)
 }
 
 function frameFromMetrics(sample, settings, fresh) {
-    const metrics =
-        fresh && Array.isArray(sample?.metrics)
-            ? sample.metrics.filter((metric) => metric && typeof metric.key === 'string')
-            : []
-    return {
-        type: 'frame',
-        lines: settings.metrics.flatMap((metric) => metricLines[metric](metrics)),
+    const cpu = createPrimarySlot('cpu')
+    const gpu = createPrimarySlot('gpu')
+    const memory = createPrimarySlot('memory')
+    const power = createPrimarySlot('power')
+    let fps
+    let memoryUsed
+    let memoryPct
+    let memoryTotal
+    let hottest
+    let download
+    let upload
+    let rx
+    let txByKey
+
+    if (fresh && Array.isArray(sample?.metrics)) {
+        for (const metric of sample.metrics) {
+            if (!metric || typeof metric.key !== 'string') continue
+            const { key, unit, group } = metric
+            const isMeasured = measured(metric)
+
+            if (group === 'cpu') recordPrimary(cpu, metric, isMeasured)
+            else if (group === 'gpu') recordPrimary(gpu, metric, isMeasured)
+            else if (group === 'memory') recordPrimary(memory, metric, isMeasured)
+            else if (group === 'power') recordPrimary(power, metric, isMeasured)
+
+            if (key === 'gpu.metal.fps') fps ??= metric
+            else if (key === 'memory.used') memoryUsed ??= metric
+            else if (key === 'memory.usage' && unit === '%') memoryPct ??= metric
+            else if (key === 'memory.total') memoryTotal ??= metric
+            else if (key === 'network.download') download ??= metric
+            else if (key === 'network.upload') upload ??= metric
+            else if (/^network\.[a-f0-9]+\.rx$/.test(key) && !/^(lo\d*|loopback)\b/i.test(String(metric.label))) {
+                if (!rx || String(metric.label).localeCompare(String(rx.label)) < 0) rx = metric
+            } else if (/^network\.[a-f0-9]+\.tx$/.test(key)) {
+                txByKey ??= new Map()
+                if (!txByKey.has(key)) txByKey.set(key, metric)
+            }
+
+            if (unit === '°C' && isMeasured && (!hottest || metric.value > hottest.value)) hottest = metric
+        }
     }
+
+    const netDownload = download ?? rx
+    const netUpload = upload ?? (rx && txByKey?.get(rx.key.replace(/\.rx$/, '.tx')))
+    const lines = []
+    for (const metric of settings.metrics) {
+        switch (metric) {
+            case 'fps':
+                lines.push(makeLine('fps', 'FPS', fps, '', memoryPct, memoryTotal))
+                break
+            case 'cpu':
+                lines.push(makeLine('cpu', 'CPU', resolvePrimary(cpu), '%', memoryPct, memoryTotal))
+                break
+            case 'gpu':
+                lines.push(makeLine('gpu', 'GPU', resolvePrimary(gpu), '%', memoryPct, memoryTotal))
+                break
+            case 'memory':
+                lines.push(makeLine('memory', 'RAM', resolvePrimary(memory), '%', memoryPct, memoryTotal))
+                break
+            case 'memoryUsed':
+                lines.push(makeLine('memoryUsed', 'MEM', memoryUsed, 'GB', memoryPct, memoryTotal))
+                break
+            case 'temperature':
+                lines.push(makeLine('temperature', 'TEMP', hottest, '°C', memoryPct, memoryTotal))
+                break
+            case 'power':
+                lines.push(makeLine('power', 'PWR', resolvePrimary(power), 'W', memoryPct, memoryTotal))
+                break
+            case 'displayHz':
+                lines.push(makeLine('displayHz', 'DISPLAY', undefined, 'Hz', memoryPct, memoryTotal))
+                break
+            case 'frametime':
+                lines.push(makeLine('frametime', 'FRAME', undefined, 'ms', memoryPct, memoryTotal))
+                break
+            case 'low1':
+                lines.push(makeLine('low1', '1% LOW', undefined, '', memoryPct, memoryTotal))
+                break
+            case 'low01':
+                lines.push(makeLine('low01', '0.1% LOW', undefined, '', memoryPct, memoryTotal))
+                break
+            case 'network':
+                lines.push(makeLine('network', 'DL', netDownload, 'B/s', memoryPct, memoryTotal))
+                lines.push(makeLine('network', 'UL', netUpload, 'B/s', memoryPct, memoryTotal))
+                break
+        }
+    }
+    return { type: 'frame', lines }
 }
 
 function currentMetalFps(reading, now) {
     if (!reading) return
     const { pid, value, at } = reading
     if (!Number.isInteger(pid) || pid <= 0 || pid > 0x7fff_ffff || !Number.isFinite(value) || value <= 0) return
-    if (!Number.isSafeInteger(at) || at <= 0 || at > now || now - at > metalFpsStaleAfter) return
+    if (!Number.isSafeInteger(at) || at <= 0 || at > now + 100 || now - at > metalFpsStaleAfter) return
     return { pid, value, at }
 }
 
 function overlayConfig(settings) {
-    const { position, size, color, layout, opacity } = normalizeOverlaySettings(settings)
-    return { type: 'config', position, size, color, layout, opacity }
+    const { position, size, color, layout, opacity, graphs, metricScope } = normalizeOverlaySettings(settings)
+    return { type: 'config', position, size, color, layout, opacity, graphs, metricScope }
 }
 
 function createOverlayManager({
@@ -292,7 +326,8 @@ function createOverlayManager({
     let error
     let staleTimer
     let queuedFrame
-    let lastFrame
+    let lastFrameKey
+    let lastSentAt = 0
     const frameStats = createFrameStatsStore()
 
     const status = () =>
@@ -309,9 +344,12 @@ function createOverlayManager({
         if (!input?.writable || input.writableLength) return
         const frame = queuedFrame
         queuedFrame = undefined
-        if (frame === lastFrame) return
-        lastFrame = frame
-        send(running, frame)
+        const now = Date.now()
+        const heartbeatDue = frame.hasMetalFps && now - lastSentAt >= metalFpsHeartbeatMs
+        if (frame.key === lastFrameKey && !heartbeatDue) return
+        lastFrameKey = frame.key
+        lastSentAt = now
+        send(running, frame.payload)
     }
 
     function send(running, line) {
@@ -331,11 +369,16 @@ function createOverlayManager({
         const expiresAt = Date.parse(latest?.at) + Math.max(staleAfter, getSampleIntervalMs() * 2)
         const remaining = expiresAt - now
         const frame = frameFromMetrics(latest, settings, remaining >= 0)
-        if (process.platform === 'darwin' && settings.metrics.includes('fps')) {
-            const metalFps = currentMetalFps(latestMetalFps, now)
-            if (metalFps) frame.metalFps = metalFps
-        }
-        queuedFrame = JSON.stringify(frame) + '\n'
+        const metalFps =
+            process.platform === 'darwin' && settings.metrics.includes('fps')
+                ? currentMetalFps(latestMetalFps, now)
+                : undefined
+        if (metalFps) frame.metalFps = metalFps
+        const payload = JSON.stringify(frame) + '\n'
+        const key = metalFps
+            ? JSON.stringify({ ...frame, metalFps: { pid: metalFps.pid, value: Math.round(metalFps.value) } })
+            : payload
+        queuedFrame = { payload, key, hasMetalFps: Boolean(metalFps) }
         flushFrame(child)
         if (remaining >= 0) {
             staleTimer = setTimeout(render, remaining + 1)
@@ -360,7 +403,8 @@ function createOverlayManager({
         }
         child = running
         queuedFrame = undefined
-        lastFrame = undefined
+        lastFrameKey = undefined
+        lastSentAt = 0
         let finished = false
         const finish = (message) => {
             if (finished) return
@@ -401,7 +445,9 @@ function createOverlayManager({
             previous.size !== settings.size ||
             previous.color !== settings.color ||
             previous.layout !== settings.layout ||
-            previous.opacity !== settings.opacity
+            previous.opacity !== settings.opacity ||
+            previous.graphs !== settings.graphs ||
+            previous.metricScope !== settings.metricScope
         )
             write(overlayConfig(settings))
         render()
@@ -480,4 +526,5 @@ module.exports = {
     overlayMetrics,
     overlayPositionLabels,
     overlayPositionsFor,
+    overlayScopes,
 }

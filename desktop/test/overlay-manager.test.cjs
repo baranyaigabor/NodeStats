@@ -9,6 +9,7 @@ const {
     normalizeOverlaySettings,
     overlayFrame,
     overlayMetrics,
+    overlayScopes,
 } = require('../src/overlay-manager.cjs')
 
 const now = Date.parse('2026-11-25T12:00:00.000Z')
@@ -68,6 +69,8 @@ test('overlay settings are whitelisted, deduplicated and clamped', () => {
             color: 'cyan',
             layout: 'horizontal',
             opacity: 12,
+            graphs: true,
+            metricScope: 'app',
         }),
         {
             metrics: ['network', 'cpu', 'fps'],
@@ -76,8 +79,13 @@ test('overlay settings are whitelisted, deduplicated and clamped', () => {
             color: 'cyan',
             layout: 'horizontal',
             opacity: 30,
+            graphs: true,
+            metricScope: 'app',
         },
     )
+    assert.deepEqual(overlayScopes, ['system', 'app'])
+    assert.equal(normalizeOverlaySettings({ metricScope: 'invalid' }).metricScope, 'system')
+    assert.equal(normalizeOverlaySettings({ graphs: 'yes' }).graphs, false)
     assert.equal(normalizeOverlaySettings({ opacity: 250 }).opacity, 100)
     assert.equal(normalizeOverlaySettings({ opacity: 64 }).opacity, 60)
     assert.equal(normalizeOverlaySettings({ opacity: '90' }).opacity, 80)
@@ -255,11 +263,28 @@ test('launch writes config then the latest frame, and stop or a crash is publish
     const [{ child, options }] = calls
     assert.deepEqual(options, { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
     assert.deepEqual(child.writes, [
-        { type: 'config', position: 'top-left', size: 'Standard', color: 'green', layout: 'vertical', opacity: 70 },
+        {
+            type: 'config',
+            position: 'top-left',
+            size: 'Standard',
+            color: 'green',
+            layout: 'vertical',
+            opacity: 70,
+            graphs: false,
+            metricScope: 'system',
+        },
         { type: 'frame', lines: [{ metric: 'cpu', label: 'CPU', value: '41', unit: '%', status: 'good' }] },
     ])
-    manager.configure({ ...defaultOverlaySettings, metrics: ['cpu', 'fps'], color: 'white' })
+    manager.configure({
+        ...defaultOverlaySettings,
+        metrics: ['cpu', 'fps'],
+        color: 'white',
+        graphs: true,
+        metricScope: 'app',
+    })
     assert.equal(child.writes[2].color, 'white')
+    assert.equal(child.writes[2].graphs, true)
+    assert.equal(child.writes[2].metricScope, 'app')
     assert.deepEqual(child.writes[3].lines, [
         { metric: 'cpu', label: 'CPU', value: '41', unit: '%', status: 'good' },
         { metric: 'fps', label: 'FPS', value: '--', unit: '', status: 'unknown' },
@@ -370,13 +395,47 @@ test('only fresh PID-attributed Metal timing reaches a macOS HUD with FPS select
 
     manager.push(read(), { ...timing, pid: -1 })
     assert.equal(child.writes.at(-1).metalFps, undefined)
-    manager.push(read(), { ...timing, at: now + 1 })
+    // Future timestamps within 100ms tolerance are accepted (matches Rust main.rs:209)
+    const slightFuture = { ...timing, at: now + 50 }
+    manager.push(read(), slightFuture)
+    assert.deepEqual(child.writes.at(-1).metalFps, process.platform === 'darwin' ? slightFuture : undefined)
+    // Timestamps beyond +100ms tolerance are dropped
+    manager.push(read(), { ...timing, at: now + 200 })
     assert.equal(child.writes.at(-1).metalFps, undefined)
 
     manager.push(read(), timing)
     t.mock.timers.tick(3000)
     manager.push(read(), timing)
     assert.equal(child.writes.at(-1).metalFps, undefined)
+    manager.close()
+})
+
+test('metalFps timestamp changes alone do not invalidate dedup until heartbeat interval', (t) => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now })
+    const { calls, spawnProcess } = fakeSpawn()
+    const manager = createOverlayManager({ executable: '/overlay', spawnProcess, exists: () => true })
+    const read = () => sample([metric('cpu.usage', 'cpu', '%', 27)], new Date().toISOString())
+    manager.push(read(), { pid: 123, at: now - 100, value: 60.1 })
+    manager.launch(settings(['cpu', 'fps']))
+    const { child } = calls[0]
+    const initialWrites = child.writes.length
+
+    // Advance 1000ms (< 1500ms heartbeat): new timestamp with same rounded FPS is deduped.
+    t.mock.timers.tick(1000)
+    manager.push(read(), { pid: 123, at: now + 900, value: 60.4 })
+    assert.equal(child.writes.length, initialWrites)
+
+    // Advance another 600ms (1600ms total >= 1500ms heartbeat): refreshes Rust freshness window on macOS.
+    t.mock.timers.tick(600)
+    manager.push(read(), { pid: 123, at: now + 1500, value: 60.4 })
+    assert.equal(child.writes.length, process.platform === 'darwin' ? initialWrites + 1 : initialWrites)
+
+    // Changing rounded FPS value sends immediately on macOS.
+    if (process.platform === 'darwin') {
+        manager.push(read(), { pid: 123, at: now + 1550, value: 58.2 })
+        assert.equal(child.writes.length, initialWrites + 2)
+        assert.equal(child.writes.at(-1).metalFps.value, 58.2)
+    }
     manager.close()
 })
 

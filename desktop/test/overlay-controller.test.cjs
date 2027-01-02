@@ -213,3 +213,44 @@ test('the dialog learns whether a preference exists and which position is stored
     await controller.configure({ metrics: ['cpu'], position: 'bottom-left' })
     assert.deepEqual(controller.describe(), { position: 'bottom-left', configured: true })
 })
+
+test('legacy v1 preferences with a selected application migrate to app metricScope until explicitly saved', async () => {
+    const legacyFiles = memoryFiles({
+        [preferencePath]: JSON.stringify({
+            version: 1,
+            enabled: true,
+            settings: { application: '/Applications/Game.app', metrics: ['cpu', 'memory'] },
+        }),
+    })
+    const legacy = await createOverlayPreferences({ directory: () => directory, files: legacyFiles }).load()
+    assert.equal(legacy.settings.application, '/Applications/Game.app')
+    assert.equal(legacy.settings.metricScope, 'app')
+
+    const explicitSystemFiles = memoryFiles({
+        [preferencePath]: JSON.stringify({
+            version: 1,
+            enabled: true,
+            settings: { application: '/Applications/Game.app', metrics: ['cpu', 'memory'], metricScope: 'system' },
+        }),
+    })
+    const explicit = await createOverlayPreferences({ directory: () => directory, files: explicitSystemFiles }).load()
+    assert.equal(explicit.settings.metricScope, 'system')
+
+    const noAppFiles = memoryFiles({
+        [preferencePath]: JSON.stringify({
+            version: 1,
+            enabled: true,
+            settings: { metrics: ['cpu', 'memory'] },
+        }),
+    })
+    const noApp = await createOverlayPreferences({ directory: () => directory, files: noAppFiles }).load()
+    assert.equal(noApp.settings.metricScope, 'system')
+})
+
+test('metricScope persists across tray position updates', async () => {
+    const { controller, files } = setup()
+    await controller.launch({ application: '/Applications/Game.app', metrics: ['cpu', 'memory'], metricScope: 'app' })
+    await controller.setPosition('bottom-right')
+    assert.equal(controller.settings().metricScope, 'app')
+    assert.equal(savedPreference(files).settings.metricScope, 'app')
+})

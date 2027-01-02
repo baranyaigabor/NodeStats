@@ -43,10 +43,19 @@ function createOverlayPreferences({ directory, platform = process.platform, file
             return defaults()
         }
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return defaults()
+        const rawSettings = parsed.settings && typeof parsed.settings === 'object' ? parsed.settings : undefined
+        const isLegacyV1App =
+            (parsed.version === 1 || parsed.version === undefined) &&
+            typeof rawSettings?.application === 'string' &&
+            rawSettings.application.length > 0 &&
+            rawSettings.metricScope === undefined
         return {
             stored: true,
             enabled: parsed.enabled === true,
-            settings: normalizeOverlaySettings(parsed.settings, platform),
+            settings: normalizeOverlaySettings(
+                isLegacyV1App ? { ...rawSettings, metricScope: 'app' } : rawSettings,
+                platform,
+            ),
         }
     }
 
