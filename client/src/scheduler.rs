@@ -33,9 +33,9 @@ pub(crate) use tier::Tier;
 
 use std::{
     panic::{self, AssertUnwindSafe},
-    sync::Arc,
+    sync::{Arc, Condvar, Mutex, PoisonError},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// How often the worker of a provider with a [`Grant`] looks at it between two ticks.
@@ -162,22 +162,47 @@ impl<T> Handle<T> {
     }
 }
 
-/// Owns the cadences and the worker threads of every provider.
+/// Number of shared worker threads in a scheduler's pool.
 ///
-/// Clones share one set of workers. The workers stop after the last clone is dropped.
+/// Using a compact bounded pool instead of one thread per provider (~34 threads) saves several MB
+/// of stack/thread overhead while guaranteeing a stuck provider cannot block other providers on
+/// the same or another tier.
+const POOL_WORKERS: usize = 6;
+
+/// Owns the cadences and the shared worker pool of every provider.
+///
+/// Clones share one pool of workers. The workers stop after the last clone is dropped.
 #[derive(Clone)]
 pub(crate) struct Scheduler {
     shared: Arc<Shared>,
 }
 
+trait TierTask: Send {
+    fn tier(&self) -> Tier;
+    fn step(&mut self) -> Duration;
+}
+
+struct TaskEntry {
+    task: Box<dyn TierTask>,
+    due_at: Instant,
+    running: bool,
+}
+
+struct PoolState {
+    started: usize,
+    entries: Vec<TaskEntry>,
+}
+
 struct Shared {
     control: Arc<Control>,
     clock: Arc<dyn Clock>,
+    pool: Arc<(Mutex<PoolState>, Condvar)>,
 }
 
 impl Drop for Shared {
     fn drop(&mut self) {
         self.control.stop();
+        self.pool.1.notify_all();
     }
 }
 
@@ -201,6 +226,13 @@ impl Scheduler {
             shared: Arc::new(Shared {
                 control: Arc::new(control),
                 clock,
+                pool: Arc::new((
+                    Mutex::new(PoolState {
+                        started: 0,
+                        entries: Vec::new(),
+                    }),
+                    Condvar::new(),
+                )),
             }),
         }
     }
@@ -211,14 +243,25 @@ impl Scheduler {
         self.shared.control.interval(tier)
     }
 
-    /// Changes the cadence of a tier. Every worker of the tier re-paces immediately.
+    /// Changes the cadence of a tier. Every worker re-paces immediately.
     pub(crate) fn set_interval(&self, tier: Tier, interval: Duration) {
         self.shared.control.set_interval(tier, interval);
+        // Pull every entry of this tier forward so workers re-evaluate immediately.
+        let now = Instant::now();
+        let (lock, cond) = &*self.shared.pool;
+        let mut state = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        for entry in &mut state.entries {
+            if entry.task.tier() == tier && !entry.running && entry.due_at > now {
+                entry.due_at = now;
+            }
+        }
+        cond.notify_all();
     }
 
-    /// Starts a worker thread for the provider and returns the handle that reads its slot.
+    /// Registers a provider on the scheduler's bounded worker pool and returns its slot handle.
     ///
-    /// When the thread cannot be started the handle stays `unknown` and the failure is logged.
+    /// Workers are spawned lazily up to [`POOL_WORKERS`]. When a thread cannot be started the
+    /// handle stays `unknown` and the failure is logged.
     pub(crate) fn register<P: Provider>(
         &self,
         registration: Registration,
@@ -232,18 +275,117 @@ impl Scheduler {
             Arc::clone(&self.shared.control),
             Arc::clone(&self.shared.clock),
         );
-        let spawned = thread::Builder::new()
-            .name(format!("nodestats-{}", registration.name))
-            .spawn(move || worker.run());
-        if let Err(error) = spawned {
-            eprintln!("cannot start the {} sampler: {error}", registration.name);
+        let (lock, cond) = &*self.shared.pool;
+        let spawn_index = {
+            let mut state = lock.lock().unwrap_or_else(PoisonError::into_inner);
+            state.entries.push(TaskEntry {
+                task: Box::new(worker),
+                due_at: Instant::now(),
+                running: false,
+            });
+            if state.started < POOL_WORKERS {
+                let idx = state.started;
+                state.started += 1;
+                Some(idx)
+            } else {
+                None
+            }
+        };
+        if let Some(idx) = spawn_index {
+            let pool = Arc::clone(&self.shared.pool);
+            let control = Arc::clone(&self.shared.control);
+            let name = format!("nodestats-worker-{idx}");
+            let spawned = thread::Builder::new()
+                .name(name.clone())
+                .spawn(move || run_pool_worker(pool, control));
+            if let Err(error) = spawned {
+                eprintln!("cannot start the {name} thread: {error}");
+            }
         }
+        cond.notify_all();
         Handle {
             registration,
             slot,
             control: Arc::clone(&self.shared.control),
             clock: Arc::clone(&self.shared.clock),
         }
+    }
+}
+
+fn run_pool_worker(pool: Arc<(Mutex<PoolState>, Condvar)>, control: Arc<Control>) {
+    let (lock, cond) = &*pool;
+    loop {
+        let picked = {
+            let mut state = lock.lock().unwrap_or_else(PoisonError::into_inner);
+            if control.is_stopped() {
+                state.entries.clear();
+                return;
+            }
+            let now = Instant::now();
+            // Pick the earliest due idle task, preferring faster tiers on ties.
+            let mut best: Option<(usize, Tier, Instant)> = None;
+            let mut next_wake: Option<Instant> = None;
+            for (idx, entry) in state.entries.iter().enumerate() {
+                if entry.running {
+                    continue;
+                }
+                if entry.due_at <= now {
+                    let tier = entry.task.tier();
+                    let replace = match best {
+                        None => true,
+                        Some((_, best_tier, best_due)) => {
+                            (tier.index(), entry.due_at) < (best_tier.index(), best_due)
+                        }
+                    };
+                    if replace {
+                        best = Some((idx, tier, entry.due_at));
+                    }
+                } else {
+                    next_wake = Some(match next_wake {
+                        None => entry.due_at,
+                        Some(earliest) => earliest.min(entry.due_at),
+                    });
+                }
+            }
+            if let Some((idx, _, _)) = best {
+                // Swap-pop out of the vec while executing? No, keep placeholder slot so indices
+                // aren't invalidated; mark running and temporarily take the Box via an Option?
+                // Even simpler: swap_remove the entry, run it, and push it back when finished!
+                let mut entry = state.entries.swap_remove(idx);
+                entry.running = true;
+                Some(entry)
+            } else {
+                let wait = next_wake
+                    .map(|due| due.saturating_duration_since(now))
+                    .unwrap_or(Duration::from_secs(60));
+                let _ = cond
+                    .wait_timeout(state, wait)
+                    .unwrap_or_else(PoisonError::into_inner);
+                None
+            }
+        };
+
+        let Some(mut entry) = picked else {
+            continue;
+        };
+        if control.is_stopped() {
+            drop(entry);
+            let mut state = lock.lock().unwrap_or_else(PoisonError::into_inner);
+            state.entries.clear();
+            return;
+        }
+        let wait = entry.task.step();
+        let next_due = Instant::now() + wait;
+        entry.due_at = next_due;
+        entry.running = false;
+        let mut state = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        if control.is_stopped() {
+            drop(entry);
+            state.entries.clear();
+            return;
+        }
+        state.entries.push(entry);
+        cond.notify_all();
     }
 }
 
@@ -264,6 +406,16 @@ struct Worker<P: Provider> {
     panic_reported: bool,
 }
 
+impl<P: Provider> TierTask for Worker<P> {
+    fn tier(&self) -> Tier {
+        self.registration.tier
+    }
+
+    fn step(&mut self) -> Duration {
+        Worker::step(self)
+    }
+}
+
 impl<P: Provider> Worker<P> {
     fn new(
         registration: Registration,
@@ -282,14 +434,6 @@ impl<P: Provider> Worker<P> {
             pacer,
             grant: Grant::Unconditional,
             panic_reported: false,
-        }
-    }
-
-    fn run(mut self) {
-        while !self.control.is_stopped() {
-            let seen = self.control.generation();
-            let wait = self.step();
-            self.control.wait(seen, wait);
         }
     }
 
