@@ -401,7 +401,8 @@ function DesktopRuntimeActive() {
             const started = Date.now()
             localInFlight = true
             try {
-                const local = await platform.localSnapshot()
+                const readLocal = (platform as { localSummary?: typeof platform.localSnapshot }).localSummary
+                const local = await (readLocal ? readLocal() : platform.localSnapshot())
                 if (signal.aborted) return
                 localHost = {
                     hostname: local.node.hostname,
