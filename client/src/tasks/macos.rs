@@ -1,5 +1,6 @@
 use super::{ProcessReading, platform};
 use crate::platform::probe_runtime;
+#[cfg(test)]
 use serde::Deserialize;
 use std::{
     collections::HashMap,
@@ -10,9 +11,12 @@ use std::{
 };
 
 const INTERVAL: Duration = Duration::from_secs(1);
-const LOCAL_IDLE: Duration = Duration::from_secs(5);
+const BACKGROUND_INTERVAL: Duration = Duration::from_secs(10);
+const INTERACTIVE_WINDOW: Duration = Duration::from_secs(5);
+const LOCAL_IDLE: Duration = Duration::from_secs(25);
 const REMOTE_IDLE: Duration = Duration::from_secs(65);
-const MAX_READING_AGE: Duration = Duration::from_secs(4);
+const MAX_INTERACTIVE_READING_AGE: Duration = Duration::from_secs(4);
+const MAX_BACKGROUND_READING_AGE: Duration = Duration::from_secs(25);
 const MAX_JS_SAFE_INT: u64 = (1 << 53) - 1;
 
 #[derive(Default)]
@@ -24,6 +28,7 @@ pub(super) struct Collector {
 #[derive(Default)]
 struct State {
     requested: Option<Instant>,
+    interactive_at: Option<Instant>,
     processes: Vec<(u32, u64)>,
     latest: Option<Snapshot>,
     polling: bool,
@@ -40,8 +45,24 @@ impl Collector {
     }
 
     pub(super) fn read(&mut self, pids: &[(u32, u64)]) -> HashMap<u32, ProcessReading> {
-        let mut state = self.shared.lock().unwrap();
-        state.requested = Some(Instant::now());
+        self.read_with_mode(pids, true)
+    }
+
+    pub(super) fn read_background(&mut self, pids: &[(u32, u64)]) -> HashMap<u32, ProcessReading> {
+        self.read_with_mode(pids, false)
+    }
+
+    fn read_with_mode(
+        &mut self,
+        pids: &[(u32, u64)],
+        interactive: bool,
+    ) -> HashMap<u32, ProcessReading> {
+        let now = Instant::now();
+        let mut state = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+        state.requested = Some(now);
+        if interactive || self.remote {
+            state.interactive_at = Some(now);
+        }
         state.processes.clear();
         state.processes.extend_from_slice(pids);
         if !state.polling && !pids.is_empty() {
@@ -52,10 +73,19 @@ impl Collector {
                 .spawn(move || poll(shared, idle))
                 .is_ok();
         }
+        let max_age = if interactive
+            || state
+                .interactive_at
+                .is_some_and(|at| at.elapsed() < INTERACTIVE_WINDOW)
+        {
+            MAX_INTERACTIVE_READING_AGE
+        } else {
+            MAX_BACKGROUND_READING_AGE
+        };
         let Some(snapshot) = &state.latest else {
             return HashMap::new();
         };
-        if snapshot.at.elapsed() > MAX_READING_AGE {
+        if snapshot.at.elapsed() > max_age {
             return HashMap::new();
         }
         pids.iter()
@@ -68,31 +98,39 @@ impl Collector {
 }
 
 fn poll(shared: Weak<Mutex<State>>, idle: Duration) {
-    let has_agx = probe_runtime(
-        "/usr/sbin/ioreg",
-        &["-a", "-r", "-d", "1", "-c", "AGXAccelerator", "-w0"],
-        Duration::from_millis(450),
-        false,
-    )
-    .is_some_and(|bytes| !bytes.is_empty());
+    let has_agx = has_iokit_service(c"AGXAccelerator");
     loop {
-        let mut processes = {
+        let (mut processes, cadence) = {
             let Some(shared) = shared.upgrade() else {
                 return;
             };
-            let mut state = shared.lock().unwrap();
+            let mut state = shared.lock().unwrap_or_else(|e| e.into_inner());
             if state.processes.is_empty() || state.requested.is_none_or(|at| at.elapsed() >= idle) {
                 state.polling = false;
                 return;
             }
-            state.processes.clone()
+            let cadence = if state
+                .interactive_at
+                .is_some_and(|at| at.elapsed() < INTERACTIVE_WINDOW)
+            {
+                INTERVAL
+            } else {
+                BACKGROUND_INTERVAL
+            };
+            (state.processes.clone(), cadence)
         };
         processes.retain(|&(pid, start)| platform::identity(pid) == Some(start));
 
         let before_gpu = has_agx.then(gpu_snapshot).unwrap_or_default();
         let before_at = Instant::now();
         let network = network_sample();
-        thread::sleep(INTERVAL.saturating_sub(before_at.elapsed()));
+        // When in interactive mode, sleep just to complete the 1s window.
+        // When only background ProcessSampler is active, wait for the 10s cadence
+        // while waking early if interactive Task Manager becomes active or idle expires.
+        let sample_wait = INTERVAL.saturating_sub(before_at.elapsed());
+        if !sample_wait.is_zero() {
+            thread::sleep(sample_wait);
+        }
         let after_gpu = has_agx.then(gpu_snapshot).unwrap_or_default();
         let after_at = Instant::now();
         let elapsed = after_at.duration_since(before_at);
@@ -110,10 +148,30 @@ fn poll(shared: Weak<Mutex<State>>, idle: Duration) {
             })
             .collect();
         if let Some(shared) = shared.upgrade() {
-            shared.lock().unwrap().latest = Some(Snapshot {
+            shared.lock().unwrap_or_else(|e| e.into_inner()).latest = Some(Snapshot {
                 at: after_at,
                 readings,
             });
+        }
+        // Rest until the next cadence tick, checking periodically so an interactive
+        // Task Manager request immediately snaps back to 1s responsiveness.
+        let cycle_end = before_at + cadence;
+        while Instant::now() < cycle_end {
+            let Some(shared) = shared.upgrade() else {
+                return;
+            };
+            let state = shared.lock().unwrap_or_else(|e| e.into_inner());
+            if state.processes.is_empty() || state.requested.is_none_or(|at| at.elapsed() >= idle) {
+                break;
+            }
+            if state
+                .interactive_at
+                .is_some_and(|at| at.elapsed() < INTERACTIVE_WINDOW)
+            {
+                break;
+            }
+            drop(state);
+            thread::sleep(Duration::from_millis(500).min(cycle_end.saturating_duration_since(Instant::now())));
         }
     }
 }
@@ -193,12 +251,97 @@ fn network_rates(csv: &str) -> HashMap<u32, NetworkReading> {
     readings
 }
 
+type CfRef = *const c_void;
+const CF_UTF8_ENCODING: u32 = 0x0800_0100;
+const CF_NUMBER_SINT64: isize = 4;
+
+#[link(name = "IOKit", kind = "framework")]
+unsafe extern "C" {
+    fn IOServiceMatching(name: *const std::ffi::c_char) -> CfRef;
+    fn IOServiceGetMatchingServices(port: u32, matching: CfRef, iterator: *mut u32) -> i32;
+    fn IOIteratorNext(iterator: u32) -> u32;
+    fn IOObjectRelease(object: u32) -> i32;
+    fn IORegistryEntryGetRegistryEntryID(entry: u32, entry_id: *mut u64) -> i32;
+    fn IORegistryEntryCreateCFProperty(
+        entry: u32,
+        key: CfRef,
+        allocator: CfRef,
+        options: u32,
+    ) -> CfRef;
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFRelease(object: CfRef);
+    fn CFGetTypeID(object: CfRef) -> usize;
+    fn CFStringGetTypeID() -> usize;
+    fn CFStringCreateWithCString(
+        allocator: CfRef,
+        text: *const std::ffi::c_char,
+        encoding: u32,
+    ) -> CfRef;
+    fn CFStringGetCString(
+        string: CfRef,
+        buffer: *mut std::ffi::c_char,
+        size: isize,
+        encoding: u32,
+    ) -> bool;
+    fn CFArrayGetTypeID() -> usize;
+    fn CFArrayGetCount(array: CfRef) -> isize;
+    fn CFArrayGetValueAtIndex(array: CfRef, index: isize) -> CfRef;
+    fn CFDictionaryGetTypeID() -> usize;
+    fn CFDictionaryGetValue(dictionary: CfRef, key: CfRef) -> CfRef;
+    fn CFNumberGetTypeID() -> usize;
+    fn CFNumberGetValue(number: CfRef, number_type: isize, value_ptr: *mut c_void) -> bool;
+}
+
+struct CfOwned(CfRef);
+impl CfOwned {
+    fn new(reference: CfRef) -> Option<Self> {
+        (!reference.is_null()).then_some(Self(reference))
+    }
+}
+impl Drop for CfOwned {
+    fn drop(&mut self) {
+        unsafe { CFRelease(self.0) };
+    }
+}
+
+struct IoObject(u32);
+impl Drop for IoObject {
+    fn drop(&mut self) {
+        unsafe { IOObjectRelease(self.0) };
+    }
+}
+
+fn has_iokit_service(class: &std::ffi::CStr) -> bool {
+    unsafe {
+        let matching = IOServiceMatching(class.as_ptr());
+        if matching.is_null() {
+            return false;
+        }
+        let mut handle = 0;
+        if IOServiceGetMatchingServices(0, matching, &mut handle) != 0 || handle == 0 {
+            return false;
+        }
+        let iterator = IoObject(handle);
+        let entry = IOIteratorNext(iterator.0);
+        if entry == 0 {
+            return false;
+        }
+        let _entry = IoObject(entry);
+        true
+    }
+}
+
+#[cfg(test)]
 #[derive(Deserialize)]
 struct GpuUsage {
     #[serde(rename = "accumulatedGPUTime")]
     total_ns: u64,
 }
 
+#[cfg(test)]
 #[derive(Deserialize)]
 struct GpuClient {
     #[serde(rename = "IORegistryEntryID")]
@@ -212,17 +355,127 @@ struct GpuClient {
 type GpuCounters = HashMap<u32, HashMap<u64, (usize, u64)>>;
 
 fn gpu_snapshot() -> GpuCounters {
-    probe_runtime(
-        "/usr/sbin/ioreg",
-        &["-a", "-r", "-d", "1", "-c", "AGXDeviceUserClient", "-w0"],
-        Duration::from_millis(450),
-        false,
-    )
-    .and_then(|bytes| plist::from_bytes::<Vec<GpuClient>>(&bytes).ok())
-    .map(gpu_counters)
-    .unwrap_or_default()
+    let mut counters = GpuCounters::new();
+    let null = std::ptr::null();
+    unsafe {
+        let matching = IOServiceMatching(c"AGXDeviceUserClient".as_ptr());
+        if matching.is_null() {
+            return counters;
+        }
+        let mut handle = 0;
+        if IOServiceGetMatchingServices(0, matching, &mut handle) != 0 || handle == 0 {
+            return counters;
+        }
+        let iterator = IoObject(handle);
+        let Some(creator_key) = CfOwned::new(CFStringCreateWithCString(
+            null,
+            c"IOUserClientCreator".as_ptr(),
+            CF_UTF8_ENCODING,
+        )) else {
+            return counters;
+        };
+        let Some(usage_key) = CfOwned::new(CFStringCreateWithCString(
+            null,
+            c"AppUsage".as_ptr(),
+            CF_UTF8_ENCODING,
+        )) else {
+            return counters;
+        };
+        let Some(gpu_time_key) = CfOwned::new(CFStringCreateWithCString(
+            null,
+            c"accumulatedGPUTime".as_ptr(),
+            CF_UTF8_ENCODING,
+        )) else {
+            return counters;
+        };
+        let string_tid = CFStringGetTypeID();
+        let array_tid = CFArrayGetTypeID();
+        let dict_tid = CFDictionaryGetTypeID();
+        let number_tid = CFNumberGetTypeID();
+
+        loop {
+            let entry_raw = IOIteratorNext(iterator.0);
+            if entry_raw == 0 {
+                break;
+            }
+            let entry = IoObject(entry_raw);
+            let mut id = 0u64;
+            if IORegistryEntryGetRegistryEntryID(entry.0, &raw mut id) != 0 {
+                continue;
+            }
+            let Some(creator_ref) = CfOwned::new(IORegistryEntryCreateCFProperty(
+                entry.0,
+                creator_key.0,
+                null,
+                0,
+            )) else {
+                continue;
+            };
+            if CFGetTypeID(creator_ref.0) != string_tid {
+                continue;
+            }
+            let mut creator_buf = [0i8; 256];
+            if !CFStringGetCString(
+                creator_ref.0,
+                creator_buf.as_mut_ptr(),
+                creator_buf.len() as isize,
+                CF_UTF8_ENCODING,
+            ) {
+                continue;
+            }
+            let Ok(creator) = std::ffi::CStr::from_ptr(creator_buf.as_ptr()).to_str() else {
+                continue;
+            };
+            let Some(pid) = creator
+                .strip_prefix("pid ")
+                .and_then(|rest| rest.split_once(','))
+                .and_then(|(pid, _)| pid.parse::<u32>().ok())
+                .filter(|&pid| pid != 0)
+            else {
+                continue;
+            };
+            let Some(usage_ref) =
+                CfOwned::new(IORegistryEntryCreateCFProperty(entry.0, usage_key.0, null, 0))
+            else {
+                continue;
+            };
+            if CFGetTypeID(usage_ref.0) != array_tid {
+                continue;
+            }
+            let count = CFArrayGetCount(usage_ref.0);
+            if count < 0 || count > 1024 {
+                continue;
+            }
+            let mut total_ns = 0u64;
+            let mut valid = true;
+            for i in 0..count {
+                let item = CFArrayGetValueAtIndex(usage_ref.0, i);
+                if item.is_null() || CFGetTypeID(item) != dict_tid {
+                    valid = false;
+                    break;
+                }
+                let time_ref = CFDictionaryGetValue(item, gpu_time_key.0);
+                if time_ref.is_null() || CFGetTypeID(time_ref) != number_tid {
+                    valid = false;
+                    break;
+                }
+                let mut val = 0i64;
+                if CFNumberGetValue(time_ref, CF_NUMBER_SINT64, (&raw mut val).cast()) {
+                    total_ns = total_ns.saturating_add(val as u64);
+                }
+            }
+            if valid {
+                counters
+                    .entry(pid)
+                    .or_default()
+                    .insert(id, (count as usize, total_ns));
+            }
+        }
+    }
+    counters
 }
 
+#[cfg(test)]
 fn gpu_counters(clients: Vec<GpuClient>) -> GpuCounters {
     let mut counters = GpuCounters::new();
     for client in clients {

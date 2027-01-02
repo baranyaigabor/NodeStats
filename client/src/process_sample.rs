@@ -204,7 +204,7 @@ impl SectionProvider for ProcessSampler {
         let processes = self
             .tasks
             .get_or_insert_with(Tasks::new)
-            .snapshot()
+            .snapshot_background()
             .processes;
         let encoded: Vec<Value> = processes
             .into_iter()

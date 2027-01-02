@@ -434,6 +434,9 @@ impl ProcessIo {
         self.readings = pids
             .iter()
             .filter_map(|&(pid, start)| {
+                #[cfg(target_os = "macos")]
+                let totals = platform::io_totals_trusted(pid)?;
+                #[cfg(not(target_os = "macos"))]
                 let totals = platform::io_totals(pid, start)?;
                 let delta = self.get(pid, start).and_then(|previous| {
                     Some((
@@ -710,6 +713,14 @@ impl Tasks {
     }
 
     pub fn snapshot(&mut self) -> TaskSnapshot {
+        self.snapshot_with_mode(true)
+    }
+
+    pub fn snapshot_background(&mut self) -> TaskSnapshot {
+        self.snapshot_with_mode(false)
+    }
+
+    fn snapshot_with_mode(&mut self, interactive: bool) -> TaskSnapshot {
         if self.total_memory == 0 {
             self.system.refresh_memory();
             self.total_memory = self.system.total_memory();
@@ -792,7 +803,11 @@ impl Tasks {
         #[cfg(target_os = "linux")]
         let resources = self.resources.sample(&identities);
         #[cfg(target_os = "macos")]
-        let resources = self.resources.read(&identities);
+        let resources = if interactive {
+            self.resources.read(&identities)
+        } else {
+            self.resources.read_background(&identities)
+        };
         #[cfg(target_os = "windows")]
         let gpu = self.gpu.read();
         #[cfg(target_os = "windows")]
@@ -1707,16 +1722,22 @@ mod platform {
             .checked_add(info.pbi_start_tvusec)
     }
 
-    pub fn io_totals(pid: u32, expected: u64) -> Option<(u64, u64)> {
+    pub fn io_totals_trusted(pid: u32) -> Option<(u64, u64)> {
         let mut usage = std::mem::MaybeUninit::<libc::rusage_info_v2>::uninit();
         let result = unsafe {
             libc::proc_pid_rusage(pid as i32, libc::RUSAGE_INFO_V2, usage.as_mut_ptr().cast())
         };
-        if result != 0 || identity(pid)? != expected {
+        if result != 0 {
             return None;
         }
         let usage = unsafe { usage.assume_init() };
         Some((usage.ri_diskio_bytesread, usage.ri_diskio_byteswritten))
+    }
+
+    #[allow(dead_code)]
+    pub fn io_totals(pid: u32, expected: u64) -> Option<(u64, u64)> {
+        let totals = io_totals_trusted(pid)?;
+        (identity(pid)? == expected).then_some(totals)
     }
 
     fn send_signal(pid: u32, expected: u64, signal: libc::c_int) -> SignalOutcome {
