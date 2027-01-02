@@ -1354,7 +1354,8 @@ fn desktop_local(
         }
     });
 
-    let mut tasks = tasks::Tasks::new();
+    let mut tasks: Option<tasks::Tasks> = None;
+    let mut status_written_at: Option<Instant> = None;
     let mut workload_inventory = Vec::new();
     let mut inventory_at = Instant::now();
     let mut workload_action: Option<thread::JoinHandle<()>> = None;
@@ -1368,7 +1369,7 @@ fn desktop_local(
         match requests.recv_timeout(next_sample.saturating_duration_since(Instant::now())) {
             Ok(LocalCommand::Processes { id }) => {
                 let snapshot = if policy.allows(Capability::TaskManagement) {
-                    tasks.snapshot()
+                    tasks.get_or_insert_with(tasks::Tasks::new).snapshot()
                 } else {
                     tasks::TaskSnapshot::empty()
                 };
@@ -1385,7 +1386,12 @@ fn desktop_local(
             Ok(LocalCommand::ForceQuit(command)) => {
                 let authority =
                     Authority::system(&policy, Duration::ZERO, local_state_max_age(interval));
-                write_json_line(&mut output, &tasks.force_quit(command, &authority))?;
+                write_json_line(
+                    &mut output,
+                    &tasks
+                        .get_or_insert_with(tasks::Tasks::new)
+                        .force_quit(command, &authority),
+                )?;
             }
             Ok(LocalCommand::ProcessAction(command)) => {
                 let policy = Arc::clone(&policy);
@@ -1414,7 +1420,9 @@ fn desktop_local(
             }
             Ok(LocalCommand::ProcessPath(command)) => {
                 let result = if policy.allows(Capability::TaskManagement) {
-                    tasks.process_path(command)
+                    tasks
+                        .get_or_insert_with(tasks::Tasks::new)
+                        .process_path(command)
                 } else {
                     tasks::ProcessPathResult {
                         id: command.id,
@@ -1516,13 +1524,17 @@ fn desktop_local(
                 .filter_map(|metric| serde_json::to_value(metric).ok())
                 .collect();
             inventory_at = Instant::now();
-            if let Some(cache) = &mut status_cache {
+            if let Some(cache) = &mut status_cache
+                && status_written_at
+                    .is_none_or(|at| at.elapsed() >= Duration::from_secs(5))
+            {
                 cache.publish(&status::Snapshot::from_observations(
                     status::observe_metrics(&sample.metrics),
                     status::Source::DesktopLocal,
                     interval,
                     OffsetDateTime::now_utc(),
                 ));
+                status_written_at = Some(Instant::now());
             }
             let mut pending = registry.pending(Instant::now());
             let extensions = pending.take_sections();
