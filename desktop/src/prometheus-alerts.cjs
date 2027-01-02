@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- Electron main process module. */
 const { randomUUID } = require('node:crypto')
 const { existsSync } = require('node:fs')
-const { mkdir, readFile, rename, rm, writeFile } = require('node:fs/promises')
+const { mkdir, readFile, rename, rm, stat, writeFile } = require('node:fs/promises')
 const { dirname, join } = require('node:path')
 const { queryPrometheus } = require('./prometheus.cjs')
 
@@ -52,6 +52,7 @@ function createPrometheusAlerts({ filename, getAccount, notify, now = Date.now, 
     let queue = Promise.resolve()
     let timer
     let stopped = true
+    let emptyCache = null
 
     function serial(operation) {
         const run = queue.then(operation)
@@ -59,16 +60,41 @@ function createPrometheusAlerts({ filename, getAccount, notify, now = Date.now, 
         return run
     }
 
+    async function readStat() {
+        try {
+            const info = await stat(filename)
+            return { missing: false, mtimeMs: info.mtimeMs, size: info.size }
+        } catch (error) {
+            if (error?.code === 'ENOENT') return { missing: true, mtimeMs: 0, size: 0 }
+            throw error
+        }
+    }
+
+    async function isKnownEmpty() {
+        if (!emptyCache) return false
+        const current = await readStat()
+        return (
+            current.missing === emptyCache.missing &&
+            current.mtimeMs === emptyCache.mtimeMs &&
+            current.size === emptyCache.size
+        )
+    }
+
     async function read() {
         let data
         try {
             data = await readFile(filename, 'utf8')
         } catch (error) {
-            if (error?.code === 'ENOENT') return []
+            if (error?.code === 'ENOENT') {
+                emptyCache = { missing: true, mtimeMs: 0, size: 0 }
+                return []
+            }
             throw error
         }
         const entries = JSON.parse(data)
         if (!Array.isArray(entries) || entries.length > 120) throw new Error('Invalid saved Prometheus alerts.')
+        if (entries.length === 0) emptyCache = await readStat()
+        else emptyCache = null
         return entries.map(normalizeEntry)
     }
 
@@ -78,6 +104,7 @@ function createPrometheusAlerts({ filename, getAccount, notify, now = Date.now, 
         try {
             await writeFile(temporary, JSON.stringify(entries), { mode: 0o600 })
             await rename(temporary, filename)
+            emptyCache = entries.length === 0 ? await readStat() : null
         } finally {
             await rm(temporary, { force: true }).catch(() => undefined)
         }
@@ -137,6 +164,7 @@ function createPrometheusAlerts({ filename, getAccount, notify, now = Date.now, 
     }
 
     async function evaluateDue() {
+        if (await isKnownEmpty()) return
         const stored = await serial(read)
         if (stopped || !stored.length) return
         const hasSignedInRules = stored.some(({ account }) => account !== null)

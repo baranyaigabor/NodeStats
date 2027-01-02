@@ -815,6 +815,10 @@ ipcMain.handle('desktop:local-snapshot', (event) => {
     authorize(event, { allowTaskWindow: true })
     return localCollector.snapshot()
 })
+ipcMain.handle('desktop:local-summary', (event) => {
+    authorize(event, { allowTaskWindow: true })
+    return localCollector.summary()
+})
 ipcMain.handle('desktop:local-series', (event, start, end, keys, relative) => {
     authorize(event)
     if (
@@ -1288,9 +1292,12 @@ async function createWindow(path = '/', show = true) {
     )
     if (show) mainWindow.once('ready-to-show', () => mainWindowMotion?.show())
     attachExternalHandlers(mainWindow)
-    const publishVisibility = () =>
-        send('desktop:workspace-visible', mainWindow.isVisible() && !mainWindow.isMinimized())
-    for (const event of ['show', 'hide', 'minimize', 'restore']) mainWindow.on(event, publishVisibility)
+    const publishVisibility = () => {
+        const visible = mainWindow.isVisible() && !mainWindow.isMinimized()
+        mainWindow.webContents.setBackgroundThrottling(!visible)
+        send('desktop:workspace-visible', visible)
+    }
+    for (const event of ['show', 'hide', 'minimize', 'restore', 'focus']) mainWindow.on(event, publishVisibility)
     mainWindow.on('close', (event) => {
         if (quitting || !tray) return
         event.preventDefault()

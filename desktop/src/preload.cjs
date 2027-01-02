@@ -66,6 +66,7 @@ contextBridge.exposeInMainWorld('nodeStatsDesktop', {
     openQuickPanel: () => ipcRenderer.invoke('desktop:open-quick-panel'),
     trayStatus: () => ipcRenderer.invoke('desktop:tray-status'),
     localSnapshot: () => ipcRenderer.invoke('desktop:local-snapshot'),
+    localSummary: () => ipcRenderer.invoke('desktop:local-summary'),
     localSeries: (start, end, keys, relative) => ipcRenderer.invoke('desktop:local-series', start, end, keys, relative),
     setLocalWorkloadManagement: (enabled) => ipcRenderer.invoke('desktop:local-workload-management', enabled),
     localWorkloadActions: (target, operation) =>

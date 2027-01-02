@@ -15,9 +15,21 @@ const defaultIntervalMs = 1000
 const minIntervalMs = 10
 const maxIntervalMs = 60_000
 const historyWriteIntervalMs = 1000
+const historyWorkerIdleMs = 45_000
 const maxSampleMetrics = 4096
 const cleanupExecutionTimeoutMs = 300_000
 const benchmarkCancelTimeoutMs = 15_000
+
+function isSummaryMetric(metric) {
+    if (!metric || typeof metric.key !== 'string') return false
+    const { key, group, unit } = metric
+    if (group === 'cpu' || group === 'gpu' || group === 'memory') return true
+    if (group === 'power' && unit === 'W') return true
+    if (group === 'temperature' && unit === '°C') return true
+    if (group === 'storage' && unit === '%' && key.endsWith('.usage')) return true
+    if (group === 'network' && unit === 'B/s') return true
+    return key === 'system.uptime' || key.startsWith('workload.')
+}
 
 function clampIntervalMs(value) {
     if (typeof value !== 'number' || !Number.isFinite(value)) return defaultIntervalMs
@@ -45,11 +57,13 @@ function createLocalCollector({
     extraMetrics = () => [],
     spawnProcess = spawn,
 }) {
-    let child, history, historyPath, historyError, historyWorker
+    let child, history, historyPath, historyError, historyWorker, historyWorkerTimer
     let enabled = false
     let intervalMs = defaultIntervalMs
     let lastHistoryWriteAt = 0
     let sample = { at: null, metrics: [] }
+    let cachedSummaryForSample
+    let cachedSummarySample
     const localSections = createLocalSections()
     const hostname = os.hostname()
     let node = { name: hostname, hostname, platform: process.platform, arch: process.arch }
@@ -78,11 +92,33 @@ function createLocalCollector({
     let historyRequestId = 0
     const historyReads = new Map()
 
+    function clearHistoryWorkerTimer() {
+        if (historyWorkerTimer) {
+            clearTimeout(historyWorkerTimer)
+            historyWorkerTimer = undefined
+        }
+    }
+
+    function scheduleHistoryWorkerStop() {
+        clearHistoryWorkerTimer()
+        if (!historyWorker || historyReads.size > 0) return
+        historyWorkerTimer = setTimeout(() => {
+            historyWorkerTimer = undefined
+            if (historyWorker && historyReads.size === 0) {
+                const worker = historyWorker
+                historyWorker = undefined
+                void worker.terminate()
+            }
+        }, historyWorkerIdleMs)
+        historyWorkerTimer.unref?.()
+    }
+
     function startHistoryWorker() {
         const worker = new Worker(join(__dirname, 'local-history-worker.cjs'), { workerData: historyPath })
         historyWorker = worker
         const fail = (error) => {
             if (worker !== historyWorker) return
+            clearHistoryWorkerTimer()
             historyWorker = undefined
             for (const { reject } of historyReads.values()) reject(error)
             historyReads.clear()
@@ -93,6 +129,7 @@ function createLocalCollector({
             const read = historyReads.get(id)
             if (!read) return
             historyReads.delete(id)
+            if (historyReads.size === 0) scheduleHistoryWorkerStop()
             if (error) read.reject(new Error(error))
             else read.resolve(result)
         })
@@ -101,6 +138,7 @@ function createLocalCollector({
 
     async function readSeries(start, end, keys, relative) {
         storage()
+        clearHistoryWorkerTimer()
         const worker = historyWorker ?? startHistoryWorker()
         const id = ++historyRequestId
         return new Promise((resolve, reject) => {
@@ -109,6 +147,7 @@ function createLocalCollector({
                 worker.postMessage({ id, start, end, keys, relative })
             } catch (error) {
                 historyReads.delete(id)
+                if (historyReads.size === 0) scheduleHistoryWorkerStop()
                 reject(error)
             }
         })
@@ -122,7 +161,7 @@ function createLocalCollector({
             console.error('Could not read extra local metrics', error)
             return next
         }
-        if (!Array.isArray(extra)) return next
+        if (!Array.isArray(extra) || extra.length === 0) return next
         const known = new Set(next.metrics.map(({ key }) => key))
         const room = Math.max(0, maxSampleMetrics - next.metrics.length)
         const additions = extra
@@ -289,6 +328,7 @@ function createLocalCollector({
         isEnabled: () => enabled,
         close() {
             setEnabled(false)
+            clearHistoryWorkerTimer()
             if (historyWorker) void historyWorker.terminate()
             history?.close()
         },
@@ -303,6 +343,27 @@ function createLocalCollector({
             }
             const sections = localSections.snapshot()
             return sections ? { node, sample, status, sections } : { node, sample, status }
+        },
+        summary() {
+            if (!history && !historyError) {
+                try {
+                    storage()
+                } catch (error) {
+                    console.error('Could not open local metric history', error)
+                    historyError = true
+                }
+            }
+            if (cachedSummaryForSample !== sample) {
+                cachedSummaryForSample = sample
+                cachedSummarySample = {
+                    at: sample.at,
+                    metrics: Array.isArray(sample.metrics) ? sample.metrics.filter(isSummaryMetric) : [],
+                }
+            }
+            const health = localSections.snapshot()?.hardwareHealth
+            return health
+                ? { node, sample: cachedSummarySample, status, sections: { hardwareHealth: health } }
+                : { node, sample: cachedSummarySample, status }
         },
         series: readSeries,
         setWorkloadManagement(value) {

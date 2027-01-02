@@ -486,3 +486,49 @@ test('local startupAction sends startupItemAction and returns observed live stat
         rmSync(dir, { recursive: true, force: true })
     }
 })
+
+test('local collector summary() returns only summary metrics and hardwareHealth', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'nodestats-local-summary-'))
+    const { calls, spawnProcess } = fakeSpawn()
+    const collector = createLocalCollector({
+        executable: '/collector',
+        stateDirectory: () => dir,
+        forward: () => undefined,
+        spawnProcess,
+    })
+    try {
+        collector.setEnabled(true)
+        const { child } = calls[0]
+        const at = new Date().toISOString()
+        child.stdout.write(
+            JSON.stringify({
+                sample: {
+                    at,
+                    metrics: [
+                        { key: 'cpu.usage', group: 'cpu', unit: '%', value: 42 },
+                        { key: 'memory.usage', group: 'memory', unit: '%', value: 60 },
+                        { key: 'disk.io.queue', group: 'disk', unit: 'ops', value: 5 },
+                        { key: 'storage.root.usage', group: 'storage', unit: '%', value: 70 },
+                        { key: 'system.uptime', group: 'system', unit: 's', value: 1200 },
+                        { key: 'sensor.fan.rpm', group: 'fan', unit: 'RPM', value: 1800 },
+                    ],
+                },
+                hardwareHealth: { checks: [] },
+                cleanupInventory: { collectedAt: at, resources: [] },
+                processSample: { collectedAt: at, status: 'ok', processes: [] },
+            }) + '\n',
+        )
+        await new Promise((resolve) => setTimeout(resolve, 30))
+        const summary = collector.summary()
+        assert.deepEqual(
+            summary.sample.metrics.map(({ key }) => key),
+            ['cpu.usage', 'memory.usage', 'storage.root.usage', 'system.uptime'],
+        )
+        assert.deepEqual(summary.sections, { hardwareHealth: { checks: [] } })
+        assert.equal(collector.summary().sample, summary.sample)
+    } finally {
+        collector.close()
+        await new Promise((resolve) => setTimeout(resolve, 25))
+        rmSync(dir, { recursive: true, force: true })
+    }
+})
