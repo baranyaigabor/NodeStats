@@ -25,6 +25,7 @@ const { createToggleGuard } = require('./tray/toggle-guard.cjs')
 const paths = { workspace: '/', connect: '/?connect=1', settings: '/desktop/', profile: '/profile/', login: '/login/' }
 const panelUrl = 'app://localhost/desktop-panel/index.html'
 const staleCheckIntervalMs = 30_000
+const panelIdleDestroyMs = 45_000
 const cursorAnchorSize = 1
 const noHud = Object.freeze({ supported: false, running: false, position: '', positions: [] })
 const noBounds = Object.freeze({ x: 0, y: 0, width: 0, height: 0 })
@@ -103,6 +104,7 @@ function createTray({
     const toggleGuard = createToggleGuard({ now })
     let panel
     let panelMotion
+    let panelDestroyTimer
     let loading
     let state = normalizeSnapshot()
     let published = state
@@ -294,11 +296,33 @@ function createTray({
         pushState()
     }
 
+    function cancelPanelDestroy() {
+        if (panelDestroyTimer) {
+            clearTimeout(panelDestroyTimer)
+            panelDestroyTimer = undefined
+        }
+    }
+
+    function schedulePanelDestroy() {
+        cancelPanelDestroy()
+        panelDestroyTimer = setTimeout(() => {
+            panelDestroyTimer = undefined
+            if (panel && !panel.isDestroyed() && !panelMotion?.isOpen() && !loading) {
+                panel.destroy()
+            }
+        }, panelIdleDestroyMs)
+        panelDestroyTimer.unref?.()
+    }
+
     function announceVisibility(visible) {
         if (!panel || panel.isDestroyed()) return
         panel.webContents.setBackgroundThrottling(!visible)
         panel.webContents.send('tray:visibility', visible)
-        if (!visible) releaseCard()
+        if (visible) cancelPanelDestroy()
+        else {
+            releaseCard()
+            schedulePanelDestroy()
+        }
         onPanelVisibility(visible)
     }
 
@@ -326,6 +350,7 @@ function createTray({
         }
         panelMotion = createWindowMotion(window, () => systemPreferences.getAnimationSettings().prefersReducedMotion)
         window.on('closed', () => {
+            cancelPanelDestroy()
             panel = undefined
             panelMotion = undefined
             releaseCard()
@@ -345,6 +370,7 @@ function createTray({
     async function togglePanel(options) {
         if (loading) return
         if (panelMotion?.isOpen()) return panelMotion.hide()
+        cancelPanelDestroy()
         if (options.fromClick && !isMac && !toggleGuard.shouldOpen()) return
         if (!panel) {
             panel = createPanelWindow()
@@ -433,6 +459,7 @@ function createTray({
         probeHost,
         dispose() {
             clearInterval(staleTimer)
+            cancelPanelDestroy()
             if (icons) for (const name of displayEvents) screen.removeListener(name, refreshIcon)
         },
     }
