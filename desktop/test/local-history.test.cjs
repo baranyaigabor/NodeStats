@@ -154,3 +154,44 @@ test('short local history windows resolve at 1s cadence while workloads remain a
         reader.close()
     }
 })
+
+test('buffered latest sample and process_minutes batching flush on close and read', (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'nodestats-history-batch-'))
+    const path = join(dir, 'history.sqlite')
+    let writer = openLocalHistory(path)
+    let reader
+    t.after(() => {
+        writer?.close()
+        reader?.close()
+        rmSync(dir, { recursive: true, force: true })
+    })
+
+    const minute = 60_000
+    const base = Math.floor(Date.now() / minute) * minute
+    const s1 = { at: new Date(base + 1000).toISOString(), metrics: [{ key: 'cpu.usage', value: 10 }] }
+    const s2 = { at: new Date(base + 2000).toISOString(), metrics: [{ key: 'cpu.usage', value: 20 }] }
+    writer.append(s1)
+    writer.append(s2)
+    assert.deepEqual(writer.latest(), s2)
+
+    writer.recordProcessSample(
+        [{ pid: 100, name: 'node', cpuPercent: 12, memoryBytes: 5000, app: 'Node' }],
+        base + 1000,
+    )
+    writer.recordProcessSample(
+        [{ pid: 100, name: 'node', cpuPercent: 18, memoryBytes: 7000, app: 'Node' }],
+        base + 2000,
+    )
+    const buckets = writer.processBuckets(base, base + minute)
+    assert.equal(buckets.length, 1)
+    assert.equal(buckets[0].sampleCount, 2)
+
+    writer.close()
+    writer = undefined
+
+    reader = openLocalHistory(path)
+    assert.deepEqual(reader.latest(), s2)
+    const persistedBuckets = reader.processBuckets(base, base + minute)
+    assert.equal(persistedBuckets.length, 1)
+    assert.equal(persistedBuckets[0].sampleCount, 2)
+})

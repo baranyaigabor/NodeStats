@@ -17,6 +17,8 @@ const cleanupObservationsKept = 1000
 const cleanupRegretsKept = 200
 const cleanupChoicesKept = 200
 const benchmarkRunsKept = 100
+const latestFlushIntervalMs = 10_000
+const processFlushIntervalMs = 10_000
 
 function workloadHistoryMetric({ key, scope, group, unit, value }) {
     return (
@@ -95,6 +97,10 @@ function openLocalHistory(path) {
     db.exec(`
         PRAGMA journal_mode = WAL;
         PRAGMA synchronous = NORMAL;
+        PRAGMA cache_size = -2000;
+        PRAGMA journal_size_limit = 8388608;
+        PRAGMA wal_autocheckpoint = 100;
+        PRAGMA temp_store = MEMORY;
         CREATE TABLE IF NOT EXISTS samples (at INTEGER PRIMARY KEY, readings TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS minutes (at INTEGER PRIMARY KEY, readings TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS latest (id INTEGER PRIMARY KEY, sample TEXT NOT NULL);
@@ -249,10 +255,41 @@ function openLocalHistory(path) {
     const series = prepareSeriesReader(db)
     let rolledThrough = (db.prepare('SELECT max(at) AS at FROM minutes').get().at ?? -minute) + minute
     let workloadSlot = Math.floor((db.prepare('SELECT max(at) AS at FROM samples').get().at ?? -10_000) / 10_000)
+    let latestInMemory = null
+    let latestLoaded = false
+    let latestDirty = false
+    let latestFlushedAt = 0
+    let pendingProcessBucket = null
+    let cachedCleanupJobs = null
+
+    function flushLatest(at = Date.now()) {
+        if (!latestDirty || latestInMemory === null) return
+        saveLatest.run(JSON.stringify(latestInMemory))
+        latestDirty = false
+        latestFlushedAt = at
+    }
+
+    function flushProcessBucket() {
+        if (!pendingProcessBucket) return
+        const { bucketStartMs, sampleCount, rows, cutoff } = pendingProcessBucket
+        db.exec('BEGIN')
+        try {
+            upsertProcessMinute.run(bucketStartMs, sampleCount, JSON.stringify(rows))
+            trimProcessMinutes.run(cutoff)
+            db.exec('COMMIT')
+            pendingProcessBucket = null
+        } catch (error) {
+            if (db.isTransaction) db.exec('ROLLBACK')
+            throw error
+        }
+    }
 
     function readProcessBuckets(fromMs, toMs) {
         const start = processHistoryBucketStartMs(fromMs)
         const end = processHistoryBucketStartMs(toMs)
+        if (pendingProcessBucket && pendingProcessBucket.bucketStartMs >= start && pendingProcessBucket.bucketStartMs <= end) {
+            flushProcessBucket()
+        }
         return selectProcessMinutesRange.all(start, end).map((row) => {
             let parsedRows = []
             try {
@@ -270,7 +307,13 @@ function openLocalHistory(path) {
     }
 
     return {
-        latest: () => JSON.parse(readLatest.get()?.sample ?? 'null'),
+        latest() {
+            if (!latestLoaded) {
+                latestInMemory = JSON.parse(readLatest.get()?.sample ?? 'null')
+                latestLoaded = true
+            }
+            return latestInMemory
+        },
         append(sample) {
             const at = Date.parse(sample.at)
             if (!Number.isFinite(at)) return
@@ -283,13 +326,13 @@ function openLocalHistory(path) {
                 readings[key] = value
             }
             const encodedReadings = JSON.stringify(readings)
-            const encodedSample = JSON.stringify(sample)
+            const shouldFlushLatest = latestFlushedAt === 0 || at - latestFlushedAt >= latestFlushIntervalMs
             const current = Math.floor(at / minute) * minute
             const shouldRollUp = current > rolledThrough
             db.exec('BEGIN')
             try {
                 insert.run(at, encodedReadings)
-                saveLatest.run(encodedSample)
+                if (shouldFlushLatest) saveLatest.run(JSON.stringify(sample))
                 if (shouldRollUp) {
                     rollup.run(rolledThrough, current)
                     trimSamples.run(current - day)
@@ -299,6 +342,14 @@ function openLocalHistory(path) {
             } catch (error) {
                 if (db.isTransaction) db.exec('ROLLBACK')
                 throw error
+            }
+            latestInMemory = sample
+            latestLoaded = true
+            if (shouldFlushLatest) {
+                latestDirty = false
+                latestFlushedAt = at
+            } else {
+                latestDirty = true
             }
             workloadSlot = Math.max(workloadSlot, slot)
             if (shouldRollUp) rolledThrough = current
@@ -317,6 +368,7 @@ function openLocalHistory(path) {
                 insertCleanupJob.run(job.id, Number.isFinite(createdAt) ? createdAt : Date.now(), JSON.stringify(job))
                 trimCleanupJobs.run(cleanupJobsKept)
                 db.exec('COMMIT')
+                cachedCleanupJobs = null
             } catch (error) {
                 if (db.isTransaction) db.exec('ROLLBACK')
                 throw error
@@ -327,7 +379,12 @@ function openLocalHistory(path) {
          *
          * @returns {object[]} The jobs, newest first.
          */
-        cleanupJobs: () => selectCleanupJobs.all().map(({ job }) => JSON.parse(job)),
+        cleanupJobs() {
+            if (!cachedCleanupJobs) {
+                cachedCleanupJobs = selectCleanupJobs.all().map(({ job }) => JSON.parse(job))
+            }
+            return cachedCleanupJobs
+        },
         /**
          * Reads the explicit pins and pattern protections stored for local cleanup.
          *
@@ -542,8 +599,11 @@ function openLocalHistory(path) {
             if (!Array.isArray(processes) || !Number.isFinite(atMs)) return
             const bucketStart = processHistoryBucketStartMs(atMs)
             const cutoff = bucketStart - PROCESS_HISTORY_DEFAULT_DAYS * day
-            db.exec('BEGIN')
-            try {
+            if (pendingProcessBucket && pendingProcessBucket.bucketStartMs !== bucketStart) {
+                flushProcessBucket()
+            }
+            let base = pendingProcessBucket
+            if (!base) {
                 const existing = selectProcessMinute.get(bucketStart)
                 let parsedRows = []
                 if (existing?.rows) {
@@ -554,18 +614,29 @@ function openLocalHistory(path) {
                         parsedRows = []
                     }
                 }
-                const merged = mergeProcessSampleIntoBucket(
-                    bucketStart,
-                    existing ? { sampleCount: existing.sample_count, rows: parsedRows } : null,
-                    processes,
-                    PROCESS_HISTORY_MAX_ENTRIES,
-                )
-                upsertProcessMinute.run(merged.bucketStartMs, merged.sampleCount, JSON.stringify(merged.rows))
-                trimProcessMinutes.run(cutoff)
-                db.exec('COMMIT')
-            } catch (error) {
-                if (db.isTransaction) db.exec('ROLLBACK')
-                throw error
+                base = {
+                    bucketStartMs: bucketStart,
+                    sampleCount: existing?.sample_count ?? 0,
+                    rows: parsedRows,
+                    cutoff,
+                    lastFlushAt: atMs,
+                }
+            }
+            const merged = mergeProcessSampleIntoBucket(
+                bucketStart,
+                base.sampleCount > 0 ? { sampleCount: base.sampleCount, rows: base.rows } : null,
+                processes,
+                PROCESS_HISTORY_MAX_ENTRIES,
+            )
+            pendingProcessBucket = {
+                bucketStartMs: merged.bucketStartMs,
+                sampleCount: merged.sampleCount,
+                rows: merged.rows,
+                cutoff,
+                lastFlushAt: base.lastFlushAt,
+            }
+            if (atMs - base.lastFlushAt >= processFlushIntervalMs) {
+                flushProcessBucket()
             }
         },
         /**
@@ -593,7 +664,17 @@ function openLocalHistory(path) {
                 limit: options.limit,
             })
         },
-        close: () => db.close(),
+        close() {
+            try {
+                flushLatest()
+            } finally {
+                try {
+                    flushProcessBucket()
+                } finally {
+                    db.close()
+                }
+            }
+        },
     }
 }
 
